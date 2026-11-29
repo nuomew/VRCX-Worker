@@ -11552,4 +11552,1129 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
         const badScopeRes = await exports.default.fetch('http://example.com/api/history/dates?scope=unknown');
         expect(badScopeRes.status).toBe(400);
     });
+
+    it('preserves intermediate months on wide-spanning (>12m) or 2056-skewed friend_log chunks, filters by types/excludeTypes, and paginates overlapping 4-worker shards in strict order', async () => {
+        const headers = { 'Content-Type': 'application/json', Origin: 'http://example.com' };
+
+        // Isolate friend_log storage so assertions verify exact dates and ordering without leftovers from earlier tests
+        await env.DB_CORE.prepare('DELETE FROM friend_log_history').run();
+        await env.DB_CORE.prepare("DELETE FROM core_archive_chunks WHERE core_kind = 'friend_log'").run();
+        if (env.DB_LEGACY) {
+            await env.DB_LEGACY.prepare('DELETE FROM friend_log_history').run();
+            await env.DB_LEGACY.prepare("DELETE FROM legacy_core_chunks WHERE core_kind = 'friend_log'").run();
+        }
+
+        const legacyDb = env.DB_LEGACY!;
+        // 1) Seed 1 sparse legacy chunk spanning >12 months (2025-02 -> 2026-10) plus a bogus 2056 timestamp
+        await legacyDb
+            .prepare(
+                `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                 VALUES (?, 'friend_log', ?, ?, ?, ?)`
+            )
+            .bind(
+                'legacy_fl_wide_2025_2026',
+                '2025-02-10T10:00:00.000Z',
+                '2056-05-05T10:00:00.000Z',
+                7,
+                JSON.stringify([
+                    ['2056-05-05T10:00:00.000Z', 'Friend', 'usr_skew', 'SkewedFuture', '', '', '', 0],
+                    ['2026-10-05T10:00:00.000Z', 'Friend', 'usr_w1', 'OctFriend', '', '', '', 0],
+                    ['2026-09-21T10:00:00.000Z', 'Unfriend', 'usr_w2', 'SepUnfriend', '', '', '', 0],
+                    ['2026-06-18T10:00:00.000Z', 'Friend', 'usr_w3', 'JunFriend', '', '', '', 0],
+                    ['2026-03-04T10:00:00.000Z', 'Unfriend', 'usr_w4', 'MarUnfriend', '', '', '', 0],
+                    ['2025-11-12T10:00:00.000Z', 'DisplayName', 'usr_w5', 'NovRename', 'OldName', '', '', 0],
+                    ['2025-02-10T10:00:00.000Z', 'Friend', 'usr_w6', 'Feb2025Friend', '', '', '', 0]
+                ])
+            )
+            .run();
+
+        // Seed 2026-11 active chunk with non-Unfriend entry
+        await env.DB_CORE
+            .prepare(
+                `INSERT INTO core_archive_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                 VALUES (?, 'friend_log', ?, ?, ?, ?)`
+            )
+            .bind(
+                'active_fl_202611',
+                '2026-11-28T08:00:00.000Z',
+                '2026-11-28T08:00:00.000Z',
+                1,
+                JSON.stringify([['2026-11-28T08:00:00.000Z', 'DisplayName', 'usr_act', 'Nov26Rename', 'Before', '', '', 0]])
+            )
+            .run();
+
+        // Unfiltered overview MUST include every recorded 2026 month and ignore 2056 (never jumping 2026-11 -> 2025 directly)
+        const allDatesRes = await exports.default.fetch('http://example.com/api/history/dates?scope=friendlog&tzOffsetMinutes=0');
+        expect(allDatesRes.status).toBe(200);
+        const allDatesJson = (await allDatesRes.json()) as {
+            ok: boolean;
+            data: { months: Array<{ month: string }>; activeMonth: string; days: string[] };
+        };
+        expect(allDatesJson.data.months.map((m) => m.month)).toEqual([
+            '2026-11',
+            '2026-10',
+            '2026-09',
+            '2026-06',
+            '2026-03',
+            '2025-11',
+            '2025-02'
+        ]);
+        expect(allDatesJson.data.activeMonth).toBe('2026-11');
+        expect(allDatesJson.data.days).toEqual(['2026-11-28']);
+
+        // Filtered overview (?types=Unfriend) MUST return only months & exact days with Unfriend rows
+        const unfriendDatesRes = await exports.default.fetch(
+            'http://example.com/api/history/dates?scope=friendlog&tzOffsetMinutes=0&types=Unfriend'
+        );
+        expect(unfriendDatesRes.status).toBe(200);
+        const unfriendDatesJson = (await unfriendDatesRes.json()) as {
+            ok: boolean;
+            data: { months: Array<{ month: string }>; activeMonth: string; days: string[] };
+        };
+        expect(unfriendDatesJson.data.months.map((m) => m.month)).toEqual(['2026-09', '2026-03']);
+        expect(unfriendDatesJson.data.activeMonth).toBe('2026-09');
+        expect(unfriendDatesJson.data.days).toEqual(['2026-09-21']);
+
+        // Month with only Friend (no Unfriend) must return empty days when filtered to types=Unfriend
+        const junUnfriendRes = await exports.default.fetch(
+            'http://example.com/api/history/dates?scope=friendlog&tzOffsetMinutes=0&month=2026-06&types=Unfriend'
+        );
+        expect(junUnfriendRes.status).toBe(200);
+        const junUnfriendJson = (await junUnfriendRes.json()) as { ok: boolean; data: { days: string[] } };
+        expect(junUnfriendJson.data.days).toEqual([]);
+
+        // Filtered history query for types=Unfriend and excludeTypes=Unfriend
+        const unfriendHistRes = await exports.default.fetch(
+            'http://example.com/api/friend-log/history?types=Unfriend&limit=20'
+        );
+        expect(unfriendHistRes.status).toBe(200);
+        const unfriendHistJson = (await unfriendHistRes.json()) as {
+            ok: boolean;
+            data: Array<{ type: string; display_name: string }>;
+        };
+        expect(unfriendHistJson.data.map((r) => [r.type, r.display_name])).toEqual([
+            ['Unfriend', 'SepUnfriend'],
+            ['Unfriend', 'MarUnfriend']
+        ]);
+
+        const excludeUnfriendRes = await exports.default.fetch(
+            'http://example.com/api/friend-log/history?excludeTypes=Unfriend&limit=20'
+        );
+        const excludeUnfriendJson = (await excludeUnfriendRes.json()) as {
+            ok: boolean;
+            data: Array<{ type: string }>;
+        };
+        expect(excludeUnfriendJson.data.some((r) => r.type === 'Unfriend')).toBe(false);
+
+        // 2) Simulate 4 concurrent migration workers writing overlapping [2025-01 .. 2026-08] friend_log chunks
+        // Plus extra older non-Unfriend chunks so multi-round filtered chunk scanning is exercised too.
+        await env.DB_CORE.prepare("DELETE FROM core_archive_chunks WHERE core_kind = 'friend_log'").run();
+        await legacyDb.prepare("DELETE FROM legacy_core_chunks WHERE core_kind = 'friend_log'").run();
+
+        const workerTuples: unknown[][][] = [[], [], [], []];
+        const expectedAllNames: string[] = [];
+        const expectedUnfriendNames: string[] = [];
+        for (let i = 0; i < 40; i++) {
+            const w = i % 4;
+            const day = String(Math.floor(i / 2) + 1).padStart(2, '0');
+            const hour = String(8 + (i % 2) * 10).padStart(2, '0');
+            const ts = `2026-08-${day}T${hour}:00:00.000Z`;
+            const type = i % 5 === 0 ? 'Unfriend' : 'Friend';
+            const name = `Overlap_${String(i).padStart(2, '0')}`;
+            workerTuples[w]!.push([ts, type, `usr_ov_${i}`, name, '', '', '', 0]);
+            expectedAllNames.push(name);
+            if (type === 'Unfriend') expectedUnfriendNames.push(name);
+        }
+        // Reverse chronological so latest first
+        expectedAllNames.reverse();
+        expectedUnfriendNames.reverse();
+
+        // Add older 2025 row inside each of the 4 overlapping worker chunks so ALL 4 straddle any 2026 cursor
+        for (let w = 0; w < 4; w++) {
+            const oldTs = `2025-01-0${w + 1}T00:00:00.000Z`;
+            workerTuples[w]!.push([oldTs, 'Unfriend', `usr_ov_2025_${w}`, `Old2025_${w}`, '', '', '', 0]);
+            expectedAllNames.push(`Old2025_${w}`);
+            expectedUnfriendNames.push(`Old2025_${w}`);
+            const rows = workerTuples[w]!.slice().sort((a, b) => String(b[0]).localeCompare(String(a[0])));
+            const maxTs = String(rows[0]![0]);
+            const minTs = String(rows[rows.length - 1]![0]);
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', ?, ?, ?, ?)`
+                )
+                .bind(`legacy_ov_worker_${w}`, minTs, maxTs, rows.length, JSON.stringify(rows))
+                .run();
+        }
+        // Sort expected 2025 tails descending (w=3 -> w=0)
+        expectedAllNames.splice(-4, 4, 'Old2025_3', 'Old2025_2', 'Old2025_1', 'Old2025_0');
+        expectedUnfriendNames.splice(-4, 4, 'Old2025_3', 'Old2025_2', 'Old2025_1', 'Old2025_0');
+
+        // Cursor-paginate 10 rows at a time without losing any interleaved worker's 2026 rows
+        const collectedNames: string[] = [];
+        const seen = new Set<string>();
+        let cursor = '';
+        for (let page = 0; page < 6; page++) {
+            const qs = cursor
+                ? `limit=11&beforeCreatedAt=${encodeURIComponent(cursor)}&beforeInclusive=1`
+                : 'limit=11';
+            const pageRes = await exports.default.fetch(`http://example.com/api/friend-log/history?${qs}`, { headers });
+            expect(pageRes.status).toBe(200);
+            const pageJson = (await pageRes.json()) as {
+                ok: boolean;
+                data: Array<{ created_at: string; display_name: string }>;
+            };
+            const batch = pageJson.data.filter((r) => !seen.has(r.display_name));
+            if (batch.length === 0) break;
+            const pageSlice = batch.slice(0, 10);
+            for (const item of pageSlice) {
+                seen.add(item.display_name);
+                collectedNames.push(item.display_name);
+            }
+            cursor = pageSlice[pageSlice.length - 1]!.created_at;
+        }
+        expect(collectedNames).toEqual(expectedAllNames);
+
+        // Filtered pagination (?types=Unfriend&limit=6) across overlapping chunks returns all Unfriends in strict order
+        const ufRes = await exports.default.fetch(
+            'http://example.com/api/friend-log/history?types=Unfriend&limit=6',
+            { headers }
+        );
+        const ufJson = (await ufRes.json()) as {
+            ok: boolean;
+            data: Array<{ created_at: string; display_name: string }>;
+        };
+        expect(ufJson.data.map((r) => r.display_name)).toEqual(expectedUnfriendNames.slice(0, 6));
+
+        // 3) Verify multi-round metadata scan (round >= 1 past CHUNK_META_PAGE_LIMIT=6), excludeTypes history retention (>12 chunks),
+        // non-ms / timezone-offset ISO strings in /history/dates, case-insensitive types, contradictory bounds & unknown-type CPU bound
+        await env.DB_CORE.prepare("DELETE FROM core_archive_chunks WHERE core_kind = 'friend_log'").run();
+        await legacyDb.prepare("DELETE FROM legacy_core_chunks WHERE core_kind = 'friend_log'").run();
+
+        // Seed 14 legacy chunks (2x CHUNK_META_PAGE_LIMIT=6 + 2): top 10 are Friend-only, chunk #11 has Unfriend, chunk #14 is in 2024-05 (past overview 12 cap)
+        for (let idx = 0; idx < 14; idx++) {
+            const monthOffset = idx;
+            const year = idx === 13 ? 2024 : 2026 - Math.floor((monthOffset + 1) / 12);
+            const monthNum = idx === 13 ? 5 : 11 - (monthOffset % 11);
+            const ym = `${year}-${String(monthNum).padStart(2, '0')}`;
+            const day = String(20 - (idx % 10)).padStart(2, '0');
+            const ts = `${ym}-${day}T12:00:00.000Z`;
+            const isTargetUnfriend = idx === 10;
+            const rows: unknown[][] = isTargetUnfriend
+                ? [[ts, 'Unfriend', 'usr_mr_target', 'MultiRound_OldUnfriend', '', '', '', 0]]
+                : [[ts, 'Friend', `usr_mr_${idx}`, `Filler_${idx}`, '', '', '', 0]];
+            // Inject non-millisecond UTC & timezone-offset ISO into chunk #2 (`2026-09`)
+            if (idx === 2) {
+                rows.push(
+                    ['2026-09-30T23:59:59Z', 'Friend', 'usr_noms', 'NoMsEdge', '', '', '', 0],
+                    ['2026-09-15T01:30:00+08:00', 'Friend', 'usr_tzplus', 'TzOffsetRow', '', '', '', 0]
+                );
+            }
+            const sortedRows = rows.slice().sort((a, b) => String(b[0]).localeCompare(String(a[0])));
+            const maxTs = String(sortedRows[0]![0]);
+            const minTs = String(sortedRows[sortedRows.length - 1]![0]);
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', ?, ?, ?, ?)`
+                )
+                .bind(`legacy_mr_${idx}`, minTs, maxTs, sortedRows.length, JSON.stringify(sortedRows))
+                .run();
+        }
+
+        // Case-insensitive `?types=unfriend` traverses round 1 (chunk #11 > page limit 6) and finds MultiRound_OldUnfriend
+        const mrRes = await exports.default.fetch(
+            'http://example.com/api/friend-log/history?types=unfriend&limit=10',
+            { headers }
+        );
+        expect(mrRes.status).toBe(200);
+        const mrJson = (await mrRes.json()) as { ok: boolean; data: Array<{ display_name: string }> };
+        expect(mrJson.data.map((r) => r.display_name)).toEqual(['MultiRound_OldUnfriend']);
+
+        // excludeTypes=Unfriend preserves older >12th chunk months (2024-05) instead of truncating history
+        const exDatesRes = await exports.default.fetch(
+            'http://example.com/api/history/dates?scope=friendlog&tzOffsetMinutes=0&excludeTypes=Unfriend',
+            { headers }
+        );
+        expect(exDatesRes.status).toBe(200);
+        const exDatesJson = (await exDatesRes.json()) as { ok: boolean; data: { months: Array<{ month: string }> } };
+        expect(exDatesJson.data.months.map((m) => m.month)).toContain('2024-05');
+
+        // Non-ms UTC (`...59Z`) & `+08:00` offset rows in 2026-09 must both resolve accurately in month inspection
+        const noMsMonthRes = await exports.default.fetch(
+            'http://example.com/api/history/dates?scope=friendlog&tzOffsetMinutes=0&month=2026-09',
+            { headers }
+        );
+        expect(noMsMonthRes.status).toBe(200);
+        const noMsMonthJson = (await noMsMonthRes.json()) as { ok: boolean; data: { days: string[] } };
+        expect(noMsMonthJson.data.days).toEqual(['2026-09-14', '2026-09-18', '2026-09-30']);
+
+        // Contradictory type filter, contradictory date bounds, and unknown filter stay fast & return empty
+        const [badTypeRes, badBoundRes, unknownTypeRes] = await Promise.all([
+            exports.default.fetch('http://example.com/api/friend-log/history?types=Unfriend&excludeTypes=unfriend', {
+                headers
+            }),
+            exports.default.fetch(
+                'http://example.com/api/friend-log/history?dateFrom=2026-09-10T00:00:00.000Z&dateTo=2026-09-01T00:00:00.000Z',
+                { headers }
+            ),
+            exports.default.fetch('http://example.com/api/friend-log/history?types=NonExistentType&limit=20', {
+                headers
+            })
+        ]);
+        expect(badTypeRes.status).toBe(200);
+        expect(((await badTypeRes.json()) as { data: unknown[] }).data).toEqual([]);
+        expect(badBoundRes.status).toBe(200);
+        expect(((await badBoundRes.json()) as { data: unknown[] }).data).toEqual([]);
+        expect(unknownTypeRes.status).toBe(200);
+        expect(((await unknownTypeRes.json()) as { data: unknown[] }).data).toEqual([]);
+    });
+
+    it('preserves friendlog overview reserve budget, exact 2-month counts, daysPartial flag, and sequential pagination past 2056 straddlers & chunk caps', async () => {
+        const headers = { 'Content-Type': 'application/json', Origin: 'http://example.com' };
+        const legacyDb = env.DB_LEGACY!;
+
+        // 1a) Exact 2-month friendlog counting past older 3-month chunks:
+        //    20 older 3-month wide legacy chunks + one 2-month (2026-10..2026-11) 118-row chunk
+        //    holding 117 rows in 2026-10 and 1 row in 2026-11 + two 1-row 2026-11 chunks.
+        await env.DB_CORE.prepare("DELETE FROM core_archive_chunks WHERE core_kind = 'friend_log'").run();
+        await env.DB_CORE.prepare('DELETE FROM friend_log_history').run();
+        await legacyDb.prepare("DELETE FROM legacy_core_chunks WHERE core_kind = 'friend_log'").run();
+
+        for (let idx = 0; idx < 20; idx++) {
+            const yr = 2025 - Math.floor(idx / 4);
+            const mBase = ((3 - (idx % 4)) * 3) + 1;
+            const rows: unknown[][] = [
+                [`${yr}-${String(mBase + 2).padStart(2, '0')}-15T12:00:00.000Z`, 'Friend', `usr_w_${idx}_c`, `WideC_${idx}`, '', '', '', 0],
+                [`${yr}-${String(mBase + 1).padStart(2, '0')}-15T12:00:00.000Z`, 'Friend', `usr_w_${idx}_b`, `WideB_${idx}`, '', '', '', 0],
+                [`${yr}-${String(mBase).padStart(2, '0')}-15T12:00:00.000Z`, 'Friend', `usr_w_${idx}_a`, `WideA_${idx}`, '', '', '', 0]
+            ];
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', ?, ?, ?, ?)`
+                )
+                .bind(
+                    `legacy_wide_reserve_${idx}`,
+                    String(rows[rows.length - 1]![0]),
+                    String(rows[0]![0]),
+                    rows.length,
+                    JSON.stringify(rows)
+                )
+                .run();
+        }
+
+        const twoMonthRows: unknown[][] = [
+            ['2026-11-20T03:40:00.000Z', 'Unfriend', 'usr_cap', 'FeiBo', '', '', '', 0]
+        ];
+        for (let i = 0; i < 117; i++) {
+            const day = String((i % 20) + 1).padStart(2, '0');
+            const hh = String(Math.floor(i / 20) + 1).padStart(2, '0');
+            twoMonthRows.push([
+                `2026-10-${day}T${hh}:00:00.000Z`,
+                'Friend',
+                `usr_oct_${i}`,
+                `Oct_${i}`,
+                '',
+                '',
+                '',
+                0
+            ]);
+        }
+        await env.DB_CORE.prepare(
+            `INSERT INTO core_archive_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+             VALUES (?, 'friend_log', ?, ?, ?, ?)`
+        )
+            .bind(
+                'core_two_month_118',
+                '2026-10-01T01:00:00.000Z',
+                '2026-11-20T03:40:00.000Z',
+                twoMonthRows.length,
+                JSON.stringify(twoMonthRows)
+            )
+            .run();
+
+        for (const [key, ts] of [
+            ['core_nov_05', '2026-11-05T10:00:00.000Z'],
+            ['core_nov_12', '2026-11-12T10:00:00.000Z']
+        ] as const) {
+            await env.DB_CORE.prepare(
+                `INSERT INTO core_archive_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                 VALUES (?, 'friend_log', ?, ?, 1, ?)`
+            )
+                .bind(key, ts, ts, JSON.stringify([[ts, 'Friend', `usr_${key}`, key, '', '', '', 0]]))
+                .run();
+        }
+
+        const ovRes = await exports.default.fetch(
+            'http://example.com/api/history/dates?scope=friendlog&tzOffsetMinutes=0',
+            { headers }
+        );
+        expect(ovRes.status).toBe(200);
+        const ovJson = (await ovRes.json()) as {
+            ok: boolean;
+            data: {
+                activeMonth: string;
+                days: string[];
+                daysPartial?: boolean;
+                months: Array<{ month: string; approxRows: number }>;
+            };
+        };
+        expect(ovJson.data.activeMonth).toBe('2026-11');
+        expect(ovJson.data.days).toEqual(['2026-11-05', '2026-11-12', '2026-11-20']);
+        expect(ovJson.data.daysPartial).toBeUndefined();
+        const novEntry = ovJson.data.months.find((m) => m.month === '2026-11');
+        const octEntry = ovJson.data.months.find((m) => m.month === '2026-10');
+        expect(novEntry?.approxRows).toBe(3);
+        expect(octEntry?.approxRows).toBe(117);
+
+        // 1b) Even when 30 >12m Tier-0 wide chunks saturate overviewBudget (11),
+        //     reserved chunks/rowCost still unpacks multi-day spanning chunks in activeMonth (2026-11)
+        //     so hidden middle days (`07`, `14`, `21`) are genuinely discovered.
+        await env.DB_CORE.prepare("DELETE FROM core_archive_chunks WHERE core_kind = 'friend_log'").run();
+        await legacyDb.prepare("DELETE FROM legacy_core_chunks WHERE core_kind = 'friend_log'").run();
+        for (let idx = 0; idx < 30; idx++) {
+            const yrEnd = 2026 - Math.floor(idx / 10);
+            const yrStart = yrEnd - 2;
+            const day = String((idx % 20) + 1).padStart(2, '0');
+            const minTs = `${yrStart}-01-${day}T00:00:00.000Z`;
+            const maxTs = `${yrEnd}-06-${day}T00:00:00.000Z`;
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', ?, ?, 2, ?)`
+                )
+                .bind(
+                    `legacy_t0_sat_${idx}`,
+                    minTs,
+                    maxTs,
+                    JSON.stringify([
+                        [maxTs, 'Friend', `usr_t0_hi_${idx}`, `T0Hi_${idx}`, '', '', '', 0],
+                        [minTs, 'Friend', `usr_t0_lo_${idx}`, `T0Lo_${idx}`, '', '', '', 0]
+                    ])
+                )
+                .run();
+        }
+        // Multi-day spanning chunks in 2026-11 (`endDay - startDay >= 2`) REQUIRING reserveChunks decompression
+        for (const [key, lo, mid, hi] of [
+            ['core_rsv_a', '2026-11-05T10:00:00.000Z', '2026-11-07T10:00:00.000Z', '2026-11-09T10:00:00.000Z'],
+            ['core_rsv_b', '2026-11-12T10:00:00.000Z', '2026-11-14T10:00:00.000Z', '2026-11-16T10:00:00.000Z'],
+            ['core_rsv_c', '2026-11-19T10:00:00.000Z', '2026-11-21T10:00:00.000Z', '2026-11-23T10:00:00.000Z']
+        ] as const) {
+            await env.DB_CORE.prepare(
+                `INSERT INTO core_archive_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                 VALUES (?, 'friend_log', ?, ?, 3, ?)`
+            )
+                .bind(
+                    key,
+                    lo,
+                    hi,
+                    JSON.stringify([
+                        [hi, 'Friend', `usr_${key}_3`, `${key}_3`, '', '', '', 0],
+                        [mid, 'Friend', `usr_${key}_2`, `${key}_2`, '', '', '', 0],
+                        [lo, 'Friend', `usr_${key}_1`, `${key}_1`, '', '', '', 0]
+                    ])
+                )
+                .run();
+        }
+        const rsvRes = await exports.default.fetch(
+            'http://example.com/api/history/dates?scope=friendlog&tzOffsetMinutes=0',
+            { headers }
+        );
+        expect(rsvRes.status).toBe(200);
+        const rsvJson = (await rsvRes.json()) as {
+            ok: boolean;
+            data: { activeMonth: string; days: string[]; daysPartial?: boolean };
+        };
+        expect(rsvJson.data.activeMonth).toBe('2026-11');
+        expect(rsvJson.data.days).toEqual([
+            '2026-11-05',
+            '2026-11-07',
+            '2026-11-09',
+            '2026-11-12',
+            '2026-11-14',
+            '2026-11-16',
+            '2026-11-19',
+            '2026-11-21',
+            '2026-11-23'
+        ]);
+        expect(rsvJson.data.daysPartial).toBeUndefined();
+
+        // 1c) Budget exhaustion during typed Overview (`types=Unfriend`) MUST NOT delete a legitimate month as "phantom"
+        //     via `emptyPhantomMonths`; when `daysPartial` occurs with 0 decoded days, keep the month & surface `daysPartial: true`.
+        await env.DB_CORE.prepare("DELETE FROM core_archive_chunks WHERE core_kind = 'friend_log'").run();
+        await legacyDb.prepare("DELETE FROM legacy_core_chunks WHERE core_kind = 'friend_log'").run();
+        for (let idx = 0; idx < 16; idx++) {
+            const ts = `2026-11-20T0${Math.floor(idx / 6)}:${String((idx * 7) % 60).padStart(2, '0')}:00.000Z`;
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', ?, ?, 900, ?)`
+                )
+                .bind(
+                    `legacy_heavy_${idx}`,
+                    ts,
+                    ts,
+                    JSON.stringify([[ts, 'Unfriend', `usr_hv_${idx}`, `HeavyUf_${idx}`, '', '', '', 0]])
+                )
+                .run();
+        }
+        await legacyDb
+            .prepare(
+                `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                 VALUES ('legacy_heavy_oct', 'friend_log', '2026-10-10T00:00:00.000Z', '2026-10-10T00:00:00.000Z', 50, ?)`
+            )
+            .bind(JSON.stringify([['2026-10-10T00:00:00.000Z', 'Unfriend', 'usr_hv_oct', 'HeavyOct', '', '', '', 0]]))
+            .run();
+        // Also test excludeTypes (hideUnfriends) when overview hits row budget on heavy chunks -> still keeps un-inspected month safely
+        const partialOvRes = await exports.default.fetch(
+            'http://example.com/api/history/dates?scope=friendlog&tzOffsetMinutes=0&excludeTypes=Friend',
+            { headers }
+        );
+        expect(partialOvRes.status).toBe(200);
+        const partialOvJson = (await partialOvRes.json()) as {
+            ok: boolean;
+            data: { months: Array<{ month: string }>; activeMonth: string };
+        };
+        expect(partialOvJson.data.months.map((m) => m.month)).toContain('2026-10');
+
+        // 1d) ±14h timezone clamping (`tzOffsetMinutes = -840 / +840`), hot table `±14h` SQL padding, and extreme ISO year safety (no 500)
+        await env.DB_CORE.prepare("DELETE FROM core_archive_chunks WHERE core_kind = 'friend_log'").run();
+        await env.DB_CORE.prepare('DELETE FROM friend_log_history').run();
+        await legacyDb.prepare("DELETE FROM legacy_core_chunks WHERE core_kind = 'friend_log'").run();
+        await env.DB_CORE.prepare(
+            `INSERT INTO friend_log_history (created_at, type, user_id, display_name, previous_display_name, trust_level, previous_trust_level, friend_number)
+             VALUES (?, 'Unfriend', 'usr_hot_tz', 'HotTzPlus08', '', '', '', 1)`
+        )
+            .bind('2026-10-31T23:30:00-08:00') // UTC 2026-11-01T07:30:00Z -> local +14h (-840): 2026-11-01 21:30; local -14h (+840): 2026-10-31 17:30
+            .run();
+        const [tzPlus14Res, tzMinus14Res, hotHistTzRes, extremeTsRes] = await Promise.all([
+            exports.default.fetch(
+                'http://example.com/api/history/dates?scope=friendlog&tzOffsetMinutes=-840&month=2026-11',
+                { headers }
+            ),
+            exports.default.fetch(
+                'http://example.com/api/history/dates?scope=friendlog&tzOffsetMinutes=840&month=2026-10',
+                { headers }
+            ),
+            exports.default.fetch(
+                'http://example.com/api/friend-log/history?dateFrom=2026-11-01T00:00:00.000Z&dateTo=2026-11-01T23:59:59.999Z&limit=10',
+                { headers }
+            ),
+            exports.default.fetch(
+                `http://example.com/api/friend-log/history?dateTo=${encodeURIComponent('+275760-09-13T00:00:00.000Z')}&limit=10`,
+                { headers }
+            )
+        ]);
+        expect(tzPlus14Res.status).toBe(200);
+        expect(((await tzPlus14Res.json()) as { data: { days: string[] } }).data.days).toEqual(['2026-11-01']);
+        expect(tzMinus14Res.status).toBe(200);
+        expect(((await tzMinus14Res.json()) as { data: { days: string[] } }).data.days).toEqual(['2026-10-31']);
+        expect(hotHistTzRes.status).toBe(200);
+        expect(((await hotHistTzRes.json()) as { data: Array<{ display_name: string }> }).data.map((r) => r.display_name)).toEqual([
+            'HotTzPlus08'
+        ]);
+        expect(extremeTsRes.status).toBe(200);
+        await env.DB_CORE.prepare('DELETE FROM friend_log_history').run();
+
+        // 2) Monthly inspection past strict MAX_FRIENDLOG_CHUNKS_TO_DECODE (16) surfaces `daysPartial: true`:
+        await env.DB_CORE.prepare("DELETE FROM core_archive_chunks WHERE core_kind = 'friend_log'").run();
+        await legacyDb.prepare("DELETE FROM legacy_core_chunks WHERE core_kind = 'friend_log'").run();
+        for (let idx = 0; idx < 16; idx++) {
+            const sec = String(idx).padStart(2, '0');
+            const minTs = `2026-08-01T10:00:${sec}.000Z`;
+            const maxTs = `2026-08-15T10:00:${sec}.000Z`;
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', ?, ?, 2, ?)`
+                )
+                .bind(
+                    `legacy_aug_hi_${idx}`,
+                    minTs,
+                    maxTs,
+                    JSON.stringify([
+                        [maxTs, 'Friend', `usr_aug_a_${idx}`, `AugA_${idx}`, '', '', '', 0],
+                        [minTs, 'Friend', `usr_aug_b_${idx}`, `AugB_${idx}`, '', '', '', 0]
+                    ])
+                )
+                .run();
+        }
+        for (let idx = 0; idx < 4; idx++) {
+            const sec = String(idx).padStart(2, '0');
+            const minTs = `2026-08-18T10:00:${sec}.000Z`;
+            const midTs = `2026-08-20T10:00:${sec}.000Z`;
+            const maxTs = `2026-08-25T10:00:${sec}.000Z`;
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', ?, ?, 3, ?)`
+                )
+                .bind(
+                    `legacy_aug_lo_${idx}`,
+                    minTs,
+                    maxTs,
+                    JSON.stringify([
+                        [maxTs, 'Friend', `usr_aug_l3_${idx}`, `AugL3_${idx}`, '', '', '', 0],
+                        [midTs, 'Friend', `usr_aug_l2_${idx}`, `AugL2_${idx}`, '', '', '', 0],
+                        [minTs, 'Friend', `usr_aug_l1_${idx}`, `AugL1_${idx}`, '', '', '', 0]
+                    ])
+                )
+                .run();
+        }
+        const partialRes = await exports.default.fetch(
+            'http://example.com/api/history/dates?scope=friendlog&tzOffsetMinutes=0&month=2026-08',
+            { headers }
+        );
+        expect(partialRes.status).toBe(200);
+        const partialJson = (await partialRes.json()) as {
+            ok: boolean;
+            data: { days: string[]; daysPartial?: boolean };
+        };
+        expect(partialJson.data.days.length).toBeGreaterThan(0);
+        expect(partialJson.data.daysPartial).toBe(true);
+
+        // 3) `/api/friend-log/history`: real 'all' mode (no dateTo + 2056 straddler + beforeInclusive=1),
+        //    pure +14h future chunks ignored (never starve STRADDLE_META_LIMIT), same-day inverse lexicographical ISOs,
+        //    strict 14-chunk cap emitting `truncated: true, nextCursor`, and strict unfiltered page-2 verification without filtering:
+        await env.DB_CORE.prepare("DELETE FROM core_archive_chunks WHERE core_kind = 'friend_log'").run();
+        await legacyDb.prepare("DELETE FROM legacy_core_chunks WHERE core_kind = 'friend_log'").run();
+
+        // Poison chunk straddling 2024-06..2056-05
+        const poisonRows: unknown[][] = [
+            ['2056-05-05T00:00:00.000Z', 'Unfriend', 'usr_2056', 'Future2056', '', '', '', 0],
+            ['2024-06-01T10:00:00.000Z', 'Unfriend', 'usr_poison_2024', 'PoisonTail2024', '', '', '', 0]
+        ];
+        await legacyDb
+            .prepare(
+                `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                 VALUES (?, 'friend_log', ?, ?, ?, ?)`
+            )
+            .bind(
+                'legacy_straddle_2056',
+                '2024-06-01T10:00:00.000Z',
+                '2056-05-05T00:00:00.000Z',
+                poisonRows.length,
+                JSON.stringify(poisonRows)
+            )
+            .run();
+
+        // 12 pure-future chunks falling inside `(upperValue, upperValue + 14h]` (`2026-11-30T23:59:59.999Z` -> `2026-12-01`)
+        // must be dropped at metadata phase and NEVER steal slots from STRADDLE_META_LIMIT=10:
+        for (let f = 0; f < 12; f++) {
+            const fTs = `2026-12-01T0${Math.floor(f / 2)}:${f % 2 ? '30' : '00'}:00.000Z`;
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', ?, ?, 1, ?)`
+                )
+                .bind(`legacy_future_pad_${f}`, fTs, fTs, JSON.stringify([[fTs, 'Unfriend', `usr_fpad_${f}`, `FuturePad_${f}`, '', '', '', 0]]))
+                .run();
+        }
+
+        // 4 true straddlers (2026-12-10..13 down to 2024-05-10..13)
+        for (let s = 0; s < 4; s++) {
+            const topTs = `2026-12-${String(10 + s).padStart(2, '0')}T00:00:00.000Z`;
+            const lowTs = `2024-05-${String(10 + s).padStart(2, '0')}T00:00:00.000Z`;
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', ?, ?, 2, ?)`
+                )
+                .bind(
+                    `legacy_straddle_high_${s}`,
+                    lowTs,
+                    topTs,
+                    JSON.stringify([
+                        [topTs, 'Unfriend', `usr_st_top_${s}`, `StraddleTop_${s}`, '', '', '', 0],
+                        [lowTs, 'Unfriend', `usr_st_low_${s}`, `StraddleLow_${s}`, '', '', '', 0]
+                    ])
+                )
+                .run();
+        }
+
+        // 20 sequential chunks including same-day inverse lexicographical ISOs on 2026-10-15:
+        // `'2026-10-15T19:59:59+08:00'` (= 11:59:59Z, lexically GREATER than `12:00:00Z`) MUST sort AFTER `12:00:00Z`!
+        const expectedSeqChrono: Array<{ ts: string; name: string }> = [];
+        for (let idx = 0; idx < 20; idx++) {
+            let rawIso: string;
+            let name: string;
+            if (idx === 1) {
+                rawIso = '2026-10-15T12:00:00Z';
+                name = 'SameDay_1200Z';
+            } else if (idx === 2) {
+                rawIso = '2026-10-15T19:59:59+08:00'; // UTC 11:59:59Z (< 12:00:00Z despite lexical '19' > '12')
+                name = 'SameDay_1959Plus08';
+            } else {
+                const absMonth = 2026 * 12 + 10 - (idx === 0 ? 0 : idx - 1);
+                const yr = Math.floor(absMonth / 12);
+                const mo = (absMonth % 12) + 1;
+                const ym = `${yr}-${String(mo).padStart(2, '0')}`;
+                const day = idx === 0 ? '15' : '10';
+                rawIso = idx % 2 === 0 ? `${ym}-${day}T12:00:00.000Z` : `${ym}-${day}T18:00:00+08:00`;
+                name = `SeqUf_${String(idx).padStart(2, '0')}`;
+            }
+            expectedSeqChrono.push({ ts: rawIso, name });
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', ?, ?, 1, ?)`
+                )
+                .bind(
+                    `legacy_seq_${idx}`,
+                    rawIso,
+                    rawIso,
+                    JSON.stringify([[rawIso, 'Unfriend', `usr_seq_${idx}`, name, '', '', '', 0]])
+                )
+                .run();
+        }
+        expectedSeqChrono.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts));
+
+        // 3a) Unfiltered Page 1 under `dateTo=2026-11-30T23:59:59.999Z`: strict 14-chunk cap emits `truncated: true, nextCursor`;
+        //     bounded continuation hops cleanly recover ALL remaining sequential chunks + PoisonTail2024 + StraddleLow_3..0 (zero filtering!).
+        const combinedRows: Array<{ created_at: string; display_name: string }> = [];
+        let contCursor = '';
+        let contHops = 0;
+        for (let h = 0; h < 4; h++) {
+            contHops++;
+            const url = contCursor
+                ? `http://example.com/api/friend-log/history?dateTo=2026-11-30T23:59:59.999Z&beforeCreatedAt=${encodeURIComponent(contCursor)}&beforeInclusive=1&limit=21`
+                : 'http://example.com/api/friend-log/history?dateTo=2026-11-30T23:59:59.999Z&limit=21';
+            const hopRes = await exports.default.fetch(url, { headers });
+            expect(hopRes.status).toBe(200);
+            const hopJson = (await hopRes.json()) as {
+                ok: boolean;
+                data: Array<{ created_at: string; display_name: string }>;
+                truncated?: boolean;
+                nextCursor?: string;
+            };
+            if (h === 0) {
+                expect(hopJson.truncated).toBe(true);
+                expect(typeof hopJson.nextCursor).toBe('string');
+                expect(hopJson.data.length).toBeLessThanOrEqual(15);
+            }
+            combinedRows.push(...hopJson.data);
+            if (!hopJson.truncated || !hopJson.nextCursor) break;
+            contCursor = hopJson.nextCursor;
+        }
+        expect(contHops).toBe(3);
+        const dedupedAll = Array.from(new Map(combinedRows.map((r) => [`${r.created_at}|${r.display_name}`, r])).values()).sort(
+            (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)
+        );
+        // NO `.filter(startsWith('SeqUf_'))`: assert EVERY expected item including PoisonTail2024 & StraddleLow_3..0 in strict chronological order!
+        const expectedFullList = [
+            ...expectedSeqChrono.map((x) => x.name),
+            'PoisonTail2024',
+            'StraddleLow_3',
+            'StraddleLow_2',
+            'StraddleLow_1',
+            'StraddleLow_0'
+        ];
+        expect(dedupedAll.slice(0, expectedFullList.length).map((r) => r.display_name)).toEqual(expectedFullList);
+        // Verify SameDay_1200Z strictly precedes SameDay_1959Plus08 despite lexical '19' > '12'
+        const idx1200 = dedupedAll.findIndex((r) => r.display_name === 'SameDay_1200Z');
+        const idx1959 = dedupedAll.findIndex((r) => r.display_name === 'SameDay_1959Plus08');
+        expect(idx1200).toBeGreaterThanOrEqual(0);
+        expect(idx1959).toBe(idx1200 + 1);
+
+        // 3b) Real 'all' mode (NO dateTo!) does NOT leak PoisonTail2024 ahead of un-decoded intermediate chunks,
+        //     continues cleanly across hops to fill Page 1 (15 rows), and advances to SameDay_1959Plus08 on Page 2:
+        const p1Collected: Array<{ created_at: string; display_name: string }> = [];
+        let p1Cursor = '';
+        for (let h = 0; h < 3; h++) {
+            const u = p1Cursor
+                ? `http://example.com/api/friend-log/history?beforeCreatedAt=${encodeURIComponent(p1Cursor)}&beforeInclusive=1&limit=15`
+                : 'http://example.com/api/friend-log/history?limit=15';
+            const r = await exports.default.fetch(u, { headers });
+            expect(r.status).toBe(200);
+            const j = (await r.json()) as {
+                data: Array<{ created_at: string; display_name: string }>;
+                truncated?: boolean;
+                nextCursor?: string;
+            };
+            if (h === 0) {
+                // Critical invariant: PoisonTail2024 MUST NOT jump ahead into 2026-12 Page 1 before FuturePad_2..0 are scanned
+                expect(j.data.some((row) => row.display_name === 'PoisonTail2024')).toBe(false);
+                expect(j.truncated).toBe(true);
+            }
+            p1Collected.push(...j.data);
+            const uniqueCount = new Set(p1Collected.map((x) => `${x.created_at}|${x.display_name}`)).size;
+            if (uniqueCount >= 15 || !j.truncated || !j.nextCursor) break;
+            p1Cursor = j.nextCursor;
+        }
+        const p1Page = Array.from(new Map(p1Collected.map((r) => [`${r.created_at}|${r.display_name}`, r])).values())
+            .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+            .slice(0, 15);
+        expect(p1Page[0]?.display_name).toBe('Future2056');
+        expect(p1Page.some((r) => r.display_name === 'PoisonTail2024')).toBe(false);
+
+        const allCursor = p1Page[p1Page.length - 1]!.created_at;
+        const p2Collected: Array<{ created_at: string; display_name: string }> = [];
+        let p2Cursor = allCursor;
+        for (let h = 0; h < 3; h++) {
+            const r = await exports.default.fetch(
+                `http://example.com/api/friend-log/history?beforeCreatedAt=${encodeURIComponent(p2Cursor)}&beforeInclusive=1&limit=15`,
+                { headers }
+            );
+            expect(r.status).toBe(200);
+            const j = (await r.json()) as {
+                data: Array<{ created_at: string; display_name: string }>;
+                truncated?: boolean;
+                nextCursor?: string;
+            };
+            p2Collected.push(...j.data);
+            if (!j.truncated || !j.nextCursor) break;
+            p2Cursor = j.nextCursor;
+        }
+        expect(p2Collected.some((r) => r.display_name === 'SameDay_1959Plus08')).toBe(true);
+
+        // 3c) 4 x 1000-row straddlers crossing beforeCreatedAt=2026-11-20T00:00:00.000Z:
+        //     without includeDeferred=1, PoisonTail2024 and premature rows MUST NOT leak;
+        //     with includeDeferred=1 + nextSkipChunks, hops complete cleanly in chronological order without stalling.
+        await env.DB_CORE.prepare("DELETE FROM core_archive_chunks WHERE core_kind = 'friend_log'").run();
+        await legacyDb.prepare("DELETE FROM legacy_core_chunks WHERE core_kind = 'friend_log'").run();
+
+        const makeHeavyStraddlerPayload = (tailEntries: unknown[][]) => {
+            const fillerCount = 1000 - tailEntries.length - 1;
+            const rows: unknown[][] = [['2056-05-05T00:00:00.000Z', 'Friend', 'usr_f', 'FillerFuture', '', '', '', 0]];
+            for (let i = 0; i < fillerCount; i++) {
+                rows.push(['2025-06-01T00:00:00.000Z', 'Friend', `usr_pad_${i}`, `PadFriend_${i}`, '', '', '', 0]);
+            }
+            rows.push(...tailEntries);
+            return JSON.stringify(rows);
+        };
+
+        const heavyStraddlers: Array<{ key: string; tail: unknown[][] }> = [
+            {
+                key: 'heavy_s1',
+                tail: [
+                    ['2026-11-19T12:00:00.000Z', 'Unfriend', 'usr_s1', 'Straddle1_Nov19', '', '', '', 0],
+                    ['2024-06-01T10:00:00.000Z', 'Unfriend', 'usr_poison', 'PoisonTail2024', '', '', '', 0]
+                ]
+            },
+            {
+                key: 'heavy_s2',
+                tail: [['2026-11-19T10:00:00.000Z', 'Unfriend', 'usr_s2', 'Straddle2_Nov19', '', '', '', 0]]
+            },
+            {
+                key: 'heavy_s3',
+                tail: [['2026-11-19T08:00:00.000Z', 'Unfriend', 'usr_s3', 'Straddle3_Nov19', '', '', '', 0]]
+            },
+            {
+                key: 'heavy_s4',
+                tail: [['2026-11-19T20:00:00.000Z', 'Unfriend', 'usr_s4', 'Straddle4_Newest_Nov19', '', '', '', 0]]
+            }
+        ];
+        for (const s of heavyStraddlers) {
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', ?, ?, 1000, ?)`
+                )
+                .bind(
+                    s.key,
+                    '2024-06-01T10:00:00.000Z',
+                    '2056-05-05T00:00:00.000Z',
+                    makeHeavyStraddlerPayload(s.tail)
+                )
+                .run();
+        }
+        await legacyDb
+            .prepare(
+                `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                 VALUES ('normal_o1', 'friend_log', '2026-11-18T08:00:00.000Z', '2026-11-18T12:00:00.000Z', 1, ?)`
+            )
+            .bind(JSON.stringify([['2026-11-18T12:00:00.000Z', 'Unfriend', 'usr_o1', 'NormalOlder_Nov18', '', '', '', 0]]))
+            .run();
+
+        const noDeferredRes = await exports.default.fetch(
+            'http://example.com/api/friend-log/history?beforeCreatedAt=2026-11-20T00%3A00%3A00.000Z&types=Unfriend&limit=15',
+            { headers }
+        );
+        expect(noDeferredRes.status).toBe(200);
+        const noDeferredJson = (await noDeferredRes.json()) as { data: Array<{ display_name: string }> };
+        expect(noDeferredJson.data.some((r) => r.display_name === 'PoisonTail2024')).toBe(false);
+        expect(noDeferredJson.data.length).toBe(0);
+
+        const straddleCollected: Array<{ created_at: string; display_name: string }> = [];
+        let sCursor = '2026-11-20T00:00:00.000Z';
+        let sInclusive = false;
+        let sSkipChunks: string[] = [];
+        let sHops = 0;
+        for (; sHops < 4; sHops++) {
+            const params = new URLSearchParams({
+                beforeCreatedAt: sCursor,
+                types: 'Unfriend',
+                limit: '15',
+                includeDeferred: '1'
+            });
+            if (sInclusive) params.set('beforeInclusive', '1');
+            if (sSkipChunks.length > 0) params.set('skipChunks', sSkipChunks.join(','));
+            const r = await exports.default.fetch(`http://example.com/api/friend-log/history?${params.toString()}`, {
+                headers
+            });
+            expect(r.status).toBe(200);
+            const j = (await r.json()) as {
+                data: Array<{ created_at: string; display_name: string }>;
+                deferredRows?: Array<{ created_at: string; display_name: string }>;
+                truncated?: boolean;
+                nextCursor?: string;
+                hasUndecodedStraddler?: boolean;
+                nextSkipChunks?: string[];
+            };
+            if (sHops === 0) {
+                expect(j.data).toEqual([]);
+                expect(j.truncated).toBe(true);
+                expect(j.hasUndecodedStraddler).toBe(true);
+                expect(j.nextCursor).toBe('2026-11-20T00:00:00.000Z');
+                expect(j.nextSkipChunks?.length).toBe(3);
+            }
+            straddleCollected.push(...j.data, ...(j.deferredRows ?? []));
+            if (!j.truncated || !j.nextCursor) break;
+            if (j.nextCursor !== sCursor) {
+                sCursor = j.nextCursor;
+                sInclusive = true;
+            }
+            sSkipChunks = j.nextSkipChunks ?? [];
+        }
+        expect(sHops).toBe(1);
+        const straddleOrdered = Array.from(
+            new Map(straddleCollected.map((r) => [`${r.created_at}|${r.display_name}`, r])).values()
+        )
+            .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+            .map((r) => r.display_name);
+        expect(straddleOrdered).toEqual([
+            'Straddle4_Newest_Nov19',
+            'Straddle1_Nov19',
+            'Straddle2_Nov19',
+            'Straddle3_Nov19',
+            'NormalOlder_Nov18',
+            'PoisonTail2024'
+        ]);
+
+        // 3d) >14 chunks sharing identical max_created_at === T (same-timestamp cluster):
+        //     continues smoothly via nextSkipChunks and recovers all 18 chunks with zero loss.
+        await legacyDb.prepare("DELETE FROM legacy_core_chunks WHERE core_kind = 'friend_log'").run();
+        const clusterMaxTs = '2026-11-20T12:00:00.000Z';
+        for (let idx = 0; idx < 18; idx++) {
+            const minTs = `2026-11-20T11:${String(59 - idx).padStart(2, '0')}:00.000Z`;
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', ?, ?, 1, ?)`
+                )
+                .bind(
+                    `same_cluster_${idx}`,
+                    minTs,
+                    clusterMaxTs,
+                    JSON.stringify([[minTs, 'Unfriend', `usr_c_${idx}`, `SameCluster_${String(idx).padStart(2, '0')}`, '', '', '', 0]])
+                )
+                .run();
+        }
+        const clusterCollected: Array<{ created_at: string; display_name: string }> = [];
+        let cSkip: string[] = [];
+        let cHops = 0;
+        for (; cHops < 4; cHops++) {
+            const params = new URLSearchParams({
+                beforeCreatedAt: clusterMaxTs,
+                beforeInclusive: '1',
+                types: 'Unfriend',
+                limit: '25',
+                includeDeferred: '1'
+            });
+            if (cSkip.length > 0) params.set('skipChunks', cSkip.join(','));
+            const r = await exports.default.fetch(`http://example.com/api/friend-log/history?${params.toString()}`, {
+                headers
+            });
+            expect(r.status).toBe(200);
+            const j = (await r.json()) as {
+                data: Array<{ created_at: string; display_name: string }>;
+                deferredRows?: Array<{ created_at: string; display_name: string }>;
+                truncated?: boolean;
+                nextCursor?: string;
+                nextSkipChunks?: string[];
+            };
+            if (cHops === 0) {
+                expect(j.truncated).toBe(true);
+                expect(j.nextCursor).toBe(clusterMaxTs);
+                expect(j.nextSkipChunks?.length).toBe(14);
+            }
+            clusterCollected.push(...j.data, ...(j.deferredRows ?? []));
+            if (!j.truncated || !j.nextCursor) break;
+            cSkip = j.nextSkipChunks ?? [];
+        }
+        expect(cHops).toBe(1);
+        const clusterDeduped = new Set(clusterCollected.map((r) => r.display_name));
+        expect(clusterDeduped.size).toBe(18);
+
+        // 3e) >24 straddlers (26 x row_count=1000) past STRADDLE_META_LIMIT=24:
+        //     continues beyond #24 cleanly via SQL straddleCursor + nextSkipChunks without stalling or skipping #25-#26.
+        await env.DB_CORE.prepare("DELETE FROM core_archive_chunks WHERE core_kind = 'friend_log'").run();
+        await legacyDb.prepare("DELETE FROM legacy_core_chunks WHERE core_kind = 'friend_log'").run();
+        const heavyFillerPrefix: unknown[][] = [];
+        for (let i = 0; i < 998; i++) {
+            heavyFillerPrefix.push(['2025-06-01T00:00:00.000Z', 'Friend', `usr_hf_${i}`, `HF_${i}`, '', '', '', 0]);
+        }
+        for (let idx = 1; idx <= 26; idx++) {
+            const tailRows: unknown[][] =
+                idx === 1
+                    ? [['2024-06-01T10:00:00.000Z', 'Unfriend', 'usr_p26', 'PoisonTail2024_Early', '', '', '', 0]]
+                    : idx >= 25
+                      ? [
+                            [
+                                `2026-11-19T${idx === 26 ? '23' : '22'}:00:00.000Z`,
+                                'Unfriend',
+                                `usr_s_${idx}`,
+                                `Straddle${idx}_Nov19`,
+                                '',
+                                '',
+                                '',
+                                0
+                            ]
+                        ]
+                      : [];
+            const rows: unknown[][] = [
+                ['2056-05-05T00:00:00.000Z', 'Friend', `usr_s26_f_${idx}`, `S26_Future_${idx}`, '', '', '', 0],
+                ...heavyFillerPrefix.slice(0, 998 - tailRows.length),
+                ...tailRows
+            ];
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', '2024-06-01T10:00:00.000Z', '2056-05-05T00:00:00.000Z', 1000, ?)`
+                )
+                .bind(`straddle_26_${idx}`, JSON.stringify(rows))
+                .run();
+        }
+        const twentySixCollected: Array<{ created_at: string; display_name: string }> = [];
+        let skip26: string[] = [];
+        let hops26 = 0;
+        for (; hops26 < 12; hops26++) {
+            const params = new URLSearchParams({
+                beforeCreatedAt: '2026-11-20T00:00:00.000Z',
+                types: 'Unfriend',
+                limit: '15',
+                includeDeferred: '1'
+            });
+            if (skip26.length > 0) params.set('skipChunks', skip26.join(','));
+            const r = await exports.default.fetch(`http://example.com/api/friend-log/history?${params.toString()}`, {
+                headers
+            });
+            expect(r.status).toBe(200);
+            const j = (await r.json()) as {
+                data: Array<{ created_at: string; display_name: string }>;
+                deferredRows?: Array<{ created_at: string; display_name: string }>;
+                truncated?: boolean;
+                nextCursor?: string;
+                nextSkipChunks?: string[];
+            };
+            twentySixCollected.push(...j.data, ...(j.deferredRows ?? []));
+            if (!j.truncated || !j.nextCursor) break;
+            skip26 = j.nextSkipChunks ?? [];
+        }
+        expect(hops26).toBeGreaterThanOrEqual(8);
+        expect(hops26).toBeLessThan(12);
+        const twentySixNames = Array.from(
+            new Map(twentySixCollected.map((r) => [`${r.created_at}|${r.display_name}`, r])).values()
+        )
+            .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+            .map((r) => r.display_name);
+        expect(twentySixNames).toEqual(['Straddle26_Nov19', 'Straddle25_Nov19', 'PoisonTail2024_Early']);
+
+        // 3f) +14h SQL cushion overrun where round=0 fills CHUNK_META_PAGE_LIMIT=14 inside (T, T+14h]
+        //     and decoded straddlers exhaust decodeBudget (boundaryCmpUpper > 0 with pendingMeta empty):
+        //     MUST NOT leak PoisonTail2024_Cushion or truncate older chunks below T.
+        await legacyDb.prepare("DELETE FROM legacy_core_chunks WHERE core_kind = 'friend_log'").run();
+        for (let f = 0; f < 10; f++) {
+            const fTs = `2026-11-20T13:${String(10 + f).padStart(2, '0')}:00.000Z`;
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', ?, ?, 1, ?)`
+                )
+                .bind(
+                    `cushion_future_${f}`,
+                    fTs,
+                    fTs,
+                    JSON.stringify([[fTs, 'Unfriend', `usr_cf_${f}`, `CushionFuture_${f}`, '', '', '', 0]])
+                )
+                .run();
+        }
+        const cushionWeights = [1000, 1000, 1000, 500];
+        for (let c = 0; c < cushionWeights.length; c++) {
+            const w = cushionWeights[c]!;
+            const rows: unknown[][] = [
+                [`2026-11-20T12:0${c}:00.000Z`, 'Friend', `usr_c_f_${c}`, `CushionF_${c}`, '', '', '', 0],
+                ...heavyFillerPrefix.slice(0, w - 2),
+                ...(c === 0
+                    ? [['2024-06-01T10:00:00.000Z', 'Unfriend', 'usr_pc', 'PoisonTail2024_Cushion', '', '', '', 0]]
+                    : [['2025-01-01T00:00:00.000Z', 'Friend', `usr_c_e_${c}`, `CushionEnd_${c}`, '', '', '', 0]])
+            ];
+            await legacyDb
+                .prepare(
+                    `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, 'friend_log', '2024-06-01T10:00:00.000Z', ?, ?, ?)`
+                )
+                .bind(`cushion_straddle_${c}`, `2026-11-20T12:0${c}:00.000Z`, w, JSON.stringify(rows))
+                .run();
+        }
+        await legacyDb
+            .prepare(
+                `INSERT INTO legacy_core_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+                 VALUES ('below_cushion_o1', 'friend_log', '2026-11-18T00:00:00.000Z', '2026-11-18T12:00:00.000Z', 1, ?)`
+            )
+            .bind(
+                JSON.stringify([
+                    ['2026-11-18T12:00:00.000Z', 'Unfriend', 'usr_below', 'NormalBelowCushion_Nov18', '', '', '', 0]
+                ])
+            )
+            .run();
+
+        const noDefCushionRes = await exports.default.fetch(
+            'http://example.com/api/friend-log/history?beforeCreatedAt=2026-11-20T00%3A00%3A00.000Z&types=Unfriend&limit=15',
+            { headers }
+        );
+        expect(noDefCushionRes.status).toBe(200);
+        const noDefCushionJson = (await noDefCushionRes.json()) as { data: Array<{ display_name: string }> };
+        expect(noDefCushionJson.data).toEqual([]);
+
+        const cushionCollected: Array<{ created_at: string; display_name: string }> = [];
+        let cushionSkip: string[] = [];
+        let cushionHops = 0;
+        for (; cushionHops < 4; cushionHops++) {
+            const params = new URLSearchParams({
+                beforeCreatedAt: '2026-11-20T00:00:00.000Z',
+                types: 'Unfriend',
+                limit: '15',
+                includeDeferred: '1'
+            });
+            if (cushionSkip.length > 0) params.set('skipChunks', cushionSkip.join(','));
+            const r = await exports.default.fetch(`http://example.com/api/friend-log/history?${params.toString()}`, {
+                headers
+            });
+            expect(r.status).toBe(200);
+            const j = (await r.json()) as {
+                data: Array<{ created_at: string; display_name: string }>;
+                deferredRows?: Array<{ created_at: string; display_name: string }>;
+                truncated?: boolean;
+                nextCursor?: string;
+                nextSkipChunks?: string[];
+            };
+            if (cushionHops === 0) {
+                expect(j.data).toEqual([]);
+                expect(j.truncated).toBe(true);
+                expect(j.nextCursor).toBe('2026-11-20T00:00:00.000Z');
+            }
+            cushionCollected.push(...j.data, ...(j.deferredRows ?? []));
+            if (!j.truncated || !j.nextCursor) break;
+            cushionSkip = j.nextSkipChunks ?? [];
+        }
+        expect(cushionHops).toBe(1);
+        const cushionOrdered = Array.from(
+            new Map(cushionCollected.map((r) => [`${r.created_at}|${r.display_name}`, r])).values()
+        )
+            .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+            .map((r) => r.display_name);
+        expect(cushionOrdered).toEqual(['NormalBelowCushion_Nov18', 'PoisonTail2024_Cushion']);
+    });
 });

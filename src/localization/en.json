@@ -3564,6 +3564,7 @@
             "more_pages": "More pages",
             "load_more": "Load older",
             "loading_more": "Loading...",
+            "date_mode_all": "All dates",
             "date_mode_day": "Day",
             "date_mode_month": "Month",
             "date_prev": "Previous recorded date",

@@ -34,6 +34,7 @@
                                         'TrustLevel'
                                     ]"
                                     :key="type"
+                                    :disabled="type === 'Unfriend' && Boolean(hideUnfriends)"
                                     :value="type">
                                     {{ t('view.friend_log.filters.' + type) }}
                                 </SelectItem>
@@ -134,14 +135,6 @@
         });
     });
 
-    watch(
-        () => hideUnfriends.value,
-        (newValue) => {
-            friendLogTable.value.filters[2].value = newValue;
-        },
-        { immediate: true }
-    );
-
     const { t } = useI18n();
     function saveTableFilters() {
         configRepository.setString('VRCX_friendLogTableFilters', JSON.stringify(friendLogTable.value.filters[0].value));
@@ -152,6 +145,15 @@
     function handleFriendLogFilterChange(value) {
         friendLogTable.value.filters[0].value = Array.isArray(value) ? value : [];
         saveTableFilters();
+        if (pagination.value && pagination.value.pageIndex !== 0) {
+            pagination.value = {
+                ...pagination.value,
+                pageIndex: 0
+            };
+        }
+        if (typeof friendStore.applyFriendLogFilters === 'function') {
+            friendStore.applyFriendLogFilters();
+        }
     }
     /**
      * @param row
@@ -198,9 +200,41 @@
     });
 
     const initialPageSize = Number(pagination.value?.pageSize);
-    if (friendLogTable.value && Number.isFinite(initialPageSize) && initialPageSize > 0) {
-        friendLogTable.value.pageSize = initialPageSize;
+    if (
+        friendLogTable.value &&
+        Number.isFinite(initialPageSize) &&
+        initialPageSize > 0 &&
+        friendLogTable.value.pageSize !== initialPageSize
+    ) {
+        if (typeof friendStore.setFriendLogPageSize === 'function') {
+            friendStore.setFriendLogPageSize(initialPageSize);
+        } else {
+            friendLogTable.value.pageSize = initialPageSize;
+        }
     }
+
+    let hideUnfriendsWatchReady = false;
+    watch(
+        () => hideUnfriends.value,
+        (newValue) => {
+            const next = Boolean(newValue);
+            const changed = friendLogTable.value.filters[2].value !== next;
+            friendLogTable.value.filters[2].value = next;
+            if (hideUnfriendsWatchReady) {
+                if (pagination.value && pagination.value.pageIndex !== 0) {
+                    pagination.value = {
+                        ...pagination.value,
+                        pageIndex: 0
+                    };
+                }
+                if (changed && typeof friendStore.applyFriendLogFilters === 'function') {
+                    friendStore.applyFriendLogFilters();
+                }
+            }
+            hideUnfriendsWatchReady = true;
+        },
+        { immediate: true }
+    );
 
     const totalItems = computed(() => {
         return table.getFilteredRowModel().rows.length;

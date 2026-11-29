@@ -23,6 +23,18 @@ import {
 import type { Env } from '../env';
 import { loadExternalStorageConfig } from '../storage/objectStorage';
 import { buildBootstrapFriendPresenceTimes, markWebClientActive } from '../sync/backgroundFeedSync';
+import {
+    buildFriendLogTypeSql,
+    type ChunkDecodeBudget,
+    compareHistoryTimestamps,
+    fetchChunkPayloadsById,
+    isImpossibleFriendLogFilter,
+    matchesFriendLogType,
+    parseFriendLogTypeFilter,
+    resolveHistoryUpperBound,
+    shiftIsoTimestampMs,
+    takeChunksWithinBudget
+} from './historyDates';
 import { getLegacyImportedStats, isSafeLegacyConfigKey } from './legacyMigration';
 
 function mergePrimaryAndLegacy<T>(primary: T[], legacy: T[], keyFn: (row: T) => string): T[] {
@@ -2108,36 +2120,53 @@ export async function handleCoreDataRoutes(request: Request, env: Env, url: URL)
             const beforeCreatedAt = (url.searchParams.get('beforeCreatedAt') ?? '').trim();
             const beforeInclusiveRaw = (url.searchParams.get('beforeInclusive') ?? '').trim().toLowerCase();
             const beforeInclusive = beforeInclusiveRaw === '1' || beforeInclusiveRaw === 'true';
-            let upperValue = '';
-            let upperInclusive = true;
-            if (dateTo && beforeCreatedAt) {
-                if (beforeCreatedAt < dateTo) {
-                    upperValue = beforeCreatedAt;
-                    upperInclusive = beforeInclusive;
-                } else if (dateTo < beforeCreatedAt) {
-                    upperValue = dateTo;
-                    upperInclusive = true;
-                } else {
-                    upperValue = beforeCreatedAt;
-                    upperInclusive = beforeInclusive;
+            const includeDeferredRaw = (url.searchParams.get('includeDeferred') ?? '').trim().toLowerCase();
+            const includeDeferred = includeDeferredRaw === '1' || includeDeferredRaw === 'true';
+            const MAX_SKIP_CHUNKS = 200;
+            const skipChunkSet = new Set<string>();
+            const rawSkipChunks = (url.searchParams.get('skipChunks') ?? '').slice(0, 8192);
+            if (rawSkipChunks) {
+                for (const token of rawSkipChunks.split(',')) {
+                    const cleanToken = token.trim();
+                    if (/^(?:core_archive_chunks|legacy_core_chunks):[AL]:\d+$/.test(cleanToken)) {
+                        skipChunkSet.add(cleanToken);
+                        if (skipChunkSet.size >= MAX_SKIP_CHUNKS) break;
+                    }
                 }
-            } else if (beforeCreatedAt) {
-                upperValue = beforeCreatedAt;
-                upperInclusive = beforeInclusive;
-            } else if (dateTo) {
-                upperValue = dateTo;
-                upperInclusive = true;
             }
-            const upperOp = upperInclusive ? '<=' : '<';
+            const typeFilter = parseFriendLogTypeFilter(url.searchParams);
+            if (isImpossibleFriendLogFilter(typeFilter)) {
+                return Response.json({ ok: true, data: [] });
+            }
+            const { upperValue, upperInclusive, upperOp } = resolveHistoryUpperBound(
+                dateTo,
+                beforeCreatedAt,
+                beforeInclusive
+            );
+            if (dateFrom && upperValue) {
+                const boundCmp = compareHistoryTimestamps(dateFrom, upperValue);
+                if (boundCmp > 0 || (boundCmp === 0 && !upperInclusive)) {
+                    return Response.json({ ok: true, data: [] });
+                }
+            }
+            const typeSql = buildFriendLogTypeSql(typeFilter);
             const hasDateBound = Boolean(dateFrom || upperValue);
             const matchesBounds = (createdAt: string): boolean => {
-                if (dateFrom && createdAt < dateFrom) return false;
-                if (upperValue && (upperInclusive ? createdAt > upperValue : createdAt >= upperValue)) return false;
+                if (dateFrom && compareHistoryTimestamps(createdAt, dateFrom) < 0) return false;
+                if (upperValue) {
+                    const cmp = compareHistoryTimestamps(createdAt, upperValue);
+                    if (upperInclusive ? cmp > 0 : cmp >= 0) return false;
+                }
                 return true;
             };
             const legacyDb = getLegacyDb(env);
             const legacyStats = legacyDb ? await getLegacyImportedStats(env) : null;
-            const hasLegacyFriendLog = Boolean(legacyDb && (legacyStats?.friend_log ?? 0) > 0);
+            const includeLegacyPrimary = Boolean(
+                legacyDb && (legacyStats === null || (legacyStats?.friend_log ?? 0) > 0)
+            );
+            const SQL_TZ_PADDING_MS = 14 * 3600_000;
+            const sqlDateFrom = dateFrom ? shiftIsoTimestampMs(dateFrom, -SQL_TZ_PADDING_MS) : '';
+            const sqlUpperEdge = upperValue ? shiftIsoTimestampMs(upperValue, SQL_TZ_PADDING_MS) : '';
             const buildFriendLogSelect = (db: D1Database, isLegacy: boolean) => {
                 const cols = isLegacy
                     ? '-id AS id, created_at, type, user_id, display_name, previous_display_name, trust_level, previous_trust_level, friend_number'
@@ -2148,156 +2177,577 @@ export async function handleCoreDataRoutes(request: Request, env: Env, url: URL)
                     conds.push('user_id = ?');
                     binds.push(userId);
                 }
-                if (dateFrom) {
+                if (sqlDateFrom) {
                     conds.push('created_at >= ?');
-                    binds.push(dateFrom);
+                    binds.push(sqlDateFrom);
                 }
-                if (upperValue) {
-                    conds.push(`created_at ${upperOp} ?`);
-                    binds.push(upperValue);
+                if (sqlUpperEdge) {
+                    conds.push('created_at <= ?');
+                    binds.push(sqlUpperEdge);
+                }
+                if (typeSql.clauses.length > 0) {
+                    conds.push(...typeSql.clauses);
+                    binds.push(...typeSql.binds);
                 }
                 const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
-                const orderSql =
-                    isLegacy || hasDateBound ? 'ORDER BY created_at DESC, id DESC' : 'ORDER BY id DESC';
+                const orderSql = 'ORDER BY created_at DESC, id DESC';
+                const hotLimit = hasDateBound ? Math.min(limit + 100, 600) : limit;
                 return db
                     .prepare(`SELECT ${cols} FROM friend_log_history ${whereSql} ${orderSql} LIMIT ?`)
-                    .bind(...binds, limit)
+                    .bind(...binds, hotLimit)
                     .all<Record<string, unknown>>();
             };
-            const readFriendLogChunks = async (
-                db: D1Database,
-                archiveTable: 'core_archive_chunks' | 'legacy_core_chunks',
-                negateRowIds: boolean
-            ): Promise<Array<Record<string, unknown>>> => {
+
+            const allowDeepScan = Boolean(userId || (typeFilter.hasFilter && !typeFilter.hasUnknownOnlyInclude));
+            const CHUNK_META_PAGE_LIMIT = 14;
+            const STRADDLE_META_LIMIT = 24;
+            const MAX_META_ROUNDS_PER_SOURCE = 20;
+            const decodeBudget: ChunkDecodeBudget = {
+                remainingChunks: typeFilter.hasUnknownOnlyInclude ? 6 : 14,
+                remainingRowCost: typeFilter.hasUnknownOnlyInclude ? 1200 : allowDeepScan ? 3500 : 2800
+            };
+
+            const friendLogKey = (r: Record<string, unknown>) =>
+                `${String(r.created_at ?? '')}|${String(r.type ?? '')}|${String(r.user_id ?? '')}|${String(r.display_name ?? '')}`;
+
+            const dedupedRows: Array<Record<string, unknown>> = [];
+            const seenRowKeys = new Set<string>();
+            const appendUniqueRows = (rows: Array<Record<string, unknown>>) => {
+                for (const row of rows) {
+                    const k = friendLogKey(row);
+                    if (k && seenRowKeys.has(k)) continue;
+                    if (k) seenRowKeys.add(k);
+                    dedupedRows.push(row);
+                }
+            };
+            const hasEnoughUniqueBeforeChunk = (chunkMaxCreatedAt: string): boolean => {
+                if (dedupedRows.length < limit) return false;
+                let strictlyNewer = 0;
+                for (const row of dedupedRows) {
+                    if (compareHistoryTimestamps(String(row.created_at ?? ''), chunkMaxCreatedAt) > 0) {
+                        strictlyNewer++;
+                        if (strictlyNewer >= limit) return true;
+                    }
+                }
+                return false;
+            };
+
+            type FriendLogMetaRow = {
+                id: number;
+                chunk_key?: string;
+                min_created_at?: string;
+                max_created_at: string;
+                row_count?: number;
+            };
+            type FriendLogSourceState = {
+                db: D1Database;
+                archiveTable: 'core_archive_chunks' | 'legacy_core_chunks';
+                isLegacy: boolean;
+                negateRowIds: boolean;
+                roundsUsed: number;
+                hasMoreOlder: boolean;
+                hasMoreStraddlers: boolean;
+                hitMaxRounds: boolean;
+                olderCursor: { maxCreatedAt: string; id: number } | null;
+                straddleCursor: { maxCreatedAt: string; id: number } | null;
+            };
+            type QueuedChunkCandidate = {
+                db: D1Database;
+                archiveTable: 'core_archive_chunks' | 'legacy_core_chunks';
+                isLegacy: boolean;
+                negateRowIds: boolean;
+                id: number;
+                min_created_at: string;
+                max_created_at: string;
+                row_count?: number;
+                isStraddle: boolean;
+            };
+
+            const hasQueuedStraddlerFor = (s: FriendLogSourceState): boolean =>
+                pendingMeta.some(
+                    (c) => c.isStraddle && c.archiveTable === s.archiveTable && c.isLegacy === s.isLegacy
+                );
+
+            const shouldRefillOlder = (s: FriendLogSourceState): boolean =>
+                Boolean(
+                    s.hasMoreOlder &&
+                        (pendingMeta.length === 0 ||
+                            (s.olderCursor &&
+                                !pendingMeta[0]!.isStraddle &&
+                                compareHistoryTimestamps(
+                                    pendingMeta[0]!.max_created_at,
+                                    s.olderCursor.maxCreatedAt
+                                ) <= 0))
+                );
+
+            const shouldRefillStraddlers = (s: FriendLogSourceState): boolean =>
+                Boolean(sqlUpperEdge && s.hasMoreStraddlers && !hasQueuedStraddlerFor(s));
+
+            const fetchSourceMetadataPage = async (src: FriendLogSourceState): Promise<QueuedChunkCandidate[]> => {
+                const isFirstRound = src.roundsUsed === 0;
+                const wantOlder = isFirstRound ? src.hasMoreOlder : shouldRefillOlder(src);
+                const wantStraddlers = isFirstRound
+                    ? Boolean(sqlUpperEdge && src.hasMoreStraddlers)
+                    : shouldRefillStraddlers(src);
+                if (!wantOlder && !wantStraddlers) return [];
+                if (src.roundsUsed >= MAX_META_ROUNDS_PER_SOURCE) {
+                    src.hitMaxRounds = true;
+                    return [];
+                }
+                src.roundsUsed++;
                 try {
-                    const chunkLimit = userId ? 12 : limit <= 50 ? 4 : 6;
-                    const straddleLimit = limit <= 50 ? 1 : 2;
                     const stmts: D1PreparedStatement[] = [];
-                    if (upperValue) {
-                        const olderConds = ["core_kind = 'friend_log'", 'max_created_at <= ?'];
-                        const olderBinds: unknown[] = [upperValue];
-                        if (dateFrom) {
-                            olderConds.push('max_created_at >= ?');
-                            olderBinds.push(dateFrom);
+                    let olderIdx = -1;
+                    let straddleIdx = -1;
+
+                    if (wantOlder) {
+                        const olderConds = ["core_kind = 'friend_log'"];
+                        const olderBinds: unknown[] = [];
+                        if (!src.olderCursor) {
+                            if (sqlUpperEdge) {
+                                olderConds.push('max_created_at <= ?');
+                                olderBinds.push(sqlUpperEdge);
+                            }
+                        } else {
+                            olderConds.push('(max_created_at < ? OR (max_created_at = ? AND id < ?))');
+                            olderBinds.push(
+                                src.olderCursor.maxCreatedAt,
+                                src.olderCursor.maxCreatedAt,
+                                src.olderCursor.id
+                            );
                         }
+                        if (sqlDateFrom) {
+                            olderConds.push('max_created_at >= ?');
+                            olderBinds.push(sqlDateFrom);
+                        }
+                        olderIdx = stmts.length;
                         stmts.push(
-                            db
+                            src.db
                                 .prepare(
-                                    `SELECT id, max_created_at, payload_json
-                                     FROM ${archiveTable}
+                                    `SELECT id, chunk_key, min_created_at, max_created_at, row_count
+                                     FROM ${src.archiveTable}
                                      WHERE ${olderConds.join(' AND ')}
                                      ORDER BY max_created_at DESC, id DESC
                                      LIMIT ?`
                                 )
-                                .bind(...olderBinds, chunkLimit)
+                                .bind(...olderBinds, CHUNK_META_PAGE_LIMIT)
                         );
+                    }
+
+                    if (wantStraddlers && sqlUpperEdge) {
                         const straddleConds = [
                             "core_kind = 'friend_log'",
                             'min_created_at <= ?',
                             'max_created_at > ?'
                         ];
-                        const straddleBinds: unknown[] = [upperValue, upperValue];
-                        if (dateFrom) {
-                            straddleConds.push('max_created_at >= ?');
-                            straddleBinds.push(dateFrom);
+                        const straddleBinds: unknown[] = [sqlUpperEdge, sqlUpperEdge];
+                        if (src.straddleCursor) {
+                            straddleConds.push('(max_created_at > ? OR (max_created_at = ? AND id > ?))');
+                            straddleBinds.push(
+                                src.straddleCursor.maxCreatedAt,
+                                src.straddleCursor.maxCreatedAt,
+                                src.straddleCursor.id
+                            );
                         }
+                        if (sqlDateFrom) {
+                            straddleConds.push('max_created_at >= ?');
+                            straddleBinds.push(sqlDateFrom);
+                        }
+                        straddleIdx = stmts.length;
                         stmts.push(
-                            db
+                            src.db
                                 .prepare(
-                                    `SELECT id, max_created_at, payload_json
-                                     FROM ${archiveTable}
+                                    `SELECT id, chunk_key, min_created_at, max_created_at, row_count
+                                     FROM ${src.archiveTable}
                                      WHERE ${straddleConds.join(' AND ')}
                                      ORDER BY max_created_at ASC, id ASC
                                      LIMIT ?`
                                 )
-                                .bind(...straddleBinds, straddleLimit)
-                        );
-                    } else {
-                        const conds = ["core_kind = 'friend_log'"];
-                        const binds: unknown[] = [];
-                        if (dateFrom) {
-                            conds.push('max_created_at >= ?');
-                            binds.push(dateFrom);
-                        }
-                        stmts.push(
-                            db
-                                .prepare(
-                                    `SELECT id, max_created_at, payload_json
-                                     FROM ${archiveTable}
-                                     WHERE ${conds.join(' AND ')}
-                                     ORDER BY max_created_at DESC, id DESC
-                                     LIMIT ?`
-                                )
-                                .bind(...binds, chunkLimit)
+                                .bind(...straddleBinds, STRADDLE_META_LIMIT)
                         );
                     }
-                    const batchRes = (await db.batch(stmts)) as D1Result<{
-                        id: number;
-                        max_created_at: string;
-                        payload_json: string;
-                    }>[];
-                    const byId = new Map<number, { id: number; max_created_at: string; payload_json: string }>();
-                    for (const res of batchRes) {
-                        for (const c of res?.results ?? []) {
-                            if (!byId.has(c.id)) byId.set(c.id, c);
-                        }
-                    }
-                    const chunks = Array.from(byId.values()).sort(
-                        (a, b) =>
-                            String(b.max_created_at ?? '').localeCompare(String(a.max_created_at ?? '')) ||
-                            Number(b.id ?? 0) - Number(a.id ?? 0)
-                    );
-                    const out: Array<Record<string, unknown>> = [];
-                    for (const c of chunks) {
-                        if (out.length >= limit) {
-                            let strictlyNewer = 0;
-                            for (const row of out) {
-                                if (String(row.created_at ?? '') > c.max_created_at) {
-                                    strictlyNewer++;
-                                    if (strictlyNewer >= limit) break;
-                                }
+
+                    if (stmts.length === 0) return [];
+                    const batchRes = (await src.db.batch(stmts)) as D1Result<FriendLogMetaRow>[];
+                    const olderRows = olderIdx >= 0 ? (batchRes[olderIdx]?.results ?? []) : [];
+                    const straddleRows = straddleIdx >= 0 ? (batchRes[straddleIdx]?.results ?? []) : [];
+
+                    if (wantOlder) {
+                        if (olderRows.length < CHUNK_META_PAGE_LIMIT) {
+                            src.hasMoreOlder = false;
+                        } else {
+                            const tailOlder = olderRows[olderRows.length - 1]!;
+                            const nextCursor = {
+                                maxCreatedAt: String(tailOlder.max_created_at ?? ''),
+                                id: Number(tailOlder.id ?? 0)
+                            };
+                            if (
+                                src.olderCursor &&
+                                nextCursor.id === src.olderCursor.id &&
+                                nextCursor.maxCreatedAt === src.olderCursor.maxCreatedAt
+                            ) {
+                                src.hasMoreOlder = false;
+                            } else {
+                                src.olderCursor = nextCursor;
                             }
-                            if (strictlyNewer >= limit) break;
                         }
-                        const unpacked = decodeCoreChunkRows(c.id, 'friend_log', c.payload_json, { negateRowIds });
-                        for (const entry of unpacked) {
-                            if (userId && String(entry.user_id ?? '') !== userId) continue;
-                            if (!matchesBounds(String(entry.created_at ?? ''))) continue;
-                            out.push(entry);
+                    }
+
+                    if (wantStraddlers) {
+                        if (straddleRows.length < STRADDLE_META_LIMIT) {
+                            src.hasMoreStraddlers = false;
+                        } else {
+                            const tailStraddle = straddleRows[straddleRows.length - 1]!;
+                            const nextStraddleCursor = {
+                                maxCreatedAt: String(tailStraddle.max_created_at ?? ''),
+                                id: Number(tailStraddle.id ?? 0)
+                            };
+                            if (
+                                src.straddleCursor &&
+                                nextStraddleCursor.id === src.straddleCursor.id &&
+                                nextStraddleCursor.maxCreatedAt === src.straddleCursor.maxCreatedAt
+                            ) {
+                                src.hasMoreStraddlers = false;
+                            } else {
+                                src.straddleCursor = nextStraddleCursor;
+                            }
                         }
+                    }
+
+                    const out: QueuedChunkCandidate[] = [];
+                    for (const row of [...straddleRows, ...olderRows]) {
+                        const maxTs = String(row.max_created_at ?? '');
+                        const minTs = String(row.min_created_at ?? maxTs);
+                        // Exclude pure future chunks pulled in by the +14h SQL cushion so they never masquerade as straddlers
+                        if (upperValue) {
+                            const minCmp = compareHistoryTimestamps(minTs, upperValue);
+                            if (minCmp > 0 || (minCmp === 0 && !upperInclusive)) {
+                                continue;
+                            }
+                        }
+                        if (dateFrom && compareHistoryTimestamps(maxTs, dateFrom) < 0) {
+                            continue;
+                        }
+                        out.push({
+                            db: src.db,
+                            archiveTable: src.archiveTable,
+                            isLegacy: src.isLegacy,
+                            negateRowIds: src.negateRowIds,
+                            id: Number(row.id),
+                            min_created_at: minTs,
+                            max_created_at: maxTs,
+                            row_count: row.row_count,
+                            isStraddle: Boolean(upperValue && compareHistoryTimestamps(maxTs, upperValue) > 0)
+                        });
                     }
                     return out;
                 } catch {
+                    src.hasMoreOlder = false;
+                    src.hasMoreStraddlers = false;
                     return [];
                 }
             };
-            const [res, activeArchiveRows, legacyRes, legacyArchiveRows] = await Promise.all([
-                buildFriendLogSelect(env.DB_CORE, false),
-                readFriendLogChunks(env.DB_CORE, 'core_archive_chunks', false),
-                hasLegacyFriendLog && legacyDb ? buildFriendLogSelect(legacyDb, true) : Promise.resolve(null),
-                hasLegacyFriendLog && legacyDb
-                    ? readFriendLogChunks(legacyDb, 'legacy_core_chunks', true)
-                    : Promise.resolve([])
-            ]);
-            const primaryRows: Array<Record<string, unknown>> = [...(res.results ?? [])];
-            let legacyRows: Array<Record<string, unknown>> = [...(legacyRes?.results ?? [])];
-            let finalLegacyArchiveRows = legacyArchiveRows;
-            const friendLogKey = (r: Record<string, unknown>) =>
-                `${String(r.created_at ?? '')}|${String(r.type ?? '')}|${String(r.user_id ?? '')}|${String(r.display_name ?? '')}`;
-            const primaryMerged = mergePrimaryAndLegacy(primaryRows, activeArchiveRows, friendLogKey);
-            if (!hasLegacyFriendLog && legacyDb && (primaryMerged.length < limit || hasDateBound)) {
-                const [fallbackRes, fallbackChunks] = await Promise.all([
-                    buildFriendLogSelect(legacyDb, true),
-                    readFriendLogChunks(legacyDb, 'legacy_core_chunks', true)
-                ]);
-                legacyRows = [...(fallbackRes?.results ?? [])];
-                finalLegacyArchiveRows = fallbackChunks;
+
+            type DecodedChunkRecord = {
+                key: string;
+                minCreatedAt: string;
+                maxCreatedAt: string;
+                isStraddle: boolean;
+            };
+            const decodedChunksLog: DecodedChunkRecord[] = [];
+            const pendingMeta: QueuedChunkCandidate[] = [];
+            const seenChunkKeys = new Set<string>();
+            const enqueue = (items: QueuedChunkCandidate[]) => {
+                let added = false;
+                for (const item of items) {
+                    if (!Number.isFinite(item.id) || item.id <= 0) continue;
+                    const k = `${item.archiveTable}:${item.isLegacy ? 'L' : 'A'}:${item.id}`;
+                    if (skipChunkSet.has(k) || seenChunkKeys.has(k)) continue;
+                    seenChunkKeys.add(k);
+                    pendingMeta.push(item);
+                    added = true;
+                }
+                if (added) {
+                    // Process straddlers closest to `upperValue` first (ASC, tying ASC id to match SQL),
+                    // then strictly non-straddling chunks newest-first (DESC, tying DESC id).
+                    pendingMeta.sort((a, b) => {
+                        if (a.isStraddle !== b.isStraddle) {
+                            return a.isStraddle ? -1 : 1;
+                        }
+                        const cmp = compareHistoryTimestamps(a.max_created_at, b.max_created_at);
+                        if (cmp !== 0) {
+                            return a.isStraddle ? cmp : -cmp;
+                        }
+                        return a.isStraddle ? a.id - b.id : b.id - a.id;
+                    });
+                }
+            };
+
+            const scanArchiveSources = async (
+                sources: FriendLogSourceState[],
+                preloadedInitialPages?: QueuedChunkCandidate[][]
+            ) => {
+                const initialPages =
+                    preloadedInitialPages ?? (await Promise.all(sources.map((s) => fetchSourceMetadataPage(s))));
+                for (const page of initialPages) enqueue(page);
+
+                let chunksDecoded = 0;
+                while (decodeBudget.remainingChunks > 0 && (chunksDecoded === 0 || decodeBudget.remainingRowCost > 0)) {
+                    const refillNeeded = sources.filter(
+                        (s) =>
+                            s.roundsUsed < MAX_META_ROUNDS_PER_SOURCE &&
+                            !s.hitMaxRounds &&
+                            (shouldRefillStraddlers(s) || shouldRefillOlder(s))
+                    );
+                    if (refillNeeded.length > 0) {
+                        const morePages = await Promise.all(refillNeeded.map((s) => fetchSourceMetadataPage(s)));
+                        for (const page of morePages) enqueue(page);
+                    }
+
+                    if (pendingMeta.length === 0) break;
+                    if (!pendingMeta[0]!.isStraddle && hasEnoughUniqueBeforeChunk(pendingMeta[0]!.max_created_at)) {
+                        break;
+                    }
+
+                    const picked = takeChunksWithinBudget(pendingMeta, decodeBudget, 8, chunksDecoded === 0);
+                    if (picked.selected.length === 0) break;
+                    const batchCandidates = pendingMeta.splice(0, picked.selected.length);
+                    decodeBudget.remainingChunks = Math.max(0, decodeBudget.remainingChunks - batchCandidates.length);
+                    decodeBudget.remainingRowCost = Math.max(0, decodeBudget.remainingRowCost - picked.rowCost);
+                    chunksDecoded += batchCandidates.length;
+
+                    const payloadMap = await fetchChunkPayloadsById(batchCandidates);
+                    let stoppedEarly = false;
+                    for (let idx = 0; idx < batchCandidates.length; idx++) {
+                        const c = batchCandidates[idx]!;
+                        if (!c.isStraddle && hasEnoughUniqueBeforeChunk(c.max_created_at)) {
+                            pendingMeta.unshift(...batchCandidates.slice(idx));
+                            stoppedEarly = true;
+                            break;
+                        }
+                        const chunkKey = `${c.archiveTable}:${c.isLegacy ? 'L' : 'A'}:${c.id}`;
+                        decodedChunksLog.push({
+                            key: chunkKey,
+                            minCreatedAt: c.min_created_at,
+                            maxCreatedAt: c.max_created_at,
+                            isStraddle: c.isStraddle
+                        });
+                        const payload = payloadMap.get(chunkKey) ?? '';
+                        if (!payload) continue;
+                        const unpacked = decodeCoreChunkRows(c.id, 'friend_log', payload, {
+                            negateRowIds: c.negateRowIds
+                        });
+                        const matched: Array<Record<string, unknown>> = [];
+                        for (const entry of unpacked) {
+                            if (userId && String(entry.user_id ?? '') !== userId) continue;
+                            if (!matchesFriendLogType(String(entry.type ?? ''), typeFilter)) continue;
+                            if (!matchesBounds(String(entry.created_at ?? ''))) continue;
+                            matched.push(entry);
+                        }
+                        appendUniqueRows(matched);
+                    }
+                    if (stoppedEarly) break;
+                }
+            };
+
+            const initialSources: FriendLogSourceState[] = [
+                {
+                    db: env.DB_CORE,
+                    archiveTable: 'core_archive_chunks',
+                    isLegacy: false,
+                    negateRowIds: false,
+                    roundsUsed: 0,
+                    hasMoreOlder: true,
+                    hasMoreStraddlers: Boolean(sqlUpperEdge),
+                    hitMaxRounds: false,
+                    olderCursor: null,
+                    straddleCursor: null
+                }
+            ];
+            if (includeLegacyPrimary && legacyDb) {
+                initialSources.push({
+                    db: legacyDb,
+                    archiveTable: 'legacy_core_chunks',
+                    isLegacy: true,
+                    negateRowIds: true,
+                    roundsUsed: 0,
+                    hasMoreOlder: true,
+                    hasMoreStraddlers: Boolean(sqlUpperEdge),
+                    hitMaxRounds: false,
+                    olderCursor: null,
+                    straddleCursor: null
+                });
             }
-            const legacyMerged = mergePrimaryAndLegacy(legacyRows, finalLegacyArchiveRows, friendLogKey);
-            const merged = mergePrimaryAndLegacy(primaryMerged, legacyMerged, friendLogKey)
-                .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')))
-                .slice(0, limit);
-            return Response.json({ ok: true, data: merged });
+
+            const [activeHotRes, legacyHotRes, initialMetaPages] = await Promise.all([
+                buildFriendLogSelect(env.DB_CORE, false),
+                includeLegacyPrimary && legacyDb ? buildFriendLogSelect(legacyDb, true) : Promise.resolve(null),
+                Promise.all(initialSources.map((s) => fetchSourceMetadataPage(s)))
+            ]);
+            const filterHotRows = (rows: Array<Record<string, unknown>>) =>
+                hasDateBound ? rows.filter((r) => matchesBounds(String(r.created_at ?? ''))) : rows;
+            appendUniqueRows(filterHotRows(activeHotRes.results ?? []));
+            if (legacyHotRes?.results) {
+                appendUniqueRows(filterHotRows(legacyHotRes.results));
+            }
+            await scanArchiveSources(initialSources, initialMetaPages);
+
+            const allSources = [...initialSources];
+            if (!includeLegacyPrimary && legacyDb && (dedupedRows.length < limit || hasDateBound)) {
+                const canScanFallback = decodeBudget.remainingChunks > 0;
+                const fallbackSource: FriendLogSourceState = {
+                    db: legacyDb,
+                    archiveTable: 'legacy_core_chunks',
+                    isLegacy: true,
+                    negateRowIds: true,
+                    roundsUsed: 0,
+                    hasMoreOlder: canScanFallback,
+                    hasMoreStraddlers: Boolean(sqlUpperEdge && canScanFallback),
+                    hitMaxRounds: false,
+                    olderCursor: null,
+                    straddleCursor: null
+                };
+                allSources.push(fallbackSource);
+                const [fallbackHot, fallbackMeta] = await Promise.all([
+                    buildFriendLogSelect(legacyDb, true),
+                    canScanFallback
+                        ? fetchSourceMetadataPage(fallbackSource)
+                        : Promise.resolve([] as QueuedChunkCandidate[])
+                ]);
+                appendUniqueRows(filterHotRows(fallbackHot.results ?? []));
+                if (
+                    canScanFallback &&
+                    (fallbackMeta.length > 0 || fallbackSource.hasMoreOlder || fallbackSource.hasMoreStraddlers)
+                ) {
+                    await scanArchiveSources([fallbackSource], [fallbackMeta]);
+                } else if (fallbackMeta.length > 0) {
+                    enqueue(fallbackMeta);
+                }
+            }
+
+            const sortedAll = dedupedRows.sort((a, b) => {
+                const ac = String(a.created_at ?? '');
+                const bc = String(b.created_at ?? '');
+                const cmp = compareHistoryTimestamps(bc, ac);
+                if (cmp !== 0) return cmp;
+                return Number(b.id ?? 0) - Number(a.id ?? 0);
+            });
+
+            // Compute remaining archive boundaries:
+            // 1) Any un-decoded or un-fetched straddler covers `(-inf, upperValue]`, so no row <= upperValue is finalized yet.
+            // 2) Otherwise, withhold rows <= newestRemainingBoundary (including boundary >= upperValue across +14h cushion)
+            //    so straddler tails (e.g. 2024-06) wait for all intermediate chunks.
+            const hasUndecodedStraddler =
+                pendingMeta.some((item) => item.isStraddle) ||
+                allSources.some((s) => Boolean(sqlUpperEdge) && s.hasMoreStraddlers);
+            let newestRemainingBoundary = '';
+            const considerBoundary = (ts: string) => {
+                if (!ts) return;
+                if (!newestRemainingBoundary || compareHistoryTimestamps(ts, newestRemainingBoundary) > 0) {
+                    newestRemainingBoundary = ts;
+                }
+            };
+            for (const item of pendingMeta) {
+                if (!item.isStraddle) {
+                    considerBoundary(item.max_created_at);
+                }
+            }
+            for (const src of allSources) {
+                if ((src.hasMoreOlder || src.hitMaxRounds) && src.olderCursor?.maxCreatedAt) {
+                    considerBoundary(src.olderCursor.maxCreatedAt);
+                }
+            }
+
+            const buildNextSkipChunks = (boundary: string): { keys: string[]; addedNew: boolean } => {
+                if (!includeDeferred) return { keys: [], addedNew: false };
+                const ordered = Array.from(skipChunkSet);
+                const existing = new Set(ordered);
+                let addedNew = false;
+                for (const rec of decodedChunksLog) {
+                    if (ordered.length >= MAX_SKIP_CHUNKS) break;
+                    if (existing.has(rec.key)) continue;
+                    if (!boundary || compareHistoryTimestamps(rec.minCreatedAt, boundary) <= 0) {
+                        existing.add(rec.key);
+                        ordered.push(rec.key);
+                        addedNew = true;
+                    }
+                }
+                return { keys: ordered, addedNew };
+            };
+
+            let finalizedRows = sortedAll;
+            let deferredRows: Array<Record<string, unknown>> = [];
+            let nextCursor = '';
+            let nextSkipChunks: string[] = [];
+
+            if (hasUndecodedStraddler) {
+                finalizedRows = [];
+                if (upperValue && (!dateFrom || compareHistoryTimestamps(upperValue, dateFrom) >= 0)) {
+                    const nextSkips = buildNextSkipChunks(upperValue);
+                    if (nextSkips.addedNew) {
+                        deferredRows = sortedAll;
+                        nextCursor = upperValue;
+                        nextSkipChunks = nextSkips.keys;
+                    }
+                }
+            } else if (
+                newestRemainingBoundary &&
+                (!dateFrom || compareHistoryTimestamps(newestRemainingBoundary, dateFrom) >= 0)
+            ) {
+                const boundaryCmpUpper = upperValue
+                    ? compareHistoryTimestamps(newestRemainingBoundary, upperValue)
+                    : -1;
+                if (boundaryCmpUpper < 0) {
+                    finalizedRows = sortedAll.filter(
+                        (r) => compareHistoryTimestamps(String(r.created_at ?? ''), newestRemainingBoundary) > 0
+                    );
+                    if (finalizedRows.length < limit) {
+                        nextCursor = newestRemainingBoundary;
+                        if (includeDeferred) {
+                            deferredRows = sortedAll.filter(
+                                (r) =>
+                                    compareHistoryTimestamps(String(r.created_at ?? ''), newestRemainingBoundary) <= 0
+                            );
+                            nextSkipChunks = buildNextSkipChunks(newestRemainingBoundary).keys;
+                        }
+                    }
+                } else if (upperValue) {
+                    // boundaryCmpUpper >= 0 (e.g. same-timestamp cluster or +14h SQL cushion straddler overrun):
+                    // never leak <= upperValue rows ahead of un-scanned older sources.
+                    finalizedRows = sortedAll.filter(
+                        (r) => compareHistoryTimestamps(String(r.created_at ?? ''), upperValue) > 0
+                    );
+                    if (finalizedRows.length < limit) {
+                        const nextSkips = buildNextSkipChunks(upperValue);
+                        if (nextSkips.addedNew) {
+                            deferredRows = sortedAll.filter(
+                                (r) => compareHistoryTimestamps(String(r.created_at ?? ''), upperValue) <= 0
+                            );
+                            nextCursor = upperValue;
+                            nextSkipChunks = nextSkips.keys;
+                        }
+                    }
+                }
+            }
+
+            const merged = finalizedRows.slice(0, limit);
+            return Response.json({
+                ok: true,
+                data: merged,
+                ...(nextCursor
+                    ? {
+                          truncated: true,
+                          nextCursor,
+                          ...(hasUndecodedStraddler ? { hasUndecodedStraddler: true } : {}),
+                          ...(includeDeferred
+                              ? {
+                                    deferredRows,
+                                    ...(nextSkipChunks.length > 0 ? { nextSkipChunks } : {})
+                                }
+                              : {})
+                      }
+                    : {})
+            });
         }
         if (request.method === 'POST') {
             const body = await parseJsonObject(request);

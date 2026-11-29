@@ -71,13 +71,21 @@ export function localMonthToDateBounds(monthStr) {
 /**
  * Shared date-navigation state controller for cloud history tables (`feed`, `gamelog`, `friendlog`, `notifications`).
  * Queries `/api/history/dates` to discover only months & days that actually contain records in the user's database
- * and supports previous/next recorded-day (including cross-month) and month-level switching.
+ * and supports previous/next recorded-day (including cross-month), month-level, and optional all-dates sequential switching.
  *
  * @param {'feed' | 'gamelog' | 'friendlog' | 'notifications'} scope
- * @param {(selection: { mode: 'day' | 'month'; value: string; dateFrom: string; dateTo: string }) => Promise<void> | void} onSelectionChange
+ * @param {(selection: { mode: 'all' | 'day' | 'month'; value: string; dateFrom: string; dateTo: string }) => Promise<void> | void} onSelectionChange
+ * @param {{ getFilterParams?: () => Record<string, unknown>; defaultMode?: 'all' | 'day' | 'month'; allowAllMode?: boolean }} [options]
  */
-export function createHistoryDateController(scope, onSelectionChange) {
-    const mode = ref(/** @type {'day' | 'month'} */ ('day'));
+export function createHistoryDateController(scope, onSelectionChange, options = {}) {
+    const allowAllMode = Boolean(options?.allowAllMode);
+    const initialMode =
+        allowAllMode && options?.defaultMode === 'all'
+            ? 'all'
+            : options?.defaultMode === 'month'
+              ? 'month'
+              : 'day';
+    const mode = ref(/** @type {'all' | 'day' | 'month'} */ (initialMode));
     const selectedDate = ref('');
     const selectedMonth = ref('');
     const months = shallowRef(/** @type {Array<{ month: string; approxRows: number }>} */ ([]));
@@ -89,9 +97,22 @@ export function createHistoryDateController(scope, onSelectionChange) {
     const loadingIndex = ref(false);
     const loadingMonth = ref(false);
     const initialized = ref(false);
+    const getFilterParams = typeof options?.getFilterParams === 'function' ? options.getFilterParams : null;
 
+    let navEpoch = 0;
     let initInflight = null;
     const monthInflight = new Map();
+    const monthSeqMap = new Map();
+    const partialMonths = new Set();
+
+    function buildDateQueryOptions(extra = {}) {
+        const filterParams = getFilterParams ? getFilterParams() : null;
+        return {
+            tzOffsetMinutes: new Date().getTimezoneOffset(),
+            ...(filterParams && typeof filterParams === 'object' ? filterParams : {}),
+            ...extra
+        };
+    }
 
     const enabled = computed(
         () => Boolean(database.supportsHistoryDateNavigation && typeof database.getHistoryDates === 'function')
@@ -105,6 +126,9 @@ export function createHistoryDateController(scope, onSelectionChange) {
     });
 
     const currentBounds = computed(() => {
+        if (mode.value === 'all') {
+            return null;
+        }
         if (mode.value === 'month' && selectedMonth.value) {
             return localMonthToDateBounds(selectedMonth.value);
         }
@@ -117,6 +141,7 @@ export function createHistoryDateController(scope, onSelectionChange) {
     const hasAvailableDates = computed(() => months.value.length > 0 || Boolean(latestDay.value));
 
     const isViewingLatest = computed(() => {
+        if (mode.value === 'all') return true;
         if (mode.value === 'month') {
             return !maxMonth.value || selectedMonth.value === maxMonth.value;
         }
@@ -124,7 +149,7 @@ export function createHistoryDateController(scope, onSelectionChange) {
     });
 
     const canGoOlder = computed(() => {
-        if (!hasAvailableDates.value) return false;
+        if (mode.value === 'all' || !hasAvailableDates.value) return false;
         if (mode.value === 'month') {
             const cur = selectedMonth.value;
             if (!cur) return false;
@@ -144,7 +169,7 @@ export function createHistoryDateController(scope, onSelectionChange) {
     });
 
     const canGoNewer = computed(() => {
-        if (!hasAvailableDates.value) return false;
+        if (mode.value === 'all' || !hasAvailableDates.value) return false;
         if (mode.value === 'month') {
             const cur = selectedMonth.value;
             if (!cur) return false;
@@ -163,8 +188,11 @@ export function createHistoryDateController(scope, onSelectionChange) {
         return Boolean(latestDay.value && cur < latestDay.value);
     });
 
-    function reset() {
-        mode.value = 'day';
+    function reset({ preserveMode = false } = {}) {
+        navEpoch++;
+        if (!preserveMode) {
+            mode.value = initialMode;
+        }
         selectedDate.value = '';
         selectedMonth.value = '';
         months.value = [];
@@ -178,6 +206,8 @@ export function createHistoryDateController(scope, onSelectionChange) {
         initialized.value = false;
         initInflight = null;
         monthInflight.clear();
+        monthSeqMap.clear();
+        partialMonths.clear();
     }
 
     function getMaxAllowedDayStr() {
@@ -241,12 +271,14 @@ export function createHistoryDateController(scope, onSelectionChange) {
         if (initInflight && !force) {
             return initInflight;
         }
+        const reqEpoch = force ? ++navEpoch : navEpoch;
         loadingIndex.value = true;
         const req = (async () => {
             try {
-                const res = await database.getHistoryDates(scope, {
-                    tzOffsetMinutes: new Date().getTimezoneOffset()
-                });
+                const res = await database.getHistoryDates(scope, buildDateQueryOptions());
+                if (reqEpoch !== navEpoch) {
+                    return currentBounds.value;
+                }
                 if (!res || typeof res !== 'object') {
                     return null;
                 }
@@ -270,27 +302,49 @@ export function createHistoryDateController(scope, onSelectionChange) {
                 latestDay.value = isValidRecordedDay(rawLatest) ? rawLatest : '';
 
                 const rawActiveYm = String(res.activeMonth || '');
-                const activeYm = (isValidRecordedMonth(rawActiveYm) ? rawActiveYm : '') || maxMonth.value || '';
+                let activeYm = (isValidRecordedMonth(rawActiveYm) ? rawActiveYm : '') || maxMonth.value || '';
                 let resolvedDays = Array.isArray(res.days)
                     ? res.days.filter((d) => isValidRecordedDay(d)).sort()
                     : [];
-                if (activeYm && rawActiveYm !== activeYm) {
-                    // Server's activeMonth was a bogus future month; fetch exact days for the newest valid month instead.
-                    const monthRes = await database
-                        .getHistoryDates(scope, {
-                            tzOffsetMinutes: new Date().getTimezoneOffset(),
-                            month: activeYm
-                        })
-                        .catch(() => null);
-                    resolvedDays = Array.isArray(monthRes?.days)
-                        ? monthRes.days.filter((d) => isValidRecordedDay(d)).sort()
-                        : [];
+                let resolvedDaysPartial = Boolean(res.daysPartial);
+                if (activeYm && (rawActiveYm !== activeYm || resolvedDays.length === 0)) {
+                    const fallbackPool = nextMonths.map((m) => m.month).filter((m) => m !== activeYm);
+                    // Only re-query `activeYm` when the server returned a skewed/invalid activeMonth;
+                    // if `rawActiveYm === activeYm` had 0 days, skip directly to subsequent months.
+                    const candidateMonths = rawActiveYm !== activeYm ? [activeYm, ...fallbackPool] : fallbackPool;
+                    const maxTries = Math.min(candidateMonths.length, 3);
+                    for (let i = 0; i < maxTries; i++) {
+                        const tryYm = candidateMonths[i];
+                        const monthRes = await database
+                            .getHistoryDates(scope, buildDateQueryOptions({ month: tryYm }))
+                            .catch(() => null);
+                        if (reqEpoch !== navEpoch) {
+                            return currentBounds.value;
+                        }
+                        const tryDays = Array.isArray(monthRes?.days)
+                            ? monthRes.days.filter((d) => isValidRecordedDay(d)).sort()
+                            : [];
+                        if (tryDays.length > 0) {
+                            activeYm = tryYm;
+                            resolvedDays = tryDays;
+                            resolvedDaysPartial = Boolean(monthRes?.daysPartial);
+                            break;
+                        }
+                    }
+                }
+                if (reqEpoch !== navEpoch) {
+                    return currentBounds.value;
                 }
                 if (activeYm) {
                     daysByMonth.value = {
                         ...daysByMonth.value,
                         [activeYm]: resolvedDays
                     };
+                    if (resolvedDaysPartial) {
+                        partialMonths.add(activeYm);
+                    } else {
+                        partialMonths.delete(activeYm);
+                    }
                 }
                 const todayStr = dayjs().format('YYYY-MM-DD');
                 const nonFutureDays = resolvedDays.filter((d) => d <= todayStr);
@@ -305,17 +359,23 @@ export function createHistoryDateController(scope, onSelectionChange) {
                 if (!selectedDate.value && pickedDay) {
                     selectedDate.value = pickedDay;
                 }
-                if (!selectedMonth.value && activeYm) {
+                if (!selectedMonth.value && activeYm && (resolvedDays.length > 0 || nextMonths.length > 0)) {
                     selectedMonth.value = activeYm;
                 }
                 initialized.value = true;
                 return currentBounds.value;
             } catch (err) {
-                console.warn(`[historyDateNav:${scope}] Failed to load date index:`, err);
+                if (reqEpoch === navEpoch) {
+                    console.warn(`[historyDateNav:${scope}] Failed to load date index:`, err);
+                }
                 return null;
             } finally {
-                loadingIndex.value = false;
-                initInflight = null;
+                if (reqEpoch === navEpoch) {
+                    loadingIndex.value = false;
+                    if (initInflight === req) {
+                        initInflight = null;
+                    }
+                }
             }
         })();
         initInflight = req;
@@ -326,20 +386,23 @@ export function createHistoryDateController(scope, onSelectionChange) {
         if (!enabled.value) return [];
         const clean = String(monthStr || '').trim();
         if (!isValidRecordedMonth(clean)) return [];
-        if (!force && Array.isArray(daysByMonth.value[clean])) {
+        if (!force && Array.isArray(daysByMonth.value[clean]) && !partialMonths.has(clean)) {
             return daysByMonth.value[clean];
         }
         const existingInflight = monthInflight.get(clean);
         if (existingInflight && !force) {
             return existingInflight;
         }
+        const reqEpoch = navEpoch;
+        const reqSeq = (monthSeqMap.get(clean) ?? 0) + 1;
+        monthSeqMap.set(clean, reqSeq);
         loadingMonth.value = true;
         const req = (async () => {
             try {
-                const res = await database.getHistoryDates(scope, {
-                    tzOffsetMinutes: new Date().getTimezoneOffset(),
-                    month: clean
-                });
+                const res = await database.getHistoryDates(scope, buildDateQueryOptions({ month: clean }));
+                if (reqEpoch !== navEpoch || monthSeqMap.get(clean) !== reqSeq) {
+                    return Array.isArray(daysByMonth.value[clean]) ? daysByMonth.value[clean] : [];
+                }
                 const days = Array.isArray(res?.days)
                     ? res.days.filter((d) => isValidRecordedDay(d)).sort()
                     : [];
@@ -347,14 +410,25 @@ export function createHistoryDateController(scope, onSelectionChange) {
                     ...daysByMonth.value,
                     [clean]: days
                 };
+                if (res?.daysPartial) {
+                    partialMonths.add(clean);
+                } else {
+                    partialMonths.delete(clean);
+                }
                 return days;
             } catch (err) {
-                console.warn(`[historyDateNav:${scope}] Failed to load month days (${clean}):`, err);
+                if (reqEpoch === navEpoch && monthSeqMap.get(clean) === reqSeq) {
+                    console.warn(`[historyDateNav:${scope}] Failed to load month days (${clean}):`, err);
+                }
                 return [];
             } finally {
-                monthInflight.delete(clean);
-                if (monthInflight.size === 0) {
-                    loadingMonth.value = false;
+                if (reqEpoch === navEpoch && monthSeqMap.get(clean) === reqSeq) {
+                    if (monthInflight.get(clean) === req) {
+                        monthInflight.delete(clean);
+                    }
+                    if (monthInflight.size === 0) {
+                        loadingMonth.value = false;
+                    }
                 }
             }
         })();
@@ -394,9 +468,23 @@ export function createHistoryDateController(scope, onSelectionChange) {
     }
 
     async function setMode(nextMode) {
-        if (nextMode !== 'day' && nextMode !== 'month') return;
+        if (nextMode !== 'day' && nextMode !== 'month' && !(allowAllMode && nextMode === 'all')) return;
         if (nextMode === mode.value) return;
+        const reqEpoch = navEpoch;
         await ensureInitialized();
+        if (reqEpoch !== navEpoch) return;
+        if (nextMode === 'all') {
+            mode.value = 'all';
+            if (typeof onSelectionChange === 'function') {
+                await onSelectionChange({
+                    mode: 'all',
+                    value: '',
+                    dateFrom: '',
+                    dateTo: ''
+                });
+            }
+            return;
+        }
         if (nextMode === 'month') {
             const targetMonth =
                 (selectedDate.value ? selectedDate.value.slice(0, 7) : '') ||
@@ -411,10 +499,11 @@ export function createHistoryDateController(scope, onSelectionChange) {
             }
             return;
         }
-        // Switching from month -> day: pick the newest recorded day inside the currently selected month
+        // Switching from all/month -> day: pick the newest recorded day inside the currently selected month
         const targetMonth = selectedMonth.value || maxMonth.value || months.value[0]?.month || '';
         if (targetMonth) {
             const days = await ensureMonthDays(targetMonth);
+            if (reqEpoch !== navEpoch) return;
             const pickedDay =
                 (selectedDate.value && selectedDate.value.startsWith(targetMonth) && days.includes(selectedDate.value)
                     ? selectedDate.value
@@ -435,7 +524,10 @@ export function createHistoryDateController(scope, onSelectionChange) {
     }
 
     async function goOlder() {
+        if (mode.value === 'all') return;
+        const reqEpoch = navEpoch;
         await ensureInitialized();
+        if (reqEpoch !== navEpoch || String(mode.value) === 'all') return;
         if (mode.value === 'month') {
             const cur = selectedMonth.value;
             const older = months.value.find((m) => m.month < cur);
@@ -448,6 +540,7 @@ export function createHistoryDateController(scope, onSelectionChange) {
         if (!cur) return;
         const curYm = cur.slice(0, 7);
         const curDays = await ensureMonthDays(curYm);
+        if (reqEpoch !== navEpoch || String(mode.value) !== 'day') return;
         for (let i = curDays.length - 1; i >= 0; i--) {
             if (curDays[i] < cur) {
                 await selectDay(curDays[i]);
@@ -458,6 +551,7 @@ export function createHistoryDateController(scope, onSelectionChange) {
         const olderMonths = months.value.filter((m) => m.month < curYm);
         for (const m of olderMonths) {
             const days = await ensureMonthDays(m.month);
+            if (reqEpoch !== navEpoch || String(mode.value) !== 'day') return;
             if (days.length > 0) {
                 await selectDay(days[days.length - 1]);
                 return;
@@ -466,7 +560,10 @@ export function createHistoryDateController(scope, onSelectionChange) {
     }
 
     async function goNewer() {
+        if (mode.value === 'all') return;
+        const reqEpoch = navEpoch;
         await ensureInitialized();
+        if (reqEpoch !== navEpoch || String(mode.value) === 'all') return;
         if (mode.value === 'month') {
             const cur = selectedMonth.value;
             const newerMonths = months.value.filter((m) => m.month > cur);
@@ -479,6 +576,7 @@ export function createHistoryDateController(scope, onSelectionChange) {
         if (!cur) return;
         const curYm = cur.slice(0, 7);
         const curDays = await ensureMonthDays(curYm);
+        if (reqEpoch !== navEpoch || String(mode.value) !== 'day') return;
         for (let i = 0; i < curDays.length; i++) {
             if (curDays[i] > cur) {
                 await selectDay(curDays[i]);
@@ -489,6 +587,7 @@ export function createHistoryDateController(scope, onSelectionChange) {
         const newerMonths = months.value.filter((m) => m.month > curYm).reverse();
         for (const m of newerMonths) {
             const days = await ensureMonthDays(m.month);
+            if (reqEpoch !== navEpoch || String(mode.value) !== 'day') return;
             if (days.length > 0) {
                 await selectDay(days[0]);
                 return;
@@ -497,7 +596,10 @@ export function createHistoryDateController(scope, onSelectionChange) {
     }
 
     async function goLatest() {
+        if (mode.value === 'all') return;
+        const reqEpoch = navEpoch;
         await ensureInitialized(true);
+        if (reqEpoch !== navEpoch || String(mode.value) === 'all') return;
         if (mode.value === 'month') {
             const newest = maxMonth.value || months.value[0]?.month || '';
             if (newest) await selectMonth(newest);
@@ -524,6 +626,7 @@ export function createHistoryDateController(scope, onSelectionChange) {
     return markRaw({
         scope,
         enabled,
+        allowAllMode,
         mode,
         selectedDate,
         selectedMonth,

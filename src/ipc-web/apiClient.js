@@ -139,24 +139,28 @@ function handleCloudUnauthorized(probeAuth = false) {
  *
  * @template [T=any]
  * @param {string} path
- * @param {RequestInit & { json?: unknown }} [options]
+ * @param {RequestInit & { json?: unknown; rawEnvelope?: boolean }} [options]
  * @returns {Promise<T>}
  */
 export async function cloudFetch(path, options = {}) {
-    const headers = new Headers(options.headers || {});
-    let body = options.body;
-    if (options.json !== undefined) {
+    const { json: jsonPayload, rawEnvelope = false, ...restOptions } = options;
+    const headers = new Headers(restOptions.headers || {});
+    let body = restOptions.body;
+    if (jsonPayload !== undefined) {
         headers.set('Content-Type', 'application/json');
-        body = JSON.stringify(options.json);
+        body = JSON.stringify(jsonPayload);
     }
 
-    const res = await fetch(path, {
-        ...options,
+    /** @type {RequestInit} */
+    const fetchInit = {
+        ...restOptions,
         headers,
         body,
         credentials: 'include',
         redirect: 'manual'
-    });
+    };
+
+    const res = await fetch(path, fetchInit);
 
     // Worker API routes never emit 3xx redirects; any redirect or opaqueredirect (including on /api/auth/me)
     // indicates an outer Cloudflare Access login gate intercepting the request.
@@ -218,6 +222,9 @@ export async function cloudFetch(path, options = {}) {
         throw err;
     }
 
+    if (rawEnvelope) {
+        return parsed;
+    }
     return parsed.data;
 }
 

@@ -118,6 +118,37 @@ function extractWhereIdEqualsParam(sql: string, params: unknown[]): number | nul
 }
 
 /**
+ * Routes pure `WHERE id IN (?, ...)` archive lookups strictly to MySQL (`>= MYSQL_CHUNK_ID_MIN`) or D1 (`< MYSQL_CHUNK_ID_MIN`)
+ * so batched payload fetches never trigger D1+MySQL dual-reads or fall back to N+1 serial queries.
+ */
+function extractWhereIdInTarget(sql: string, params: unknown[]): 'mysql' | 'd1' | null {
+    const match = /\bWHERE\s+[`"]?id[`"]?\s+IN\s*\(\s*(\?(?:\s*,\s*\?)*)\s*\)\s*(?:LIMIT\s+(?:\d+|\?)\s*)?;?\s*$/i.exec(
+        stripLeadingCommentsAndSpace(sql)
+    );
+    if (!match) return null;
+    const cleaned = stripLeadingCommentsAndSpace(sql);
+    const inStartOffset = match.index + match[0].indexOf('(');
+    let paramIdx = 0;
+    for (let i = 0; i < inStartOffset; i++) {
+        if (cleaned[i] === '?') paramIdx++;
+    }
+    const qCount = (match[1]!.match(/\?/g) ?? []).length;
+    if (qCount === 0) return null;
+    let allMysql = true;
+    let allD1 = true;
+    for (let i = 0; i < qCount; i++) {
+        const num = Number(params[paramIdx + i]);
+        if (!Number.isFinite(num) || num <= 0) return null;
+        const cleanId = Math.floor(num);
+        if (cleanId < MYSQL_CHUNK_ID_MIN) allMysql = false;
+        if (cleanId >= MYSQL_CHUNK_ID_MIN) allD1 = false;
+    }
+    if (allMysql) return 'mysql';
+    if (allD1) return 'd1';
+    return null;
+}
+
+/**
  * Extracts a trailing `LIMIT <num>` or `LIMIT ?` value from a SELECT statement.
  */
 function extractSelectLimit(sql: string, params: unknown[]): number | null {
@@ -324,6 +355,8 @@ function injectSortColumnsIfNeeded(
     return { sql: patchedSql, injectedAliases, sortKeys };
 }
 
+const ISO_TS_SORT_RE = /^\d{4}-\d{2}-\d{2}[T ]/;
+
 function compareSortValues(a: unknown, b: unknown): number {
     if (a === b) return 0;
     if (a === null || a === undefined) return -1;
@@ -333,6 +366,13 @@ function compareSortValues(a: unknown, b: unknown): number {
     }
     const sa = String(a);
     const sb = String(b);
+    if (ISO_TS_SORT_RE.test(sa) && ISO_TS_SORT_RE.test(sb)) {
+        const msA = Date.parse(sa);
+        const msB = Date.parse(sb);
+        if (Number.isFinite(msA) && Number.isFinite(msB) && msA !== msB) {
+            return msA < msB ? -1 : 1;
+        }
+    }
     return sa < sb ? -1 : sa > sb ? 1 : 0;
 }
 
@@ -914,11 +954,17 @@ class HybridMysqlPreparedStatement {
             return res.rows;
         }
 
-        // 2. Direct lookup by chunk ID routes strictly to owning store (MySQL >= 1,000,000; D1 < 1,000,000)
+        // 2. Direct lookup by chunk ID (`id = ?` or batched `id IN (?, ...)`) routes strictly to owning store (MySQL >= 1,000,000; D1 < 1,000,000)
         if (MANAGED_ARCHIVE_TABLE_SET.has(table)) {
             const whereId = extractWhereIdEqualsParam(this.rawSql, params);
-            if (whereId !== null) {
-                if (whereId >= MYSQL_CHUNK_ID_MIN) {
+            const idRoute =
+                whereId !== null
+                    ? whereId >= MYSQL_CHUNK_ID_MIN
+                        ? 'mysql'
+                        : 'd1'
+                    : extractWhereIdInTarget(this.rawSql, params);
+            if (idRoute !== null) {
+                if (idRoute === 'mysql') {
                     const rewritten = rewriteManagedSqlForMysql(
                         this.rawSql,
                         table,

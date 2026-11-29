@@ -1,22 +1,26 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 
-const mocks = vi.hoisted(() => ({
-    makeRef: (value) => ({ value, __v_isRef: true }),
-    hideUnfriends: null,
-    friendLogTable: null,
-    pagination: null,
-    configSetString: vi.fn(),
-    deleteFriendLogHistory: vi.fn(),
-    removeFromArray: vi.fn((arr, row) => {
-        const idx = arr.indexOf(row);
-        if (idx !== -1) {
-            arr.splice(idx, 1);
-        }
-    })
-}));
+const mocks = vi.hoisted(() => {
+    const { ref } = require('vue');
+    return {
+        makeRef: (value) => ({ value, __v_isRef: true }),
+        hideUnfriends: ref(false),
+        friendLogTable: null,
+        pagination: null,
+        configSetString: vi.fn(),
+        deleteFriendLogHistory: vi.fn(),
+        applyFriendLogFilters: vi.fn(),
+        setFriendLogPageSize: vi.fn(),
+        removeFromArray: vi.fn((arr, row) => {
+            const idx = arr.indexOf(row);
+            if (idx !== -1) {
+                arr.splice(idx, 1);
+            }
+        })
+    };
+});
 
-mocks.hideUnfriends = mocks.makeRef(false);
 mocks.friendLogTable = mocks.makeRef({
     loading: false,
     data: [],
@@ -45,7 +49,9 @@ vi.mock('../../../stores', () => ({
         hideUnfriends: mocks.hideUnfriends
     }),
     useFriendStore: () => ({
-        friendLogTable: mocks.friendLogTable
+        friendLogTable: mocks.friendLogTable,
+        applyFriendLogFilters: (...args) => mocks.applyFriendLogFilters(...args),
+        setFriendLogPageSize: (...args) => mocks.setFriendLogPageSize(...args)
     }),
     useModalStore: () => ({
         confirm: vi.fn().mockResolvedValue({ ok: true })
@@ -88,7 +94,10 @@ vi.mock('../../../components/ui/select', () => ({
     },
     SelectContent: { template: '<div><slot /></div>' },
     SelectGroup: { template: '<div><slot /></div>' },
-    SelectItem: { template: '<div><slot /></div>' },
+    SelectItem: {
+        props: ['disabled', 'value'],
+        template: '<div :data-item-value="value" :data-disabled="String(Boolean(disabled))"><slot /></div>'
+    },
     SelectTrigger: { template: '<div><slot /></div>' },
     SelectValue: { template: '<div><slot /></div>' }
 }));
@@ -120,6 +129,13 @@ vi.mock('../../../shared/utils', () => ({
 import FriendLog from '../FriendLog.vue';
 
 describe('FriendLog.vue', () => {
+    const activeWrappers = [];
+    const mountFriendLog = () => {
+        const w = mount(FriendLog);
+        activeWrappers.push(w);
+        return w;
+    };
+
     beforeEach(() => {
         mocks.hideUnfriends.value = false;
         mocks.friendLogTable.value = {
@@ -133,14 +149,25 @@ describe('FriendLog.vue', () => {
         };
         mocks.configSetString.mockReset();
         mocks.deleteFriendLogHistory.mockReset();
+        mocks.applyFriendLogFilters.mockReset();
+        mocks.setFriendLogPageSize.mockReset();
         mocks.removeFromArray.mockClear();
     });
 
-    test('syncs hideUnfriends setting to table filter via watcher', () => {
+    afterEach(() => {
+        while (activeWrappers.length > 0) {
+            activeWrappers.pop()?.unmount();
+        }
+    });
+
+    test('syncs hideUnfriends setting on mount without duplicate applyFriendLogFilters call and disables Unfriend option', () => {
         mocks.hideUnfriends.value = true;
-        mount(FriendLog);
+        const wrapper = mountFriendLog();
 
         expect(mocks.friendLogTable.value.filters[2].value).toBe(true);
+        expect(mocks.applyFriendLogFilters).not.toHaveBeenCalled();
+        expect(wrapper.get('[data-item-value="Unfriend"]').attributes('data-disabled')).toBe('true');
+        expect(mocks.setFriendLogPageSize).toHaveBeenCalledWith(10);
     });
 
     test('filters and sorts friend log data', () => {
@@ -165,7 +192,7 @@ describe('FriendLog.vue', () => {
             }
         ];
         mocks.friendLogTable.value.filters = [{ value: ['Friend'] }, { value: 'ali' }, { value: true }];
-        const wrapper = mount(FriendLog);
+        const wrapper = mountFriendLog();
 
         expect(wrapper.vm.friendLogDisplayData).toEqual([
             {
@@ -177,19 +204,47 @@ describe('FriendLog.vue', () => {
         ]);
     });
 
-    test('updates type filter and persists filter selection', async () => {
-        const wrapper = mount(FriendLog);
+    test('updates type filter, resets pagination to page 1, persists filter selection, and re-applies backend filters', async () => {
+        const wrapper = mountFriendLog();
+        expect(mocks.pagination.value.pageIndex).toBe(3);
 
         await wrapper.get('[data-testid="set-type-filter"]').trigger('click');
 
         expect(mocks.friendLogTable.value.filters[0].value).toEqual(['Friend']);
         expect(mocks.configSetString).toHaveBeenCalledWith('VRCX_friendLogTableFilters', JSON.stringify(['Friend']));
+        expect(mocks.pagination.value.pageIndex).toBe(0);
+        expect(mocks.applyFriendLogFilters).toHaveBeenCalledTimes(1);
+    });
+
+    test('re-applies backend filters and resets page index when hideUnfriends toggles', async () => {
+        const wrapper = mountFriendLog();
+        expect(mocks.applyFriendLogFilters).not.toHaveBeenCalled();
+
+        mocks.hideUnfriends.value = true;
+        await wrapper.vm.$nextTick();
+
+        expect(mocks.friendLogTable.value.filters[2].value).toBe(true);
+        expect(mocks.pagination.value.pageIndex).toBe(0);
+        expect(mocks.applyFriendLogFilters).toHaveBeenCalledTimes(1);
+    });
+
+    test('resets page index without duplicate applyFriendLogFilters call when store watcher already synced filters[2]', async () => {
+        const wrapper = mountFriendLog();
+        expect(mocks.pagination.value.pageIndex).toBe(3);
+
+        // Simulate store watcher updating filters[2].value before component watcher runs
+        mocks.friendLogTable.value.filters[2].value = true;
+        mocks.hideUnfriends.value = true;
+        await wrapper.vm.$nextTick();
+
+        expect(mocks.pagination.value.pageIndex).toBe(0);
+        expect(mocks.applyFriendLogFilters).not.toHaveBeenCalled();
     });
 
     test('deletes friend log row and writes to database', () => {
         const row = { rowId: 55 };
         mocks.friendLogTable.value.data = [row];
-        const wrapper = mount(FriendLog);
+        const wrapper = mountFriendLog();
 
         wrapper.vm.deleteFriendLog(row);
 
@@ -197,8 +252,10 @@ describe('FriendLog.vue', () => {
         expect(mocks.deleteFriendLogHistory).toHaveBeenCalledWith(row);
     });
 
-    test('resets page index when page size changes', async () => {
-        const wrapper = mount(FriendLog);
+    test('resets page index and notifies store when page size changes', async () => {
+        mocks.friendLogTable.value.pageSize = 10;
+        const wrapper = mountFriendLog();
+        mocks.setFriendLogPageSize.mockClear();
 
         await wrapper.get('[data-testid="page-size-50"]').trigger('click');
 
@@ -206,5 +263,6 @@ describe('FriendLog.vue', () => {
             pageIndex: 0,
             pageSize: 50
         });
+        expect(mocks.setFriendLogPageSize).toHaveBeenCalledWith(50);
     });
 });

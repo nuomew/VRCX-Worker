@@ -248,6 +248,54 @@ export const useFriendStore = defineStore('Friend', () => {
 
     const FRIENDLOG_CLOUD_MAX_REQUEST_LIMIT = 200;
     let friendLogLoadEpoch = 0;
+    let friendLogCloudNextCursor = '';
+    let friendLogCloudNextInclusive = true;
+    /** @type {string[]} */
+    let friendLogCloudNextSkipChunks = [];
+    /** @type {any[]} */
+    let friendLogCloudNextDeferredRows = [];
+
+    const clearFriendLogCloudContinuation = () => {
+        friendLogCloudNextCursor = '';
+        friendLogCloudNextInclusive = true;
+        friendLogCloudNextSkipChunks = [];
+        friendLogCloudNextDeferredRows = [];
+    };
+
+    const setFriendLogCloudContinuation = (hint) => {
+        friendLogCloudNextCursor = hint.nextCursor;
+        friendLogCloudNextInclusive = hint.nextInclusive;
+        friendLogCloudNextSkipChunks = hint.nextSkipChunks;
+        friendLogCloudNextDeferredRows = hint.nextDeferredRows;
+    };
+
+    const readCloudContinuationHint = (rows) => {
+        const meta = /** @type {any} */ (rows);
+        const nextCursor =
+            meta && meta._cloudHasMore && typeof meta._cloudNextCursor === 'string'
+                ? meta._cloudNextCursor.trim()
+                : '';
+        if (!nextCursor) {
+            return {
+                hasMoreHint: false,
+                nextCursor: '',
+                nextInclusive: true,
+                /** @type {string[]} */
+                nextSkipChunks: [],
+                /** @type {any[]} */
+                nextDeferredRows: []
+            };
+        }
+        return {
+            hasMoreHint: true,
+            nextCursor,
+            nextInclusive: typeof meta._cloudNextInclusive === 'boolean' ? meta._cloudNextInclusive : true,
+            nextSkipChunks: Array.isArray(meta._cloudNextSkipChunks)
+                ? meta._cloudNextSkipChunks.map((k) => String(k || '').trim()).filter(Boolean)
+                : [],
+            nextDeferredRows: Array.isArray(meta._cloudDeferredRows) ? [...meta._cloudDeferredRows] : []
+        };
+    };
 
     const friendLogTable = ref({
         data: [],
@@ -284,33 +332,107 @@ export const useFriendStore = defineStore('Friend', () => {
         return resolveHistoryPageBatchSize('friendLog', 20, FRIENDLOG_CLOUD_MAX_REQUEST_LIMIT);
     }
 
+    function getFriendLogServerFilters() {
+        const rawTypes = Array.isArray(friendLogTable.value.filters?.[0]?.value)
+            ? friendLogTable.value.filters[0].value
+            : [];
+        const types = rawTypes.map((v) => String(v || '').trim()).filter(Boolean);
+        const hideUnfriends = Boolean(friendLogTable.value.filters?.[2]?.value);
+        const excludeTypes = hideUnfriends ? ['Unfriend'] : [];
+        return { types, excludeTypes };
+    }
+
+    /**
+     * Checks whether the current router location displays FriendLog (route or dashboard panel).
+     *
+     * @param {{ name?: unknown; params?: { id?: unknown } }} [route]
+     * @returns {boolean}
+     */
+    function isFriendLogRouteActive(route = router.currentRoute.value) {
+        if (!route) return false;
+        const isDashboardPanel =
+            route.name === 'dashboard' && dashboardStore.getDashboard(route.params?.id, 'friend-log');
+        return route.name === 'friend-log' || Boolean(isDashboardPanel);
+    }
+
     function setFriendLogPageSize(size) {
         const next = Number(size);
         if (!Number.isFinite(next) || next <= 0) return;
+        if (!database.supportsHistoryCursorPagination && !friendLogDateNav.enabled.value) {
+            friendLogTable.value.pageSize = Math.floor(next);
+            return;
+        }
         const normalized = Math.min(Math.max(Math.floor(next), 1), FRIENDLOG_CLOUD_MAX_REQUEST_LIMIT);
         const changed = normalized !== friendLogTable.value.pageSize;
         friendLogTable.value.pageSize = normalized;
-        if (changed && (database.supportsHistoryCursorPagination || friendLogDateNav.enabled.value)) {
+        if (changed) {
             initFriendLogHistoryTable();
         }
     }
 
-    const friendLogDateNav = createHistoryDateController('friendlog', async ({ dateFrom, dateTo }) => {
-        friendLogTable.value.dateFrom = dateFrom;
-        friendLogTable.value.dateTo = dateTo;
+    function parseFriendLogTsMs(raw) {
+        if (typeof raw !== 'string') return Number.NaN;
+        const trimmed = raw.trim();
+        if (!trimmed) return Number.NaN;
+        return Date.parse(trimmed);
+    }
+
+    function compareFriendLogTs(a, b) {
+        const msA = parseFriendLogTsMs(a);
+        const msB = parseFriendLogTsMs(b);
+        if (Number.isFinite(msA) && Number.isFinite(msB) && msA !== msB) {
+            return msA - msB;
+        }
+        return String(a ?? '').localeCompare(String(b ?? ''));
+    }
+
+    const friendLogDateNav = createHistoryDateController(
+        'friendlog',
+        async ({ mode, dateFrom, dateTo }) => {
+            friendLogTable.value.dateFrom = mode === 'all' ? '' : dateFrom;
+            friendLogTable.value.dateTo = mode === 'all' ? '' : dateTo;
+            await initFriendLogHistoryTable();
+        },
+        {
+            getFilterParams: getFriendLogServerFilters,
+            defaultMode: 'all',
+            allowAllMode: true
+        }
+    );
+
+    async function applyFriendLogFilters({ resetDateNav = true } = {}) {
+        if (resetDateNav && friendLogDateNav.enabled.value) {
+            friendLogDateNav.reset({ preserveMode: true });
+        }
+        friendLogTable.value.dateFrom = '';
+        friendLogTable.value.dateTo = '';
+        clearFriendLogCloudContinuation();
         await initFriendLogHistoryTable();
-    });
+    }
+
+    watch(
+        () => appearanceSettingsStore.hideUnfriends,
+        (newValue, oldValue) => {
+            const next = Boolean(newValue);
+            const prev = Boolean(friendLogTable.value.filters[2].value);
+            friendLogTable.value.filters[2].value = next;
+            if (oldValue !== undefined && next !== prev && watchState.isLoggedIn && isFriendLogRouteActive()) {
+                applyFriendLogFilters();
+            }
+        }
+    );
 
     watch(
         [
-            router.currentRoute,
+            () => router.currentRoute.value?.name,
+            () => router.currentRoute.value?.params?.id,
             () => dashboardStore.dashboards,
-            () => watchState.isLoggedIn,
-            () => watchState.isFriendsLoaded
+            () => watchState.isLoggedIn
         ],
-        ([value, , isLoggedIn]) => {
+        ([routeName, routeId, , isLoggedIn]) => {
             if (!isLoggedIn) {
                 friendLogLoadEpoch++;
+                clearFriendLogCloudContinuation();
                 friendLogTable.value.data = [];
                 friendLogTable.value.dateFrom = '';
                 friendLogTable.value.dateTo = '';
@@ -320,15 +442,22 @@ export const useFriendStore = defineStore('Friend', () => {
                 friendLogDateNav.reset();
                 return;
             }
-            const isDashboardPanel =
-                value.name === 'dashboard' && dashboardStore.getDashboard(value.params.id, 'friend-log');
-            if ((value.name === 'friend-log' || isDashboardPanel) && isLoggedIn) {
+            const routeStub = { name: routeName, params: { id: routeId } };
+            if (isFriendLogRouteActive(routeStub) && isLoggedIn) {
                 initFriendLogHistoryTable();
-            } else if (value.name !== 'friend-log' && !isDashboardPanel) {
+            } else {
+                friendLogLoadEpoch++;
+                clearFriendLogCloudContinuation();
                 friendLogTable.value.data = [];
+                friendLogTable.value.dateFrom = '';
+                friendLogTable.value.dateTo = '';
+                friendLogTable.value.hasMore = false;
+                friendLogTable.value.loadingMore = false;
+                friendLogTable.value.historyExpanded = false;
+                friendLogDateNav.reset();
             }
         },
-        { immediate: true, deep: true }
+        { immediate: true }
     );
 
     const vipFriends = computed(() => {
@@ -438,13 +567,41 @@ export const useFriendStore = defineStore('Friend', () => {
     );
 
     async function init() {
-        const friendLogTableFiltersValue = JSON.parse(
-            await configRepository.getString('VRCX_friendLogTableFilters', '[]')
-        );
-        friendLogTable.value.filters[0].value = friendLogTableFiltersValue;
+        const initDefaultPageSize = friendLogTable.value.pageSize;
+        try {
+            const [raw, hideUnfriendsCfg, defaultTablePageSize] = await Promise.all([
+                configRepository.getString('VRCX_friendLogTableFilters', '[]'),
+                typeof configRepository.getBool === 'function'
+                    ? configRepository.getBool('VRCX_hideUnfriends', false)
+                    : Promise.resolve(false),
+                typeof configRepository.getInt === 'function'
+                    ? configRepository.getInt('VRCX_tablePageSize', 20)
+                    : Promise.resolve(20)
+            ]);
+            const friendLogTableFiltersValue = JSON.parse(raw || '[]');
+            friendLogTable.value.filters[0].value = Array.isArray(friendLogTableFiltersValue)
+                ? friendLogTableFiltersValue
+                : [];
+            friendLogTable.value.filters[2].value = Boolean(appearanceSettingsStore.hideUnfriends || hideUnfriendsCfg);
+            if (friendLogTable.value.pageSize === initDefaultPageSize) {
+                const fallbackPageSize =
+                    Number(appearanceSettingsStore.tablePageSize) > 0
+                        ? Number(appearanceSettingsStore.tablePageSize)
+                        : Number(defaultTablePageSize) > 0
+                          ? Number(defaultTablePageSize)
+                          : 20;
+                friendLogTable.value.pageSize = resolveHistoryPageBatchSize(
+                    'friendLog',
+                    fallbackPageSize,
+                    FRIENDLOG_CLOUD_MAX_REQUEST_LIMIT
+                );
+            }
+        } catch {
+            friendLogTable.value.filters[0].value = [];
+        }
     }
 
-    init();
+    const friendFiltersReady = init();
 
     function updateLocalFavoriteFriends() {
         localFavoriteFriends.clear();
@@ -1036,39 +1193,63 @@ export const useFriendStore = defineStore('Friend', () => {
 
     async function initFriendLogHistoryTable() {
         const epoch = ++friendLogLoadEpoch;
+        clearFriendLogCloudContinuation();
         friendLogTable.value.loading = true;
         friendLogTable.value.loadingMore = false;
         friendLogTable.value.historyExpanded = false;
         try {
+            await friendFiltersReady;
+            if (epoch !== friendLogLoadEpoch) return;
+            const filterParams = getFriendLogServerFilters();
+            const pageSize = getFriendLogCloudPageSize();
             const supportsCursor = Boolean(database.supportsHistoryCursorPagination);
             const supportsDateNav = Boolean(friendLogDateNav.enabled.value);
             if (supportsDateNav) {
                 const bounds = await friendLogDateNav.ensureInitialized();
                 if (epoch !== friendLogLoadEpoch) return;
-                if (bounds) {
-                    friendLogTable.value.dateFrom = bounds.dateFrom;
-                    friendLogTable.value.dateTo = bounds.dateTo;
+                friendLogTable.value.dateFrom = bounds?.dateFrom ?? '';
+                friendLogTable.value.dateTo = bounds?.dateTo ?? '';
+                if (friendLogDateNav.initialized.value && !friendLogDateNav.hasAvailableDates.value) {
+                    friendLogTable.value.data = [];
+                    friendLogTable.value.hasMore = false;
+                    friendLogTable.value.historyExpanded = false;
+                    return;
                 }
             }
             const { dateFrom, dateTo } = friendLogTable.value;
-            const pageSize = getFriendLogCloudPageSize();
             const requestLimit = Math.min(FRIENDLOG_CLOUD_MAX_REQUEST_LIMIT, pageSize + 1);
             const rows = supportsCursor
                 ? await database.getFriendLogHistory({
                       limit: requestLimit,
                       dateFrom,
                       dateTo,
+                      ...filterParams,
                       throwOnError: true
                   })
                 : await database.getFriendLogHistory();
             if (epoch !== friendLogLoadEpoch) return;
             const rawList = Array.isArray(rows) ? [...rows] : [];
+            const initHint = supportsCursor
+                ? readCloudContinuationHint(rows)
+                : {
+                      hasMoreHint: false,
+                      nextCursor: '',
+                      nextInclusive: true,
+                      nextSkipChunks: [],
+                      nextDeferredRows: []
+                  };
             const hasMore = Boolean(
                 supportsCursor &&
                     (rawList.length > pageSize ||
-                        (pageSize >= FRIENDLOG_CLOUD_MAX_REQUEST_LIMIT && rawList.length >= requestLimit))
+                        (pageSize >= FRIENDLOG_CLOUD_MAX_REQUEST_LIMIT && rawList.length >= requestLimit) ||
+                        initHint.hasMoreHint)
             );
             const list = supportsCursor && rawList.length > pageSize ? rawList.slice(0, pageSize) : rawList;
+            if (rawList.length <= pageSize && initHint.hasMoreHint) {
+                setFriendLogCloudContinuation(initHint);
+            } else {
+                clearFriendLogCloudContinuation();
+            }
 
             friendLogTable.value.data = list;
             friendLogTable.value.historyExpanded = Boolean(supportsDateNav && (dateFrom || dateTo));
@@ -1088,7 +1269,10 @@ export const useFriendStore = defineStore('Friend', () => {
         }
         const epoch = friendLogLoadEpoch;
         try {
-            const recent = await database.getFriendLogHistory({ limit: 50 });
+            await friendFiltersReady;
+            if (epoch !== friendLogLoadEpoch) return;
+            const filterParams = getFriendLogServerFilters();
+            const recent = await database.getFriendLogHistory({ limit: 50, ...filterParams });
             if (epoch !== friendLogLoadEpoch || !Array.isArray(recent) || recent.length === 0) return;
             const { dateFrom, dateTo } = friendLogTable.value;
             const friendLogKey = (r) =>
@@ -1099,8 +1283,9 @@ export const useFriendStore = defineStore('Friend', () => {
                 if (row?.created_at) {
                     friendLogDateNav.registerRecordedTimestamp(row.created_at);
                 }
-                if (dateFrom && row?.created_at && row.created_at < dateFrom) continue;
-                if (dateTo && row?.created_at && row.created_at > dateTo) continue;
+                const rowTs = row?.created_at;
+                if (dateFrom && rowTs && compareFriendLogTs(rowTs, dateFrom) < 0) continue;
+                if (dateTo && rowTs && compareFriendLogTs(rowTs, dateTo) > 0) continue;
                 const key = friendLogKey(row);
                 if (existingKeys.has(key)) continue;
                 existingKeys.add(key);
@@ -1127,15 +1312,7 @@ export const useFriendStore = defineStore('Friend', () => {
         for (const r of friendLogTable.value.data) {
             const ts = String(r?.created_at ?? '').trim();
             if (!ts) continue;
-            if (!oldest || ts < oldest) oldest = ts;
-        }
-        if (!oldest) {
-            friendLogTable.value.hasMore = false;
-            return 0;
-        }
-        let sameTsCount = 0;
-        for (const r of friendLogTable.value.data) {
-            if (String(r?.created_at ?? '').trim() === oldest) sameTsCount++;
+            if (!oldest || compareFriendLogTs(ts, oldest) < 0) oldest = ts;
         }
         const friendLogKey = (r) =>
             `${String(r?.created_at ?? '')}|${String(r?.type ?? '')}|${String(r?.userId ?? '')}|${String(r?.displayName ?? '')}`;
@@ -1143,57 +1320,112 @@ export const useFriendStore = defineStore('Friend', () => {
         friendLogTable.value.loadingMore = true;
         try {
             const { dateFrom, dateTo } = friendLogTable.value;
+            const filterParams = getFriendLogServerFilters();
             const pageSize = getFriendLogCloudPageSize();
             const existingKeys = new Set(friendLogTable.value.data.map(friendLogKey));
-            let requestLimit = Math.min(FRIENDLOG_CLOUD_MAX_REQUEST_LIMIT, pageSize + Math.min(sameTsCount, 80) + 1);
-            let fetched = await database.getFriendLogHistory({
-                limit: requestLimit,
-                dateFrom,
-                dateTo,
-                beforeCreatedAt: oldest,
-                beforeInclusive: true,
-                throwOnError: true
-            });
-            if (epoch !== friendLogLoadEpoch) return 0;
 
-            const newRows = [];
-            for (const row of Array.isArray(fetched) ? fetched : []) {
-                const key = friendLogKey(row);
-                if (existingKeys.has(key)) continue;
-                existingKeys.add(key);
-                newRows.push(row);
-            }
-
-            if (newRows.length === 0 && Array.isArray(fetched) && fetched.length >= requestLimit) {
-                requestLimit = Math.min(FRIENDLOG_CLOUD_MAX_REQUEST_LIMIT, pageSize + 1);
-                fetched = await database.getFriendLogHistory({
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const cursorBefore = friendLogCloudNextCursor || oldest;
+                if (!cursorBefore) {
+                    clearFriendLogCloudContinuation();
+                    friendLogTable.value.hasMore = false;
+                    return 0;
+                }
+                let sameTsCount = 0;
+                const cursorMs = parseFriendLogTsMs(cursorBefore);
+                for (const r of friendLogTable.value.data) {
+                    const ts = String(r?.created_at ?? '').trim();
+                    if (!ts) continue;
+                    if (ts === cursorBefore || (Number.isFinite(cursorMs) && parseFriendLogTsMs(ts) === cursorMs)) {
+                        sameTsCount++;
+                    }
+                }
+                const prevNextCursor = friendLogCloudNextCursor;
+                const prevNextInclusive = friendLogCloudNextInclusive;
+                const prevSkipChunks = friendLogCloudNextSkipChunks;
+                const prevDeferredRows = friendLogCloudNextDeferredRows;
+                let requestLimit = Math.min(FRIENDLOG_CLOUD_MAX_REQUEST_LIMIT, pageSize + Math.min(sameTsCount, 80) + 1);
+                let fetched = await database.getFriendLogHistory({
                     limit: requestLimit,
                     dateFrom,
                     dateTo,
-                    beforeCreatedAt: oldest,
-                    beforeInclusive: false,
+                    beforeCreatedAt: cursorBefore,
+                    beforeInclusive: prevNextCursor ? prevNextInclusive : true,
+                    ...(prevNextCursor && prevSkipChunks.length > 0 ? { skipChunks: prevSkipChunks } : {}),
+                    ...(prevNextCursor && prevDeferredRows.length > 0 ? { deferredRows: prevDeferredRows } : {}),
+                    ...filterParams,
                     throwOnError: true
                 });
                 if (epoch !== friendLogLoadEpoch) return 0;
+
+                const newRows = [];
                 for (const row of Array.isArray(fetched) ? fetched : []) {
                     const key = friendLogKey(row);
                     if (existingKeys.has(key)) continue;
                     existingKeys.add(key);
                     newRows.push(row);
                 }
-            }
 
-            if (newRows.length > 0) {
-                const hasExtraInBatch = newRows.length > pageSize;
-                const pageRows = hasExtraInBatch ? newRows.slice(0, pageSize) : newRows;
-                friendLogTable.value.data = [...friendLogTable.value.data, ...pageRows];
-                friendLogTable.value.historyExpanded = true;
-                friendLogTable.value.hasMore =
-                    hasExtraInBatch || (Array.isArray(fetched) && fetched.length >= requestLimit);
-                return pageRows.length;
-            }
+                if (
+                    newRows.length === 0 &&
+                    !prevNextCursor &&
+                    Array.isArray(fetched) &&
+                    fetched.length >= requestLimit
+                ) {
+                    requestLimit = Math.min(FRIENDLOG_CLOUD_MAX_REQUEST_LIMIT, pageSize + 1);
+                    fetched = await database.getFriendLogHistory({
+                        limit: requestLimit,
+                        dateFrom,
+                        dateTo,
+                        beforeCreatedAt: cursorBefore,
+                        beforeInclusive: false,
+                        ...filterParams,
+                        throwOnError: true
+                    });
+                    if (epoch !== friendLogLoadEpoch) return 0;
+                    for (const row of Array.isArray(fetched) ? fetched : []) {
+                        const key = friendLogKey(row);
+                        if (existingKeys.has(key)) continue;
+                        existingKeys.add(key);
+                        newRows.push(row);
+                    }
+                }
 
-            friendLogTable.value.hasMore = false;
+                const hint = readCloudContinuationHint(fetched);
+                if (newRows.length > 0) {
+                    const hasExtraInBatch = newRows.length > pageSize;
+                    const pageRows = hasExtraInBatch ? newRows.slice(0, pageSize) : newRows;
+                    friendLogTable.value.data = [...friendLogTable.value.data, ...pageRows];
+                    friendLogTable.value.historyExpanded = true;
+                    if (!hasExtraInBatch && hint.hasMoreHint) {
+                        setFriendLogCloudContinuation(hint);
+                    } else {
+                        clearFriendLogCloudContinuation();
+                    }
+                    friendLogTable.value.hasMore =
+                        hasExtraInBatch ||
+                        (Array.isArray(fetched) && fetched.length >= requestLimit) ||
+                        Boolean(friendLogCloudNextCursor);
+                    return pageRows.length;
+                }
+
+                const prevSkipSet = new Set(prevSkipChunks);
+                const cursorAdvanced = Boolean(hint.hasMoreHint && compareFriendLogTs(hint.nextCursor, cursorBefore) < 0);
+                const skipAdvanced = Boolean(
+                    hint.hasMoreHint &&
+                        compareFriendLogTs(hint.nextCursor, cursorBefore) === 0 &&
+                        hint.nextSkipChunks.some((k) => !prevSkipSet.has(k))
+                );
+                if (cursorAdvanced || skipAdvanced) {
+                    setFriendLogCloudContinuation(hint);
+                    friendLogTable.value.hasMore = true;
+                    continue;
+                }
+
+                clearFriendLogCloudContinuation();
+                friendLogTable.value.hasMore = false;
+                return 0;
+            }
             return 0;
         } catch (err) {
             console.warn('[friend] Failed to load older friend log history:', err);
@@ -1564,6 +1796,7 @@ export const useFriendStore = defineStore('Friend', () => {
         resetDerivedDebugCounters,
         getDerivedDebugCounters,
         initFriendLogHistoryTable,
+        applyFriendLogFilters,
         refreshRecentFriendLogHistory,
         loadMoreFriendLogHistory,
         setFriendLogPageSize,

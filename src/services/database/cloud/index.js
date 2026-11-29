@@ -607,6 +607,18 @@ export function createCloudDatabase(dbVars) {
             if (month) {
                 params.set('month', month);
             }
+            const types = Array.isArray(options?.types)
+                ? options.types.map((t) => String(t || '').trim()).filter(Boolean)
+                : [];
+            if (types.length > 0) {
+                params.set('types', types.join(','));
+            }
+            const excludeTypes = Array.isArray(options?.excludeTypes)
+                ? options.excludeTypes.map((t) => String(t || '').trim()).filter(Boolean)
+                : [];
+            if (excludeTypes.length > 0) {
+                params.set('excludeTypes', excludeTypes.join(','));
+            }
             const req = cloudFetch(`/api/history/dates?${params.toString()}`);
             return options?.throwOnError ? await req : await req.catch(() => null);
         },
@@ -1224,26 +1236,16 @@ export function createCloudDatabase(dbVars) {
         },
         async getFriendLogHistory(options = {}) {
             const limit = Math.min(Math.max(Number(options?.limit) || 300, 1), 500);
-            const params = new URLSearchParams({ limit: String(limit) });
             const dateFrom = String(options?.dateFrom || '').trim();
             const dateTo = String(options?.dateTo || '').trim();
-            if (dateFrom) {
-                params.set('dateFrom', dateFrom);
-            }
-            if (dateTo) {
-                params.set('dateTo', dateTo);
-            }
-            const beforeCreatedAt = String(options?.beforeCreatedAt || '').trim();
-            if (beforeCreatedAt) {
-                params.set('beforeCreatedAt', beforeCreatedAt);
-                if (options?.beforeInclusive) {
-                    params.set('beforeInclusive', '1');
-                }
-            }
-            const req = cloudFetch(`/api/friend-log/history?${params.toString()}`);
-            const rows = options?.throwOnError ? await req : await req.catch(() => []);
-            if (!Array.isArray(rows)) return [];
-            return rows.map((r) => ({
+            const types = Array.isArray(options?.types)
+                ? options.types.map((t) => String(t || '').trim()).filter(Boolean)
+                : [];
+            const excludeTypes = Array.isArray(options?.excludeTypes)
+                ? options.excludeTypes.map((t) => String(t || '').trim()).filter(Boolean)
+                : [];
+
+            const mapFriendLogRow = (r) => ({
                 rowId: r.id,
                 created_at: r.created_at,
                 type: r.type,
@@ -1253,7 +1255,162 @@ export function createCloudDatabase(dbVars) {
                 trustLevel: r.trust_level,
                 previousTrustLevel: r.previous_trust_level,
                 friendNumber: r.friend_number
-            }));
+            });
+            const friendLogKey = (r) =>
+                `${String(r?.created_at ?? '')}|${String(r?.type ?? '')}|${String(r?.userId ?? '')}|${String(r?.displayName ?? '')}`;
+
+            const parseTsMs = (raw) => {
+                if (typeof raw !== 'string') return Number.NaN;
+                const t = raw.trim();
+                return t ? Date.parse(t) : Number.NaN;
+            };
+            const compareTs = (a, b) => {
+                const msA = parseTsMs(a);
+                const msB = parseTsMs(b);
+                if (Number.isFinite(msA) && Number.isFinite(msB) && msA !== msB) {
+                    return msA - msB;
+                }
+                return String(a ?? '').localeCompare(String(b ?? ''));
+            };
+
+            const normalizeSkipChunks = (raw) => {
+                if (!Array.isArray(raw)) return [];
+                const seen = new Set();
+                for (const item of raw) {
+                    if (typeof item !== 'string') continue;
+                    const clean = item.trim();
+                    if (/^(?:core_archive_chunks|legacy_core_chunks):[AL]:\d+$/.test(clean)) {
+                        seen.add(clean);
+                        if (seen.size >= 200) break;
+                    }
+                }
+                return Array.from(seen);
+            };
+
+            const collected = [];
+            const seenKeys = new Set();
+            if (Array.isArray(options?.deferredRows)) {
+                for (const prev of options.deferredRows) {
+                    if (!prev || typeof prev !== 'object') continue;
+                    const key = friendLogKey(prev);
+                    if (seenKeys.has(key)) continue;
+                    seenKeys.add(key);
+                    collected.push(prev);
+                }
+            }
+            let cursor = String(options?.beforeCreatedAt || '').trim();
+            let inclusive = Boolean(options?.beforeInclusive);
+            let skipChunks = normalizeSkipChunks(options?.skipChunks);
+            let remainingTruncated = false;
+            let remainingNextCursor = '';
+            let stalledNoProgress = false;
+            const maxContinuationHops = 5;
+
+            for (let hop = 0; hop < maxContinuationHops; hop++) {
+                const params = new URLSearchParams({
+                    limit: String(limit),
+                    includeDeferred: '1'
+                });
+                if (dateFrom) {
+                    params.set('dateFrom', dateFrom);
+                }
+                if (dateTo) {
+                    params.set('dateTo', dateTo);
+                }
+                if (cursor) {
+                    params.set('beforeCreatedAt', cursor);
+                    if (inclusive) {
+                        params.set('beforeInclusive', '1');
+                    }
+                }
+                if (skipChunks.length > 0) {
+                    params.set('skipChunks', skipChunks.join(','));
+                }
+                if (types.length > 0) {
+                    params.set('types', types.join(','));
+                }
+                if (excludeTypes.length > 0) {
+                    params.set('excludeTypes', excludeTypes.join(','));
+                }
+                const req = cloudFetch(`/api/friend-log/history?${params.toString()}`, { rawEnvelope: true });
+                const envelope = options?.throwOnError ? await req : await req.catch(() => null);
+                const rawRows = Array.isArray(envelope)
+                    ? envelope
+                    : Array.isArray(envelope?.data)
+                      ? envelope.data
+                      : null;
+                if (!rawRows) {
+                    if (hop === 0) return [];
+                    break;
+                }
+                const deferredRows =
+                    envelope && !Array.isArray(envelope) && Array.isArray(envelope.deferredRows)
+                        ? envelope.deferredRows
+                        : [];
+                for (const item of [...rawRows, ...deferredRows]) {
+                    const mappedItem = mapFriendLogRow(item);
+                    const key = friendLogKey(mappedItem);
+                    if (seenKeys.has(key)) continue;
+                    seenKeys.add(key);
+                    collected.push(mappedItem);
+                }
+                const hopTruncated = Boolean(envelope && !Array.isArray(envelope) && envelope.truncated);
+                const hopNextCursor =
+                    envelope && !Array.isArray(envelope) && typeof envelope.nextCursor === 'string'
+                        ? envelope.nextCursor.trim()
+                        : '';
+                const hopNextSkipChunks =
+                    envelope && !Array.isArray(envelope) && Array.isArray(envelope.nextSkipChunks)
+                        ? normalizeSkipChunks(envelope.nextSkipChunks)
+                        : [];
+                remainingTruncated = hopTruncated && Boolean(hopNextCursor);
+                remainingNextCursor = hopNextCursor;
+
+                const finalizedSoFar = remainingTruncated
+                    ? collected.filter((r) => compareTs(r.created_at, remainingNextCursor) > 0)
+                    : collected;
+
+                if (finalizedSoFar.length >= limit || !remainingTruncated) {
+                    break;
+                }
+                const cursorAdvanced = !cursor || compareTs(hopNextCursor, cursor) < 0;
+                const currentSkipSet = new Set(skipChunks);
+                const skipAdvanced = hopNextSkipChunks.some((k) => !currentSkipSet.has(k));
+                if (!cursorAdvanced && !skipAdvanced) {
+                    stalledNoProgress = true;
+                    break;
+                }
+                if (cursorAdvanced) {
+                    cursor = hopNextCursor;
+                    inclusive = true;
+                }
+                skipChunks = hopNextSkipChunks;
+            }
+
+            const resultRows = remainingTruncated
+                ? collected.filter((r) => compareTs(r.created_at, remainingNextCursor) > 0)
+                : collected;
+            if (resultRows.length > 1) {
+                resultRows.sort((a, b) => {
+                    const cmp = compareTs(b.created_at, a.created_at);
+                    if (cmp !== 0) return cmp;
+                    return Number(b.rowId ?? 0) - Number(a.rowId ?? 0);
+                });
+            }
+            const out = resultRows.slice(0, limit);
+            if (resultRows.length < limit && remainingTruncated && !stalledNoProgress && cursor) {
+                const pendingDeferredRows = remainingNextCursor
+                    ? collected.filter((r) => compareTs(r.created_at, remainingNextCursor) <= 0)
+                    : [];
+                Object.defineProperties(out, {
+                    _cloudHasMore: { value: true, enumerable: false },
+                    _cloudNextCursor: { value: cursor, enumerable: false },
+                    _cloudNextInclusive: { value: inclusive, enumerable: false },
+                    _cloudNextSkipChunks: { value: skipChunks, enumerable: false },
+                    _cloudDeferredRows: { value: pendingDeferredRows, enumerable: false }
+                });
+            }
+            return out;
         },
         async addFriendLogHistory(entry) {
             await this.addFriendLogHistoryArray([entry]);

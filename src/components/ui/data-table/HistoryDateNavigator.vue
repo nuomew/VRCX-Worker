@@ -31,10 +31,24 @@
                 <div class="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-border">
                     <div class="inline-flex rounded-md border border-border p-0.5 bg-muted/40">
                         <button
+                            v-if="nav.allowAllMode"
+                            type="button"
+                            data-testid="history-date-mode-all"
+                            :class="[
+                                'px-2.5 py-1 text-xs rounded-sm transition-colors cursor-pointer whitespace-nowrap shrink-0',
+                                nav.mode.value === 'all'
+                                    ? 'bg-background text-foreground shadow-xs font-medium'
+                                    : 'text-muted-foreground hover:text-foreground'
+                            ]"
+                            :disabled="isBusy"
+                            @click="handleModeSwitch('all')">
+                            {{ t('table.pagination.date_mode_all') }}
+                        </button>
+                        <button
                             type="button"
                             data-testid="history-date-mode-day"
                             :class="[
-                                'px-2.5 py-1 text-xs rounded-sm transition-colors cursor-pointer',
+                                'px-2.5 py-1 text-xs rounded-sm transition-colors cursor-pointer whitespace-nowrap shrink-0',
                                 nav.mode.value === 'day'
                                     ? 'bg-background text-foreground shadow-xs font-medium'
                                     : 'text-muted-foreground hover:text-foreground'
@@ -47,7 +61,7 @@
                             type="button"
                             data-testid="history-date-mode-month"
                             :class="[
-                                'px-2.5 py-1 text-xs rounded-sm transition-colors cursor-pointer',
+                                'px-2.5 py-1 text-xs rounded-sm transition-colors cursor-pointer whitespace-nowrap shrink-0',
                                 nav.mode.value === 'month'
                                     ? 'bg-background text-foreground shadow-xs font-medium'
                                     : 'text-muted-foreground hover:text-foreground'
@@ -79,7 +93,7 @@
                     {{ t('table.pagination.date_no_records') }}
                 </div>
 
-                <template v-else-if="nav.mode.value === 'day'">
+                <template v-else-if="nav.mode.value !== 'month'">
                     <div v-if="nav.months.value.length > 0" class="flex items-center gap-2 mb-2">
                         <span class="text-xs text-muted-foreground shrink-0">
                             {{ t('table.pagination.date_recorded_months') }}
@@ -250,13 +264,20 @@
     }
 
     const triggerLabel = computed(() => {
+        if (props.nav.mode.value === 'all') {
+            return t('table.pagination.date_mode_all');
+        }
         if (props.nav.mode.value === 'month') {
             return props.nav.selectedMonth.value || props.nav.maxMonth.value || t('table.pagination.date_select');
         }
         return props.nav.selectedDate.value || props.nav.latestDay.value || t('table.pagination.date_select');
     });
 
-    const calendarModelValue = computed(() => parseYmdToCalendarDate(props.nav.selectedDate.value) ?? undefined);
+    const calendarModelValue = computed(() =>
+        props.nav.mode.value === 'day'
+            ? parseYmdToCalendarDate(props.nav.selectedDate.value) ?? undefined
+            : undefined
+    );
 
     const minCalendarDate = computed(() => {
         const minDay = parseYmdToCalendarDate(props.nav.earliestDay.value);
@@ -364,7 +385,7 @@
         await props.nav.setMode(nextMode);
         syncPlaceholderToSelected();
         const ym = calendarDateToYm(calendarPlaceholder.value);
-        if (nextMode === 'day' && ym) {
+        if (nextMode !== 'month' && ym) {
             await props.nav.ensureMonthDays(ym);
         }
     }

@@ -3212,7 +3212,19 @@
             "last": "最後一頁",
             "more_pages": "更多頁面",
             "load_more": "載入更早紀錄",
-            "loading_more": "載入中..."
+            "loading_more": "載入中...",
+            "date_mode_all": "全部日期",
+            "date_mode_day": "按天",
+            "date_mode_month": "按月",
+            "date_prev": "上一個有紀錄日期",
+            "date_next": "下一個有紀錄日期",
+            "date_select": "選擇紀錄日期",
+            "date_latest": "最新",
+            "date_recorded_months": "有紀錄的月份",
+            "date_month_days_count": "本月 {count} 天有紀錄",
+            "date_no_records_month": "本月無紀錄",
+            "date_no_records": "暫無歷史紀錄",
+            "date_loading": "正在讀取日期..."
         },
         "feed": {
             "date": "時間",

@@ -3562,6 +3562,7 @@
             "more_pages": "更多页面",
             "load_more": "加载更早记录",
             "loading_more": "正在加载...",
+            "date_mode_all": "全部日期",
             "date_mode_day": "按天",
             "date_mode_month": "按月",
             "date_prev": "上一个有记录日期",

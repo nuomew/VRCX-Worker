@@ -796,4 +796,654 @@ describe('Cloud history cursor pagination (adapter + Feed store)', () => {
 
         mockDb.supportsHistoryDateNavigation = false;
     });
+
+    it('passes types/excludeTypes in cloud friend-log & history/dates adapter and steps through intermediate 2026 months without jumping to 2025', async () => {
+        const requests = [];
+        fetchSpy.mockImplementation(async (url) => {
+            requests.push(String(url));
+            return new Response(JSON.stringify({ ok: true, data: [] }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' }
+            });
+        });
+
+        const cloudDb = createCloudDatabase({ userId: 'usr_owner', maxTableSize: 500 });
+        await cloudDb.getHistoryDates('friendlog', {
+            tzOffsetMinutes: -480,
+            types: ['Unfriend'],
+            excludeTypes: ['DisplayName']
+        });
+        await cloudDb.getFriendLogHistory({
+            limit: 21,
+            types: ['Unfriend'],
+            excludeTypes: []
+        });
+
+        expect(requests[0]).toContain('/api/history/dates?');
+        expect(requests[0]).toContain('scope=friendlog');
+        expect(requests[0]).toContain('types=Unfriend');
+        expect(requests[0]).toContain('excludeTypes=DisplayName');
+        expect(requests[1]).toContain('/api/friend-log/history?');
+        expect(requests[1]).toContain('limit=21');
+        expect(requests[1]).toContain('types=Unfriend');
+        expect(requests[1]).not.toContain('excludeTypes=');
+
+        const { createHistoryDateController } = await import('../../composables/useHistoryDateNavigation.js');
+        let activeFilter = { types: [], excludeTypes: [] };
+        const selections = [];
+        const recordedMonthsAll = [
+            { month: '2026-11', approxRows: 1 },
+            { month: '2026-10', approxRows: 1 },
+            { month: '2026-09', approxRows: 1 },
+            { month: '2025-11', approxRows: 1 }
+        ];
+        const daysMapAll = {
+            '2026-11': ['2026-11-28'],
+            '2026-10': ['2026-10-05'],
+            '2026-09': ['2026-09-21'],
+            '2025-11': ['2025-11-12']
+        };
+        const recordedMonthsUnfriend = [
+            { month: '2026-09', approxRows: 1 },
+            { month: '2026-03', approxRows: 1 }
+        ];
+        const daysMapUnfriend = {
+            '2026-09': ['2026-09-21'],
+            '2026-03': ['2026-03-04']
+        };
+
+        mockDb.supportsHistoryDateNavigation = true;
+        mockDb.getHistoryDates.mockImplementation(async (_scope, opts = {}) => {
+            const isUnfriend = Array.isArray(opts.types) && opts.types.includes('Unfriend');
+            const months = isUnfriend ? recordedMonthsUnfriend : recordedMonthsAll;
+            const dMap = isUnfriend ? daysMapUnfriend : daysMapAll;
+            if (opts.month) {
+                return { activeMonth: opts.month, days: dMap[opts.month] || [] };
+            }
+            const firstMonth = months[0].month;
+            const days = dMap[firstMonth] || [];
+            return {
+                months,
+                minMonth: months[months.length - 1].month,
+                maxMonth: firstMonth,
+                activeMonth: firstMonth,
+                days,
+                latestDay: days[days.length - 1] || '',
+                earliestDay: months[months.length - 1].month + '-01'
+            };
+        });
+
+        const ctrl = createHistoryDateController(
+            'friendlog',
+            async (sel) => {
+                selections.push(sel.value);
+            },
+            {
+                getFilterParams: () => activeFilter
+            }
+        );
+
+        await ctrl.ensureInitialized();
+        expect(ctrl.selectedDate.value).toBe('2026-11-28');
+        await ctrl.goOlder();
+        expect(ctrl.selectedDate.value).toBe('2026-10-05');
+        await ctrl.goOlder();
+        expect(ctrl.selectedDate.value).toBe('2026-09-21');
+        await ctrl.goOlder();
+        expect(ctrl.selectedDate.value).toBe('2025-11-12');
+
+        // Apply Unfriend filter in Month mode -> preserves mode, resets date nav and jumps straight to Unfriend dates
+        await ctrl.setMode('month');
+        activeFilter = { types: ['Unfriend'], excludeTypes: [] };
+        ctrl.reset({ preserveMode: true });
+        await ctrl.ensureInitialized();
+        expect(ctrl.mode.value).toBe('month');
+        expect(ctrl.selectedMonth.value).toBe('2026-09');
+        await ctrl.goOlder();
+        expect(ctrl.selectedMonth.value).toBe('2026-03');
+        expect(selections).toEqual(['2026-10-05', '2026-09-21', '2025-11-12', '2025-11', '2026-03']);
+
+        // Verify epoch isolation: slow pre-reset in-flight response MUST NOT overwrite post-reset state or kill loadingIndex
+        let resolveStale;
+        let resolveFresh;
+        mockDb.getHistoryDates.mockReset();
+        mockDb.getHistoryDates
+            .mockImplementationOnce(
+                () =>
+                    new Promise((r) => {
+                        resolveStale = r;
+                    })
+            )
+            .mockImplementationOnce(
+                () =>
+                    new Promise((r) => {
+                        resolveFresh = r;
+                    })
+            );
+
+        ctrl.reset({ preserveMode: false });
+        const stalePromise = ctrl.ensureInitialized();
+        ctrl.reset({ preserveMode: false });
+        const freshPromise = ctrl.ensureInitialized();
+        expect(ctrl.loadingIndex.value).toBe(true);
+
+        resolveStale({
+            months: [{ month: '2025-01', approxRows: 1 }],
+            minMonth: '2025-01',
+            maxMonth: '2025-01',
+            activeMonth: '2025-01',
+            days: ['2025-01-01'],
+            latestDay: '2025-01-01',
+            earliestDay: '2025-01-01'
+        });
+        await stalePromise;
+        // Stale response must neither pollute selectedDate nor prematurely turn off loadingIndex
+        expect(ctrl.selectedDate.value).toBe('');
+        expect(ctrl.loadingIndex.value).toBe(true);
+
+        resolveFresh({
+            months: [{ month: '2026-11', approxRows: 1 }],
+            minMonth: '2026-11',
+            maxMonth: '2026-11',
+            activeMonth: '2026-11',
+            days: ['2026-11-28'],
+            latestDay: '2026-11-28',
+            earliestDay: '2026-11-28'
+        });
+        await freshPromise;
+        expect(ctrl.loadingIndex.value).toBe(false);
+        expect(ctrl.selectedDate.value).toBe('2026-11-28');
+
+        // Verify empty-activeYm skips re-fetching same month and checks next recorded month directly
+        const fallbackQueries = [];
+        mockDb.getHistoryDates.mockImplementation(async (_scope, opts = {}) => {
+            fallbackQueries.push(opts.month || 'overview');
+            if (!opts.month) {
+                return {
+                    months: [
+                        { month: '2026-11', approxRows: 1 },
+                        { month: '2026-10', approxRows: 1 }
+                    ],
+                    minMonth: '2026-10',
+                    maxMonth: '2026-11',
+                    activeMonth: '2026-11',
+                    days: [],
+                    latestDay: '',
+                    earliestDay: '2026-10-05'
+                };
+            }
+            return { activeMonth: opts.month, days: opts.month === '2026-10' ? ['2026-10-05'] : [] };
+        });
+        ctrl.reset({ preserveMode: false });
+        await ctrl.ensureInitialized();
+        expect(fallbackQueries).toEqual(['overview', '2026-10']);
+        expect(ctrl.selectedDate.value).toBe('2026-10-05');
+
+        // Verify allowAllMode / defaultMode:'all' & automatic re-fetch when overview returns daysPartial:true
+        const allSelections = [];
+        const partialQueries = [];
+        mockDb.getHistoryDates.mockImplementation(async (_scope, opts = {}) => {
+            partialQueries.push(opts.month || 'overview');
+            if (!opts.month) {
+                return {
+                    months: [
+                        { month: '2026-11', approxRows: 12 },
+                        { month: '2026-10', approxRows: 4 }
+                    ],
+                    minMonth: '2026-10',
+                    maxMonth: '2026-11',
+                    activeMonth: '2026-11',
+                    days: ['2026-11-20'],
+                    daysPartial: true,
+                    latestDay: '2026-11-20',
+                    earliestDay: '2026-10-05'
+                };
+            }
+            return {
+                activeMonth: opts.month,
+                days: ['2026-11-05', '2026-11-12', '2026-11-20'],
+                daysPartial: false
+            };
+        });
+        const allCtrl = createHistoryDateController(
+            'friendlog',
+            async (sel) => {
+                allSelections.push(sel);
+            },
+            { defaultMode: 'all', allowAllMode: true }
+        );
+        const initBounds = await allCtrl.ensureInitialized();
+        expect(allCtrl.mode.value).toBe('all');
+        expect(allCtrl.allowAllMode).toBe(true);
+        expect(initBounds).toBeNull();
+        expect(allCtrl.canGoOlder.value).toBe(false);
+        expect(allCtrl.canGoNewer.value).toBe(false);
+        expect(allCtrl.isViewingLatest.value).toBe(true);
+        expect(allCtrl.selectedDate.value).toBe('2026-11-20');
+
+        // Because overview returned daysPartial=true, ensureMonthDays('2026-11') must re-fetch full days once, then cache
+        const fullNovDays = await allCtrl.ensureMonthDays('2026-11');
+        expect(fullNovDays).toEqual(['2026-11-05', '2026-11-12', '2026-11-20']);
+        await allCtrl.ensureMonthDays('2026-11');
+        expect(partialQueries).toEqual(['overview', '2026-11']);
+
+        await allCtrl.setMode('day');
+        await allCtrl.setMode('month');
+        await allCtrl.setMode('all');
+        expect(allSelections.map((s) => [s.mode, s.dateFrom === '', s.dateTo === ''])).toEqual([
+            ['day', false, false],
+            ['month', false, false],
+            ['all', true, true]
+        ]);
+
+        // Verify goOlder/goNewer/goLatest stay locked in 'all' mode
+        await allCtrl.goOlder();
+        await allCtrl.goNewer();
+        await allCtrl.goLatest();
+        expect(allCtrl.mode.value).toBe('all');
+
+        // Verify persistent partialMonths re-fetch when ensureMonthDays also returns daysPartial:true,
+        // and verify navEpoch / monthSeqMap isolation prevents stale slow responses from overwriting resets or force refreshes
+        let partialCallNum = 0;
+        let resolveSlowForce;
+        let resolveFastForce;
+        mockDb.getHistoryDates.mockImplementation(async (_scope, opts = {}) => {
+            if (opts?.month === '2026-10') {
+                partialCallNum++;
+                if (partialCallNum <= 2) {
+                    return new Promise((resolve) => {
+                        if (partialCallNum === 1) resolveSlowForce = resolve;
+                        else resolveFastForce = resolve;
+                    });
+                }
+                return { activeMonth: '2026-10', days: ['2026-10-01', '2026-10-15'], daysPartial: false };
+            }
+            if (opts?.month === '2026-11') {
+                return { activeMonth: '2026-11', days: ['2026-11-20'], daysPartial: true };
+            }
+            return {
+                months: [
+                    { month: '2026-11', approxRows: 10 },
+                    { month: '2026-10', approxRows: 10 }
+                ],
+                minMonth: '2026-10',
+                maxMonth: '2026-11',
+                activeMonth: '2026-11',
+                days: ['2026-11-20'],
+                daysPartial: true,
+                latestDay: '2026-11-20',
+                earliestDay: '2026-10-01'
+            };
+        });
+        await allCtrl.ensureMonthDays('2026-11', true);
+        // Second call to ensureMonthDays('2026-11') MUST still query again because server returned daysPartial:true
+        mockDb.getHistoryDates.mockClear();
+        await allCtrl.ensureMonthDays('2026-11');
+        expect(mockDb.getHistoryDates).toHaveBeenCalledTimes(1);
+
+        // Concurrent force=true on 2026-10: faster newer response wins, slower older response MUST NOT overwrite it
+        const pSlow = allCtrl.ensureMonthDays('2026-10', true);
+        const pFast = allCtrl.ensureMonthDays('2026-10', true);
+        resolveFastForce({ activeMonth: '2026-10', days: ['2026-10-15', '2026-10-20'], daysPartial: false });
+        await pFast;
+        resolveSlowForce({ activeMonth: '2026-10', days: ['2026-10-01'], daysPartial: true });
+        await pSlow;
+        expect(allCtrl.getDaysForMonth('2026-10')).toEqual(['2026-10-15', '2026-10-20']);
+
+        // navEpoch across setMode('day'): reset() mid-flight cancels mode flip cleanly
+        let holdInitResolve;
+        mockDb.getHistoryDates.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    holdInitResolve = resolve;
+                })
+        );
+        allCtrl.reset();
+        const modePromise = allCtrl.setMode('day');
+        allCtrl.reset(); // bumps navEpoch -> stays 'all'
+        holdInitResolve({
+            months: [{ month: '2026-11', approxRows: 1 }],
+            minMonth: '2026-11',
+            maxMonth: '2026-11',
+            activeMonth: '2026-11',
+            days: ['2026-11-20'],
+            latestDay: '2026-11-20',
+            earliestDay: '2026-11-20'
+        });
+        await modePromise;
+        expect(allCtrl.mode.value).toBe('all');
+
+        // Mount real HistoryDateNavigator.vue component with allowAllMode:true vs allowAllMode:false
+        const HistoryDateNavigator = (await import('../../components/ui/data-table/HistoryDateNavigator.vue')).default;
+        mockDb.getHistoryDates.mockImplementation(async () => ({
+            months: [{ month: '2026-11', approxRows: 3 }],
+            minMonth: '2026-11',
+            maxMonth: '2026-11',
+            activeMonth: '2026-11',
+            days: ['2026-11-20'],
+            latestDay: '2026-11-20',
+            earliestDay: '2026-11-20'
+        }));
+        const uiSelections = [];
+        const uiNavAll = createHistoryDateController(
+            'friendlog',
+            async (sel) => uiSelections.push(sel.mode),
+            { defaultMode: 'all', allowAllMode: true }
+        );
+        await uiNavAll.ensureInitialized();
+        const navWrapperAll = mount(HistoryDateNavigator, {
+            props: { nav: uiNavAll },
+            global: {
+                stubs: {
+                    Popover: { template: '<div><slot /></div>' },
+                    PopoverTrigger: { template: '<div><slot /></div>' },
+                    PopoverContent: { template: '<div><slot /></div>' },
+                    Calendar: { template: '<div data-testid="stub-cal" />' }
+                }
+            }
+        });
+        expect(navWrapperAll.get('[data-testid="history-date-trigger"]').text()).toContain('table.pagination.date_mode_all');
+        const allBtn = navWrapperAll.get('[data-testid="history-date-mode-all"]');
+        expect(allBtn.classes()).toContain('whitespace-nowrap');
+        expect(allBtn.classes()).toContain('shrink-0');
+        expect(navWrapperAll.get('[data-testid="history-date-mode-day"]').classes()).toContain('whitespace-nowrap');
+        expect(navWrapperAll.get('[data-testid="history-date-mode-month"]').classes()).toContain('whitespace-nowrap');
+        await navWrapperAll.get('[data-testid="history-date-mode-day"]').trigger('click');
+        await nextTick();
+        await allBtn.trigger('click');
+        await nextTick();
+        expect(uiSelections).toEqual(['day', 'all']);
+
+        // Mount HistoryDateNavigator.vue for allowAllMode:false (`feed`) -> 'all' button must remain absent
+        const uiNavDay = createHistoryDateController('feed', async () => {});
+        await uiNavDay.ensureInitialized();
+        const navWrapperDay = mount(HistoryDateNavigator, {
+            props: { nav: uiNavDay },
+            global: {
+                stubs: {
+                    Popover: { template: '<div><slot /></div>' },
+                    PopoverTrigger: { template: '<div><slot /></div>' },
+                    PopoverContent: { template: '<div><slot /></div>' },
+                    Calendar: { template: '<div data-testid="stub-cal" />' }
+                }
+            }
+        });
+        expect(navWrapperDay.find('[data-testid="history-date-mode-all"]').exists()).toBe(false);
+
+        // Verify cloudDb.getFriendLogHistory bounded continuation hops when backend hits 14-chunk limit (`truncated: true, nextCursor`)
+        let hopCount = 0;
+        fetchSpy.mockImplementation(async (url) => {
+            hopCount++;
+            const u = new URL(String(url), 'http://localhost');
+            if (hopCount === 1) {
+                return new Response(
+                    JSON.stringify({
+                        ok: true,
+                        data: Array.from({ length: 14 }, (_, i) => ({
+                            id: 100 - i,
+                            created_at: `2026-11-${String(20 - i).padStart(2, '0')}T10:00:00.000Z`,
+                            type: 'Unfriend',
+                            user_id: `u_${i}`,
+                            display_name: `Hop1_${i}`
+                        })),
+                        truncated: true,
+                        nextCursor: '2026-11-05T10:00:00.000Z'
+                    }),
+                    { status: 200, headers: { 'Content-Type': 'application/json' } }
+                );
+            }
+            expect(u.searchParams.get('beforeCreatedAt')).toBe('2026-11-05T10:00:00.000Z');
+            expect(u.searchParams.get('beforeInclusive')).toBe('1');
+            return new Response(
+                JSON.stringify({
+                    ok: true,
+                    data: Array.from({ length: 7 }, (_, i) => ({
+                        id: 80 - i,
+                        created_at: `2026-10-${String(25 - i).padStart(2, '0')}T10:00:00.000Z`,
+                        type: 'Unfriend',
+                        user_id: `u2_${i}`,
+                        display_name: `Hop2_${i}`
+                    }))
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+        });
+        const hopMerged = await cloudDb.getFriendLogHistory({ limit: 21, types: ['Unfriend'] });
+        expect(hopCount).toBe(2);
+        expect(hopMerged.length).toBe(21);
+        expect(hopMerged[0].displayName).toBe('Hop1_0');
+        expect(hopMerged[20].displayName).toBe('Hop2_6');
+
+        // When all 5 hops remain truncated with < limit rows, preserve non-enumerable _cloudHasMore / _cloudNextCursor / _cloudNextSkipChunks
+        hopCount = 0;
+        fetchSpy.mockImplementation(async () => {
+            hopCount++;
+            return new Response(
+                JSON.stringify({
+                    ok: true,
+                    data: [
+                        {
+                            id: 200 - hopCount,
+                            created_at: `2026-0${9 - hopCount}-01T00:00:00.000Z`,
+                            type: 'Unfriend',
+                            user_id: `u_deep_${hopCount}`,
+                            display_name: `Deep_${hopCount}`
+                        }
+                    ],
+                    truncated: true,
+                    nextCursor: `2026-0${8 - hopCount}-01T00:00:00.000Z`
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+        });
+        const deepRows = await cloudDb.getFriendLogHistory({ limit: 21, types: ['Unfriend'] });
+        expect(hopCount).toBe(5);
+        expect(deepRows.length).toBe(5);
+        expect(deepRows._cloudHasMore).toBe(true);
+        expect(deepRows._cloudNextCursor).toBe('2026-03-01T00:00:00.000Z');
+
+        // Verify includeDeferred=1, deferredRows merging, beforeInclusive preservation, skipChunks forwarding,
+        // and filtering out un-finalized deferred tail rows if still truncated after max hops:
+        const straddleUrls = [];
+        let sHop = 0;
+        fetchSpy.mockImplementation(async (url) => {
+            straddleUrls.push(String(url));
+            sHop++;
+            if (sHop === 1) {
+                return new Response(
+                    JSON.stringify({
+                        ok: true,
+                        data: [],
+                        deferredRows: [
+                            {
+                                id: 10,
+                                created_at: '2026-11-19T10:00:00.000Z',
+                                type: 'Unfriend',
+                                user_id: 'u_s1',
+                                display_name: 'DeferredGood'
+                            },
+                            {
+                                id: 11,
+                                created_at: '2024-06-01T00:00:00.000Z',
+                                type: 'Unfriend',
+                                user_id: 'u_p',
+                                display_name: 'PoisonTail2024'
+                            }
+                        ],
+                        truncated: true,
+                        hasUndecodedStraddler: true,
+                        nextCursor: '2026-11-20T00:00:00.000Z',
+                        nextSkipChunks: ['legacy_core_chunks:L:1', 'legacy_core_chunks:L:2', 'legacy_core_chunks:L:3']
+                    }),
+                    { status: 200, headers: { 'Content-Type': 'application/json' } }
+                );
+            }
+            return new Response(
+                JSON.stringify({
+                    ok: true,
+                    data: [
+                        {
+                            id: 12,
+                            created_at: '2026-11-19T20:00:00.000Z',
+                            type: 'Unfriend',
+                            user_id: 'u_s4',
+                            display_name: 'Hop2Resolved'
+                        }
+                    ],
+                    truncated: false
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+        });
+        const straddleMerged = await cloudDb.getFriendLogHistory({
+            limit: 20,
+            beforeCreatedAt: '2026-11-20T00:00:00.000Z',
+            beforeInclusive: false,
+            types: ['Unfriend']
+        });
+        expect(sHop).toBe(2);
+        expect(straddleUrls[0]).toContain('includeDeferred=1');
+        expect(straddleUrls[0]).not.toContain('beforeInclusive=1');
+        expect(straddleUrls[1]).not.toContain('beforeInclusive=1');
+        expect(straddleUrls[1]).toContain(
+            'skipChunks=legacy_core_chunks%3AL%3A1%2Clegacy_core_chunks%3AL%3A2%2Clegacy_core_chunks%3AL%3A3'
+        );
+        expect(straddleMerged.map((r) => r.displayName)).toEqual([
+            'Hop2Resolved',
+            'DeferredGood',
+            'PoisonTail2024'
+        ]);
+
+        // If 5 hops end still truncated with un-finalized deferredRows <= remainingNextCursor, withhold un-finalized tails,
+        // pass _cloudNextSkipChunks + _cloudDeferredRows, and ensure Call 2 recovers ALL carried-over deferred rows without loss:
+        let capHop = 0;
+        fetchSpy.mockImplementation(async (url) => {
+            capHop++;
+            if (capHop <= 5) {
+                return new Response(
+                    JSON.stringify({
+                        ok: true,
+                        data: [],
+                        deferredRows:
+                            capHop === 1
+                                ? [
+                                      {
+                                          id: 301,
+                                          created_at: '2026-11-19T15:00:00.000Z',
+                                          type: 'Unfriend',
+                                          user_id: 'u_good_19',
+                                          display_name: 'DeferredNov19_FromHop1'
+                                      },
+                                      {
+                                          id: 302,
+                                          created_at: '2024-06-01T00:00:00.000Z',
+                                          type: 'Unfriend',
+                                          user_id: 'u_tail',
+                                          display_name: 'StillDeferredPoison'
+                                      }
+                                  ]
+                                : [],
+                        truncated: true,
+                        hasUndecodedStraddler: true,
+                        nextCursor: '2026-11-20T00:00:00.000Z',
+                        nextSkipChunks: Array.from({ length: capHop }, (_, k) => `legacy_core_chunks:L:${k + 1}`)
+                    }),
+                    { status: 200, headers: { 'Content-Type': 'application/json' } }
+                );
+            }
+            expect(String(url)).toContain(
+                'skipChunks=legacy_core_chunks%3AL%3A1%2Clegacy_core_chunks%3AL%3A2%2Clegacy_core_chunks%3AL%3A3%2Clegacy_core_chunks%3AL%3A4%2Clegacy_core_chunks%3AL%3A5'
+            );
+            return new Response(
+                JSON.stringify({
+                    ok: true,
+                    data: [
+                        {
+                            id: 310,
+                            created_at: '2026-11-18T12:00:00.000Z',
+                            type: 'Unfriend',
+                            user_id: 'u_h6',
+                            display_name: 'Hop6_Nov18'
+                        }
+                    ],
+                    truncated: false
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+        });
+        const capped = await cloudDb.getFriendLogHistory({
+            limit: 20,
+            beforeCreatedAt: '2026-11-20T00:00:00.000Z',
+            beforeInclusive: false,
+            types: ['Unfriend']
+        });
+        expect(capHop).toBe(5);
+        expect(capped).toEqual([]);
+        expect(capped._cloudHasMore).toBe(true);
+        expect(capped._cloudNextCursor).toBe('2026-11-20T00:00:00.000Z');
+        expect(capped._cloudNextInclusive).toBe(false);
+        expect(capped._cloudNextSkipChunks).toEqual([
+            'legacy_core_chunks:L:1',
+            'legacy_core_chunks:L:2',
+            'legacy_core_chunks:L:3',
+            'legacy_core_chunks:L:4',
+            'legacy_core_chunks:L:5'
+        ]);
+        expect(capped._cloudDeferredRows.map((r) => r.displayName)).toEqual([
+            'DeferredNov19_FromHop1',
+            'StillDeferredPoison'
+        ]);
+
+        const recoveredCall2 = await cloudDb.getFriendLogHistory({
+            limit: 20,
+            beforeCreatedAt: capped._cloudNextCursor,
+            beforeInclusive: capped._cloudNextInclusive,
+            skipChunks: capped._cloudNextSkipChunks,
+            deferredRows: capped._cloudDeferredRows,
+            types: ['Unfriend']
+        });
+        expect(capHop).toBe(6);
+        expect(recoveredCall2.map((r) => r.displayName)).toEqual([
+            'DeferredNov19_FromHop1',
+            'Hop6_Nov18',
+            'StillDeferredPoison'
+        ]);
+
+        // When stalledNoProgress triggers mid-loop while remainingTruncated=true, NEVER release un-finalized deferred tail rows
+        let stallHop = 0;
+        fetchSpy.mockImplementation(async () => {
+            stallHop++;
+            return new Response(
+                JSON.stringify({
+                    ok: true,
+                    data: [],
+                    deferredRows: [
+                        {
+                            id: 400 + stallHop,
+                            created_at: '2024-06-01T00:00:00.000Z',
+                            type: 'Unfriend',
+                            user_id: 'u_stall',
+                            display_name: 'StallPoison2024'
+                        }
+                    ],
+                    truncated: true,
+                    hasUndecodedStraddler: true,
+                    nextCursor: '2026-11-20T00:00:00.000Z',
+                    nextSkipChunks: ['legacy_core_chunks:L:1']
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+        });
+        const stalled = await cloudDb.getFriendLogHistory({
+            limit: 20,
+            beforeCreatedAt: '2026-11-20T00:00:00.000Z',
+            beforeInclusive: false,
+            types: ['Unfriend']
+        });
+        expect(stallHop).toBe(2);
+        expect(stalled).toEqual([]);
+        expect(stalled._cloudHasMore).toBeUndefined();
+
+        mockDb.supportsHistoryDateNavigation = false;
+    });
 });
