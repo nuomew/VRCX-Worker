@@ -550,7 +550,7 @@
           </Border>
 
           <!-- Right Live Friends Sidebar (Single-instance slot) -->
-          <Border Grid.Column="2" Width="274"
+          <Border Grid.Column="2" Width="284"
                   IsVisible="{Binding IsFriendsSidebarOpen}"
                   BorderBrush="{DynamicResource AppBorderBrush}"
                   BorderThickness="1,0,0,0">
@@ -826,7 +826,7 @@
                                   </Grid>
                                   <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding LocationDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding SidebarSubtitleFlat}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasSidebarSubtitleFlat}" />
                                   </StackPanel>
                                 </Grid>
                               </Button>
@@ -863,7 +863,7 @@
                                   </Grid>
                                   <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding LocationDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding SidebarSubtitleFlat}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasSidebarSubtitleFlat}" />
                                   </StackPanel>
                                 </Grid>
                               </Button>
@@ -900,7 +900,7 @@
                                   </Grid>
                                   <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding LocationDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding SidebarSubtitleFlat}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasSidebarSubtitleFlat}" />
                                   </StackPanel>
                                 </Grid>
                               </Button>
@@ -937,7 +937,7 @@
                                   </Grid>
                                   <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding LocationDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding SidebarSubtitleFlat}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasSidebarSubtitleFlat}" />
                                   </StackPanel>
                                 </Grid>
                               </Button>
@@ -1294,7 +1294,7 @@
                 <ContentControl x:Name="ArchiveWorkspaceSlot" />
               </Border>
 
-              <Border Grid.Column="1" Width="274" Margin="12,0,0,0" CornerRadius="8"
+              <Border Grid.Column="1" Width="284" Margin="12,0,0,0" CornerRadius="8"
                       IsVisible="{Binding IsFriendsSidebarOpen}"
                       Background="{DynamicResource CardBgBrush}"
                       BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1"

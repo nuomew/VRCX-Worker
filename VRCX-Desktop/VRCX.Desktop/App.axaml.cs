@@ -47,6 +47,8 @@ public sealed partial class App : Application
             _nativeEngine = new DesktopNativeEngine(_configStore);
             _cloudClient = new CloudWorkerClient(_configStore, _vrcDirect);
             _imageCache = new ImageCacheService(_configStore);
+            _imageCache.SetCloudRelayImageFetcher((cfg, url, ct) => _cloudClient.FetchImageBytesViaRelayAsync(cfg, url, ct));
+            _imageCache.SetLocalDirectImageFetcher((cfg, url, ct) => _vrcDirect.TryFetchDirectImageBytesAsync(cfg, url, ct));
 
             var locale = new DesktopLocaleService(initialCfg.ResolveEffectiveLanguage());
             _mainViewModel = new MainViewModel(

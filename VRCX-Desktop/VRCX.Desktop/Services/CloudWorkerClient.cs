@@ -40,7 +40,7 @@ public sealed class CloudApiException : InvalidOperationException
 /// - Routes VRChat API requests directly from this PC via <see cref="LocalVrcDirectClient"/> when `LocalDirectVrcApi=true`
 ///   (or falls back seamlessly to Cloud `/api/vrc/execute` when toggled off)
 /// </summary>
-public sealed class CloudWorkerClient : IDisposable
+public sealed partial class CloudWorkerClient : IDisposable
 {
     private readonly DesktopConfigStore _configStore;
     private readonly RssJsLocalCache _rssCache;
@@ -2124,12 +2124,20 @@ public sealed class CloudWorkerClient : IDisposable
                     Name = o.Value<string>("name") ?? string.Empty,
                     Subtitle = $"{o.Value<string>("shortCode") ?? string.Empty} · {o.Value<int?>("memberCount") ?? 0} 名成员",
                     Extra = o.Value<string>("description") ?? string.Empty,
-                    ThumbnailUrl = o.Value<string>("iconUrl") ?? o.Value<string>("bannerUrl") ?? string.Empty
+                    ThumbnailUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(o.Value<string>("iconUrl") ?? o.Value<string>("bannerUrl"), 128)
                 });
             }
             else
             {
                 var (rank, rankColor) = FriendItem.ResolveTrustFromTags(o["tags"]?.Values<string>());
+                string userThumb = VrchatImageUrlHelper.ResolveUserAvatarThumbUrl(
+                    o.Value<string>("userIcon"),
+                    o.Value<string>("profilePicOverrideThumbnail"),
+                    o.Value<string>("profilePicOverride"),
+                    o.Value<string>("currentAvatarThumbnailImageUrl"),
+                    o.Value<string>("currentAvatarImageUrl"),
+                    128,
+                    o.Value<string>("iconUrl"));
                 list.Add(new SearchResultCard
                 {
                     Kind = "user",
@@ -2138,9 +2146,7 @@ public sealed class CloudWorkerClient : IDisposable
                     Subtitle = FriendItem.ResolveTrustRankZh(rank),
                     TrustColorHex = rankColor,
                     Extra = o.Value<string>("statusDescription") ?? o.Value<string>("bio") ?? string.Empty,
-                    ThumbnailUrl = o.Value<string>("userIcon")?.Length > 0
-                        ? o.Value<string>("userIcon")!
-                        : (o.Value<string>("currentAvatarThumbnailImageUrl") ?? string.Empty)
+                    ThumbnailUrl = userThumb
                 });
             }
         }
@@ -2165,7 +2171,12 @@ public sealed class CloudWorkerClient : IDisposable
     {
         if (string.IsNullOrWhiteSpace(targetUserId)) return false;
         var (code, _, _) = await ExecuteVrchatApiAsync(cfg, "https://api.vrchat.cloud/api/1/auth/user/unplayermoderate", "PUT", new { moderated = targetUserId, type }, ct: ct).ConfigureAwait(false);
-        return code >= 200 && code < 300;
+        if (code >= 200 && code < 300)
+        {
+            InvalidateModerationCache();
+            return true;
+        }
+        return false;
     }
 
     public async Task<(bool Ok, string Message, ModerationRowItem? Created)> AddPlayerModerationAsync(
@@ -2194,6 +2205,7 @@ public sealed class CloudWorkerClient : IDisposable
         {
             return (false, string.IsNullOrWhiteSpace(err) ? $"VRChat API 返回 HTTP {code}" : err, null);
         }
+        InvalidateModerationCache();
         JObject? o = TryParseJsonNoDateMutation(data);
         var created = new ModerationRowItem
         {
@@ -2914,28 +2926,55 @@ public sealed class CloudWorkerClient : IDisposable
             .Take(3));
         string loc = o.Value<string>("location") ?? "offline";
         string worldId = loc.StartsWith("wrld_", StringComparison.Ordinal) ? loc.Split(':')[0] : string.Empty;
-        string avatarUrl = o.Value<string>("userIcon") ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(avatarUrl))
-        {
-            avatarUrl = o.Value<string>("currentAvatarThumbnailImageUrl") ?? o.Value<string>("profilePicOverride") ?? string.Empty;
-        }
+
+        string iconUrl = o.Value<string>("iconUrl") ?? string.Empty;
+        string userIcon = o.Value<string>("userIcon") ?? string.Empty;
+        string ppoThumb = o.Value<string>("profilePicOverrideThumbnail") ?? string.Empty;
+        string ppo = o.Value<string>("profilePicOverride") ?? string.Empty;
+        string avatarThumb = o.Value<string>("currentAvatarThumbnailImageUrl") ?? string.Empty;
+        string avatarImage = o.Value<string>("currentAvatarImageUrl") ?? string.Empty;
+
+        string thumbUrl = VrchatImageUrlHelper.ResolveUserAvatarThumbUrl(userIcon, ppoThumb, ppo, avatarThumb, avatarImage, 128, iconUrl);
+        string fullUrl = VrchatImageUrlHelper.ResolveUserImageFullUrl(userIcon, ppo, avatarImage, avatarThumb, iconUrl);
+
+        var bioLinks = o["bioLinks"]?.Values<string>().Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList()
+                       ?? new List<string>();
+
         return new FriendItem
         {
             UserId = o.Value<string>("id") ?? o.Value<string>("userId") ?? string.Empty,
             DisplayName = o.Value<string>("displayName") ?? o.Value<string>("username") ?? "Unknown",
+            State = o.Value<string>("state") ?? string.Empty,
             Status = o.Value<string>("status") ?? "offline",
             StatusDescription = o.Value<string>("statusDescription") ?? string.Empty,
             Location = loc,
             WorldId = worldId,
             WorldName = o.Value<string>("worldName") ?? string.Empty,
-            Platform = o.Value<string>("platform") ?? o.Value<string>("last_platform") ?? string.Empty,
+            Platform = o.Value<string>("platform") ?? string.Empty,
+            LastPlatform = o.Value<string>("last_platform") ?? string.Empty,
             Bio = o.Value<string>("bio") ?? string.Empty,
+            Note = o.Value<string>("note") ?? string.Empty,
+            Pronouns = o.Value<string>("pronouns") ?? string.Empty,
+            DeveloperType = o.Value<string>("developerType") ?? string.Empty,
+            AgeVerified = o.Value<bool?>("ageVerified") ?? false,
+            IsVrcPlus = tags.Any(t => string.Equals(t, "system_supporter", StringComparison.OrdinalIgnoreCase)),
             TrustRank = rank,
             TrustColorHex = color,
-            AvatarThumbnailUrl = avatarUrl,
+            UserIconUrl = !string.IsNullOrWhiteSpace(iconUrl) ? iconUrl : userIcon,
+            ProfilePicOverrideUrl = ppo,
+            CurrentAvatarImageUrl = avatarImage,
+            AvatarThumbnailUrl = thumbUrl,
+            FullAvatarImageUrl = fullUrl,
+            BannerUrl = o.Value<string>("bannerUrl") ?? string.Empty,
+            BannerColor = o.Value<string>("bannerColor") ?? string.Empty,
             LastLogin = o.Value<string>("last_login") ?? string.Empty,
+            LastActivity = o.Value<string>("last_activity") ?? string.Empty,
             DateJoined = o.Value<string>("date_joined") ?? string.Empty,
-            LanguagesLabel = langs
+            OnlineForMs = o.Value<long?>("$online_for") ?? 0,
+            LocationAtMs = o.Value<long?>("$location_at") ?? 0,
+            LanguagesLabel = langs,
+            BioLinks = bioLinks,
+            Tags = tags.ToList()
         };
     }
 
@@ -2945,11 +2984,16 @@ public sealed class CloudWorkerClient : IDisposable
         string userId = (o.Value<string>("id") ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(userId)) return null;
         var (rank, color) = FriendItem.ResolveTrustFromTags(o["tags"]?.Values<string>());
-        string thumb = o.Value<string>("userIcon") ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(thumb))
-        {
-            thumb = o.Value<string>("currentAvatarThumbnailImageUrl") ?? string.Empty;
-        }
+        string iconUrl = o.Value<string>("iconUrl") ?? string.Empty;
+        string userIcon = o.Value<string>("userIcon") ?? string.Empty;
+        string thumb = VrchatImageUrlHelper.ResolveUserAvatarThumbUrl(
+            userIcon,
+            o.Value<string>("profilePicOverrideThumbnail"),
+            o.Value<string>("profilePicOverride"),
+            o.Value<string>("currentAvatarThumbnailImageUrl"),
+            o.Value<string>("currentAvatarImageUrl"),
+            128,
+            iconUrl);
         return new CurrentUserProfile
         {
             UserId = userId,
@@ -2961,8 +3005,28 @@ public sealed class CloudWorkerClient : IDisposable
             CurrentAvatarId = o.Value<string>("currentAvatar") ?? string.Empty,
             AvatarThumbnailUrl = thumb,
             TrustRank = rank,
-            TrustColorHex = color
+            TrustColorHex = color,
+            OnlineFriendIds = ParseStringSet(o["onlineFriends"]),
+            ActiveFriendIds = ParseStringSet(o["activeFriends"]),
+            OfflineFriendIds = ParseStringSet(o["offlineFriends"])
         };
+    }
+
+    private static HashSet<string> ParseStringSet(JToken? token)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (token is JArray arr)
+        {
+            foreach (JToken t in arr)
+            {
+                string s = t.ToString().Trim();
+                if (!string.IsNullOrEmpty(s))
+                {
+                    set.Add(s);
+                }
+            }
+        }
+        return set;
     }
 
     private static FeedEntryItem ParseFeedRow(JObject o)
@@ -3080,14 +3144,10 @@ public sealed class CloudWorkerClient : IDisposable
             return list;
         }
 
-        // Public avatar index via avtrDB v2 (1:1 Web src/ipc-web/publicAvatarSearch.js)
-        string fieldParam = searchType switch
-        {
-            "author" => $"author={Uri.EscapeDataString(q)}",
-            _ => $"query={Uri.EscapeDataString(q)}"
-        };
+        // Public avatar index via avtrDB v2 (1:1 Web src/ipc-web/publicAvatarSearch.js: always query= + client filter)
+        string qClean = q.Trim();
         string platParam = platform is "pc" or "android" or "ios" ? $"&platform={platform}" : string.Empty;
-        string url = $"https://api.avtrdb.com/v2/avatar/search?{fieldParam}{platParam}&page={Math.Max(0, page)}&page_size=36";
+        string url = $"https://api.avtrdb.com/v2/avatar/search?query={Uri.EscapeDataString(qClean)}{platParam}&page={Math.Max(0, page)}&page_size=36";
         var (status, raw, _) = await ExecuteVrchatApiAsync(cfg, url, "GET", ct: ct).ConfigureAwait(false);
         if (status < 200 || status >= 300) return list;
         JObject? root = TryParseJsonNoDateMutation(raw);
@@ -3099,20 +3159,44 @@ public sealed class CloudWorkerClient : IDisposable
             if (t is not JObject o) continue;
             string id = o.Value<string>("vrc_id") ?? o.Value<string>("id") ?? string.Empty;
             if (!id.StartsWith("avtr_", StringComparison.OrdinalIgnoreCase)) continue;
+            string authorId = o["author"]?["vrc_id"]?.Value<string>()
+                              ?? o["author"]?["id"]?.Value<string>()
+                              ?? o.Value<string>("author_id")
+                              ?? o.Value<string>("authorId")
+                              ?? string.Empty;
+            string authorName = o["author"]?["name"]?.Value<string>()
+                                ?? o.Value<string>("author_name")
+                                ?? o.Value<string>("authorName")
+                                ?? "-";
+
+            if (string.Equals(searchType, "authorId", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(authorId, qClean, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (string.Equals(searchType, "author", StringComparison.OrdinalIgnoreCase) &&
+                !authorName.Contains(qClean, StringComparison.OrdinalIgnoreCase) &&
+                !authorId.Equals(qClean, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             var platforms = new List<string>();
             if (o["platforms"] is JArray pa)
             {
                 foreach (JToken p in pa) platforms.Add(p.ToString().ToUpperInvariant());
             }
+            string rawImg = o.Value<string>("image_url") ?? o.Value<string>("thumbnailImageUrl") ?? o.Value<string>("imageUrl") ?? string.Empty;
             list.Add(new PublicAvatarSearchCard
             {
                 Id = id,
                 Name = o.Value<string>("name") ?? id,
-                AuthorName = o.Value<string>("author_name") ?? o.Value<string>("authorName") ?? "-",
+                AuthorId = authorId,
+                AuthorName = authorName,
                 Description = o.Value<string>("description") ?? string.Empty,
                 PlatformText = platforms.Count > 0 ? string.Join(" · ", platforms) : "PC",
                 ReleaseStatus = "public",
-                ThumbnailUrl = o.Value<string>("image_url") ?? o.Value<string>("thumbnailImageUrl") ?? string.Empty
+                ThumbnailUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(rawImg, 256)
             });
         }
         return list;

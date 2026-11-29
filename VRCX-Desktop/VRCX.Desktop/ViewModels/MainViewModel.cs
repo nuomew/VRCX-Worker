@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Globalization;
 using System.Linq;
 using System.Net.Sockets;
@@ -40,6 +41,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly EventHandler _clockTickHandler;
     private readonly EventHandler _probeTickHandler;
     private readonly EventHandler _rssTickHandler;
+    private readonly NotifyCollectionChangedEventHandler _notificationsChangedHandler;
 
     private DesktopConfig _config;
     private bool _isHydratingConfig;
@@ -114,11 +116,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool IsSidebarGroupsTab => string.Equals(SidebarActiveTab, "groups", StringComparison.OrdinalIgnoreCase);
     public string LookbookIssueLabel => $"VOL.{DateTime.Now:MM} · ISSUE {DateTime.Now:dd}";
     public string CurrentUserDisplayName => CurrentUser?.DisplayName ?? "VRChat";
+    public string CurrentUserTrustColorHex => CurrentUser?.TrustColorHex ?? "#CCCCCC";
     public string CurrentUserStatusColorHex => CurrentUser != null
         ? FriendItem.ResolveStatusColor(CurrentUser.Status, isOnline: true, isActiveWeb: false)
         : "#2ED319";
     public string CurrentUserStatusText => string.IsNullOrWhiteSpace(CurrentUser?.StatusDescription)
-        ? "在清风与星光间，记录每一次世界相遇"
+        ? FriendItem.ResolveStatusLabelZh(CurrentUser?.Status)
         : CurrentUser!.StatusDescription;
     [ObservableProperty] private string _themeMode = "dark";
     [ObservableProperty] private string _themeColor = "default";
@@ -136,7 +139,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static string ResolveAssemblyVersion()
     {
         var ver = typeof(MainViewModel).Assembly.GetName().Version;
-        return ver != null ? $"VRCX v{ver.Major}.{ver.Minor}.{ver.Build}" : "VRCX v1.0.1";
+        return ver != null ? $"VRCX v{ver.Major}.{ver.Minor}.{ver.Build}" : "VRCX v1.0.2";
     }
 
     public static string FormatFriendlyError(Exception ex)
@@ -206,6 +209,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(CurrentUserDisplayName))]
     [NotifyPropertyChangedFor(nameof(CurrentUserStatusText))]
     [NotifyPropertyChangedFor(nameof(CurrentUserStatusColorHex))]
+    [NotifyPropertyChangedFor(nameof(CurrentUserTrustColorHex))]
     private CurrentUserProfile? _currentUser;
     [ObservableProperty] private Bitmap? _currentUserAvatarBitmap;
     [ObservableProperty] private string _ownStatusSelection = "active";
@@ -220,11 +224,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<FriendItem> ActiveWebFriends { get; } = new();
     public ObservableCollection<FriendItem> OfflineFriends { get; } = new();
     public ObservableCollection<FriendItem> FilteredFriendTable { get; } = new();
-    public ObservableCollection<WorldLocationGroup> WorldGroups { get; } = new();
 
-    public int OnlineFriendsCount => OnlineFriends.Count + FavoriteOnlineFriends.Count;
+    public int TotalOnlineFriendsCount => AllOnlineFriends.Count;
+    public int OnlineFriendsCount => TotalOnlineFriendsCount;
     public int TotalFriendsCount => AllFriends.Count;
-    public string OnlineRatioBadge => $"ONLINE {OnlineFriendsCount} / {TotalFriendsCount}";
+    public string OnlineRatioBadge => $"ONLINE {TotalOnlineFriendsCount} / {TotalFriendsCount}";
 
     // --- Page Data Collections ---
     public ObservableCollection<FeedEntryItem> FeedEntries { get; } = new();
@@ -300,6 +304,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _config = configStore.LoadConfig();
         _cloudUnauthorizedHandler = reason => HandleCloudUnauthorized(reason);
         _cloud.UnauthorizedResponseDetected += _cloudUnauthorizedHandler;
+        _notificationsChangedHandler = (_, _) => OnPropertyChanged(nameof(HasUnreadNotifications));
+        Notifications.CollectionChanged += _notificationsChangedHandler;
 
         HydrateFromConfig(_config);
         BuildNavItems();
@@ -593,7 +599,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
     partial void OnSidebarGroupByInstanceChanged(bool value)
     {
-        RebuildWorldGroups();
+        RebuildSameInstanceAndGroupCollections();
         RebuildFriendSidebarGroups();
         if (!_isHydratingConfig) SaveUiPreferencesQuietly();
     }
@@ -758,6 +764,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SelectedLanguage = cfg.ResolveEffectiveLanguage();
             SidebarGroupByInstance = cfg.SidebarGroupByInstance;
             SidebarSplitFavoriteFriends = cfg.SidebarSplitFavoriteFriends;
+            SidebarHideFriendsInSameInstance = cfg.SidebarHideFriendsInSameInstance;
+            SidebarSameInstanceAboveFavorites = cfg.SidebarSameInstanceAboveFavorites;
             SidebarShowOfflineFriends = cfg.SidebarShowOfflineFriends;
             FriendLogHideUnfriends = cfg.FriendLogHideUnfriends;
             NotifyDesktopEnabled = cfg.NotifyDesktopEnabled;
@@ -940,6 +948,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 cfg.DiscordRpcEnabled = DiscordRpcEnabled;
                 cfg.SidebarGroupByInstance = SidebarGroupByInstance;
                 cfg.SidebarSplitFavoriteFriends = SidebarSplitFavoriteFriends;
+                cfg.SidebarHideFriendsInSameInstance = SidebarHideFriendsInSameInstance;
+                cfg.SidebarSameInstanceAboveFavorites = SidebarSameInstanceAboveFavorites;
                 cfg.SidebarShowOfflineFriends = SidebarShowOfflineFriends;
                 cfg.FriendLogHideUnfriends = FriendLogHideUnfriends;
                 cfg.NotifyDesktopEnabled = NotifyDesktopEnabled;
@@ -1179,8 +1189,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     ApplyCurrentUser(userTask.Result);
                 }
                 IsVrchatLoggedIn = true;
-                // Fetch full online + offline friends via active route
-                _ = LoadDirectVrchatFriendsAsync();
+                // Fetch full online + offline friends + favorites + world names via active route
+                _ = LoadDirectVrchatFriendsWithParityAsync();
             }
 
             if (IsMainWorkspaceReady)
@@ -1203,21 +1213,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             IsLoading = false;
         }
-    }
-
-    private async Task LoadDirectVrchatFriendsAsync()
-    {
-        try
-        {
-            var onlineTask = _cloud.FetchVrchatFriendsDirectAsync(_config, offline: false, _lifeCts.Token);
-            var offlineTask = _cloud.FetchVrchatFriendsDirectAsync(_config, offline: true, _lifeCts.Token);
-            await Task.WhenAll(onlineTask, offlineTask);
-            var merged = new Dictionary<string, FriendItem>(StringComparer.OrdinalIgnoreCase);
-            foreach (FriendItem f in offlineTask.Result) merged[f.UserId] = f;
-            foreach (FriendItem f in onlineTask.Result) merged[f.UserId] = f;
-            Dispatcher.UIThread.Post(() => MergeFriendsList(merged.Values));
-        }
-        catch { /* non-fatal; RSS friends remain populated */ }
     }
 
     private void ApplyCurrentUser(CurrentUserProfile user)
@@ -1250,6 +1245,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (bundle.Friends.Count > 0)
         {
             MergeFriendsList(bundle.Friends);
+            _ = EnrichWorldAndGroupNamesAsync(AllFriends.ToList());
         }
         if (bundle.Feed.Count > 0)
         {
@@ -1278,11 +1274,38 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
             if (map.TryGetValue(item.UserId, out FriendItem? existing))
             {
-                item.AvatarBitmap = existing.AvatarBitmap;
-                item.IsFavorite = existing.IsFavorite || item.IsFavorite;
+                if (string.Equals(existing.AvatarThumbnailUrl, item.AvatarThumbnailUrl, StringComparison.Ordinal))
+                {
+                    item.AvatarBitmap = existing.AvatarBitmap;
+                }
+                if (string.IsNullOrWhiteSpace(item.WorldName) &&
+                    !string.IsNullOrWhiteSpace(existing.WorldName) &&
+                    string.Equals(existing.Location, item.Location, StringComparison.OrdinalIgnoreCase))
+                {
+                    item.WorldName = existing.WorldName;
+                }
+                if (string.IsNullOrWhiteSpace(item.GroupName) &&
+                    !string.IsNullOrWhiteSpace(existing.GroupName) &&
+                    string.Equals(existing.Location, item.Location, StringComparison.OrdinalIgnoreCase))
+                {
+                    item.GroupName = existing.GroupName;
+                }
+                if (item.OnlineForMs <= 0 && existing.OnlineForMs > 0) item.OnlineForMs = existing.OnlineForMs;
+                if (item.LocationAtMs <= 0 && existing.LocationAtMs > 0 &&
+                    string.Equals(existing.Location, item.Location, StringComparison.OrdinalIgnoreCase))
+                {
+                    item.LocationAtMs = existing.LocationAtMs;
+                }
+            }
+            if (string.IsNullOrWhiteSpace(item.WorldName) &&
+                !string.IsNullOrWhiteSpace(item.WorldId) &&
+                _cloud.TryGetCachedWorldName(item.WorldId, out string cachedWorldName))
+            {
+                item.WorldName = cachedWorldName;
             }
             map[item.UserId] = item;
         }
+        ApplyLocalAndRemoteFavoriteFlags(map.Values);
 
         var ordered = map.Values
             .OrderByDescending(x => x.IsFavorite)
@@ -1293,9 +1316,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         // Anti-flicker digest check: skip clearing/rebuilding visual collections when nothing actually changed.
         string digest = string.Join('|', ordered.Select(x =>
-            $"{x.UserId}:{x.DisplayName}:{x.Status}:{x.StatusDescription}:{x.Location}:{x.WorldName}:{x.IsFavorite}:{x.Memo}"));
+            $"{x.UserId}:{x.DisplayName}:{x.State}:{x.Status}:{x.StatusDescription}:{x.Location}:{x.WorldName}:{x.GroupName}:{x.AvatarThumbnailUrl}:{x.IsFavorite}:{x.Memo}"));
         if (string.Equals(digest, _lastFriendsDigest, StringComparison.Ordinal) && AllFriends.Count == ordered.Count)
         {
+            EnsureMissingFriendAvatarsLoaded();
             return;
         }
         _lastFriendsDigest = digest;
@@ -1314,9 +1338,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RebuildFriendSidebarGroups();
         RebuildFilteredFriendTable();
         CheckOnlineFriendNotifications();
-        OnPropertyChanged(nameof(OnlineFriendsCount));
-        OnPropertyChanged(nameof(TotalFriendsCount));
-        OnPropertyChanged(nameof(OnlineRatioBadge));
+        NotifySidebarGroupFlags();
     }
 
     private void CheckOnlineFriendNotifications()
@@ -1346,6 +1368,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnlineFriends.Clear();
         ActiveWebFriends.Clear();
         OfflineFriends.Clear();
+        var filteredOnline = new List<FriendItem>();
 
         foreach (FriendItem f in AllFriends)
         {
@@ -1358,69 +1381,94 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 continue;
             }
+            if (f.IsOnline) filteredOnline.Add(f);
             if (f.IsOnline && SidebarSplitFavoriteFriends && f.IsFavorite) FavoriteOnlineFriends.Add(f);
             else if (f.IsOnline) OnlineFriends.Add(f);
             else if (f.IsActiveWeb) ActiveWebFriends.Add(f);
             else if (SidebarShowOfflineFriends) OfflineFriends.Add(f);
         }
 
-        RebuildWorldGroups();
-        OnPropertyChanged(nameof(OnlineFriendsCount));
-        OnPropertyChanged(nameof(TotalFriendsCount));
-        OnPropertyChanged(nameof(OnlineRatioBadge));
-        OnPropertyChanged(nameof(OnlineCompactCountText));
+        RebuildSameInstanceAndGroupCollections(filteredOnline);
+        RebuildVisibleOnlineFriends();
         RebuildLocationFriends();
     }
 
-    public void RebuildWorldGroups()
+    public void RebuildSameInstanceAndGroupCollections(IReadOnlyList<FriendItem>? filteredOnlineSnapshot = null)
     {
-        WorldGroups.Clear();
-        var grouped = new Dictionary<string, WorldLocationGroup>(StringComparer.OrdinalIgnoreCase);
+        SameInstanceGroups.Clear();
+        var sameInstanceCandidates = new Dictionary<string, WorldLocationGroup>(StringComparer.OrdinalIgnoreCase);
 
-        // Build sidebar online world groups strictly from filtered & deduplicated OnlineFriends
-        // so Favorite friends are never duplicated and sidebar search filtering always applies.
-        foreach (FriendItem f in OnlineFriends)
+        static WorldLocationGroup CreateLocationGroup(FriendItem f, string key)
         {
-            string key = string.IsNullOrWhiteSpace(f.Location) ? "private" : f.Location;
-            if (!grouped.TryGetValue(key, out WorldLocationGroup? grp))
+            ParsedLocationInfo parsed = VrchatLocationParser.ParseLocation(key);
+            bool isPrivate = parsed.IsPrivate;
+            bool isTraveling = parsed.IsTraveling;
+            string worldTitle = isPrivate
+                ? "位于私人房间"
+                : isTraveling
+                    ? "正在传送"
+                    : !string.IsNullOrWhiteSpace(f.WorldName)
+                        ? f.WorldName
+                        : (!string.IsNullOrWhiteSpace(parsed.WorldId) ? parsed.WorldId : key);
+            return new WorldLocationGroup
             {
-                string worldTitle = key.Equals("private", StringComparison.OrdinalIgnoreCase)
-                    ? "私有房间"
-                    : key.Equals("traveling", StringComparison.OrdinalIgnoreCase)
-                        ? "传送中…"
-                        : !string.IsNullOrWhiteSpace(f.WorldName) ? f.WorldName : f.WorldId;
-                grp = new WorldLocationGroup
-                {
-                    Location = key,
-                    WorldId = f.WorldId,
-                    WorldName = worldTitle,
-                    InstanceLabel = key.Contains(':') ? "#" + key.Split(':')[1].Split('~')[0] : key
-                };
-                grouped[key] = grp;
-            }
-            grp.Friends.Add(f);
+                Location = key,
+                WorldId = parsed.WorldId,
+                GroupId = parsed.GroupId ?? string.Empty,
+                WorldName = worldTitle,
+                InstanceLabel = !string.IsNullOrWhiteSpace(parsed.InstanceName) ? "#" + parsed.InstanceName : key,
+                AccessTypeLabel = parsed.AccessTypeLabelZh,
+                RegionCode = parsed.RegionUpper,
+                RegionColorHex = parsed.RegionColorHex,
+                IsPrivateRoom = isPrivate
+            };
         }
 
-        foreach (var g in grouped.Values.OrderByDescending(x => x.CanLaunch).ThenByDescending(x => x.Friends.Count))
+        // 1:1 Web FriendsSidebar.vue SameInstance groups (>= 2 filtered online friends in same real world instance)
+        if (SidebarGroupByInstance)
         {
-            WorldGroups.Add(g);
+            IEnumerable<FriendItem> sameInstanceSource = filteredOnlineSnapshot ?? FavoriteOnlineFriends.Concat(OnlineFriends);
+            foreach (FriendItem f in sameInstanceSource)
+            {
+                if (f.IsRealWorldLocation && !string.IsNullOrWhiteSpace(f.Location))
+                {
+                    if (!sameInstanceCandidates.TryGetValue(f.Location, out WorldLocationGroup? sGrp))
+                    {
+                        sGrp = CreateLocationGroup(f, f.Location);
+                        sameInstanceCandidates[f.Location] = sGrp;
+                    }
+                    sGrp.Friends.Add(f);
+                }
+            }
+            foreach (var g in sameInstanceCandidates.Values
+                .Where(x => x.Friends.Count > 1)
+                .OrderByDescending(x => x.Friends.Count)
+                .ThenBy(x => x.WorldName, StringComparer.OrdinalIgnoreCase))
+            {
+                SameInstanceGroups.Add(g);
+            }
         }
 
         // Active group instances reflect ALL online friends (including favorites) currently in group instances.
-        var groupBuckets = new Dictionary<string, (string WorldName, string Location, int Count)>(StringComparer.OrdinalIgnoreCase);
+        var groupBuckets = new Dictionary<string, (string GroupName, string WorldName, string Location, int Count)>(StringComparer.OrdinalIgnoreCase);
         foreach (FriendItem f in AllOnlineFriends)
         {
-            if (string.IsNullOrWhiteSpace(f.Location) || !f.Location.Contains("~group(", StringComparison.OrdinalIgnoreCase)) continue;
-            int start = f.Location.IndexOf("~group(", StringComparison.OrdinalIgnoreCase) + 7;
-            int end = f.Location.IndexOf(')', start);
-            string grpId = end > start ? f.Location[start..end] : f.WorldId;
+            ParsedLocationInfo p = VrchatLocationParser.ParseLocation(f.Location);
+            if (!p.IsRealInstance || string.IsNullOrWhiteSpace(p.GroupId)) continue;
+            string grpId = p.GroupId!;
+            string wName = !string.IsNullOrWhiteSpace(f.WorldName) ? f.WorldName : p.WorldId;
+            string gName = !string.IsNullOrWhiteSpace(f.GroupName) ? f.GroupName : grpId;
             if (groupBuckets.TryGetValue(grpId, out var existing))
             {
-                groupBuckets[grpId] = (existing.WorldName, existing.Location, existing.Count + 1);
+                groupBuckets[grpId] = (
+                    existing.GroupName == grpId && gName != grpId ? gName : existing.GroupName,
+                    existing.WorldName,
+                    existing.Location,
+                    existing.Count + 1);
             }
             else
             {
-                groupBuckets[grpId] = (!string.IsNullOrWhiteSpace(f.WorldName) ? f.WorldName : f.WorldId, f.Location, 1);
+                groupBuckets[grpId] = (gName, wName, f.Location, 1);
             }
         }
         ActiveGroupInstances.Clear();
@@ -1431,7 +1479,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 ActiveGroupInstances.Add(new ActiveGroupInstanceItem
                 {
                     GroupId = kv.Key,
-                    GroupName = $"群组房间 · {kv.Key}",
+                    GroupName = kv.Value.GroupName,
                     WorldName = kv.Value.WorldName,
                     Location = kv.Value.Location,
                     MemberCount = kv.Value.Count
@@ -1496,7 +1544,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     break;
                 case "friends_locations":
                     await PullCloudRssIncrementallyAsync(forceSync: false);
-                    RebuildWorldGroups();
+                    RebuildSameInstanceAndGroupCollections();
                     break;
                 case "game_log":
                     await LoadGameLogAsync();
@@ -2024,8 +2072,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void JoinLocationInVrchat(string? location)
     {
-        if (string.IsNullOrWhiteSpace(location) || !location.StartsWith("wrld_", StringComparison.Ordinal)) return;
-        string uri = $"vrchat://launch?ref=vrcx.app&id={location}&attach=1";
+        string uri = VrchatLocationParser.BuildLaunchUrl(location, attach: true);
+        if (string.IsNullOrEmpty(uri))
+        {
+            GlobalErrorMessage = "当前位置不支持直接启动加入（私有房间、离线或非法位置参数）。";
+            return;
+        }
         var (ok, msg) = _nativeEngine.LaunchVrchat(uri, desktopMode: false, extraLaunchArgs: _config.VrchatLaunchOptions);
         GlobalStatusMessage = ok ? msg : $"启动失败：{msg}";
     }
@@ -2033,8 +2085,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void JoinLocationDesktopMode(string? location)
     {
-        if (string.IsNullOrWhiteSpace(location) || !location.StartsWith("wrld_", StringComparison.Ordinal)) return;
-        string uri = $"vrchat://launch?ref=vrcx.app&id={location}";
+        string uri = VrchatLocationParser.BuildLaunchUrl(location, attach: false);
+        if (string.IsNullOrEmpty(uri))
+        {
+            GlobalErrorMessage = "当前位置不支持以桌面模式启动加入。";
+            return;
+        }
         var (ok, msg) = _nativeEngine.LaunchVrchat(uri, desktopMode: true, extraLaunchArgs: _config.VrchatLaunchOptions);
         GlobalStatusMessage = ok ? msg : $"启动失败：{msg}";
     }
@@ -2365,6 +2421,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void UpdateClocksAndUptime()
     {
+        TickOnlineFriendDurations();
         DateTimeOffset now = DateTimeOffset.Now;
         ClockLocalText = Use24HourClock ? now.ToString("HH:mm:ss") : now.ToString("hh:mm:ss tt");
         ClockUtcText = "UTC " + now.UtcDateTime.ToString("HH:mm");
@@ -2397,6 +2454,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
         try { _cloud.UnauthorizedResponseDetected -= _cloudUnauthorizedHandler; } catch { /* ignore */ }
+        try { Notifications.CollectionChanged -= _notificationsChangedHandler; } catch { /* ignore */ }
         try { _clockTimer.Stop(); _clockTimer.Tick -= _clockTickHandler; } catch { /* ignore */ }
         try { _probeTimer.Stop(); _probeTimer.Tick -= _probeTickHandler; } catch { /* ignore */ }
         try { _rssTimer.Stop(); _rssTimer.Tick -= _rssTickHandler; } catch { /* ignore */ }

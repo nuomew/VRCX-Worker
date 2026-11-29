@@ -362,7 +362,7 @@ public sealed class NativeDesktopClientTests : IDisposable
         Assert.Equal("信任用户", activeWebFriend.TrustRankZh);
 
         var privateFriend = new FriendItem { Location = "private", Status = "join me", TrustRank = "Known User" };
-        Assert.Equal("私有房间", privateFriend.LocationDisplay);
+        Assert.Equal("位于私人房间", privateFriend.LocationDisplay);
         Assert.Equal("欢迎加入", privateFriend.StatusLabelZh);
         Assert.Equal("知名用户", privateFriend.TrustRankZh);
 
@@ -371,7 +371,7 @@ public sealed class NativeDesktopClientTests : IDisposable
         Assert.Equal("访客", offlineFriend.TrustRankZh);
 
         var travelingFriend = new FriendItem { Location = "traveling", Status = "active" };
-        Assert.Equal("传送中…", travelingFriend.LocationDisplay);
+        Assert.Equal("正在传送", travelingFriend.LocationDisplay);
 
         Assert.Equal("解除屏蔽", new ModerationRowItem { Type = "unblock" }.TypeLabelZh);
         Assert.Equal("静音聊天", new ModerationRowItem { Type = "muteChat" }.TypeLabelZh);
@@ -2712,5 +2712,487 @@ public sealed class NativeDesktopClientTests : IDisposable
         var d5 = DesktopSessionHandoffEvaluator.Evaluate(transientProbe, wasCloudAuthenticated: true, wasVrchatLoggedIn: true, switchedOrigin: true);
         Assert.Equal(VrchatHandoffTarget.Stage1CloudGateRetry, d5.Target);
         Assert.False(d5.NextCloudAuthenticated || d5.NextVrchatLoggedIn);
+    }
+
+    [Fact]
+    public async Task ParityRound5_AvatarImageRelay_LocationParser_AndUserDialogContracts()
+    {
+        // 1. 1:1 Web `convertFileUrlToImageUrl` & `userImage` resolution priority
+        Assert.Equal(
+            "https://api.vrchat.cloud/api/1/image/file_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c/3/128",
+            VrchatImageUrlHelper.ConvertFileUrlToImageUrl("https://api.vrchat.cloud/api/1/file/file_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c/3/file", 128));
+        Assert.Equal(
+            "https://api.vrchat.cloud/api/1/image/file_aaaa1111-2222-3333-4444-555566667777/2/128",
+            VrchatImageUrlHelper.ResolveUserAvatarThumbUrl(
+                userIcon: null,
+                profilePicOverrideThumbnail: null,
+                profilePicOverride: null,
+                currentAvatarThumbnailImageUrl: "https://api.vrchat.cloud/api/1/image/file_aaaa1111-2222-3333-4444-555566667777/2/256",
+                currentAvatarImageUrl: null,
+                resolution: 128));
+        Assert.Equal(
+            "https://api.vrchat.cloud/api/1/image/file_bbbb1111-2222-3333-4444-555566667777/1/128",
+            VrchatImageUrlHelper.ResolveUserAvatarThumbUrl(
+                userIcon: "https://api.vrchat.cloud/api/1/file/file_bbbb1111-2222-3333-4444-555566667777/1/file",
+                profilePicOverrideThumbnail: "https://example.com/override.png",
+                profilePicOverride: null,
+                currentAvatarThumbnailImageUrl: "https://example.com/avatar.png",
+                currentAvatarImageUrl: null));
+
+        // 1x1 PNG sample DataURL decode
+        const string samplePngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+        Assert.True(VrchatImageUrlHelper.TryDecodeDataUrl($"data:image/png;base64,{samplePngB64}", out byte[] pngBytes));
+        Assert.True(pngBytes.Length > 8 && pngBytes[0] == 0x89 && pngBytes[1] == 0x50);
+
+        // 2. 1:1 Web `parseLocation` & localized formatting
+        ParsedLocationInfo jpInst = VrchatLocationParser.ParseLocation("wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c:48219~hidden(usr_owner1)~region(jp)~canRequestInvite");
+        Assert.True(jpInst.IsRealInstance);
+        Assert.Equal("wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c", jpInst.WorldId);
+        Assert.Equal("friends+", jpInst.AccessType);
+        Assert.Equal("好友+", jpInst.AccessTypeLabelZh);
+        Assert.Equal("JP", jpInst.RegionUpper);
+        Assert.Equal(
+            "JP Tutorial · 好友+",
+            VrchatLocationParser.FormatLocationDisplayText(jpInst.Tag, "JP Tutorial"));
+
+        ParsedLocationInfo grpInst = VrchatLocationParser.ParseLocation("wrld_11111111-2222-3333-4444-555566667777:99999~group(grp_abc)~groupAccessType(plus)~region(eu)~ageGate");
+        Assert.Equal("groupPlus", grpInst.AccessTypeName);
+        Assert.Equal("EU", grpInst.RegionUpper);
+        Assert.True(grpInst.AgeGate);
+        Assert.Equal(
+            "NightClub · 群组+ (Midnight)",
+            VrchatLocationParser.FormatLocationDisplayText(grpInst.Tag, "NightClub", "Midnight"));
+
+        // Active / Offline friend subtitle preserves authentic statusDescription rather than hardcoded label
+        var offlineWithStatus = new FriendItem { State = "offline", Location = "offline", Status = "offline", StatusDescription = "在写代码" };
+        Assert.Equal("在写代码", offlineWithStatus.SidebarSubtitleFlat);
+        var offlineBlank = new FriendItem { State = "offline", Location = "offline", Status = "offline", StatusDescription = "" };
+        Assert.Equal(string.Empty, offlineBlank.SidebarSubtitleFlat);
+
+        // 3. ImageCacheService Cloud /api/vrc/execute relay fallback + disk persistence + cooldown reset
+        var imgStore = new DesktopConfigStore(Path.Combine(_tempDir, "img-relay-test"));
+        var cloudImgCfg = new DesktopConfig { CloudUrl = "https://cloud.example.com", SyncSecret = "vrcx_sync_img_123", LocalDirectVrcApi = false };
+        int relayCalls = 0;
+        byte[] samplePngBytes = Convert.FromBase64String(samplePngB64);
+        using (var imgCache = new ImageCacheService(imgStore))
+        {
+            imgCache.SetCloudRelayImageFetcher((cfg, url, ct) =>
+            {
+                relayCalls++;
+                return Task.FromResult<byte[]?>(relayCalls == 1 ? null : samplePngBytes);
+            });
+            string targetAvatar = "https://api.vrchat.cloud/api/1/image/file_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c/1/128";
+            // First attempt fails -> negative cache triggers
+            Assert.Null(await imgCache.FetchImageBytesAsync(targetAvatar, cloudImgCfg));
+            Assert.Equal(1, relayCalls);
+            // Still in cooldown -> no duplicate network hit
+            Assert.Null(await imgCache.FetchImageBytesAsync(targetAvatar, cloudImgCfg));
+            Assert.Equal(1, relayCalls);
+            // Clearing cooldown allows immediate retry & disk caching
+            imgCache.ClearFailedCache();
+            byte[]? fetchedBytes = await imgCache.FetchImageBytesAsync(targetAvatar, cloudImgCfg);
+            Assert.NotNull(fetchedBytes);
+            Assert.Equal(samplePngBytes, fetchedBytes);
+            Assert.Equal(2, relayCalls);
+            Assert.Single(Directory.GetFiles(Path.Combine(imgStore.DataDirectory, "img-cache"), "*.img"));
+            // Subsequent call serves directly from local disk cache without invoking relay again
+            byte[]? diskHit = await imgCache.FetchImageBytesAsync(targetAvatar, cloudImgCfg);
+            Assert.Equal(samplePngBytes, diskHit);
+            Assert.Equal(2, relayCalls);
+        }
+
+        // 4. CloudWorkerClient.Parity VRChat routes & UserDialog full parsing contracts
+        var seenRoutes = new List<string>();
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/vrc/execute")
+            {
+                string raw = req.Content != null ? await req.Content.ReadAsStringAsync() : "{}";
+                var payload = Newtonsoft.Json.Linq.JObject.Parse(raw);
+                string method = payload.Value<string>("method") ?? "GET";
+                string targetUrl = payload.Value<string>("url") ?? string.Empty;
+                seenRoutes.Add($"{method} {targetUrl}");
+
+                string respJson = "{}";
+                if (targetUrl.Contains("/api/1/worlds/wrld_5036fe9b", StringComparison.Ordinal))
+                {
+                    respJson = "{\"id\":\"wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c\",\"name\":\"JP Tutorial World\",\"authorName\":\"VRCJP\",\"capacity\":32,\"occupants\":12,\"thumbnailImageUrl\":\"https://api.vrchat.cloud/api/1/image/file_w1/1/256\"}";
+                }
+                else if (targetUrl.Contains("/api/1/users/usr_futon/groups/represented", StringComparison.Ordinal))
+                {
+                    respJson = "{\"groupId\":\"grp_futon\",\"name\":\"Futon Club\",\"memberCount\":88,\"ownerId\":\"usr_futon\",\"isRepresenting\":true,\"iconUrl\":\"https://api.vrchat.cloud/api/1/image/file_g1/1/128\"}";
+                }
+                else if (targetUrl.Contains("/api/1/users/usr_futon", StringComparison.Ordinal))
+                {
+                    respJson = "{\"id\":\"usr_futon\",\"displayName\":\"ふとん (futon)\",\"status\":\"active\",\"statusDescription\":\"人生とは何か?\",\"bio\":\"Hello VR\",\"bioLinks\":[\"https://example.com\"],\"location\":\"private\",\"tags\":[\"system_trust_veteran\",\"system_supporter\",\"language_jpn\"],\"ageVerified\":true,\"currentAvatarThumbnailImageUrl\":\"https://api.vrchat.cloud/api/1/image/file_a1/1/256\",\"isFriend\":true}";
+                }
+                else if (targetUrl.Contains("/api/1/profile/usr_futon", StringComparison.Ordinal))
+                {
+                    respJson = "{\"pronouns\":\"they/them\",\"badges\":[{\"badgeId\":\"bdg_1\",\"badgeName\":\"Early Supporter\",\"badgeImageUrl\":\"https://api.vrchat.cloud/api/1/image/file_b1/1/128\"}]}";
+                }
+                else if (targetUrl.Contains("/api/1/userNotes", StringComparison.Ordinal))
+                {
+                    respJson = "{\"id\":\"note_1\"}";
+                }
+                else if (targetUrl.Contains("/api/1/favorites?type=friend", StringComparison.Ordinal))
+                {
+                    respJson = "[{\"id\":\"fvrt_1\",\"favoriteId\":\"usr_futon\",\"tags\":[\"group_0\"]}]";
+                }
+                else if (targetUrl.Contains("/api/1/favorite/groups?ownerId=usr_futon", StringComparison.Ordinal))
+                {
+                    respJson = "[{\"name\":\"worlds1\",\"displayName\":\"Fav Worlds\",\"type\":\"world\",\"visibility\":\"public\"}]";
+                }
+                else if (targetUrl.Contains("/api/1/worlds/favorites", StringComparison.Ordinal))
+                {
+                    respJson = "[{\"id\":\"wrld_fav1\",\"name\":\"Starry Hill\",\"occupants\":5}]";
+                }
+                else if (targetUrl.Contains("/api/1/groups/grp_night", StringComparison.Ordinal))
+                {
+                    respJson = "{\"id\":\"grp_night\",\"name\":\"Night Group\",\"memberCount\":42}";
+                }
+
+                var envelope = new Newtonsoft.Json.Linq.JObject
+                {
+                    ["ok"] = true,
+                    ["data"] = new Newtonsoft.Json.Linq.JObject
+                    {
+                        ["status"] = 200,
+                        ["route"] = "cloud_direct",
+                        ["data"] = respJson
+                    }
+                };
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(envelope.ToString(), Encoding.UTF8, "application/json")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var parityStore = new DesktopConfigStore(Path.Combine(_tempDir, "parity-client"));
+        using (var direct = new LocalVrcDirectClient(parityStore))
+        using (var client = new CloudWorkerClient(parityStore, direct, new HttpClient(handler)))
+        {
+            WorldSummaryInfo? w1 = await client.FetchWorldSummaryAsync(cloudImgCfg, "wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c");
+            Assert.NotNull(w1);
+            Assert.Equal("JP Tutorial World", w1!.Name);
+            Assert.True(client.TryGetCachedWorldName("wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c", out string cachedWName));
+            Assert.Equal("JP Tutorial World", cachedWName);
+            // Second fetch hits local memory cache (0 new HTTP requests)
+            int countBefore = seenRoutes.Count;
+            _ = await client.FetchWorldSummaryAsync(cloudImgCfg, "wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c");
+            Assert.Equal(countBefore, seenRoutes.Count);
+
+            UserDetailFullPayload? userFull = await client.FetchUserDetailFullAsync(cloudImgCfg, "usr_futon");
+            Assert.NotNull(userFull);
+            Assert.Equal("ふとん (futon)", userFull!.DisplayName);
+            Assert.Equal("they/them", userFull.Pronouns);
+            Assert.True(userFull.IsVrcPlus);
+            Assert.True(userFull.AgeVerified);
+            Assert.Single(userFull.Badges);
+            Assert.Single(userFull.BioLinks);
+            Assert.Contains(userFull.Languages, l => l.Key == "jpn" && l.Label == "日本語");
+            Assert.Contains("\"displayName\"", userFull.RawJsonPretty, StringComparison.Ordinal);
+
+            GroupSummaryInfo? repGrp = await client.FetchUserRepresentedGroupAsync(cloudImgCfg, "usr_futon");
+            Assert.NotNull(repGrp);
+            Assert.Equal("Futon Club", repGrp!.Name);
+            Assert.True(repGrp.IsRepresenting);
+
+            var (noteOk, _) = await client.SaveVrchatUserNoteAsync(cloudImgCfg, "usr_futon", "Nice person");
+            Assert.True(noteOk);
+            Assert.Contains(seenRoutes, r => r == "POST https://api.vrchat.cloud/api/1/userNotes");
+            Assert.Contains(seenRoutes, r => r == "GET https://api.vrchat.cloud/api/1/users/usr_futon/groups/represented");
+
+            var favMap = await client.FetchFriendFavoriteMapAsync(cloudImgCfg);
+            Assert.True(favMap.ContainsKey("usr_futon"));
+
+            var favWorlds = await client.FetchUserFavoriteWorldsAsync(cloudImgCfg, "usr_futon");
+            Assert.Single(favWorlds);
+            Assert.Equal("Fav Worlds", favWorlds[0].DisplayName);
+            Assert.Single(favWorlds[0].Worlds);
+            Assert.Equal("Starry Hill", favWorlds[0].Worlds[0].Name);
+
+            GroupSummaryInfo? gNight = await client.FetchGroupSummaryAsync(cloudImgCfg, "grp_night");
+            Assert.NotNull(gNight);
+            Assert.Equal("Night Group", gNight!.Name);
+        }
+    }
+
+    [Fact]
+    public async Task ParityRound5_RegressionGuards_Ssrf_ApiContracts_ThreeState_AndFavorites()
+    {
+        // 1. VrchatImageUrlHelper: iconUrl priority, query string preservation, HTTPS-only & vrcdn.cloud, safe DataURL
+        string resolvedWithIcon = VrchatImageUrlHelper.ResolveUserAvatarThumbUrl(
+            "https://api.vrchat.cloud/api/1/file/file_user/1/file",
+            null,
+            null,
+            null,
+            null,
+            128,
+            iconUrl: "https://media.vrcdn.cloud/file/file_11111111-1111-1111-1111-111111111111/3/file?token=xyz");
+        Assert.Equal("https://api.vrchat.cloud/api/1/image/file_11111111-1111-1111-1111-111111111111/3/128", resolvedWithIcon);
+
+        string resolvedThumbQuery = VrchatImageUrlHelper.ResolveUserAvatarThumbUrl(
+            null,
+            "https://api.vrchat.cloud/api/1/image/file_22222222-2222-2222-2222-222222222222/1/256?v=9",
+            null,
+            null,
+            null,
+            128);
+        Assert.Equal("https://api.vrchat.cloud/api/1/image/file_22222222-2222-2222-2222-222222222222/1/128?v=9", resolvedThumbQuery);
+
+        Assert.True(VrchatImageUrlHelper.IsVrchatHostedImageUrl("https://cdn.vrcdn.cloud/files/a.png"));
+        Assert.False(VrchatImageUrlHelper.IsVrchatHostedImageUrl("http://api.vrchat.cloud/api/1/image/file_a/1/128"));
+        Assert.False(VrchatImageUrlHelper.TryDecodeDataUrl("data:text/html;base64,PGh0bWw+", out _));
+        Assert.True(VrchatImageUrlHelper.TryDecodeDataUrl("data:image/png;base64,iVBORw0KGgo=", out byte[] decodedPng) && decodedPng.Length > 0);
+
+        // 2. FriendItem 3-state without last_platform / status leakage & BuildLaunchUrl strict real-instance guard
+        var offlineCustomStatus = new FriendItem { State = "", Location = "offline", Status = "ask me", Platform = "" };
+        Assert.False(offlineCustomStatus.IsOnline);
+        Assert.False(offlineCustomStatus.IsActiveWeb);
+
+        Assert.Equal(string.Empty, VrchatLocationParser.BuildLaunchUrl("private"));
+        Assert.Equal(string.Empty, VrchatLocationParser.BuildLaunchUrl("wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c"));
+        Assert.Equal(string.Empty, VrchatLocationParser.BuildLaunchUrl("https://evil.com:443/path"));
+        // Strict query/delimiter/whitespace injection rejection
+        Assert.Equal(string.Empty, VrchatLocationParser.BuildLaunchUrl("wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c:48120&attach=0&ref=evil"));
+        Assert.Equal(string.Empty, VrchatLocationParser.BuildLaunchUrl("wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c:48120?foo=bar"));
+        Assert.Equal(string.Empty, VrchatLocationParser.BuildLaunchUrl("wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c:48120#frag"));
+        Assert.Equal(string.Empty, VrchatLocationParser.BuildLaunchUrl("wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c:48120\"quote"));
+        Assert.Equal(string.Empty, VrchatLocationParser.BuildLaunchUrl("wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c:48120\r\n--evil"));
+        string validAttachLaunch = VrchatLocationParser.BuildLaunchUrl("wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c:48120~hidden(usr_1)~region(jp)", attach: true);
+        Assert.Equal("vrchat://launch?ref=vrcx.app&id=wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c:48120~hidden(usr_1)~region(jp)&attach=1", validAttachLaunch);
+        string validDesktopLaunch = VrchatLocationParser.BuildLaunchUrl("wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c:48120&shortName=abc", attach: false);
+        Assert.Equal("vrchat://launch?ref=vrcx.app&id=wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c:48120", validDesktopLaunch);
+
+        // Private / CGNAT / Loopback / Multicast / Cloud metadata / IPv6 ULA & IPv4-mapped IPv6 SSRF guard coverage
+        Assert.True(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("127.0.0.1")));
+        Assert.True(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("::1")));
+        Assert.True(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("224.0.0.1")));
+        Assert.True(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("::ffff:127.0.0.1")));
+        Assert.True(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("::ffff:10.0.0.1")));
+        Assert.True(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("::ffff:169.254.169.254")));
+        Assert.True(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("10.0.0.1")));
+        Assert.True(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("172.16.5.4")));
+        Assert.True(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("192.168.1.10")));
+        Assert.True(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("100.64.1.2")));
+        Assert.True(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("169.254.169.254")));
+        Assert.True(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("fc00::1")));
+        Assert.True(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("fe80::1")));
+        Assert.False(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("8.8.8.8")));
+        Assert.False(ImageCacheService.IsDisallowedIpAddress(IPAddress.Parse("2606:4700:4700::1111")));
+
+        // Literal "offline" platform never surfaces a fake platform badge
+        var offlinePlatformUser = new FriendItem { UserId = "usr_off_p", State = "offline", Location = "offline", Platform = "offline" };
+        Assert.Equal(string.Empty, offlinePlatformUser.PlatformLabel);
+        Assert.False(offlinePlatformUser.HasPlatformBadge);
+
+        // 3. DesktopConfig new sidebar switch persistence round-trip
+        var cfgStore = new DesktopConfigStore(Path.Combine(_tempDir, "sidebar-cfg-test"));
+        var customCfg = new DesktopConfig
+        {
+            SidebarHideFriendsInSameInstance = false,
+            SidebarSameInstanceAboveFavorites = false
+        };
+        Assert.False(customCfg.Clone().SidebarHideFriendsInSameInstance);
+        Assert.False(customCfg.Clone().SidebarSameInstanceAboveFavorites);
+        cfgStore.SaveConfig(customCfg);
+        DesktopConfig reloaded = cfgStore.LoadConfig();
+        Assert.False(reloaded.SidebarHideFriendsInSameInstance);
+        Assert.False(reloaded.SidebarSameInstanceAboveFavorites);
+
+        // 4. ImageCacheService SSRF / HTTPS downgrade blocking, 401 propagation (no 30s cooldown poisoning)
+        var imgSecStore = new DesktopConfigStore(Path.Combine(_tempDir, "img-ssrf-test"));
+        var secCfg = new DesktopConfig { CloudUrl = "https://cloud.example.com", SyncSecret = "vrcx_sec", LocalDirectVrcApi = false };
+        int directHttpHits = 0;
+        var redirectHandler = new StubHttpMessageHandler((req, _) =>
+        {
+            directHttpHits++;
+            if (req.RequestUri!.AbsoluteUri == "https://cdn.example.com/downgrade.png")
+            {
+                var r = new HttpResponseMessage(HttpStatusCode.Found);
+                r.Headers.Location = new Uri("http://cdn.example.com/plaintext.png");
+                return Task.FromResult(r);
+            }
+            if (req.RequestUri.AbsoluteUri == "https://cdn.example.com/ssrf-redirect.png")
+            {
+                var r = new HttpResponseMessage(HttpStatusCode.Found);
+                r.Headers.Location = new Uri("https://169.254.169.254/latest/meta-data/");
+                return Task.FromResult(r);
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+
+        using (var secImgCache = new ImageCacheService(imgSecStore, new HttpClient(redirectHandler)))
+        {
+            Assert.Null(await secImgCache.FetchImageBytesAsync("http://cdn.example.com/plain.png", secCfg));
+            Assert.Null(await secImgCache.FetchImageBytesAsync("https://127.0.0.1/loopback.png", secCfg));
+            Assert.Null(await secImgCache.FetchImageBytesAsync("https://169.254.169.254/meta.png", secCfg));
+            Assert.Null(await secImgCache.FetchImageBytesAsync("https://localhost/local.png", secCfg));
+            Assert.Equal(0, directHttpHits);
+
+            Assert.Null(await secImgCache.FetchImageBytesAsync("https://cdn.example.com/downgrade.png", secCfg));
+            Assert.Null(await secImgCache.FetchImageBytesAsync("https://cdn.example.com/ssrf-redirect.png", secCfg));
+            Assert.Equal(2, directHttpHits); // Stopped immediately at redirect validation, never requested evil target
+
+            int relayStep = 0;
+            byte[] validBytes = { 0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4 };
+            secImgCache.SetCloudRelayImageFetcher((_, _, _) =>
+            {
+                relayStep++;
+                if (relayStep == 1) throw new CloudUnauthorizedException("401");
+                return Task.FromResult<byte[]?>(validBytes);
+            });
+            string relayAvatar = "https://api.vrchat.cloud/api/1/image/file_99999999-9999-9999-9999-999999999999/1/128";
+            await Assert.ThrowsAsync<CloudUnauthorizedException>(() => secImgCache.FetchImageBytesAsync(relayAvatar, secCfg));
+            // Must NOT enter 30s negative cache on 401; immediate retry after re-auth succeeds
+            byte[]? recovered = await secImgCache.FetchImageBytesAsync(relayAvatar, secCfg);
+            Assert.Equal(validBytes, recovered);
+        }
+
+        // 5. CloudWorkerClient contracts: requestSlot, boop emojiId, AddFriendFavoriteAsync FavoriteId,
+        //    avtrdb authorId query=, moderation cache invalidation, peer stats TimeTogetherMinutes, self activity isolation, cancellation isolation
+        var apiLogs = new List<(string Method, string Url, string Body)>();
+        var statsQueries = new List<string>();
+        var worldDelayGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool peerBlockedOnServer = true;
+        var apiHandler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/vrc/execute")
+            {
+                string raw = req.Content != null ? await req.Content.ReadAsStringAsync(ct) : "{}";
+                var payload = Newtonsoft.Json.Linq.JObject.Parse(raw);
+                string method = payload.Value<string>("method") ?? "GET";
+                string targetUrl = payload.Value<string>("url") ?? string.Empty;
+                string bodyStr = payload.Value<string>("body") ?? string.Empty;
+                apiLogs.Add((method, targetUrl, bodyStr));
+
+                string respJson = "{}";
+                if (targetUrl.Contains("/api/1/worlds/wrld_slow_isolation", StringComparison.Ordinal))
+                {
+                    await worldDelayGate.Task;
+                    respJson = "{\"id\":\"wrld_slow_isolation\",\"name\":\"Slow Safe World\"}";
+                }
+                else if (targetUrl.Contains("/api/1/auth/user/unplayermoderate", StringComparison.Ordinal))
+                {
+                    peerBlockedOnServer = false;
+                    respJson = "{\"success\":{\"message\":\"ok\",\"status_code\":200}}";
+                }
+                else if (targetUrl.Contains("/api/1/auth/user/playermoderations", StringComparison.Ordinal))
+                {
+                    respJson = peerBlockedOnServer
+                        ? "[{\"targetUserId\":\"usr_blocked_peer\",\"type\":\"block\"}]"
+                        : "[]";
+                }
+                else if (targetUrl.Contains("/api/1/favorites", StringComparison.Ordinal) && method == "POST")
+                {
+                    respJson = "{\"id\":\"fvrt_created_8899\",\"type\":\"friend\",\"favoriteId\":\"usr_1\",\"tags\":[\"group_0\"]}";
+                }
+                else if (targetUrl.Contains("/api/1/users/usr_blocked_peer", StringComparison.Ordinal))
+                {
+                    respJson = "{\"id\":\"usr_blocked_peer\",\"displayName\":\"BlockedPeer\",\"last_platform\":\"standalonewindows\",\"location\":\"offline\",\"tags\":[]}";
+                }
+                else if (targetUrl.Contains("/api/1/profile/usr_blocked_peer", StringComparison.Ordinal))
+                {
+                    respJson = "{\"bio\":\"Remote bio\"}";
+                }
+                else if (targetUrl.StartsWith("https://api.avtrdb.com/v2/avatar/search", StringComparison.Ordinal))
+                {
+                    respJson = "{\"avatars\":[{\"vrc_id\":\"avtr_11111111-1111-1111-1111-111111111111\",\"name\":\"MatchedModel\",\"author\":{\"vrc_id\":\"usr_target_author\",\"name\":\"AuthorA\"},\"image_url\":\"https://api.vrchat.cloud/api/1/file/file_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/1/file\"},{\"vrc_id\":\"avtr_22222222-2222-2222-2222-222222222222\",\"name\":\"OtherModel\",\"author\":{\"vrc_id\":\"usr_other\",\"name\":\"AuthorB\"}}]}";
+                }
+
+                var envelope = new Newtonsoft.Json.Linq.JObject
+                {
+                    ["ok"] = true,
+                    ["data"] = new Newtonsoft.Json.Linq.JObject
+                    {
+                        ["status"] = 200,
+                        ["route"] = "cloud_direct",
+                        ["data"] = respJson
+                    }
+                };
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(envelope.ToString(), Encoding.UTF8, "application/json")
+                };
+            }
+            if (req.RequestUri.AbsolutePath == "/api/feed")
+            {
+                string nowIso = DateTimeOffset.UtcNow.ToString("O");
+                string feedJson = "{\"ok\":true,\"data\":{\"items\":[{\"id\":1,\"type\":\"Online\",\"userId\":\"usr_other_friend\",\"displayName\":\"OtherFriend\",\"createdAt\":\"" + nowIso + "\"},{\"id\":2,\"type\":\"Online\",\"userId\":\"usr_me_self\",\"displayName\":\"MeSelf\",\"createdAt\":\"" + nowIso + "\"},{\"id\":3,\"type\":\"Online\",\"userId\":\"usr_blocked_peer\",\"displayName\":\"BlockedPeer\",\"createdAt\":\"" + nowIso + "\"}]}}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(feedJson, Encoding.UTF8, "application/json") };
+            }
+            if (req.RequestUri.AbsolutePath == "/api/gamelog/stats")
+            {
+                statsQueries.Add(req.RequestUri.Query);
+                string statsJson = "{\"ok\":true,\"data\":{\"joinCount\":19,\"timeSpent\":7680000,\"lastSeen\":\"" + DateTimeOffset.UtcNow.AddMinutes(-12).ToString("O") + "\"}}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(statsJson, Encoding.UTF8, "application/json") };
+            }
+            if (req.RequestUri.AbsolutePath == "/api/gamelog")
+            {
+                string glJson = "{\"ok\":true,\"data\":{\"items\":[{\"id\":99,\"type\":\"Location\",\"worldId\":\"wrld_me\",\"worldName\":\"SelfHome\",\"createdAt\":\"" + DateTimeOffset.UtcNow.ToString("O") + "\"}]}}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(glJson, Encoding.UTF8, "application/json") };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var parityStore2 = new DesktopConfigStore(Path.Combine(_tempDir, "parity-client-r5"));
+        using (var direct = new LocalVrcDirectClient(parityStore2))
+        using (var client = new CloudWorkerClient(parityStore2, direct, new HttpClient(apiHandler)))
+        {
+            var (reqOk, _) = await client.RequestInviteFromUserAsync(secCfg, "usr_1", requestSlot: 3);
+            Assert.True(reqOk);
+            Assert.Contains(apiLogs, l => l.Url.Contains("/api/1/requestInvite/usr_1") && l.Body.Contains("\"requestSlot\":3") && !l.Body.Contains("messageSlot"));
+
+            var (boopOk, _) = await client.SendBoopAsync(secCfg, "usr_1", emojiId: "default_wave");
+            Assert.True(boopOk);
+            Assert.Contains(apiLogs, l => l.Url.Contains("/api/1/users/usr_1/boop") && l.Body.Contains("\"emojiId\":\"default_wave\""));
+
+            var (favOk, _, createdFavId) = await client.AddFriendFavoriteAsync(secCfg, "usr_1", "group_0");
+            Assert.True(favOk);
+            Assert.Equal("fvrt_created_8899", createdFavId);
+            Assert.Contains(apiLogs, l => l.Method == "POST" && l.Url.Contains("/api/1/favorites") && l.Body.Contains("\"favoriteId\":\"usr_1\""));
+
+            var authorAvatars = await client.SearchPublicAvatarsAsync(secCfg, "usr_target_author", "authorId", "all", 0);
+            Assert.Single(authorAvatars);
+            Assert.Equal("avtr_11111111-1111-1111-1111-111111111111", authorAvatars[0].Id);
+            Assert.Contains("/api/1/image/file_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/1/256", authorAvatars[0].ThumbnailUrl);
+            Assert.Contains(apiLogs, l => l.Url.Contains("api.avtrdb.com/v2/avatar/search?query=usr_target_author"));
+
+            UserDetailFullPayload? blockedDetail = await client.FetchUserDetailFullAsync(secCfg, "usr_blocked_peer", isSelf: false);
+            Assert.NotNull(blockedDetail);
+            Assert.True(blockedDetail!.IsBlocked);
+            Assert.False(blockedDetail.IsMuted);
+            Assert.Equal(string.Empty, blockedDetail.Platform); // never leaks last_platform when offline
+
+            // Moderation cache invalidation: deleting moderation immediately clears cached block state
+            Assert.True(await client.DeleteModerationAsync(secCfg, "usr_blocked_peer", "block"));
+            UserDetailFullPayload? unblockedDetail = await client.FetchUserDetailFullAsync(secCfg, "usr_blocked_peer", isSelf: false);
+            Assert.NotNull(unblockedDetail);
+            Assert.False(unblockedDetail!.IsBlocked);
+
+            // Peer activity summary calls /api/gamelog/stats?kind=user and converts ms timeSpent -> TimeTogetherMinutes without double-counting recent feed events
+            UserActivityStatsSummary peerStats = await client.FetchUserActivitySummaryAsync(secCfg, "usr_blocked_peer", isSelf: false, days: 30, displayName: "BlockedPeer");
+            Assert.Equal(19, peerStats.JoinCount);
+            Assert.Equal(128, peerStats.TimeTogetherMinutes);
+            Assert.Equal(1, peerStats.TotalEvents);
+            Assert.Contains(statsQueries, q => q.Contains("kind=user") && q.Contains("userId=usr_blocked_peer") && q.Contains("displayName=BlockedPeer"));
+
+            UserActivityStatsSummary selfStats = await client.FetchUserActivitySummaryAsync(secCfg, "usr_me_self", isSelf: true, days: 30);
+            Assert.Equal(2, selfStats.TotalEvents); // 1 own feed + 1 own game-log location; excluded usr_other_friend
+            Assert.Equal(2, selfStats.JoinCount);
+
+            // Cancellation isolation on _worldInFlight: caller A cancels without aborting caller B
+            using var ctsA = new CancellationTokenSource();
+            Task<WorldSummaryInfo?> taskA = client.FetchWorldSummaryAsync(secCfg, "wrld_slow_isolation", forceRefresh: true, ctsA.Token);
+            Task<WorldSummaryInfo?> taskB = client.FetchWorldSummaryAsync(secCfg, "wrld_slow_isolation", forceRefresh: true, CancellationToken.None);
+            ctsA.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => taskA);
+            worldDelayGate.SetResult(true);
+            WorldSummaryInfo? resB = await taskB;
+            Assert.NotNull(resB);
+            Assert.Equal("Slow Safe World", resB!.Name);
+        }
     }
 }

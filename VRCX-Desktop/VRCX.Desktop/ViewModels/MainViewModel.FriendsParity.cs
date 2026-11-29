@@ -1,0 +1,593 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using VRCX.Desktop.Models;
+using VRCX.Desktop.Services;
+using VRCX.Desktop.Shared;
+
+namespace VRCX.Desktop.ViewModels;
+
+public sealed partial class MainViewModel
+{
+    private readonly ConcurrentDictionary<string, string> _friendFavoriteIds = new(StringComparer.OrdinalIgnoreCase);
+    private volatile bool _hasLoadedRemoteFavorites;
+    private int _worldEnrichInFlight;
+    private int _durationTickCounter;
+
+    [ObservableProperty] private bool _isSidebarRefreshing;
+    [ObservableProperty] private bool _isSidebarMeExpanded = true;
+    [ObservableProperty] private bool _isSidebarVipExpanded = true;
+    [ObservableProperty] private bool _isSidebarOnlineExpanded = true;
+    [ObservableProperty] private bool _isSidebarSameInstanceExpanded = true;
+    [ObservableProperty] private bool _isSidebarActiveExpanded = true;
+    [ObservableProperty] private bool _isSidebarOfflineExpanded = true;
+    [ObservableProperty] private bool _sidebarSameInstanceAboveFavorites = true;
+    [ObservableProperty] private bool _sidebarHideFriendsInSameInstance = true;
+
+    public ObservableCollection<WorldLocationGroup> SameInstanceGroups { get; } = new();
+    public ObservableCollection<FriendItem> VisibleFavoriteOnlineFriends { get; } = new();
+    public ObservableCollection<FriendItem> VisibleOnlineFriends { get; } = new();
+
+    public bool HasFavoriteOnlineFriends => SidebarSplitFavoriteFriends && VisibleFavoriteOnlineFriends.Count > 0;
+    public bool HasSameInstanceGroups => SidebarGroupByInstance && SameInstanceGroups.Count > 0;
+    public bool HasSameInstanceAboveFavorites => HasSameInstanceGroups && SidebarSameInstanceAboveFavorites;
+    public bool HasSameInstanceBelowFavorites => HasSameInstanceGroups && !SidebarSameInstanceAboveFavorites;
+    public bool HasVisibleOnlineFriends => VisibleOnlineFriends.Count > 0;
+    public bool HasActiveWebFriends => ActiveWebFriends.Count > 0;
+    public bool HasOfflineFriendsVisible => SidebarShowOfflineFriends && OfflineFriends.Count > 0;
+    public bool HasUnreadNotifications => Notifications.Count > 0;
+    public string VisibleOnlineFriendsHeader => $"在线 — {VisibleOnlineFriends.Count}";
+
+    partial void OnSidebarSameInstanceAboveFavoritesChanged(bool value)
+    {
+        OnPropertyChanged(nameof(HasSameInstanceAboveFavorites));
+        OnPropertyChanged(nameof(HasSameInstanceBelowFavorites));
+        RebuildVisibleOnlineFriends();
+        if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+    }
+
+    partial void OnSidebarHideFriendsInSameInstanceChanged(bool value)
+    {
+        RebuildVisibleOnlineFriends();
+        if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+    }
+
+    private void RebuildVisibleOnlineFriends()
+    {
+        VisibleFavoriteOnlineFriends.Clear();
+        VisibleOnlineFriends.Clear();
+        HashSet<string>? groupedIds = null;
+        if (SidebarGroupByInstance && SidebarHideFriendsInSameInstance && SameInstanceGroups.Count > 0)
+        {
+            groupedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (WorldLocationGroup grp in SameInstanceGroups)
+            {
+                foreach (FriendItem gf in grp.Friends)
+                {
+                    if (!string.IsNullOrWhiteSpace(gf.UserId)) groupedIds.Add(gf.UserId);
+                }
+            }
+        }
+
+        foreach (FriendItem f in FavoriteOnlineFriends)
+        {
+            if (groupedIds != null && groupedIds.Contains(f.UserId)) continue;
+            VisibleFavoriteOnlineFriends.Add(f);
+        }
+
+        foreach (FriendItem f in OnlineFriends)
+        {
+            if (groupedIds != null && groupedIds.Contains(f.UserId)) continue;
+            VisibleOnlineFriends.Add(f);
+        }
+
+        NotifySidebarGroupFlags();
+    }
+
+    private void NotifySidebarGroupFlags()
+    {
+        OnPropertyChanged(nameof(HasFavoriteOnlineFriends));
+        OnPropertyChanged(nameof(HasSameInstanceGroups));
+        OnPropertyChanged(nameof(HasSameInstanceAboveFavorites));
+        OnPropertyChanged(nameof(HasSameInstanceBelowFavorites));
+        OnPropertyChanged(nameof(HasVisibleOnlineFriends));
+        OnPropertyChanged(nameof(VisibleOnlineFriendsHeader));
+        OnPropertyChanged(nameof(HasActiveWebFriends));
+        OnPropertyChanged(nameof(HasOfflineFriendsVisible));
+        OnPropertyChanged(nameof(HasUnreadNotifications));
+        OnPropertyChanged(nameof(TotalOnlineFriendsCount));
+        OnPropertyChanged(nameof(OnlineFriendsCount));
+        OnPropertyChanged(nameof(TotalFriendsCount));
+        OnPropertyChanged(nameof(OnlineCompactCountText));
+        OnPropertyChanged(nameof(OnlineRatioBadge));
+    }
+
+    [RelayCommand]
+    public void OpenCurrentUserDetail()
+    {
+        if (CurrentUser == null || string.IsNullOrWhiteSpace(CurrentUser.UserId))
+        {
+            OpenVrcLoginDialog();
+            return;
+        }
+
+        var meItem = new FriendItem
+        {
+            UserId = CurrentUser.UserId,
+            DisplayName = CurrentUser.DisplayName,
+            State = "online",
+            Status = CurrentUser.Status,
+            StatusDescription = CurrentUser.StatusDescription,
+            Bio = CurrentUser.Bio,
+            AvatarThumbnailUrl = CurrentUser.AvatarThumbnailUrl,
+            FullAvatarImageUrl = CurrentUser.AvatarThumbnailUrl,
+            AvatarBitmap = CurrentUserAvatarBitmap,
+            TrustRank = CurrentUser.TrustRank,
+            TrustColorHex = CurrentUser.TrustColorHex,
+            Location = string.IsNullOrWhiteSpace(CurrentInstanceLocation) ? "offline" : CurrentInstanceLocation,
+            WorldName = string.IsNullOrWhiteSpace(CurrentInstanceWorldName) || CurrentInstanceWorldName == "—"
+                ? string.Empty
+                : CurrentInstanceWorldName
+        };
+        OpenUserDetail(meItem);
+    }
+
+    [RelayCommand]
+    public async Task RefreshSidebarFriendsAsync()
+    {
+        if (!_config.IsConfigured || IsSidebarRefreshing) return;
+        IsSidebarRefreshing = true;
+        try
+        {
+            _imageCache.ClearFailedCache();
+            await LoadDirectVrchatFriendsWithParityAsync().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally
+        {
+            Dispatcher.UIThread.Post(() => IsSidebarRefreshing = false);
+        }
+    }
+
+    [RelayCommand]
+    public async Task OpenNotificationsCenterAsync()
+    {
+        await SelectNavAsync("notifications");
+    }
+
+    public async Task LoadDirectVrchatFriendsWithParityAsync()
+    {
+        try
+        {
+            Task<List<FriendItem>> onlineTask = _cloud.FetchVrchatFriendsDirectAsync(_config, offline: false, _lifeCts.Token);
+            Task<List<FriendItem>> offlineTask = _cloud.FetchVrchatFriendsDirectAsync(_config, offline: true, _lifeCts.Token);
+            Task<Dictionary<string, (string FavoriteId, string GroupTag)>> favTask = _cloud.FetchFriendFavoriteMapAsync(_config, _lifeCts.Token);
+
+            await Task.WhenAll(onlineTask, offlineTask, favTask).ConfigureAwait(false);
+
+            _friendFavoriteIds.Clear();
+            foreach (var kv in favTask.Result)
+            {
+                _friendFavoriteIds[kv.Key] = kv.Value.FavoriteId;
+            }
+            _hasLoadedRemoteFavorites = true;
+
+            CurrentUserProfile? cur = CurrentUser;
+            var merged = new Dictionary<string, FriendItem>(StringComparer.OrdinalIgnoreCase);
+            foreach (FriendItem f in offlineTask.Result)
+            {
+                if (string.IsNullOrWhiteSpace(f.State))
+                {
+                    if (cur?.ActiveFriendIds.Contains(f.UserId) == true) f.State = "active";
+                    else if (cur?.OfflineFriendIds.Contains(f.UserId) == true) f.State = "offline";
+                    else if (cur?.OnlineFriendIds.Contains(f.UserId) == true) f.State = "online";
+                    else f.State = f.IsActiveWeb ? "active" : "offline";
+                }
+                merged[f.UserId] = f;
+            }
+            foreach (FriendItem f in onlineTask.Result)
+            {
+                if (string.IsNullOrWhiteSpace(f.State))
+                {
+                    if (cur?.ActiveFriendIds.Contains(f.UserId) == true) f.State = "active";
+                    else if (cur?.OnlineFriendIds.Contains(f.UserId) == true) f.State = "online";
+                    else f.State = string.Equals(f.Platform, "web", StringComparison.OrdinalIgnoreCase) ? "active" : "online";
+                }
+                merged[f.UserId] = f;
+            }
+
+            ApplyLocalAndRemoteFavoriteFlags(merged.Values);
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                MergeFriendsList(merged.Values);
+                EnsureMissingFriendAvatarsLoaded();
+            });
+
+            await EnrichWorldAndGroupNamesAsync(merged.Values).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex)
+        {
+            Dispatcher.UIThread.Post(() => GlobalStatusMessage = $"刷新好友列表失败：{FormatFriendlyError(ex)}");
+        }
+    }
+
+    private HashSet<string> CollectLocalFavoriteFriendIds()
+    {
+        var localFavIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in _localFavoriteBuckets)
+        {
+            if (!kv.Key.StartsWith("friend:", StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (FavoriteCardItem card in kv.Value)
+            {
+                if (!string.IsNullOrWhiteSpace(card.TargetId)) localFavIds.Add(card.TargetId);
+                if (!string.IsNullOrWhiteSpace(card.Id)) localFavIds.Add(card.Id);
+            }
+        }
+        return localFavIds;
+    }
+
+    private void RemoveFriendFromLocalFavoriteBuckets(string userId)
+    {
+        bool changed = false;
+        foreach (var kv in _localFavoriteBuckets)
+        {
+            if (!kv.Key.StartsWith("friend:", StringComparison.OrdinalIgnoreCase)) continue;
+            int removed = kv.Value.RemoveAll(c =>
+                string.Equals(c.TargetId, userId, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(c.Id, userId, StringComparison.OrdinalIgnoreCase));
+            if (removed > 0) changed = true;
+        }
+        if (changed)
+        {
+            SaveUiPreferencesQuietly();
+        }
+    }
+
+    private void ApplyLocalAndRemoteFavoriteFlags(IEnumerable<FriendItem> friends)
+    {
+        HashSet<string> localFavIds = CollectLocalFavoriteFriendIds();
+        foreach (FriendItem f in friends)
+        {
+            if (string.IsNullOrWhiteSpace(f.UserId)) continue;
+            bool inFav = _friendFavoriteIds.ContainsKey(f.UserId) || localFavIds.Contains(f.UserId);
+            if (_hasLoadedRemoteFavorites || inFav)
+            {
+                f.IsFavorite = inFav;
+            }
+        }
+    }
+
+    private void EnsureMissingFriendAvatarsLoaded()
+    {
+        foreach (FriendItem f in AllFriends)
+        {
+            if (f.AvatarBitmap == null && !string.IsNullOrWhiteSpace(f.AvatarThumbnailUrl))
+            {
+                FriendItem cap = f;
+                _imageCache.LoadInto(cap.AvatarThumbnailUrl, _config, bmp => cap.AvatarBitmap = bmp);
+            }
+        }
+        if (CurrentUserAvatarBitmap == null && !string.IsNullOrWhiteSpace(CurrentUser?.AvatarThumbnailUrl))
+        {
+            _imageCache.LoadInto(CurrentUser!.AvatarThumbnailUrl, _config, bmp => CurrentUserAvatarBitmap = bmp);
+        }
+    }
+
+    private async Task EnrichWorldAndGroupNamesAsync(IEnumerable<FriendItem> friendsSnapshot)
+    {
+        if (Interlocked.CompareExchange(ref _worldEnrichInFlight, 1, 0) != 0)
+        {
+            return;
+        }
+        try
+        {
+            var worldIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var groupIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var cachedWorldNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (FriendItem f in friendsSnapshot)
+            {
+                ParsedLocationInfo parsed = VrchatLocationParser.ParseLocation(f.Location);
+                if (parsed.IsRealInstance && !string.IsNullOrWhiteSpace(parsed.WorldId))
+                {
+                    if (_cloud.TryGetCachedWorldName(parsed.WorldId, out string cachedName))
+                    {
+                        cachedWorldNames[parsed.WorldId] = cachedName;
+                    }
+                    else if (string.IsNullOrWhiteSpace(f.WorldName) ||
+                             string.Equals(f.WorldName, parsed.WorldId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        worldIds.Add(parsed.WorldId);
+                    }
+                }
+                if (!string.IsNullOrWhiteSpace(parsed.GroupId))
+                {
+                    groupIds.Add(parsed.GroupId!);
+                }
+            }
+
+            if (worldIds.Count == 0 && groupIds.Count == 0 && cachedWorldNames.Count == 0)
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    RebuildSameInstanceAndGroupCollections();
+                    RebuildVisibleOnlineFriends();
+                    RebuildLocationFriends();
+                });
+                return;
+            }
+
+            using var gate = new SemaphoreSlim(4, 4);
+            var resolvedWorlds = new ConcurrentDictionary<string, WorldSummaryInfo>(StringComparer.OrdinalIgnoreCase);
+            var resolvedGroups = new ConcurrentDictionary<string, GroupSummaryInfo>(StringComparer.OrdinalIgnoreCase);
+
+            var tasks = new List<Task>();
+            foreach (string wid in worldIds.Take(96))
+            {
+                tasks.Add(Task.Run(async () =>
+                {
+                    await gate.WaitAsync(_lifeCts.Token).ConfigureAwait(false);
+                    try
+                    {
+                        WorldSummaryInfo? info = await _cloud.FetchWorldSummaryAsync(_config, wid, ct: _lifeCts.Token).ConfigureAwait(false);
+                        if (info != null && !string.IsNullOrWhiteSpace(info.Name))
+                        {
+                            resolvedWorlds[wid] = info;
+                        }
+                    }
+                    catch { /* non-fatal */ }
+                    finally { gate.Release(); }
+                }, _lifeCts.Token));
+            }
+            foreach (string gid in groupIds.Take(48))
+            {
+                tasks.Add(Task.Run(async () =>
+                {
+                    await gate.WaitAsync(_lifeCts.Token).ConfigureAwait(false);
+                    try
+                    {
+                        GroupSummaryInfo? info = await _cloud.FetchGroupSummaryAsync(_config, gid, ct: _lifeCts.Token).ConfigureAwait(false);
+                        if (info != null && !string.IsNullOrWhiteSpace(info.Name))
+                        {
+                            resolvedGroups[gid] = info;
+                        }
+                    }
+                    catch { /* non-fatal */ }
+                    finally { gate.Release(); }
+                }, _lifeCts.Token));
+            }
+
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                foreach (FriendItem f in AllFriends)
+                {
+                    ParsedLocationInfo p = VrchatLocationParser.ParseLocation(f.Location);
+                    if (!string.IsNullOrWhiteSpace(p.WorldId))
+                    {
+                        if (resolvedWorlds.TryGetValue(p.WorldId, out WorldSummaryInfo? wi))
+                        {
+                            f.WorldId = p.WorldId;
+                            f.WorldName = wi.Name;
+                        }
+                        else if (cachedWorldNames.TryGetValue(p.WorldId, out string? preCached) && !string.IsNullOrWhiteSpace(preCached))
+                        {
+                            f.WorldId = p.WorldId;
+                            f.WorldName = preCached;
+                        }
+                        else if (_cloud.TryGetCachedWorldName(p.WorldId, out string cached))
+                        {
+                            f.WorldId = p.WorldId;
+                            f.WorldName = cached;
+                        }
+                    }
+                    if (!string.IsNullOrWhiteSpace(p.GroupId) &&
+                        resolvedGroups.TryGetValue(p.GroupId!, out GroupSummaryInfo? gi))
+                    {
+                        f.GroupName = gi.Name;
+                    }
+                }
+                RebuildFriendSidebarGroups();
+                foreach (ActiveGroupInstanceItem ag in ActiveGroupInstances)
+                {
+                    if (resolvedGroups.TryGetValue(ag.GroupId, out GroupSummaryInfo? gi))
+                    {
+                        ag.GroupName = gi.Name;
+                        ag.GroupIconUrl = gi.IconUrl;
+                        if (!string.IsNullOrWhiteSpace(gi.IconUrl))
+                        {
+                            ActiveGroupInstanceItem capAg = ag;
+                            _imageCache.LoadInto(gi.IconUrl, _config, bmp => capAg.GroupIconBitmap = bmp);
+                        }
+                    }
+                }
+            });
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _worldEnrichInFlight, 0);
+        }
+    }
+
+    private void TickOnlineFriendDurations()
+    {
+        if (++_durationTickCounter % 10 != 0) return;
+        foreach (FriendItem f in AllOnlineFriends)
+        {
+            f.RefreshDurationTick();
+        }
+    }
+
+    // --- Interactive Friend Sidebar & World Instance Commands (1:1 Web FriendsSidebar.vue) ---
+
+    [RelayCommand]
+    public void JoinFriendInstance(FriendItem? friend)
+    {
+        if (friend == null) return;
+        LaunchWorldLocation(friend.Location);
+    }
+
+    [RelayCommand]
+    public void LaunchWorldLocation(string? location)
+    {
+        if (!VrchatLocationParser.CanInviteSelf(location))
+        {
+            GlobalErrorMessage = "好友处于私有房间或离线状态，无法直接加入。";
+            return;
+        }
+        JoinLocationInVrchat(location);
+    }
+
+    [RelayCommand]
+    public void MarkAllNotificationsRead()
+    {
+        Notifications.Clear();
+        FilteredNotifications.Clear();
+        OnPropertyChanged(nameof(HasUnreadNotifications));
+        GlobalStatusMessage = "已清空当前未读通知提示";
+    }
+
+    [RelayCommand]
+    public async Task ChangeOwnStatusAsync(string? status)
+    {
+        if (CurrentUser == null || string.IsNullOrWhiteSpace(CurrentUser.UserId) || string.IsNullOrWhiteSpace(status)) return;
+        string normalized = status.Trim().ToLowerInvariant();
+        var (ok, msg) = await _cloud.UpdateCurrentUserAsync(_config, CurrentUser.UserId, new { status = normalized }, _lifeCts.Token);
+        if (ok)
+        {
+            CurrentUser.Status = normalized;
+            OwnStatusSelection = normalized;
+            OnPropertyChanged(nameof(CurrentUser));
+            OnPropertyChanged(nameof(CurrentUserStatusText));
+            OnPropertyChanged(nameof(CurrentUserStatusColorHex));
+            GlobalStatusMessage = $"已切换个人状态为：{FriendItem.ResolveStatusLabelZh(normalized)}";
+        }
+        else
+        {
+            GlobalErrorMessage = msg;
+        }
+    }
+
+    [RelayCommand]
+    public async Task SelfInviteToLocationAsync(string? location)
+    {
+        if (string.IsNullOrWhiteSpace(location)) return;
+        var (ok, msg) = await _cloud.SelfInviteToInstanceAsync(_config, location, _lifeCts.Token);
+        if (ok) GlobalStatusMessage = msg;
+        else GlobalErrorMessage = msg;
+    }
+
+    [RelayCommand]
+    public async Task RequestInviteFriendAsync(FriendItem? friend)
+    {
+        if (friend == null || string.IsNullOrWhiteSpace(friend.UserId)) return;
+        var (ok, msg) = await _cloud.RequestInviteFromUserAsync(_config, friend.UserId, ct: _lifeCts.Token);
+        if (ok) GlobalStatusMessage = $"{msg}（{friend.DisplayName}）";
+        else GlobalErrorMessage = msg;
+    }
+
+    [RelayCommand]
+    public async Task InviteFriendToCurrentAsync(FriendItem? friend)
+    {
+        if (friend == null || string.IsNullOrWhiteSpace(friend.UserId)) return;
+        var (ok, msg) = await _cloud.InviteUserToInstanceAsync(_config, friend.UserId, CurrentInstanceLocation, CurrentInstanceWorldName, ct: _lifeCts.Token);
+        if (ok) GlobalStatusMessage = $"{msg}（{friend.DisplayName}）";
+        else GlobalErrorMessage = msg;
+    }
+
+    [RelayCommand]
+    public async Task SendBoopFriendAsync(FriendItem? friend)
+    {
+        if (friend == null || string.IsNullOrWhiteSpace(friend.UserId)) return;
+        var (ok, msg) = await _cloud.SendBoopAsync(_config, friend.UserId, ct: _lifeCts.Token);
+        if (ok) GlobalStatusMessage = $"{msg}（{friend.DisplayName}）";
+        else GlobalErrorMessage = msg;
+    }
+
+    public string GetCachedUserMemo(string? userId)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return string.Empty;
+        return _userMemos.TryGetValue(userId.Trim(), out string? memo) ? memo : string.Empty;
+    }
+
+    public async Task SaveUserMemoFromDialogAsync(string userId, string newMemo)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return;
+        await _cloud.SaveUserMemoAsync(_config, userId, newMemo, _lifeCts.Token);
+        _userMemos[userId] = newMemo;
+        FriendItem? f = AllFriends.FirstOrDefault(x => string.Equals(x.UserId, userId, StringComparison.OrdinalIgnoreCase));
+        if (f != null)
+        {
+            f.Memo = newMemo;
+            RebuildFriendSidebarGroups();
+            RebuildFilteredFriendTable();
+        }
+        GlobalStatusMessage = "已同步保存个人备注";
+    }
+
+    [RelayCommand]
+    public async Task ToggleFavoriteFriendAsync(FriendItem? friend)
+    {
+        if (friend == null || string.IsNullOrWhiteSpace(friend.UserId)) return;
+        if (friend.IsFavorite)
+        {
+            bool ok = false;
+            if (_friendFavoriteIds.TryGetValue(friend.UserId, out string? favId) && !string.IsNullOrWhiteSpace(favId))
+            {
+                ok = await _cloud.DeleteFavoriteAsync(_config, favId, _lifeCts.Token);
+            }
+            if (!ok)
+            {
+                ok = await _cloud.DeleteFavoriteAsync(_config, friend.UserId, _lifeCts.Token);
+            }
+            bool hadLocalOnly = CollectLocalFavoriteFriendIds().Contains(friend.UserId);
+            if (ok || (hadLocalOnly && !_friendFavoriteIds.ContainsKey(friend.UserId)))
+            {
+                _friendFavoriteIds.TryRemove(friend.UserId, out _);
+                RemoveFriendFromLocalFavoriteBuckets(friend.UserId);
+                friend.IsFavorite = false;
+                RebuildFriendSidebarGroups();
+                GlobalStatusMessage = $"已取消收藏：{friend.DisplayName}";
+            }
+            else
+            {
+                GlobalErrorMessage = "取消收藏好友失败，请确认好友收藏分组设置。";
+            }
+        }
+        else
+        {
+            var (ok, msg, favId) = await _cloud.AddFriendFavoriteAsync(_config, friend.UserId, "group_0", _lifeCts.Token);
+            if (ok)
+            {
+                if (!string.IsNullOrWhiteSpace(favId))
+                {
+                    _friendFavoriteIds[friend.UserId] = favId;
+                }
+                else
+                {
+                    _friendFavoriteIds.TryAdd(friend.UserId, friend.UserId);
+                }
+                friend.IsFavorite = true;
+                RebuildFriendSidebarGroups();
+                GlobalStatusMessage = $"{msg}：{friend.DisplayName}";
+                _ = LoadDirectVrchatFriendsWithParityAsync();
+            }
+            else
+            {
+                GlobalErrorMessage = msg;
+            }
+        }
+    }
+}

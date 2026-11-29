@@ -508,7 +508,11 @@ public sealed partial class MainViewModel
         ActiveWebFriends.Clear();
         OfflineFriends.Clear();
         FilteredFriendTable.Clear();
-        WorldGroups.Clear();
+        _friendFavoriteIds.Clear();
+        _hasLoadedRemoteFavorites = false;
+        SameInstanceGroups.Clear();
+        VisibleFavoriteOnlineFriends.Clear();
+        VisibleOnlineFriends.Clear();
         ActiveGroupInstances.Clear();
         FilteredLocationFriends.Clear();
         SameInstanceWorldGroups.Clear();

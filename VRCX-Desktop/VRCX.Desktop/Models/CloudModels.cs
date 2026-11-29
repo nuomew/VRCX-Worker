@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
+using VRCX.Desktop.Shared;
 
 namespace VRCX.Desktop.Models;
 
@@ -39,18 +40,89 @@ public sealed partial class FriendItem : ObservableObject
 {
     public string UserId { get; set; } = string.Empty;
     [ObservableProperty] private string _displayName = string.Empty;
-    [ObservableProperty] private string _status = "offline"; // active | join me | ask me | busy | offline
-    [ObservableProperty] private string _statusDescription = string.Empty;
-    [ObservableProperty] private string _location = "offline";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOnline))]
+    [NotifyPropertyChangedFor(nameof(IsActiveWeb))]
+    [NotifyPropertyChangedFor(nameof(StatusColorHex))]
+    [NotifyPropertyChangedFor(nameof(StatusLabelZh))]
+    [NotifyPropertyChangedFor(nameof(StatusOrDescription))]
+    [NotifyPropertyChangedFor(nameof(LocationDisplay))]
+    [NotifyPropertyChangedFor(nameof(SidebarSubtitleFlat))]
+    [NotifyPropertyChangedFor(nameof(SidebarSubtitleGrouped))]
+    [NotifyPropertyChangedFor(nameof(HasSidebarSubtitleFlat))]
+    [NotifyPropertyChangedFor(nameof(HasSidebarSubtitleGrouped))]
+    private string _state = string.Empty; // online | active | offline
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOnline))]
+    [NotifyPropertyChangedFor(nameof(IsActiveWeb))]
+    [NotifyPropertyChangedFor(nameof(StatusColorHex))]
+    [NotifyPropertyChangedFor(nameof(StatusLabelZh))]
+    [NotifyPropertyChangedFor(nameof(StatusOrDescription))]
+    private string _status = "offline"; // active | join me | ask me | busy | offline
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusOrDescription))]
+    [NotifyPropertyChangedFor(nameof(SidebarSubtitleFlat))]
+    [NotifyPropertyChangedFor(nameof(SidebarSubtitleGrouped))]
+    [NotifyPropertyChangedFor(nameof(HasSidebarSubtitleFlat))]
+    [NotifyPropertyChangedFor(nameof(HasSidebarSubtitleGrouped))]
+    private string _statusDescription = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOnline))]
+    [NotifyPropertyChangedFor(nameof(IsActiveWeb))]
+    [NotifyPropertyChangedFor(nameof(StatusColorHex))]
+    [NotifyPropertyChangedFor(nameof(StatusLabelZh))]
+    [NotifyPropertyChangedFor(nameof(LocationDisplay))]
+    [NotifyPropertyChangedFor(nameof(ParsedLocation))]
+    [NotifyPropertyChangedFor(nameof(RegionCode))]
+    [NotifyPropertyChangedFor(nameof(RegionColorHex))]
+    [NotifyPropertyChangedFor(nameof(AccessTypeLabelZh))]
+    [NotifyPropertyChangedFor(nameof(HasRegionBadge))]
+    [NotifyPropertyChangedFor(nameof(IsRealWorldLocation))]
+    [NotifyPropertyChangedFor(nameof(CanInviteSelfToInstance))]
+    [NotifyPropertyChangedFor(nameof(SidebarSubtitleFlat))]
+    [NotifyPropertyChangedFor(nameof(SidebarSubtitleGrouped))]
+    [NotifyPropertyChangedFor(nameof(HasSidebarSubtitleFlat))]
+    [NotifyPropertyChangedFor(nameof(HasSidebarSubtitleGrouped))]
+    private string _location = "offline";
+
     [ObservableProperty] private string _worldId = string.Empty;
-    [ObservableProperty] private string _worldName = string.Empty;
-    [ObservableProperty] private string _platform = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LocationDisplay))]
+    [NotifyPropertyChangedFor(nameof(SidebarSubtitleFlat))]
+    private string _worldName = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LocationDisplay))]
+    [NotifyPropertyChangedFor(nameof(SidebarSubtitleFlat))]
+    private string _groupName = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOnline))]
+    [NotifyPropertyChangedFor(nameof(IsActiveWeb))]
+    [NotifyPropertyChangedFor(nameof(PlatformLabel))]
+    [NotifyPropertyChangedFor(nameof(HasPlatformBadge))]
+    private string _platform = string.Empty;
+    [ObservableProperty] private string _lastPlatform = string.Empty;
     [ObservableProperty] private string _bio = string.Empty;
+    [ObservableProperty] private string _note = string.Empty;
     [ObservableProperty] private string _memo = string.Empty;
+    [ObservableProperty] private string _pronouns = string.Empty;
+    [ObservableProperty] private string _developerType = string.Empty;
+    [ObservableProperty] private bool _ageVerified;
+    [ObservableProperty] private bool _isVrcPlus;
     [ObservableProperty] private string _trustRank = "Visitor";
     [ObservableProperty] private string _trustColorHex = "#CCCCCC";
+    [ObservableProperty] private string _userIconUrl = string.Empty;
+    [ObservableProperty] private string _profilePicOverrideUrl = string.Empty;
+    [ObservableProperty] private string _currentAvatarImageUrl = string.Empty;
     [ObservableProperty] private string _avatarThumbnailUrl = string.Empty;
+    [ObservableProperty] private string _fullAvatarImageUrl = string.Empty;
+    [ObservableProperty] private string _bannerUrl = string.Empty;
+    [ObservableProperty] private string _bannerColor = string.Empty;
     [ObservableProperty] private string _lastLogin = string.Empty;
+    [ObservableProperty] private string _lastActivity = string.Empty;
     [ObservableProperty] private bool _isFavorite;
     [ObservableProperty] private string _favoriteGroup = string.Empty;
     [ObservableProperty] private Bitmap? _avatarBitmap;
@@ -62,47 +134,88 @@ public sealed partial class FriendItem : ObservableObject
     [ObservableProperty] private string _timeSpentTogetherText = "—";
     [ObservableProperty] private string _lastSeenText = "—";
     [ObservableProperty] private string _dateJoined = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OnlineDurationText))]
+    [NotifyPropertyChangedFor(nameof(HasOnlineDuration))]
+    [NotifyPropertyChangedFor(nameof(SidebarSubtitleGrouped))]
+    [NotifyPropertyChangedFor(nameof(HasSidebarSubtitleGrouped))]
+    private long _onlineForMs;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OnlineDurationText))]
+    [NotifyPropertyChangedFor(nameof(HasOnlineDuration))]
+    [NotifyPropertyChangedFor(nameof(SidebarSubtitleGrouped))]
+    [NotifyPropertyChangedFor(nameof(HasSidebarSubtitleGrouped))]
+    private long _locationAtMs;
+
+    public List<string> BioLinks { get; set; } = new();
+    public List<string> Tags { get; set; } = new();
+
     public string DateJoinedShort => string.IsNullOrWhiteSpace(DateJoined) ? "—" : (DateJoined.Length >= 10 ? DateJoined[..10] : DateJoined);
     public string LastLoginShort => FeedEntryItem.FormatShortTime(LastLogin);
     public string TrustRankZh => ResolveTrustRankZh(TrustRank);
     public string StatusOrDescription => !string.IsNullOrWhiteSpace(StatusDescription) ? StatusDescription : StatusLabelZh;
+    public ParsedLocationInfo ParsedLocation => VrchatLocationParser.ParseLocation(Location);
+    public string RegionCode => ParsedLocation.RegionUpper;
+    public string RegionColorHex => ParsedLocation.RegionColorHex;
+    public string AccessTypeLabelZh => ParsedLocation.AccessTypeLabelZh;
+    public bool IsRealWorldLocation => ParsedLocation.IsRealInstance;
+    public bool CanInviteSelfToInstance => VrchatLocationParser.CanInviteSelf(Location);
+    public bool HasRegionBadge => IsOnline && !string.IsNullOrWhiteSpace(RegionCode);
+    public bool HasPlatformBadge => IsOnline && !string.IsNullOrWhiteSpace(PlatformLabel);
+    public bool HasOnlineDuration => IsOnline && !string.IsNullOrEmpty(OnlineDurationText);
+    public string OnlineDurationText => LocationAtMs > 0
+        ? VrchatLocationParser.FormatElapsedSinceMs(LocationAtMs)
+        : (OnlineForMs > 0 ? VrchatLocationParser.FormatElapsedSinceMs(OnlineForMs) : string.Empty);
+
     public string StatusLabelZh
     {
         get
         {
             if (!IsOnline && IsActiveWeb) return "网页活跃";
             if (!IsOnline) return "离线";
-            return (Status ?? string.Empty).Trim().ToLowerInvariant() switch
-            {
-                "join me" => "欢迎加入",
-                "ask me" => "请求加入",
-                "busy" => "忙碌",
-                "active" => "在线",
-                _ => "在线"
-            };
+            return ResolveStatusLabelZh(Status);
         }
     }
 
-    public bool IsOnline =>
-        !string.IsNullOrWhiteSpace(Location) &&
-        !Location.Equals("offline", StringComparison.OrdinalIgnoreCase) &&
-        !Location.Equals("active", StringComparison.OrdinalIgnoreCase) &&
-        !string.Equals(Platform, "web", StringComparison.OrdinalIgnoreCase);
+    public static string ResolveStatusLabelZh(string? status) => (status ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "join me" => "欢迎加入",
+        "ask me" => "请求加入",
+        "busy" => "忙碌",
+        "active" => "在线",
+        _ => "在线"
+    };
+
+    public bool IsOnline
+    {
+        get
+        {
+            if (string.Equals(Platform, "web", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(Location, "active", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            if (string.Equals(State, "online", StringComparison.OrdinalIgnoreCase)) return true;
+            return !string.IsNullOrWhiteSpace(Location) &&
+                   !Location.Equals("offline", StringComparison.OrdinalIgnoreCase) &&
+                   !Location.Equals("active", StringComparison.OrdinalIgnoreCase);
+        }
+    }
 
     public bool IsActiveWeb =>
         !IsOnline &&
-        (Location.Equals("active", StringComparison.OrdinalIgnoreCase) ||
-         string.Equals(Platform, "web", StringComparison.OrdinalIgnoreCase) ||
-         !string.Equals(Status, "offline", StringComparison.OrdinalIgnoreCase));
+        (string.Equals(State, "active", StringComparison.OrdinalIgnoreCase) ||
+         Location.Equals("active", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(Platform, "web", StringComparison.OrdinalIgnoreCase));
 
     public string StatusColorHex => ResolveStatusColor(Status, IsOnline, IsActiveWeb);
 
     public string PlatformLabel => Platform.ToLowerInvariant() switch
     {
         "standalonewindows" => "PC",
-        "android" => "Android",
+        "android" => "Quest",
         "ios" => "iOS",
-        "web" => "网页",
+        "web" or "offline" => "",
         _ => string.IsNullOrWhiteSpace(Platform) ? "" : Platform
     };
 
@@ -119,10 +232,36 @@ public sealed partial class FriendItem : ObservableObject
         get
         {
             if (!IsOnline) return IsActiveWeb ? "网页活跃" : "离线";
-            if (Location.Equals("private", StringComparison.OrdinalIgnoreCase)) return "私有房间";
-            if (Location.Equals("traveling", StringComparison.OrdinalIgnoreCase)) return "传送中…";
-            return !string.IsNullOrWhiteSpace(WorldName) ? WorldName : Location;
+            return VrchatLocationParser.FormatLocationDisplayText(Location, WorldName, GroupName);
         }
+    }
+
+    /// <summary>1:1 Web `FriendItem.vue` subtitle when flat (shows location for online, statusDescription for active/offline).</summary>
+    public string SidebarSubtitleFlat => IsOnline
+        ? LocationDisplay
+        : (StatusDescription ?? string.Empty).Trim();
+
+    /// <summary>1:1 Web `FriendItem.vue` subtitle inside instance groups (shows timer if available + optional statusDescription).</summary>
+    public string SidebarSubtitleGrouped
+    {
+        get
+        {
+            if (!IsOnline) return (StatusDescription ?? string.Empty).Trim();
+            string dur = OnlineDurationText;
+            if (!string.IsNullOrEmpty(dur)) return dur;
+            return !string.IsNullOrWhiteSpace(StatusDescription) ? StatusDescription.Trim() : AccessTypeLabelZh;
+        }
+    }
+
+    public bool HasSidebarSubtitleFlat => !string.IsNullOrWhiteSpace(SidebarSubtitleFlat);
+    public bool HasSidebarSubtitleGrouped => !string.IsNullOrWhiteSpace(SidebarSubtitleGrouped);
+
+    public void RefreshDurationTick()
+    {
+        OnPropertyChanged(nameof(OnlineDurationText));
+        OnPropertyChanged(nameof(HasOnlineDuration));
+        OnPropertyChanged(nameof(SidebarSubtitleGrouped));
+        OnPropertyChanged(nameof(HasSidebarSubtitleGrouped));
     }
 
     public static string ResolveTrustRankZh(string? rank) => (rank ?? string.Empty).Trim() switch
@@ -171,13 +310,22 @@ public sealed partial class WorldLocationGroup : ObservableObject
 {
     public string Location { get; set; } = string.Empty;
     public string WorldId { get; set; } = string.Empty;
+    public string GroupId { get; set; } = string.Empty;
     [ObservableProperty] private string _worldName = string.Empty;
     [ObservableProperty] private string _instanceLabel = string.Empty;
+    [ObservableProperty] private string _accessTypeLabel = string.Empty;
+    [ObservableProperty] private string _regionCode = string.Empty;
+    [ObservableProperty] private string _regionColorHex = "#64748B";
+    [ObservableProperty] private bool _isPrivateRoom;
+    [ObservableProperty] private bool _isExpanded = true;
     [ObservableProperty] private string _thumbnailUrl = string.Empty;
     [ObservableProperty] private Bitmap? _thumbnailBitmap;
     public ObservableCollection<FriendItem> Friends { get; } = new();
     public int FriendCount => Friends.Count;
-    public bool CanLaunch => !string.IsNullOrWhiteSpace(Location) && Location.StartsWith("wrld_", StringComparison.Ordinal);
+    public string CountText => $"({Friends.Count})";
+    public bool HasRegion => !string.IsNullOrWhiteSpace(RegionCode);
+    public bool HasAccessType => !string.IsNullOrWhiteSpace(AccessTypeLabel);
+    public bool CanLaunch => VrchatLocationParser.CanInviteSelf(Location);
 }
 
 public sealed class FeedEntryItem
@@ -621,6 +769,9 @@ public sealed class CurrentUserProfile
     public string AvatarThumbnailUrl { get; set; } = string.Empty;
     public string TrustRank { get; set; } = "User";
     public string TrustColorHex { get; set; } = "#2BCF5C";
+    public HashSet<string> OnlineFriendIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> ActiveFriendIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> OfflineFriendIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed class RssSnapshotBundle
@@ -643,6 +794,7 @@ public sealed partial class PublicAvatarSearchCard : ObservableObject
 {
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
+    public string AuthorId { get; set; } = string.Empty;
     public string AuthorName { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public string PlatformText { get; set; } = "PC";
@@ -766,14 +918,20 @@ public sealed partial class VrchatGalleryFileItem : ObservableObject
     [ObservableProperty] private Bitmap? _imageBitmap;
 }
 
-public sealed class ActiveGroupInstanceItem
+public sealed partial class ActiveGroupInstanceItem : ObservableObject
 {
     public string GroupId { get; set; } = string.Empty;
-    public string GroupName { get; set; } = string.Empty;
-    public string WorldName { get; set; } = string.Empty;
+    [ObservableProperty] private string _groupName = string.Empty;
+    [ObservableProperty] private string _worldName = string.Empty;
     public string Location { get; set; } = string.Empty;
     public int MemberCount { get; set; }
-    public string SummaryText => $"{WorldName} · {MemberCount} 人";
+    public int Capacity { get; set; }
+    [ObservableProperty] private string _groupIconUrl = string.Empty;
+    [ObservableProperty] private Bitmap? _groupIconBitmap;
+    public string AccessTypeLabel => VrchatLocationParser.ParseLocation(Location).AccessTypeLabelZh;
+    public string RegionCode => VrchatLocationParser.ParseLocation(Location).RegionUpper;
+    public string CountBadgeText => Capacity > 0 ? $"({MemberCount}/{Capacity})" : $"({MemberCount})";
+    public string SummaryText => string.IsNullOrWhiteSpace(AccessTypeLabel) ? WorldName : $"{WorldName} · {AccessTypeLabel}";
 }
 
 public sealed partial class SavedVrchatCredentialRecord : ObservableObject

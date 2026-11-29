@@ -284,20 +284,7 @@ public sealed partial class MainWindow : Window
 
     private void OnOpenCurrentUserProfileClick(object? sender, RoutedEventArgs e)
     {
-        if (_vm?.CurrentUser == null) return;
-        var me = _vm.CurrentUser;
-        OpenUserDetailDialog(new FriendItem
-        {
-            UserId = me.UserId,
-            DisplayName = me.DisplayName,
-            Status = me.Status,
-            StatusDescription = me.StatusDescription,
-            Bio = me.Bio,
-            AvatarThumbnailUrl = me.AvatarThumbnailUrl,
-            TrustRank = me.TrustRank,
-            TrustColorHex = me.TrustColorHex,
-            Location = _vm.CurrentInstanceLocation
-        });
+        _vm?.OpenCurrentUserDetail();
     }
 
     private void OnManageCloudLinkClick(object? sender, RoutedEventArgs e)

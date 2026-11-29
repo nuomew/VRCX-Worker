@@ -175,10 +175,17 @@ public static class DesktopThemeManager
         SetOrUpdateBrush(res, "SwitchTrackOnBrush", p.SwitchTrackOn);
         SetOrUpdateBrush(res, "SwitchThumbBrush", p.SwitchThumb);
 
-        // Adaptive WCAG AA Danger Banner tokens (never wash out on light/lookbook/archive cards)
+        // Adaptive WCAG AA Danger Banner & Badge tokens (never wash out on light/lookbook/archive cards)
         SetOrUpdateBrush(res, "DangerBannerBgBrush", p.IsDark ? "#2CEF4444" : "#18DC2626");
         SetOrUpdateBrush(res, "DangerBannerBorderBrush", p.Danger);
         SetOrUpdateBrush(res, "DangerBannerFgBrush", p.IsDark ? "#FCA5A5" : "#991B1B");
+        SetOrUpdateBrush(res, "BadgeSuccessBrush", p.IsDark ? "#4ADE80" : "#15803D");
+        SetOrUpdateBrush(res, "BadgeDiscordBrush", p.IsDark ? "#93C5FD" : "#4338CA");
+        SetOrUpdateBrush(res, "BadgeVrcPlusBrush", p.IsDark ? "#FBBF24" : "#B45309");
+        SetOrUpdateBrush(res, "BadgePlatformPcBrush", p.IsDark ? "#38BDF8" : "#0369A1");
+        SetOrUpdateBrush(res, "BadgePlatformAndroidBrush", p.IsDark ? "#4ADE80" : "#15803D");
+        SetOrUpdateBrush(res, "BadgePlatformIosBrush", p.IsDark ? "#F472B6" : "#BE185D");
+        SetOrUpdateBrush(res, "BadgePlatformWebBrush", p.IsDark ? "#C084FC" : "#7E22CE");
 
         // Align Fluent CheckBox / RadioButton / Slider / FlyoutPresenter resources across all 6 themes & brightness levels
         SetOrUpdateBrush(res, "FlyoutPresenterBackground", p.CardBg);

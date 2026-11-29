@@ -375,6 +375,67 @@ public sealed class LocalVrcDirectClient : IDisposable
         }
     }
 
+    /// <summary>
+    /// Fetches raw image bytes directly via local proxy and DPAPI cookie jar for allowlisted HTTPS targets.
+    /// </summary>
+    public async Task<byte[]?> TryFetchDirectImageBytesAsync(DesktopConfig cfg, string url, CancellationToken ct)
+    {
+        if (!Uri.TryCreate((url ?? string.Empty).Trim(), UriKind.Absolute, out Uri? targetUri) ||
+            !IsAllowedDirectTarget(targetUri))
+        {
+            return null;
+        }
+
+        RefreshProxyIfNeeded(cfg);
+        bool sendVrcCookies = IsVrchatAuthHost(targetUri);
+
+        if (sendVrcCookies && !HasLocalAuthCookie && !_cloudHydratedAttempted && cfg.IsConfigured)
+        {
+            await TryHydrateCookiesFromCloudAsync(cfg, ct, forceRefresh: false).ConfigureAwait(false);
+        }
+
+        HttpResponseMessage? res = null;
+        var redirectSetCookies = new List<string>();
+        try
+        {
+            var opts = new JObject { ["url"] = targetUri.AbsoluteUri, ["method"] = "GET" };
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                redirectSetCookies.Clear();
+                using HttpRequestMessage req = BuildDirectRequest(targetUri, "GET", opts, sendVrcCookies, hasExplicitAuthHeader: false);
+                res = await SendDirectWithSafeRedirectAsync(
+                    GetDirectClient(), req, targetUri, "GET", hasExplicitAuthHeader: false, redirectSetCookies, ct).ConfigureAwait(false);
+
+                if (attempt == 0 &&
+                    sendVrcCookies &&
+                    res.StatusCode == HttpStatusCode.Unauthorized &&
+                    cfg.IsConfigured)
+                {
+                    bool refreshed = await TryHydrateCookiesFromCloudAsync(cfg, ct, forceRefresh: true).ConfigureAwait(false);
+                    if (refreshed)
+                    {
+                        res.Dispose();
+                        res = null;
+                        continue;
+                    }
+                }
+                break;
+            }
+
+            if (res == null || !res.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            byte[] bytes = await res.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            return bytes.Length > 0 && bytes.Length <= MaxBinaryImageBytes ? bytes : null;
+        }
+        finally
+        {
+            res?.Dispose();
+        }
+    }
+
     private HttpRequestMessage BuildDirectRequest(
         Uri targetUri,
         string methodStr,

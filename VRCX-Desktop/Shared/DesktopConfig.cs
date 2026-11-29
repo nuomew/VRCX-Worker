@@ -99,6 +99,8 @@ public sealed class DesktopConfig
     /// <summary>Sidebar, notification, OSC translator & UI preferences persisted cleanly across launches.</summary>
     public bool SidebarGroupByInstance { get; set; } = true;
     public bool SidebarSplitFavoriteFriends { get; set; } = true;
+    public bool SidebarHideFriendsInSameInstance { get; set; } = true;
+    public bool SidebarSameInstanceAboveFavorites { get; set; } = true;
     public bool SidebarShowOfflineFriends { get; set; } = true;
     public bool FriendLogHideUnfriends { get; set; }
     public bool NotifyDesktopEnabled { get; set; } = true;
@@ -224,6 +226,8 @@ public sealed class DesktopConfig
         AutoChangeStatusBusyTarget = AutoChangeStatusBusyTarget,
         SidebarGroupByInstance = SidebarGroupByInstance,
         SidebarSplitFavoriteFriends = SidebarSplitFavoriteFriends,
+        SidebarHideFriendsInSameInstance = SidebarHideFriendsInSameInstance,
+        SidebarSameInstanceAboveFavorites = SidebarSameInstanceAboveFavorites,
         SidebarShowOfflineFriends = SidebarShowOfflineFriends,
         FriendLogHideUnfriends = FriendLogHideUnfriends,
         NotifyDesktopEnabled = NotifyDesktopEnabled,
