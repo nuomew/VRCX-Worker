@@ -375,6 +375,7 @@ public sealed partial class MainViewModel
         GateBusy = true;
         GateErrorMessage = string.Empty;
         GateStatusMessage = "正在验证云端身份认证…";
+        bool shouldRefreshWorkspace = false;
         try
         {
             CloudProbeResult probe = await _cloud.ProbeAndAuthenticateCloudAsync(
@@ -405,7 +406,7 @@ public sealed partial class MainViewModel
             GateSyncSecret = string.Empty;
             ResetGatePromptState(clearInputs: true);
             GateStatusMessage = probe.Message;
-            await ApplySavedConnectionConfigAsync(candidate);
+            shouldRefreshWorkspace = await ApplySavedConnectionConfigAsync(candidate, deferInitialRefresh: true);
         }
         catch (Exception ex)
         {
@@ -415,6 +416,11 @@ public sealed partial class MainViewModel
         finally
         {
             GateBusy = false;
+        }
+
+        if (shouldRefreshWorkspace && IsMainWorkspaceReady)
+        {
+            await RefreshAllInitialDataAsync(skipInitialUserFetch: true);
         }
     }
 
@@ -475,11 +481,14 @@ public sealed partial class MainViewModel
                 LoginAwaitingTwoFactor = false;
                 LoginTwoFactorCode = string.Empty;
                 LoginPassword = string.Empty;
+                LoginErrorMessage = string.Empty;
+                LoginStatusMessage = string.Empty;
                 GlobalErrorMessage = string.Empty;
                 GateStatusMessage = string.Empty;
                 GateErrorMessage = string.IsNullOrWhiteSpace(reason)
                     ? "云端认证失败（401），请重新验证同步密钥或访问密码。"
                     : reason;
+                OnPropertyChanged(nameof(IsEffectiveLocalDirect));
             }
             finally
             {
@@ -550,7 +559,7 @@ public sealed partial class MainViewModel
         CurrentInstanceCreatedText = "—";
         CurrentInstanceWorldThumbBitmap = null;
         try { _cloud.RssCache.Clear(); } catch { /* ignore */ }
-        _cloud.VrcDirect.ResetCloudHydrationState();
+        _cloud.ResetVrchatRoutingState();
         OnPropertyChanged(nameof(OnlineFriendsCount));
         OnPropertyChanged(nameof(TotalFriendsCount));
         OnPropertyChanged(nameof(OnlineRatioBadge));
@@ -566,8 +575,15 @@ public sealed partial class MainViewModel
         IsCloudConnected = false;
         IsVrchatLoggedIn = false;
         CurrentUser = null;
+        _cloud.ResetVrchatRoutingState();
+        OnPropertyChanged(nameof(IsEffectiveLocalDirect));
         ResetGatePromptState(clearInputs: true);
+        LoginBusy = false;
+        LoginAwaitingTwoFactor = false;
+        LoginTwoFactorCode = string.Empty;
+        LoginPassword = string.Empty;
         LoginErrorMessage = string.Empty;
+        LoginStatusMessage = string.Empty;
         GateErrorMessage = string.Empty;
         GateStatusMessage = string.Empty;
     }
@@ -665,6 +681,8 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public void CancelVrchatTwoFactor()
     {
+        _cloud.ResetVrchatRoutingState();
+        OnPropertyChanged(nameof(IsEffectiveLocalDirect));
         LoginAwaitingTwoFactor = false;
         LoginTwoFactorCode = string.Empty;
         LoginPassword = string.Empty;
@@ -674,7 +692,9 @@ public sealed partial class MainViewModel
 
     private async Task CompleteVrchatLoginAsync(CurrentUserProfile? profile, string username, string password)
     {
+        if (!IsCloudAuthenticated) return;
         CurrentUserProfile? resolved = profile ?? await _cloud.FetchCurrentVrchatUserAsync(_config, _lifeCts.Token);
+        if (!IsCloudAuthenticated) return;
         if (resolved == null)
         {
             LoginStatusMessage = string.Empty;
@@ -691,7 +711,7 @@ public sealed partial class MainViewModel
                 DisplayName = resolved.DisplayName,
                 Password = password,
                 AvatarUrl = resolved.AvatarThumbnailUrl,
-                Endpoint = _config.LocalDirectVrcApi ? "Direct" : "Cloud"
+                Endpoint = IsEffectiveLocalDirect ? "Direct" : "Cloud"
             });
         }
         LoginPassword = string.Empty;
@@ -699,9 +719,10 @@ public sealed partial class MainViewModel
         LoginAwaitingTwoFactor = false;
         LoginStatusMessage = string.Empty;
         LoginErrorMessage = string.Empty;
+        OnPropertyChanged(nameof(IsEffectiveLocalDirect));
         IsVrchatLoggedIn = true;
 
-        await RefreshAllInitialDataAsync();
+        await RefreshAllInitialDataAsync(skipInitialUserFetch: true);
     }
 
     private void UpsertSavedAccount(SavedVrchatCredentialRecord entry)
@@ -737,20 +758,34 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task LogoutVrchatAsync()
     {
+        bool cloudCleared = false;
         try
         {
-            await _cloud.VrcDirect.ClearCookiesAsync(_config, syncToCloud: true, _lifeCts.Token);
+            await _cloud.LogoutVrchatBestEffortAsync(_config, _lifeCts.Token);
+            cloudCleared = await _cloud.VrcDirect.ClearCookiesAsync(_config, syncToCloud: true, _lifeCts.Token);
+        }
+        catch (CloudUnauthorizedException uex)
+        {
+            HandleCloudUnauthorized(uex.Message);
+            return;
         }
         catch { /* best-effort clear */ }
         CurrentUser = null;
         CurrentUserAvatarBitmap = null;
         ResetVrchatSessionCollections();
+        OnPropertyChanged(nameof(IsEffectiveLocalDirect));
         IsVrchatLoggedIn = false;
         LoginAwaitingTwoFactor = false;
         LoginTwoFactorCode = string.Empty;
         LoginPassword = string.Empty;
-        LoginErrorMessage = string.Empty;
-        LoginStatusMessage = "已退出当前 VRChat 账号";
+        LoginErrorMessage = cloudCleared ? string.Empty : "已退出本机会话，但同步清除云端 VRChat 会话失败；请检查网络或稍后在网页端确认退出。";
+        LoginStatusMessage = cloudCleared ? "已退出当前 VRChat 账号" : string.Empty;
+    }
+
+    public void PrepareForDialogVrchatSwitch()
+    {
+        _cloud.ResetVrchatRoutingState();
+        OnPropertyChanged(nameof(IsEffectiveLocalDirect));
     }
 
     [RelayCommand]

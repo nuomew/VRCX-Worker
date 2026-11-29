@@ -136,7 +136,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static string ResolveAssemblyVersion()
     {
         var ver = typeof(MainViewModel).Assembly.GetName().Version;
-        return ver != null ? $"VRCX v{ver.Major}.{ver.Minor}.{ver.Build}" : "VRCX v1.0.0";
+        return ver != null ? $"VRCX v{ver.Major}.{ver.Minor}.{ver.Build}" : "VRCX v1.0.1";
     }
 
     public static string FormatFriendlyError(Exception ex)
@@ -160,7 +160,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _globalErrorMessage = string.Empty;
     [ObservableProperty] private string _cloudUrlDisplay = "未配置";
     [ObservableProperty] private string _deviceNameDisplay = string.Empty;
-    [ObservableProperty] private bool _localDirectVrcApi = true;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEffectiveLocalDirect))]
+    private bool _localDirectVrcApi;
+    public bool IsEffectiveLocalDirect => LocalDirectVrcApi && !_cloud.IsUsingCloudRelayForSession;
     [ObservableProperty] private bool _isBackgroundSyncMode;
     public bool IsOnOpenSyncMode => !IsBackgroundSyncMode;
     [ObservableProperty]
@@ -888,6 +891,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     partial void OnLocalDirectVrcApiChanged(bool value)
     {
         if (_isHydratingConfig) return;
+        _cloud.ResetVrchatRoutingState();
+        OnPropertyChanged(nameof(IsEffectiveLocalDirect));
         SaveUiPreferencesQuietly();
         GlobalStatusMessage = value ? "已开启本机直连 VRChat API" : "已切换为云端中转模式";
     }
@@ -1057,36 +1062,83 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 }
             }
 
-            IsCloudAuthenticated = true;
-            IsCloudConnected = true;
-            GateStatusMessage = string.Empty;
+            _cloud.ResetVrchatRoutingState();
+            GateStatusMessage = "云端验证通过，正在同步云端 VRChat 会话…";
+
+            DesktopConfig startupSnapshot = _config.Clone();
+            _ = Task.Run(() =>
+            {
+                try { _pluginManager.ApplySyncMode(startupSnapshot, forceRestart: false); } catch { /* ignore */ }
+                ProbeLocalHardwareAndPlugin();
+            });
+
+            VrchatSessionProbeResult sessionProbe;
+            try
+            {
+                sessionProbe = await _cloud.ProbeCurrentVrchatSessionAsync(_config, _lifeCts.Token);
+            }
+            catch (CloudUnauthorizedException uex)
+            {
+                HandleCloudUnauthorized(uex.Message);
+                return;
+            }
+            catch (OperationCanceledException) when (_lifeCts.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                sessionProbe = new VrchatSessionProbeResult
+                {
+                    Status = VrchatSessionProbeStatus.TransientError,
+                    ErrorMessage = FormatFriendlyError(ex)
+                };
+            }
+
+            VrchatSessionHandoffDecision handoff = DesktopSessionHandoffEvaluator.Evaluate(
+                sessionProbe,
+                wasCloudAuthenticated: false,
+                wasVrchatLoggedIn: false,
+                switchedOrigin: false);
+            OnPropertyChanged(nameof(IsEffectiveLocalDirect));
+
+            if (handoff.ClearLoginFeedback)
+            {
+                LoginErrorMessage = string.Empty;
+                LoginStatusMessage = string.Empty;
+            }
+
+            if (handoff.Target == VrchatHandoffTarget.MainWorkspace && sessionProbe.User != null)
+            {
+                ApplyCurrentUser(sessionProbe.User);
+                IsVrchatLoggedIn = true;
+                IsCloudAuthenticated = true;
+                IsCloudConnected = true;
+                GateStatusMessage = string.Empty;
+                GateErrorMessage = string.Empty;
+            }
+            else if (handoff.Target == VrchatHandoffTarget.Stage2VrchatLogin)
+            {
+                IsVrchatLoggedIn = false;
+                IsCloudAuthenticated = true;
+                IsCloudConnected = true;
+                GateStatusMessage = string.Empty;
+                GateErrorMessage = string.Empty;
+                return;
+            }
+            else
+            {
+                IsCloudConnected = false;
+                IsCloudAuthenticated = false;
+                IsVrchatLoggedIn = false;
+                GateStatusMessage = string.Empty;
+                GateErrorMessage = handoff.GateErrorMessage;
+                return;
+            }
         }
         finally
         {
             GateBusy = false;
-        }
-
-        _ = Task.Run(() =>
-        {
-            try { _pluginManager.ApplySyncMode(_config, forceRestart: false); } catch { /* ignore */ }
-            ProbeLocalHardwareAndPlugin();
-        });
-
-        try
-        {
-            CurrentUserProfile? user = await _cloud.FetchCurrentVrchatUserAsync(_config, _lifeCts.Token);
-            if (user == null)
-            {
-                IsVrchatLoggedIn = false;
-                return;
-            }
-            ApplyCurrentUser(user);
-            IsVrchatLoggedIn = true;
-        }
-        catch (CloudUnauthorizedException uex)
-        {
-            HandleCloudUnauthorized(uex.Message);
-            return;
         }
 
         // Instant local RSS .js cache hydration before live background fetch
@@ -1096,32 +1148,38 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ApplyRssSnapshot(cached);
         }
 
-        await RefreshAllInitialDataAsync();
+        await RefreshAllInitialDataAsync(skipInitialUserFetch: true);
     }
 
-    public async Task RefreshAllInitialDataAsync()
+    public async Task RefreshAllInitialDataAsync(bool skipInitialUserFetch = false)
     {
         if (!_config.IsConfigured || !IsCloudAuthenticated) return;
         IsLoading = true;
         GlobalErrorMessage = string.Empty;
         try
         {
-            // Parallel: pull fresh <10ms RSS .js chunks + fetch user memos + direct VRChat current user
+            // Parallel: pull fresh <10ms RSS .js chunks + fetch user memos + VRChat current user
             Task<RssSnapshotBundle> rssTask = _cloud.PullRssJsSnapshotAsync(_config, sinceSyncedAt: null, forceSync: false, _lifeCts.Token);
             Task<Dictionary<string, string>> memoTask = _cloud.FetchUserMemosAsync(_config, _lifeCts.Token);
-            Task<CurrentUserProfile?> userTask = _cloud.FetchCurrentVrchatUserAsync(_config, _lifeCts.Token);
+            Task<CurrentUserProfile?> userTask = (skipInitialUserFetch && CurrentUser != null)
+                ? Task.FromResult<CurrentUserProfile?>(CurrentUser)
+                : _cloud.FetchCurrentVrchatUserAsync(_config, _lifeCts.Token);
 
             await Task.WhenAll(rssTask, memoTask, userTask);
 
             IsCloudConnected = true;
             _userMemos = memoTask.Result;
             ApplyRssSnapshot(rssTask.Result);
+            OnPropertyChanged(nameof(IsEffectiveLocalDirect));
 
             if (userTask.Result != null)
             {
-                ApplyCurrentUser(userTask.Result);
+                if (!ReferenceEquals(userTask.Result, CurrentUser))
+                {
+                    ApplyCurrentUser(userTask.Result);
+                }
                 IsVrchatLoggedIn = true;
-                // Fetch full online + offline friends directly via residential IP when local direct is active
+                // Fetch full online + offline friends via active route
                 _ = LoadDirectVrchatFriendsAsync();
             }
 
@@ -1131,7 +1189,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 UpdateLocalDiscordFromState();
             }
         }
-        catch (OperationCanceledException) { /* ignore */ }
+        catch (OperationCanceledException) when (_lifeCts.IsCancellationRequested) { /* ignore */ }
         catch (CloudUnauthorizedException uex)
         {
             HandleCloudUnauthorized(uex.Message);
@@ -2075,17 +2133,42 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             : "已切换为模式 1：仅开启软件后同步";
     }
 
-    public async Task ApplySavedConnectionConfigAsync(DesktopConfig updated)
+    public async Task<bool> ApplySavedConnectionConfigAsync(DesktopConfig updated, bool deferInitialRefresh = false)
     {
+        bool wasCloudAuthenticated = IsCloudAuthenticated;
+        bool wasVrchatLoggedIn = IsVrchatLoggedIn;
+        string previousCloudUrl = _config.CloudUrl;
+        bool switchedOrigin = !string.IsNullOrWhiteSpace(previousCloudUrl) &&
+                              !HmacSigner.IsSameCloudOrigin(previousCloudUrl, updated.CloudUrl);
         lock (_configSaveLock)
         {
             _configStore.SaveConfig(updated);
-            HydrateFromConfig(updated);
+            _config = updated.Clone();
         }
+        HydrateFromConfig(updated);
+
+        if (switchedOrigin)
+        {
+            // Leave Main Workspace immediately and clear local VRChat cookies (without deleting previous Cloud Vault)
+            // so switching Cloud origins can never reuse or leak credentials from Cloud A onto Cloud B.
+            IsVrchatLoggedIn = false;
+            IsCloudAuthenticated = false;
+            CurrentUser = null;
+            CurrentUserAvatarBitmap = null;
+            ResetVrchatSessionCollections();
+            await _cloud.VrcDirect.ClearCookiesAsync(updated, syncToCloud: false, _lifeCts.Token);
+        }
+
         _cloud.RefreshProxy(updated);
+        _cloud.ResetVrchatRoutingState();
         _imageCache.RefreshProxy(updated);
-        IsCloudAuthenticated = true;
-        IsCloudConnected = true;
+        OnPropertyChanged(nameof(IsEffectiveLocalDirect));
+
+        if (!wasCloudAuthenticated || switchedOrigin)
+        {
+            GateStatusMessage = "云端验证通过，正在同步云端 VRChat 会话…";
+        }
+
         DesktopConfig snapshot = updated.Clone();
         await Task.Run(() =>
         {
@@ -2098,26 +2181,81 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         });
         ProbeLocalHardwareAndPlugin();
 
-        CurrentUserProfile? user;
+        VrchatSessionProbeResult sessionProbe;
         try
         {
-            user = await _cloud.FetchCurrentVrchatUserAsync(_config, _lifeCts.Token);
+            sessionProbe = await _cloud.ProbeCurrentVrchatSessionAsync(_config, _lifeCts.Token);
+        }
+        catch (CloudUnauthorizedException uex)
+        {
+            HandleCloudUnauthorized(uex.Message);
+            return false;
+        }
+        catch (OperationCanceledException) when (_lifeCts.IsCancellationRequested)
+        {
+            return false;
         }
         catch (Exception ex)
         {
-            HandleCloudOrGeneralError(ex);
-            return;
+            sessionProbe = new VrchatSessionProbeResult
+            {
+                Status = VrchatSessionProbeStatus.TransientError,
+                ErrorMessage = FormatFriendlyError(ex)
+            };
         }
-        if (user == null)
+
+        VrchatSessionHandoffDecision handoff = DesktopSessionHandoffEvaluator.Evaluate(
+            sessionProbe,
+            wasCloudAuthenticated,
+            wasVrchatLoggedIn,
+            switchedOrigin);
+        OnPropertyChanged(nameof(IsEffectiveLocalDirect));
+
+        if (handoff.ClearLoginFeedback)
         {
-            IsVrchatLoggedIn = false;
-            return;
+            LoginErrorMessage = string.Empty;
+            LoginStatusMessage = string.Empty;
         }
-        ApplyCurrentUser(user);
-        IsVrchatLoggedIn = true;
-        RssSnapshotBundle? cached = _cloud.TryLoadLocalCachedRssSnapshot();
-        if (cached != null) ApplyRssSnapshot(cached);
-        await RefreshAllInitialDataAsync();
+
+        switch (handoff.Target)
+        {
+            case VrchatHandoffTarget.MainWorkspace when sessionProbe.User != null:
+                ApplyCurrentUser(sessionProbe.User);
+                IsVrchatLoggedIn = true;
+                IsCloudAuthenticated = true;
+                IsCloudConnected = true;
+                GateStatusMessage = string.Empty;
+                GateErrorMessage = string.Empty;
+                RssSnapshotBundle? cached = _cloud.TryLoadLocalCachedRssSnapshot();
+                if (cached != null) ApplyRssSnapshot(cached);
+                if (!deferInitialRefresh)
+                {
+                    await RefreshAllInitialDataAsync(skipInitialUserFetch: true);
+                }
+                return true;
+
+            case VrchatHandoffTarget.Stage2VrchatLogin:
+                IsVrchatLoggedIn = false;
+                IsCloudAuthenticated = true;
+                IsCloudConnected = true;
+                GateStatusMessage = string.Empty;
+                GateErrorMessage = string.Empty;
+                return false;
+
+            case VrchatHandoffTarget.KeepCurrentWorkspaceWithError:
+                IsCloudAuthenticated = true;
+                IsVrchatLoggedIn = true;
+                GlobalErrorMessage = handoff.GlobalErrorMessage;
+                return false;
+
+            default:
+                IsCloudConnected = false;
+                IsCloudAuthenticated = false;
+                IsVrchatLoggedIn = false;
+                GateStatusMessage = string.Empty;
+                GateErrorMessage = handoff.GateErrorMessage;
+                return false;
+        }
     }
 
     public async Task SaveFriendMemoAsync(FriendItem friend, string newMemo)

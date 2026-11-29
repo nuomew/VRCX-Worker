@@ -59,8 +59,8 @@ public sealed class DesktopConfig
     public bool ProxyEnabled { get; set; }
     public string ProxyAddress { get; set; } = string.Empty;
 
-    /// <summary>True = Desktop executes VRChat API directly from this PC (residential IP / local proxy) and syncs cookies with Cloud.</summary>
-    public bool LocalDirectVrcApi { get; set; } = true;
+    /// <summary>True = Desktop executes VRChat API directly from this PC (residential IP / local proxy) and syncs cookies with Cloud. Defaults to false (1:1 Web parity via Cloud Worker `/api/vrc/execute` so existing cloud VRChat sessions and DB_CACHE are reused immediately without proxy/IP-mismatch failures).</summary>
+    public bool LocalDirectVrcApi { get; set; } = false;
 
     /// <summary>True = Closing the main window hides to system tray for instant reopen; false = full window teardown.</summary>
     public bool MinimizeToTrayOnClose { get; set; }

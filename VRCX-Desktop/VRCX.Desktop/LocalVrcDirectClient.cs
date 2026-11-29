@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using VRCX.Agent.Core;
+using VRCX.Desktop.Services;
 using VRCX.Desktop.Shared;
 
 namespace VRCX.Desktop;
@@ -20,8 +21,8 @@ namespace VRCX.Desktop;
 /// <summary>
 /// Executes VRChat API & allowlisted third-party requests directly from this Windows PC
 /// (residential IP, zero Cloudflare Worker relay quota, supporting Overseas Direct / System Proxy /
-/// HTTP / SOCKS / native `vmess://`) with DPAPI-encrypted local cookie jar and automatic sync to Cloud Worker
-/// so 24/7 Cloud Cron RSS continues working seamlessly.
+/// HTTP / SOCKS / native `vmess://`) with DPAPI-encrypted local cookie jar and serialized, version-checked
+/// Base64 JSON sync to Cloud Worker so 24/7 Cloud Cron RSS continues working seamlessly without clobbering active sessions.
 /// </summary>
 public sealed class LocalVrcDirectClient : IDisposable
 {
@@ -48,13 +49,17 @@ public sealed class LocalVrcDirectClient : IDisposable
     private readonly string _cookieJarPath;
     private readonly object _jarLock = new();
     private readonly object _httpLock = new();
+    private readonly SemaphoreSlim _hydrateLock = new(1, 1);
+    private readonly SemaphoreSlim _cloudSyncLock = new(1, 1);
     private readonly HttpClient? _injectedDirectHttp;
     private readonly HttpClient? _injectedCloudHttp;
 
     private Dictionary<string, string> _cookies = new(StringComparer.OrdinalIgnoreCase);
+    private long _jarVersion;
     private HttpClient _directHttp;
     private string _proxyFingerprint;
     private volatile bool _cloudHydratedAttempted;
+    private int _disposed;
 
     public event Action<string>? CloudUnauthorizedDetected;
 
@@ -102,25 +107,68 @@ public sealed class LocalVrcDirectClient : IDisposable
                host.EndsWith(".vrchat.cloud", StringComparison.Ordinal);
     }
 
+    private static bool IsTwoFactorOrLogoutPath(Uri uri)
+    {
+        string path = uri.AbsolutePath ?? string.Empty;
+        return path.Contains("/auth/twofactorauth/", StringComparison.OrdinalIgnoreCase) ||
+               path.EndsWith("/logout", StringComparison.OrdinalIgnoreCase);
+    }
+
     public void RefreshProxyIfNeeded(DesktopConfig cfg)
     {
-        if (_injectedDirectHttp != null) return;
+        if (_injectedDirectHttp != null || Volatile.Read(ref _disposed) != 0) return;
         string fp = BuildProxyFingerprint(cfg);
         lock (_httpLock)
         {
             if (string.Equals(fp, _proxyFingerprint, StringComparison.Ordinal)) return;
-            HttpClient old = _directHttp;
+            // Replace reference without synchronously disposing the previous HttpClient so in-flight RTTs never crash.
             _directHttp = BuildDirectClient(cfg);
             _proxyFingerprint = fp;
-            try { old.Dispose(); } catch { /* ignore */ }
         }
     }
+
+    public bool HasLocalCookies
+    {
+        get
+        {
+            lock (_jarLock)
+            {
+                return _cookies.Count > 0;
+            }
+        }
+    }
+
+    /// <summary>
+    /// True only when the local jar actually contains a non-empty VRChat `auth` session cookie
+    /// (ignoring auxiliary Cloudflare/CDN cookies such as `__cf_bm`).
+    /// </summary>
+    public bool HasLocalAuthCookie
+    {
+        get
+        {
+            lock (_jarLock)
+            {
+                return HasAuthCookieLocked();
+            }
+        }
+    }
+
+    private bool HasAuthCookieLocked() =>
+        _cookies.TryGetValue("auth", out string? val) && !string.IsNullOrWhiteSpace(val);
 
     public string GetCookieHeaderString()
     {
         lock (_jarLock)
         {
             return SerializeCookieHeader(_cookies);
+        }
+    }
+
+    private (long Version, Dictionary<string, string> Snapshot) GetCookiesVersionedSnapshot()
+    {
+        lock (_jarLock)
+        {
+            return (_jarVersion, new Dictionary<string, string>(_cookies, StringComparer.OrdinalIgnoreCase));
         }
     }
 
@@ -131,40 +179,68 @@ public sealed class LocalVrcDirectClient : IDisposable
         {
             return local;
         }
-        await TryHydrateCookiesFromCloudAsync(cfg, ct).ConfigureAwait(false);
+        await TryHydrateCookiesFromCloudAsync(cfg, ct, forceRefresh: false).ConfigureAwait(false);
         return GetCookieHeaderString();
     }
 
     public async Task SetCookiesAsync(DesktopConfig cfg, string? rawCookieString, bool syncToCloud, CancellationToken ct)
     {
+        long version;
+        Dictionary<string, string> snapshot;
         lock (_jarLock)
         {
-            _cookies = ParseCookieString(rawCookieString);
+            _cookies = DecodeCloudCookiePayload(rawCookieString);
+            _jarVersion++;
+            version = _jarVersion;
             SaveCookiesToDiskLocked();
+            snapshot = new Dictionary<string, string>(_cookies, StringComparer.OrdinalIgnoreCase);
         }
         if (syncToCloud && cfg.IsConfigured)
         {
-            await PushCookiesToCloudSafelyAsync(cfg, GetCookieHeaderString(), isDelete: false, ct).ConfigureAwait(false);
+            await PushCookiesToCloudSafelyAsync(cfg, snapshot, version, isDelete: snapshot.Count == 0, ct).ConfigureAwait(false);
         }
     }
 
-    public async Task ClearCookiesAsync(DesktopConfig cfg, bool syncToCloud, CancellationToken ct)
+    public async Task<bool> ClearCookiesAsync(DesktopConfig cfg, bool syncToCloud, CancellationToken ct)
     {
+        long version;
         lock (_jarLock)
         {
             _cookies.Clear();
+            _jarVersion++;
+            version = _jarVersion;
             SaveCookiesToDiskLocked();
         }
         if (syncToCloud && cfg.IsConfigured)
         {
-            await PushCookiesToCloudSafelyAsync(cfg, string.Empty, isDelete: true, ct).ConfigureAwait(false);
+            return await PushCookiesToCloudSafelyAsync(
+                cfg,
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+                version,
+                isDelete: true,
+                ct).ConfigureAwait(false);
         }
+        return true;
+    }
+
+    private static bool HasExplicitAuthorizationHeader(JObject options)
+    {
+        if (options["headers"] is not JObject customHeaders) return false;
+        foreach (JProperty prop in customHeaders.Properties())
+        {
+            if (prop.Name.Equals("Authorization", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(prop.Value?.ToString()))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>
     /// Executes one VRCX `WebApi.ExecuteJson` payload directly from this PC.
-    /// Automatically pulls saved cloud cookies on cold start if local jar is empty,
-    /// and syncs updated `Set-Cookie` auth sessions back to Cloud Worker in the background.
+    /// Automatically pulls saved cloud Base64 JSON cookies on cold start if local jar has no `auth` cookie,
+    /// isolates explicit Basic Auth logins from stale cookies, and syncs updated 2xx auth sessions back to Cloud Worker.
     /// </summary>
     public async Task<JObject> ExecuteDirectAsync(DesktopConfig cfg, JObject options, CancellationToken ct)
     {
@@ -182,75 +258,93 @@ public sealed class LocalVrcDirectClient : IDisposable
         RefreshProxyIfNeeded(cfg);
 
         bool sendVrcCookies = IsVrchatAuthHost(targetUri);
-        if (sendVrcCookies && string.IsNullOrEmpty(GetCookieHeaderString()) && !_cloudHydratedAttempted && cfg.IsConfigured)
+        bool hasExplicitAuthHeader = HasExplicitAuthorizationHeader(options);
+
+        // Explicit Basic Auth login/account-switch must start clean (matching Worker vrcProxy.ts:1182-1183)
+        // and never hydrate or transmit stale account cookies alongside new credentials.
+        if (sendVrcCookies && !hasExplicitAuthHeader && !HasLocalAuthCookie && !_cloudHydratedAttempted && cfg.IsConfigured)
         {
-            await TryHydrateCookiesFromCloudAsync(cfg, ct).ConfigureAwait(false);
+            await TryHydrateCookiesFromCloudAsync(cfg, ct, forceRefresh: false).ConfigureAwait(false);
         }
 
         string methodStr = (options.Value<string>("method") ?? "GET").Trim().ToUpperInvariant();
         if (string.IsNullOrEmpty(methodStr)) methodStr = "GET";
 
-        using var req = new HttpRequestMessage(new HttpMethod(methodStr), targetUri);
-        req.Headers.TryAddWithoutValidation("User-Agent", VrcUserAgent);
-
-        if (sendVrcCookies)
-        {
-            string cookieHeader = GetCookieHeaderString();
-            if (!string.IsNullOrEmpty(cookieHeader))
-            {
-                req.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
-            }
-        }
-
-        if (options["headers"] is JObject customHeaders)
-        {
-            foreach (JProperty prop in customHeaders.Properties())
-            {
-                string key = prop.Name;
-                if (key.Equals("Cookie", StringComparison.OrdinalIgnoreCase) ||
-                    key.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
-                    key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-                string val = prop.Value?.ToString() ?? string.Empty;
-                if (key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-                req.Headers.TryAddWithoutValidation(key, val);
-            }
-        }
-
-        AttachRequestBody(req, options, methodStr);
-
-        HttpResponseMessage res;
+        HttpResponseMessage? res = null;
+        List<string> redirectSetCookies = new();
         try
         {
-            res = await SendDirectWithSafeRedirectAsync(GetDirectClient(), req, targetUri, options, methodStr, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            return new JObject
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                ["status"] = -1,
-                ["data"] = ex.Message,
-                ["route"] = "desktop_local_direct"
-            };
-        }
+                redirectSetCookies.Clear();
+                using HttpRequestMessage req = BuildDirectRequest(targetUri, methodStr, options, sendVrcCookies, hasExplicitAuthHeader);
+                try
+                {
+                    res = await SendDirectWithSafeRedirectAsync(
+                        GetDirectClient(), req, targetUri, methodStr, hasExplicitAuthHeader, redirectSetCookies, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    return new JObject
+                    {
+                        ["status"] = -1,
+                        ["data"] = ex.Message,
+                        ["route"] = "desktop_local_direct"
+                    };
+                }
 
-        using (res)
-        {
-            bool cookieUpdated = false;
-            if (sendVrcCookies && res.Headers.TryGetValues("Set-Cookie", out IEnumerable<string>? setCookies))
-            {
-                cookieUpdated = MergeSetCookies(setCookies);
+                // If direct VRChat auth returned 401 on a normal cookie-authenticated request (excluding Basic Auth,
+                // 2FA verify, and logout), pull the latest cloud Base64 JSON jar once and retry.
+                if (attempt == 0 &&
+                    sendVrcCookies &&
+                    !hasExplicitAuthHeader &&
+                    !IsTwoFactorOrLogoutPath(targetUri) &&
+                    res.StatusCode == HttpStatusCode.Unauthorized &&
+                    cfg.IsConfigured)
+                {
+                    bool refreshed = await TryHydrateCookiesFromCloudAsync(cfg, ct, forceRefresh: true).ConfigureAwait(false);
+                    if (refreshed)
+                    {
+                        res.Dispose();
+                        res = null;
+                        continue;
+                    }
+                }
+                break;
             }
 
-            if (cookieUpdated && cfg.IsConfigured)
+            if (res == null)
             {
-                string latestCookies = GetCookieHeaderString();
-                _ = Task.Run(() => PushCookiesToCloudSafelyAsync(cfg.Clone(), latestCookies, isDelete: false, CancellationToken.None));
+                return new JObject
+                {
+                    ["status"] = -1,
+                    ["data"] = "No HTTP response received.",
+                    ["route"] = "desktop_local_direct"
+                };
+            }
+
+            if (sendVrcCookies && res.IsSuccessStatusCode)
+            {
+                var allSetCookies = new List<string>(redirectSetCookies);
+                if (res.Headers.TryGetValues("Set-Cookie", out IEnumerable<string>? finalSetCookies))
+                {
+                    allSetCookies.AddRange(finalSetCookies);
+                }
+
+                if (allSetCookies.Count > 0)
+                {
+                    // Explicit Basic Auth 2xx login establishes a fresh session jar so previous account twoFactorAuth never leaks.
+                    bool cookieUpdated = MergeSetCookies(allSetCookies, replaceExistingJar: hasExplicitAuthHeader, out long newVersion, out bool hasValidAuth, out Dictionary<string, string>? syncSnapshot);
+
+                    // Guardrail: ONLY sync 2xx responses that hold a valid non-empty `auth` cookie to Cloud Vault.
+                    // Never allow 401/403, auxiliary __cf_bm cookies, or Max-Age=0 wipes to clobber/delete an active Cloud session.
+                    if (cookieUpdated && hasValidAuth && syncSnapshot != null && cfg.IsConfigured)
+                    {
+                        DesktopConfig cfgSnapshot = cfg.Clone();
+                        long pushVersion = newVersion;
+                        _ = Task.Run(() => PushCookiesToCloudSafelyAsync(cfgSnapshot, syncSnapshot, pushVersion, isDelete: false, CancellationToken.None));
+                    }
+                }
             }
 
             string contentType = res.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() ?? string.Empty;
@@ -275,6 +369,50 @@ public sealed class LocalVrcDirectClient : IDisposable
                 ["route"] = "desktop_local_direct"
             };
         }
+        finally
+        {
+            res?.Dispose();
+        }
+    }
+
+    private HttpRequestMessage BuildDirectRequest(
+        Uri targetUri,
+        string methodStr,
+        JObject options,
+        bool sendVrcCookies,
+        bool hasExplicitAuthHeader)
+    {
+        var req = new HttpRequestMessage(new HttpMethod(methodStr), targetUri);
+        req.Headers.TryAddWithoutValidation("User-Agent", VrcUserAgent);
+
+        if (sendVrcCookies && !hasExplicitAuthHeader)
+        {
+            string cookieHeader = GetCookieHeaderString();
+            if (!string.IsNullOrEmpty(cookieHeader))
+            {
+                req.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
+            }
+        }
+
+        if (options["headers"] is JObject customHeaders)
+        {
+            foreach (JProperty prop in customHeaders.Properties())
+            {
+                string key = prop.Name;
+                if (key.Equals("Cookie", StringComparison.OrdinalIgnoreCase) ||
+                    key.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
+                    key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) ||
+                    key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                string val = prop.Value?.ToString() ?? string.Empty;
+                req.Headers.TryAddWithoutValidation(key, val);
+            }
+        }
+
+        AttachRequestBody(req, options, methodStr);
+        return req;
     }
 
     private static void AttachRequestBody(HttpRequestMessage req, JObject options, string methodStr)
@@ -335,8 +473,10 @@ public sealed class LocalVrcDirectClient : IDisposable
             string bodyStr = bodyToken.Type == JTokenType.String
                 ? bodyToken.Value<string>() ?? string.Empty
                 : bodyToken.ToString(Formatting.None);
-            string contentType = options["headers"]?["Content-Type"]?.Value<string>() ?? "application/json";
-            req.Content = new StringContent(bodyStr, Encoding.UTF8, contentType);
+            string rawCt = options["headers"]?["Content-Type"]?.Value<string>() ?? "application/json";
+            string mediaType = rawCt.Split(';')[0].Trim();
+            if (string.IsNullOrEmpty(mediaType)) mediaType = "application/json";
+            req.Content = new StringContent(bodyStr, Encoding.UTF8, mediaType);
         }
     }
 
@@ -348,11 +488,22 @@ public sealed class LocalVrcDirectClient : IDisposable
         return Convert.FromBase64String(b64);
     }
 
-    private bool MergeSetCookies(IEnumerable<string> setCookieHeaders)
+    private bool MergeSetCookies(
+        IEnumerable<string> setCookieHeaders,
+        bool replaceExistingJar,
+        out long newVersion,
+        out bool hasValidAuth,
+        out Dictionary<string, string>? syncSnapshot)
     {
         bool changed = false;
+        syncSnapshot = null;
         lock (_jarLock)
         {
+            if (replaceExistingJar && _cookies.Count > 0)
+            {
+                _cookies.Clear();
+                changed = true;
+            }
             foreach (string rawHeader in setCookieHeaders)
             {
                 if (string.IsNullOrWhiteSpace(rawHeader)) continue;
@@ -370,37 +521,69 @@ public sealed class LocalVrcDirectClient : IDisposable
                 {
                     if (_cookies.Remove(name)) changed = true;
                 }
-                else if (!_cookies.TryGetValue(name, out string? existing) || !string.Equals(existing, value, StringComparison.Ordinal))
+                else
                 {
-                    _cookies[name] = value;
-                    changed = true;
+                    bool existed = _cookies.TryGetValue(name, out string? existing);
+                    if (!existed || !string.Equals(existing, value, StringComparison.Ordinal))
+                    {
+                        // Remove first so canonical upstream key casing (e.g. `auth` instead of `Auth`) is always preserved.
+                        _cookies.Remove(name);
+                        _cookies[name] = value;
+                        changed = true;
+                    }
                 }
             }
             if (changed)
             {
+                _jarVersion++;
                 SaveCookiesToDiskLocked();
+            }
+            newVersion = _jarVersion;
+            hasValidAuth = HasAuthCookieLocked();
+            if (changed && hasValidAuth)
+            {
+                syncSnapshot = new Dictionary<string, string>(_cookies, StringComparer.OrdinalIgnoreCase);
             }
         }
         return changed;
     }
 
-    private static void ApplyCloudRequestAuth(HttpRequestMessage req, DesktopConfig cfg)
+    private static void ApplyCloudRequestAuth(HttpRequestMessage req, DesktopConfig cfg, Uri requestUri)
     {
         if (cfg.CanRunSyncKey)
         {
             HmacSigner.ApplySyncAuthHeaders(req, cfg.ToAgentConfig());
+            string secret = (cfg.SyncSecret ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(secret))
+            {
+                req.Headers.Remove("X-Sync-Key");
+                req.Headers.TryAddWithoutValidation("X-Sync-Key", secret);
+            }
         }
         else
         {
             req.Headers.TryAddWithoutValidation("X-Device-Id", HmacSigner.ResolveDeviceId(cfg.ToAgentConfig()));
+            if (!string.IsNullOrWhiteSpace(cfg.CloudSessionCookie))
+            {
+                req.Headers.TryAddWithoutValidation("Cookie", cfg.CloudSessionCookie);
+            }
         }
-        if (!string.IsNullOrWhiteSpace(cfg.CloudSessionCookie))
+
+        string origin = requestUri.GetLeftPart(UriPartial.Authority);
+        if (!string.IsNullOrEmpty(origin))
         {
-            req.Headers.TryAddWithoutValidation("Cookie", cfg.CloudSessionCookie);
+            req.Headers.Remove("Origin");
+            req.Headers.TryAddWithoutValidation("Origin", origin);
         }
     }
 
-    private static HttpRequestMessage CloneRequestForRedirect(HttpRequestMessage source, Uri nextUri, HttpMethod method, bool keepBody, bool keepSensitiveAuth)
+    private static async Task<HttpRequestMessage> CloneRequestForRedirectAsync(
+        HttpRequestMessage source,
+        Uri nextUri,
+        HttpMethod method,
+        bool keepBody,
+        bool keepSensitiveAuth,
+        CancellationToken ct)
     {
         var req = new HttpRequestMessage(method, nextUri);
         foreach (var h in source.Headers)
@@ -416,7 +599,7 @@ public sealed class LocalVrcDirectClient : IDisposable
         }
         if (keepBody && source.Content != null)
         {
-            byte[] bytes = source.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+            byte[] bytes = await source.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
             var cloned = new ByteArrayContent(bytes);
             foreach (var ch in source.Content.Headers)
             {
@@ -431,8 +614,9 @@ public sealed class LocalVrcDirectClient : IDisposable
         HttpClient client,
         HttpRequestMessage initialReq,
         Uri initialUri,
-        JObject options,
         string methodStr,
+        bool hasExplicitAuthHeader,
+        List<string> collectedSetCookies,
         CancellationToken ct)
     {
         Uri currentUri = initialUri;
@@ -446,6 +630,10 @@ public sealed class LocalVrcDirectClient : IDisposable
                 if ((int)res.StatusCode is 301 or 302 or 303 or 307 or 308 &&
                     res.Headers.Location is Uri loc)
                 {
+                    if (IsVrchatAuthHost(currentUri) && res.Headers.TryGetValues("Set-Cookie", out IEnumerable<string>? hopSetCookies))
+                    {
+                        collectedSetCookies.AddRange(hopSetCookies);
+                    }
                     Uri nextUri = loc.IsAbsoluteUri ? loc : new Uri(currentUri, loc);
                     if (!IsAllowedDirectTarget(nextUri))
                     {
@@ -459,8 +647,9 @@ public sealed class LocalVrcDirectClient : IDisposable
                                   (((int)res.StatusCode is 301 or 302) && methodStr != "GET" && methodStr != "HEAD");
                     HttpMethod nextMethod = useGet ? HttpMethod.Get : new HttpMethod(methodStr);
                     bool keepAuth = IsVrchatAuthHost(nextUri) && IsVrchatAuthHost(currentUri);
-                    HttpRequestMessage nextReq = CloneRequestForRedirect(currentReq, nextUri, nextMethod, keepBody: !useGet, keepSensitiveAuth: keepAuth);
-                    if (keepAuth && IsVrchatAuthHost(nextUri))
+                    HttpRequestMessage nextReq = await CloneRequestForRedirectAsync(
+                        currentReq, nextUri, nextMethod, keepBody: !useGet, keepSensitiveAuth: keepAuth, ct).ConfigureAwait(false);
+                    if (keepAuth && !hasExplicitAuthHeader && IsVrchatAuthHost(nextUri))
                     {
                         string cookieHeader = GetCookieHeaderString();
                         if (!string.IsNullOrEmpty(cookieHeader))
@@ -497,8 +686,9 @@ public sealed class LocalVrcDirectClient : IDisposable
         string targetUrl = url;
         for (int hop = 0; hop < 3; hop++)
         {
-            using var req = new HttpRequestMessage(method, targetUrl);
-            ApplyCloudRequestAuth(req, cfg);
+            Uri targetUri = new(targetUrl);
+            using var req = new HttpRequestMessage(method, targetUri);
+            ApplyCloudRequestAuth(req, cfg, targetUri);
             if (jsonBody != null && method != HttpMethod.Get && method != HttpMethod.Head)
             {
                 req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
@@ -507,7 +697,7 @@ public sealed class LocalVrcDirectClient : IDisposable
             if ((int)res.StatusCode is 301 or 302 or 303 or 307 or 308 &&
                 res.Headers.Location is Uri loc)
             {
-                Uri current = new(targetUrl);
+                Uri current = targetUri;
                 Uri next = loc.IsAbsoluteUri ? loc : new Uri(current, loc);
                 bool sameHost = string.Equals(current.Host, next.Host, StringComparison.OrdinalIgnoreCase);
                 bool httpToHttpsUpgrade = current.Scheme == Uri.UriSchemeHttp && next.Scheme == Uri.UriSchemeHttps &&
@@ -528,8 +718,9 @@ public sealed class LocalVrcDirectClient : IDisposable
             }
             return res;
         }
-        using var finalReq = new HttpRequestMessage(method, targetUrl);
-        ApplyCloudRequestAuth(finalReq, cfg);
+        Uri finalUri = new(targetUrl);
+        using var finalReq = new HttpRequestMessage(method, finalUri);
+        ApplyCloudRequestAuth(finalReq, cfg, finalUri);
         if (jsonBody != null && method != HttpMethod.Get && method != HttpMethod.Head)
         {
             finalReq.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
@@ -537,67 +728,253 @@ public sealed class LocalVrcDirectClient : IDisposable
         return await client.SendAsync(finalReq, ct).ConfigureAwait(false);
     }
 
-    private async Task TryHydrateCookiesFromCloudAsync(DesktopConfig cfg, CancellationToken ct)
+    private async Task<bool> TryHydrateCookiesFromCloudAsync(DesktopConfig cfg, CancellationToken ct, bool forceRefresh = false)
     {
-        _cloudHydratedAttempted = true;
-        if (!VRCX.SyncPlugin.DualChannelSyncClient.TryNormalizeCloudUrl(cfg.CloudUrl, out string baseUrl))
+        if (!HmacSigner.TryNormalizeCloudUrl(cfg.CloudUrl, out string baseUrl))
         {
-            return;
+            return false;
         }
+        RefreshProxyIfNeeded(cfg);
+
+        await _hydrateLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (!forceRefresh && (HasLocalAuthCookie || _cloudHydratedAttempted))
+            {
+                return false;
+            }
+            long startVersion = Volatile.Read(ref _jarVersion);
+
             HttpClient client = _injectedCloudHttp ?? GetDirectClient();
             using HttpResponseMessage res = await SendCloudDirectWithSafeRedirectAsync(
                 client, cfg, HttpMethod.Get, baseUrl + "/api/vrc/cookies", null, ct).ConfigureAwait(false);
             if (res.StatusCode == HttpStatusCode.Unauthorized)
             {
-                CloudUnauthorizedDetected?.Invoke("云端身份凭证已失效（401），请重新验证同步密钥或访问密码。");
-                return;
+                const string msg = "云端身份凭证已失效（401），请重新验证同步密钥或访问密码。";
+                CloudUnauthorizedDetected?.Invoke(msg);
+                throw new CloudUnauthorizedException(msg);
             }
-            if (!res.IsSuccessStatusCode) return;
+            if (!res.IsSuccessStatusCode) return false;
             string text = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            JObject root = JObject.Parse(text);
-            string? cloudCookies = root["data"]?["cookies"]?.Value<string>();
-            if (!string.IsNullOrWhiteSpace(cloudCookies))
+            if (string.IsNullOrWhiteSpace(text) || text.TrimStart().StartsWith('<')) return false;
+
+            JObject? root = TryParseJsonObjectNoDateMutation(text);
+            if (root == null || root["ok"]?.Value<bool>() != true || root["data"] is not JObject dataObj)
             {
-                lock (_jarLock)
+                return false;
+            }
+
+            _cloudHydratedAttempted = true;
+            string? cloudCookies = dataObj["cookies"]?.Value<string>();
+            Dictionary<string, string> parsed = DecodeCloudCookiePayload(cloudCookies);
+
+            lock (_jarLock)
+            {
+                // Abort if another explicit write/logout occurred while hydration was in-flight (prevents logout resurrection).
+                if (_jarVersion != startVersion)
                 {
-                    if (_cookies.Count == 0)
+                    return false;
+                }
+                if (parsed.Count == 0)
+                {
+                    if (forceRefresh && _cookies.Count > 0)
                     {
-                        _cookies = ParseCookieString(cloudCookies);
+                        _cookies.Clear();
+                        _jarVersion++;
                         SaveCookiesToDiskLocked();
                     }
+                    return false;
                 }
+                if (!forceRefresh && HasAuthCookieLocked())
+                {
+                    return false;
+                }
+                if (AreCookieDictionariesEqual(_cookies, parsed))
+                {
+                    return false;
+                }
+                _cookies = parsed;
+                _jarVersion++;
+                SaveCookiesToDiskLocked();
+                return true;
             }
+        }
+        catch (CloudUnauthorizedException)
+        {
+            throw;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
-            // Non-fatal: user can still sign in directly
+            // Non-fatal transient failure: leave _cloudHydratedAttempted untouched so later retries can still hydrate
+            return false;
+        }
+        finally
+        {
+            _hydrateLock.Release();
         }
     }
 
-    private async Task PushCookiesToCloudSafelyAsync(DesktopConfig cfg, string cookies, bool isDelete, CancellationToken ct)
+    private async Task<bool> PushCookiesToCloudSafelyAsync(
+        DesktopConfig cfg,
+        Dictionary<string, string> jarSnapshot,
+        long expectedVersion,
+        bool isDelete,
+        CancellationToken ct)
     {
-        if (!VRCX.SyncPlugin.DualChannelSyncClient.TryNormalizeCloudUrl(cfg.CloudUrl, out string baseUrl))
+        if (!HmacSigner.TryNormalizeCloudUrl(cfg.CloudUrl, out string baseUrl))
         {
-            return;
+            return false;
         }
+
+        await _cloudSyncLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            // Drop superseded background pushes so older snapshots can never overwrite newer logins or resurrect logged-out sessions.
+            if (expectedVersion != Volatile.Read(ref _jarVersion))
+            {
+                return true;
+            }
+
+            // Do NOT call RefreshProxyIfNeeded with a potentially stale background cfg snapshot.
             HttpClient client = _injectedCloudHttp ?? GetDirectClient();
             HttpMethod method = isDelete ? HttpMethod.Delete : HttpMethod.Put;
-            string? body = isDelete ? null : JsonConvert.SerializeObject(new { cookies });
+            string? body = isDelete ? null : JsonConvert.SerializeObject(new { cookies = EncodeCloudCookiePayload(jarSnapshot) });
             using HttpResponseMessage res = await SendCloudDirectWithSafeRedirectAsync(
                 client, cfg, method, baseUrl + "/api/vrc/cookies", body, ct).ConfigureAwait(false);
             if (res.StatusCode == HttpStatusCode.Unauthorized)
             {
                 CloudUnauthorizedDetected?.Invoke("云端身份凭证已失效（401），请重新验证同步密钥或访问密码。");
+                return false;
             }
+            return res.IsSuccessStatusCode;
         }
         catch
         {
-            // Best-effort cloud sync; local session stays valid
+            return false;
         }
+        finally
+        {
+            _cloudSyncLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Encodes a cookie jar into the exact UTF-8 Base64 JSON format required by Cloud Worker `PUT /api/vrc/cookies`.
+    /// </summary>
+    public static string EncodeCloudCookiePayload(IDictionary<string, string>? jar)
+    {
+        if (jar == null || jar.Count == 0) return string.Empty;
+        var clean = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (KeyValuePair<string, string> kv in jar)
+        {
+            if (!string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
+            {
+                string key = kv.Key.Trim();
+                clean.Remove(key);
+                clean[key] = kv.Value.Trim();
+            }
+        }
+        if (clean.Count == 0) return string.Empty;
+        string json = JsonConvert.SerializeObject(clean, Formatting.None);
+        return Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
+    }
+
+    /// <summary>
+    /// Decodes Cloud Worker `GET /api/vrc/cookies` payloads (`encodeUtf8Base64(JSON.stringify(jar))`),
+    /// with graceful fallback to raw JSON object or legacy `k=v; k2=v2` cookie header format.
+    /// </summary>
+    public static Dictionary<string, string> DecodeCloudCookiePayload(string? raw)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string trimmed = (raw ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed)) return result;
+
+        // 1. Canonical Cloud Worker format: UTF-8 Base64-encoded JSON dictionary
+        if (TryDecodeBase64JsonCookies(trimmed, out Dictionary<string, string> fromB64))
+        {
+            return fromB64;
+        }
+
+        // 2. Raw JSON dictionary fallback
+        if (trimmed.StartsWith('{') && TryParseJsonObjectCookies(trimmed, out Dictionary<string, string> fromJson))
+        {
+            return fromJson;
+        }
+
+        // 3. Legacy HTTP Cookie header (`auth=xxx; twoFactorAuth=yyy`) fallback
+        return ParseCookieString(trimmed);
+    }
+
+    private static bool TryDecodeBase64JsonCookies(string candidate, out Dictionary<string, string> cookies)
+    {
+        cookies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (candidate.Contains(';') || candidate.Contains(' ') || candidate.StartsWith('{'))
+        {
+            return false;
+        }
+        try
+        {
+            byte[] bytes = Convert.FromBase64String(candidate);
+            string json = Encoding.UTF8.GetString(bytes).Trim();
+            if (!json.StartsWith('{')) return false;
+            return TryParseJsonObjectCookies(json, out cookies);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static JObject? TryParseJsonObjectNoDateMutation(string json)
+    {
+        try
+        {
+            using var sr = new StringReader(json);
+            using var jr = new JsonTextReader(sr) { DateParseHandling = DateParseHandling.None };
+            return JToken.Load(jr) as JObject;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool TryParseJsonObjectCookies(string json, out Dictionary<string, string> cookies)
+    {
+        cookies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        JObject? obj = TryParseJsonObjectNoDateMutation(json);
+        if (obj == null) return false;
+        foreach (JProperty prop in obj.Properties())
+        {
+            if (prop.Value.Type == JTokenType.String)
+            {
+                string k = prop.Name.Trim();
+                string v = (prop.Value.Value<string>() ?? string.Empty).Trim();
+                if (!string.IsNullOrEmpty(k) && !string.IsNullOrEmpty(v))
+                {
+                    cookies.Remove(k);
+                    cookies[k] = v;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static bool AreCookieDictionariesEqual(Dictionary<string, string> a, Dictionary<string, string> b)
+    {
+        if (a.Count != b.Count) return false;
+        foreach (KeyValuePair<string, string> kv in a)
+        {
+            if (!b.TryGetValue(kv.Key, out string? other) || !string.Equals(kv.Value, other, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void LoadCookiesFromDisk()
@@ -656,6 +1033,7 @@ public sealed class LocalVrcDirectClient : IDisposable
             string v = part.Substring(idx + 1).Trim();
             if (!string.IsNullOrEmpty(k) && !string.IsNullOrEmpty(v))
             {
+                dict.Remove(k);
                 dict[k] = v;
             }
         }
@@ -693,6 +1071,7 @@ public sealed class LocalVrcDirectClient : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         if (_injectedDirectHttp == null)
         {
             lock (_httpLock)
@@ -700,5 +1079,7 @@ public sealed class LocalVrcDirectClient : IDisposable
                 try { _directHttp.Dispose(); } catch { /* ignore */ }
             }
         }
+        try { _hydrateLock.Dispose(); } catch { /* ignore */ }
+        try { _cloudSyncLock.Dispose(); } catch { /* ignore */ }
     }
 }

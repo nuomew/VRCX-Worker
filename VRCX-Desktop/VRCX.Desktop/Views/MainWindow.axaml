@@ -294,8 +294,8 @@
             <Button Classes="status-btn" Padding="6,0" MinHeight="22" Command="{Binding OpenConnectionDialogCommand}">
               <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                 <Ellipse Width="7" Height="7" Fill="{Binding IsCloudConnected, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
-                <TextBlock FontSize="11" Text="{Binding L[status.direct]}" IsVisible="{Binding LocalDirectVrcApi}" VerticalAlignment="Center" />
-                <TextBlock FontSize="11" Text="{Binding L[status.cloud]}" IsVisible="{Binding !LocalDirectVrcApi}" VerticalAlignment="Center" />
+                <TextBlock FontSize="11" Text="{Binding L[status.direct]}" IsVisible="{Binding IsEffectiveLocalDirect}" VerticalAlignment="Center" />
+                <TextBlock FontSize="11" Text="{Binding L[status.cloud]}" IsVisible="{Binding !IsEffectiveLocalDirect}" VerticalAlignment="Center" />
               </StackPanel>
             </Button>
 

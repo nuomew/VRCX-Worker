@@ -21,6 +21,18 @@ public sealed class CloudUnauthorizedException : InvalidOperationException
     public CloudUnauthorizedException(string message) : base(message) { }
 }
 
+public sealed class CloudApiException : InvalidOperationException
+{
+    public HttpStatusCode StatusCode { get; }
+    public string ErrorCode { get; }
+
+    public CloudApiException(HttpStatusCode statusCode, string? errorCode, string message) : base(message)
+    {
+        StatusCode = statusCode;
+        ErrorCode = (errorCode ?? string.Empty).Trim();
+    }
+}
+
 /// <summary>
 /// Full native Cloud Worker + Local Direct VRChat API SDK for pure-native `VRCX.Desktop`.
 /// - Authenticates every Cloud Worker call via `Authorization: Bearer <SyncSecret>` + `X-Device-Id` (`authMode: device_key`)
@@ -39,6 +51,8 @@ public sealed class CloudWorkerClient : IDisposable
 
     private HttpClient _cloudHttp;
     private string _proxyFingerprint;
+    private volatile bool _preferCloudRelayForSession;
+    private volatile bool _preferCloudDirectVault;
 
     public CloudWorkerClient(
         DesktopConfigStore configStore,
@@ -59,7 +73,15 @@ public sealed class CloudWorkerClient : IDisposable
 
     public LocalVrcDirectClient VrcDirect => _vrcDirect;
     public RssJsLocalCache RssCache => _rssCache;
+    public bool IsUsingCloudRelayForSession => _preferCloudRelayForSession;
     public event Action<string>? UnauthorizedResponseDetected;
+
+    public void ResetVrchatRoutingState()
+    {
+        _preferCloudRelayForSession = false;
+        _preferCloudDirectVault = false;
+        _vrcDirect.ResetCloudHydrationState();
+    }
 
     public void RefreshProxy(DesktopConfig cfg)
     {
@@ -1135,13 +1157,21 @@ public sealed class CloudWorkerClient : IDisposable
             return "当前云端未开启访问密码登录模式，请改用同步密钥直连。";
         if (c == "FORBIDDEN_ORIGIN" || r.Contains("Cross-origin", StringComparison.OrdinalIgnoreCase))
             return "跨来源认证请求被云端拦截，请确认填写的云端根地址正确。";
+        if (c == "AGENT_OFFLINE_READONLY" || r.Contains("cloud fallback is disabled", StringComparison.OrdinalIgnoreCase))
+            return "云端已禁用服务端直连回退（当前仅允许在线伴侣或桌面本机直连），请在桌面设置开启「本机直连 VRChat API」或保持伴侣在线。";
+        if (c is "AGENT_HTTP_ERROR" or "AGENT_RPC_FAILED")
+            return $"在线伴侣代理请求 VRChat 失败（HTTP {(int)status}），请检查伴侣网络或改用云端直连。";
+        if (c == "UPSTREAM_FETCH_ERROR")
+            return $"云端访问 VRChat 上游接口失败（HTTP {(int)status}），请稍后重试。";
         if (status == HttpStatusCode.Unauthorized)
             return "云端身份认证未通过（401），请核对密码或同步密钥。";
         if (!string.IsNullOrWhiteSpace(r) && ContainsCjk(r))
             return r;
+        if (!isStaticGate && (int)status >= 500)
+            return $"云端服务或上游接口暂时不可用（HTTP {(int)status}），请稍后重试。";
         return isStaticGate
             ? $"静态安全口令校验失败（HTTP {(int)status}），请重试。"
-            : $"云端验证失败（HTTP {(int)status}），请核对密码及服务端状态。";
+            : $"云端请求失败（HTTP {(int)status}），请核对服务状态或稍后重试。";
     }
 
     private static string TranslateNetworkException(Exception ex)
@@ -1211,14 +1241,37 @@ public sealed class CloudWorkerClient : IDisposable
             string? code = root?["error"]?["code"]?.Value<string>();
             string? rawErr = root?["error"]?["message"]?.Value<string>();
             string msg = LocalizeAuthApiError(code, rawErr, res.StatusCode, isStaticGate: false);
-            throw new InvalidOperationException(msg);
+            throw new CloudApiException(res.StatusCode, code, msg);
         }
         return root?["data"];
     }
 
+    private async Task<(int Status, string Data, string Route)> ExecuteViaCloudRelayAsync(
+        DesktopConfig cfg,
+        JObject opts,
+        bool forceCloudDirect,
+        CancellationToken ct)
+    {
+        JObject payload = (JObject)opts.DeepClone();
+        if (forceCloudDirect || _preferCloudDirectVault)
+        {
+            payload["preferCloudDirect"] = true;
+        }
+        JToken? cloudRes = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/vrc/execute", payload, ct).ConfigureAwait(false);
+        return (
+            cloudRes?["status"]?.Value<int?>() ?? -1,
+            cloudRes?["data"]?.Value<string>() ?? string.Empty,
+            cloudRes?["route"]?.Value<string>() ?? "cloud_direct"
+        );
+    }
+
+    private static bool IsVrchatAuthTargetUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) && LocalVrcDirectClient.IsVrchatAuthHost(uri);
+
     /// <summary>
-    /// Executes a VRChat API request either directly from this Windows PC (`LocalDirectVrcApi=true`)
-    /// or via Cloud Worker `/api/vrc/execute` when toggled off.
+    /// Executes a VRChat API request either via Cloud Worker `/api/vrc/execute` (default, 1:1 Web parity)
+    /// or directly from this Windows PC (`LocalDirectVrcApi=true`) with automatic Cloud fallback whenever
+    /// direct connectivity fails or VRChat rejects a cross-IP/stale local cookie while Cloud holds a valid session.
     /// </summary>
     public async Task<(int Status, string Data, string Route)> ExecuteVrchatApiAsync(
         DesktopConfig cfg,
@@ -1228,36 +1281,156 @@ public sealed class CloudWorkerClient : IDisposable
         Dictionary<string, string>? headers = null,
         CancellationToken ct = default)
     {
+        string normalizedMethod = string.IsNullOrWhiteSpace(method) ? "GET" : method.Trim().ToUpperInvariant();
         var opts = new JObject
         {
             ["url"] = url,
-            ["method"] = method
+            ["method"] = normalizedMethod
         };
-        if (body != null)
-        {
-            opts["body"] = JToken.FromObject(body);
-        }
+        var headerObj = new JObject();
+        bool hasExplicitAuthHeader = false;
+        bool hasContentTypeHeader = false;
         if (headers != null && headers.Count > 0)
         {
-            opts["headers"] = JObject.FromObject(headers);
+            foreach (KeyValuePair<string, string> kv in headers)
+            {
+                headerObj[kv.Key] = kv.Value;
+                if (kv.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(kv.Value))
+                {
+                    hasExplicitAuthHeader = true;
+                }
+                if (kv.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(kv.Value))
+                {
+                    hasContentTypeHeader = true;
+                }
+            }
+        }
+        if (body != null)
+        {
+            // Worker `/api/vrc/execute` requires `body` to be a serialized string (matching Web `request.js` & `vrcProxy.ts:826`)
+            // and explicit JSON Content-Type so `fetch()` never stringifies an object into "[object Object]".
+            string serializedBody = body is string s
+                ? s
+                : JsonConvert.SerializeObject(body, Formatting.None);
+            opts["body"] = serializedBody;
+            if (!hasContentTypeHeader)
+            {
+                headerObj["Content-Type"] = "application/json;charset=utf-8";
+            }
+        }
+        if (headerObj.HasValues)
+        {
+            opts["headers"] = headerObj;
         }
 
-        if (cfg.LocalDirectVrcApi)
+        bool isReadOnly = normalizedMethod is "GET" or "HEAD";
+        bool isVrcAuthTarget = IsVrchatAuthTargetUrl(url);
+
+        if (cfg.LocalDirectVrcApi && !_preferCloudRelayForSession)
         {
             JObject res = await _vrcDirect.ExecuteDirectAsync(cfg, opts, ct).ConfigureAwait(false);
-            return (
-                res.Value<int?>("status") ?? -1,
-                res.Value<string>("data") ?? string.Empty,
-                "desktop_local_direct"
-            );
+            int directStatus = res.Value<int?>("status") ?? -1;
+            string directData = res.Value<string>("data") ?? string.Empty;
+
+            // Safe Cloud fallback:
+            // - Read-only GET/HEAD: recover from local network/proxy failure (<= 0) OR 401/403 (cross-IP / cloud-held session)
+            // - Mutations (POST/PUT/DELETE): only recover on explicit 401/403 (request was definitively rejected, never replayed after timeout)
+            bool canFallbackToCloud = cfg.IsConfigured &&
+                                      !hasExplicitAuthHeader &&
+                                      ((isReadOnly && (directStatus <= 0 || directStatus is 401 or 403)) ||
+                                       (!isReadOnly && directStatus is 401 or 403));
+
+            if (canFallbackToCloud)
+            {
+                try
+                {
+                    var cloud = await ExecuteViaCloudRelayWithVaultRetryAsync(cfg, opts, isReadOnly, isVrcAuthTarget, ct).ConfigureAwait(false);
+                    if (cloud.Status is >= 200 and < 300)
+                    {
+                        if (isVrcAuthTarget)
+                        {
+                            _preferCloudRelayForSession = true;
+                        }
+                        return cloud;
+                    }
+                }
+                catch (CloudUnauthorizedException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // Keep original direct result if Cloud relay is disabled (503) or unreachable
+                }
+            }
+
+            return (directStatus, directData, "desktop_local_direct");
         }
 
-        JToken? cloudRes = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/vrc/execute", opts, ct).ConfigureAwait(false);
-        return (
-            cloudRes?["status"]?.Value<int?>() ?? -1,
-            cloudRes?["data"]?.Value<string>() ?? string.Empty,
-            cloudRes?["route"]?.Value<string>() ?? "cloud_direct"
-        );
+        return await ExecuteViaCloudRelayWithVaultRetryAsync(cfg, opts, isReadOnly, isVrcAuthTarget, ct).ConfigureAwait(false);
+    }
+
+    private static bool IsAgentRelayFailure(CloudApiException ex) =>
+        ex.ErrorCode.Equals("AGENT_HTTP_ERROR", StringComparison.OrdinalIgnoreCase) ||
+        ex.ErrorCode.Equals("AGENT_RPC_FAILED", StringComparison.OrdinalIgnoreCase);
+
+    private async Task<(int Status, string Data, string Route)> ExecuteViaCloudRelayWithVaultRetryAsync(
+        DesktopConfig cfg,
+        JObject opts,
+        bool isReadOnly,
+        bool isVrcAuthTarget,
+        CancellationToken ct)
+    {
+        try
+        {
+            var first = await ExecuteViaCloudRelayAsync(cfg, opts, forceCloudDirect: false, ct).ConfigureAwait(false);
+            bool agentMissedCloudVault = isVrcAuthTarget &&
+                                         !_preferCloudDirectVault &&
+                                         string.Equals(first.Route, "agent_residential_ip", StringComparison.OrdinalIgnoreCase) &&
+                                         (first.Status is 401 or 403 || (isReadOnly && first.Status <= 0));
+            if (agentMissedCloudVault)
+            {
+                try
+                {
+                    var vaultRes = await ExecuteViaCloudRelayAsync(cfg, opts, forceCloudDirect: true, ct).ConfigureAwait(false);
+                    if (vaultRes.Status is >= 200 and < 300)
+                    {
+                        _preferCloudDirectVault = true;
+                        return vaultRes;
+                    }
+                }
+                catch (CloudUnauthorizedException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // Fall through to first response
+                }
+            }
+            return first;
+        }
+        catch (CloudUnauthorizedException)
+        {
+            throw;
+        }
+        catch (CloudApiException apiEx) when (
+            !ct.IsCancellationRequested &&
+            isReadOnly &&
+            isVrcAuthTarget &&
+            !_preferCloudDirectVault &&
+            IsAgentRelayFailure(apiEx))
+        {
+            // Strict allowlist retry: ONLY when an online Agent RPC explicitly failed (502 AGENT_HTTP_ERROR / AGENT_RPC_FAILED),
+            // retry directly via Cloud Vault (never retry 503 AGENT_OFFLINE_READONLY, 400/403/429, or HTML walls).
+            // Also lock `_preferCloudDirectVault = true` for 2xx Basic Auth responses so follow-up 2FA POST stays on the same Vault.
+            var vaultRes = await ExecuteViaCloudRelayAsync(cfg, opts, forceCloudDirect: true, ct).ConfigureAwait(false);
+            if (vaultRes.Status is >= 200 and < 300)
+            {
+                _preferCloudDirectVault = true;
+            }
+            return vaultRes;
+        }
     }
 
     /// <summary>
@@ -1465,12 +1638,41 @@ public sealed class CloudWorkerClient : IDisposable
         DesktopConfig cfg, string username, string password, CancellationToken ct = default)
     {
         string basic = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{Uri.EscapeDataString(username)}:{Uri.EscapeDataString(password)}"));
+        var authHeaders = new Dictionary<string, string> { ["Authorization"] = "Basic " + basic };
         var (status, data, _) = await ExecuteVrchatApiAsync(
             cfg,
             "https://api.vrchat.cloud/api/1/auth/user",
             "GET",
-            headers: new Dictionary<string, string> { ["Authorization"] = "Basic " + basic },
+            headers: authHeaders,
             ct: ct).ConfigureAwait(false);
+
+        // If local direct mode cannot reach api.vrchat.cloud (e.g. no local proxy), seamlessly fall back to Cloud Worker relay
+        if (status <= 0 && cfg.LocalDirectVrcApi && !_preferCloudRelayForSession && cfg.IsConfigured)
+        {
+            var opts = new JObject
+            {
+                ["url"] = "https://api.vrchat.cloud/api/1/auth/user",
+                ["method"] = "GET",
+                ["headers"] = JObject.FromObject(authHeaders)
+            };
+            try
+            {
+                (status, data, _) = await ExecuteViaCloudRelayWithVaultRetryAsync(
+                    cfg, opts, isReadOnly: true, isVrcAuthTarget: true, ct).ConfigureAwait(false);
+                if (status == 200)
+                {
+                    _preferCloudRelayForSession = true;
+                }
+            }
+            catch (CloudUnauthorizedException)
+            {
+                throw;
+            }
+            catch
+            {
+                // Keep original direct error status
+            }
+        }
 
         if (status != 200)
         {
@@ -1505,13 +1707,206 @@ public sealed class CloudWorkerClient : IDisposable
         return (user != null, user, user != null ? "2FA verified." : "Verified, failed to load user profile.");
     }
 
+    public async Task LogoutVrchatBestEffortAsync(DesktopConfig cfg, CancellationToken ct = default)
+    {
+        try
+        {
+            await ExecuteVrchatApiAsync(cfg, "https://api.vrchat.cloud/api/1/logout", "PUT", new { }, ct: ct).ConfigureAwait(false);
+        }
+        catch (CloudUnauthorizedException)
+        {
+            throw;
+        }
+        catch
+        {
+            // Best-effort upstream logout; ClearCookiesAsync still clears local + cloud vault
+        }
+    }
+
+    private static (CurrentUserProfile? User, bool RequiresTwoFactor) ParseCurrentUserResponse(int status, string data)
+    {
+        if (status != 200) return (null, false);
+        JObject? obj = TryParseJsonNoDateMutation(data);
+        if (obj == null) return (null, false);
+        if (obj["requiresTwoFactorAuth"] is JArray twoFa && twoFa.Count > 0)
+        {
+            return (null, true);
+        }
+        return (ParseCurrentUser(obj), false);
+    }
+
+    private async Task<VrchatSessionProbeResult> ProbeCurrentUserViaCloudAsync(DesktopConfig cfg, CancellationToken ct)
+    {
+        if (!cfg.IsConfigured)
+        {
+            return new VrchatSessionProbeResult
+            {
+                Status = VrchatSessionProbeStatus.TransientError,
+                ErrorMessage = "尚未配置有效的云端连接地址与认证凭据。"
+            };
+        }
+        var opts = new JObject
+        {
+            ["url"] = "https://api.vrchat.cloud/api/1/auth/user",
+            ["method"] = "GET"
+        };
+        try
+        {
+            var (status, data, _) = await ExecuteViaCloudRelayWithVaultRetryAsync(
+                cfg, opts, isReadOnly: true, isVrcAuthTarget: true, ct).ConfigureAwait(false);
+            var (parsed, req2Fa) = ParseCurrentUserResponse(status, data);
+            if (parsed != null)
+            {
+                return new VrchatSessionProbeResult
+                {
+                    Status = VrchatSessionProbeStatus.SignedIn,
+                    User = parsed
+                };
+            }
+            if (status == 401 || req2Fa)
+            {
+                return new VrchatSessionProbeResult
+                {
+                    Status = VrchatSessionProbeStatus.Unauthenticated
+                };
+            }
+            return new VrchatSessionProbeResult
+            {
+                Status = VrchatSessionProbeStatus.TransientError,
+                ErrorMessage = status > 0
+                    ? $"VRChat 会话检测暂时失败（HTTP {status}），请稍后重试。"
+                    : "连接 VRChat 会话接口超时或网络中断，请稍后重试。"
+            };
+        }
+        catch (CloudUnauthorizedException)
+        {
+            throw;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (CloudApiException apiEx)
+        {
+            bool fallbackOff = apiEx.ErrorCode.Equals("AGENT_OFFLINE_READONLY", StringComparison.OrdinalIgnoreCase);
+            return new VrchatSessionProbeResult
+            {
+                Status = VrchatSessionProbeStatus.TransientError,
+                ErrorMessage = apiEx.Message,
+                IsCloudFallbackDisabled = fallbackOff
+            };
+        }
+        catch (Exception ex)
+        {
+            return new VrchatSessionProbeResult
+            {
+                Status = VrchatSessionProbeStatus.TransientError,
+                ErrorMessage = TranslateNetworkException(ex)
+            };
+        }
+    }
+
+    private async Task<VrchatSessionProbeResult> ProbeCurrentUserViaLocalDirectAsync(DesktopConfig cfg, CancellationToken ct)
+    {
+        var opts = new JObject
+        {
+            ["url"] = "https://api.vrchat.cloud/api/1/auth/user",
+            ["method"] = "GET"
+        };
+        JObject res = await _vrcDirect.ExecuteDirectAsync(cfg, opts, ct).ConfigureAwait(false);
+        int status = res.Value<int?>("status") ?? -1;
+        string data = res.Value<string>("data") ?? string.Empty;
+        var (parsed, req2Fa) = ParseCurrentUserResponse(status, data);
+        if (parsed != null)
+        {
+            return new VrchatSessionProbeResult
+            {
+                Status = VrchatSessionProbeStatus.SignedIn,
+                User = parsed
+            };
+        }
+        if (status == 401 || req2Fa)
+        {
+            return new VrchatSessionProbeResult
+            {
+                Status = VrchatSessionProbeStatus.Unauthenticated
+            };
+        }
+        return new VrchatSessionProbeResult
+        {
+            Status = VrchatSessionProbeStatus.TransientError,
+            ErrorMessage = status > 0
+                ? $"本机直连检测 VRChat 会话失败（HTTP {status}），请检查代理或稍后重试。"
+                : "本机直连 api.vrchat.cloud 失败或超时，请检查代理或切换云端中转模式。"
+        };
+    }
+
+    /// <summary>
+    /// Structured VRChat session probe distinguishing `SignedIn`, `Unauthenticated` (definitive 401 / 2FA),
+    /// and `TransientError` (502/503/429/timeout/AGENT_OFFLINE_READONLY) while always propagating Cloud Worker 401.
+    /// </summary>
+    public async Task<VrchatSessionProbeResult> ProbeCurrentVrchatSessionAsync(DesktopConfig cfg, CancellationToken ct = default)
+    {
+        bool preferCloudFirst = !cfg.LocalDirectVrcApi || _preferCloudRelayForSession || !_vrcDirect.HasLocalAuthCookie;
+        if (preferCloudFirst)
+        {
+            VrchatSessionProbeResult cloudProbe = await ProbeCurrentUserViaCloudAsync(cfg, ct).ConfigureAwait(false);
+            if (cloudProbe.Status == VrchatSessionProbeStatus.SignedIn && cloudProbe.User != null)
+            {
+                _preferCloudRelayForSession = true;
+                return cloudProbe;
+            }
+            if (cloudProbe.Status == VrchatSessionProbeStatus.Unauthenticated)
+            {
+                return cloudProbe;
+            }
+
+            // When Cloud relay is unavailable (e.g. 503 AGENT_OFFLINE_READONLY) and LocalDirectVrcApi is enabled,
+            // fall back to Base64 JSON cookie hydration + local direct probe.
+            if (cfg.LocalDirectVrcApi)
+            {
+                VrchatSessionProbeResult directProbe = await ProbeCurrentUserViaLocalDirectAsync(cfg, ct).ConfigureAwait(false);
+                if (directProbe.Status == VrchatSessionProbeStatus.SignedIn)
+                {
+                    return directProbe;
+                }
+                if (directProbe.Status == VrchatSessionProbeStatus.Unauthenticated && !cloudProbe.IsCloudFallbackDisabled)
+                {
+                    return directProbe;
+                }
+                if (cloudProbe.IsCloudFallbackDisabled && directProbe.Status == VrchatSessionProbeStatus.Unauthenticated)
+                {
+                    return directProbe;
+                }
+            }
+
+            return cloudProbe;
+        }
+
+        // LocalDirectVrcApi=true AND this PC already holds a local `auth` cookie: probe direct first, then fall back to Cloud
+        VrchatSessionProbeResult localProbe = await ProbeCurrentUserViaLocalDirectAsync(cfg, ct).ConfigureAwait(false);
+        if (localProbe.Status == VrchatSessionProbeStatus.SignedIn && localProbe.User != null)
+        {
+            return localProbe;
+        }
+
+        VrchatSessionProbeResult fallbackCloud = await ProbeCurrentUserViaCloudAsync(cfg, ct).ConfigureAwait(false);
+        if (fallbackCloud.Status == VrchatSessionProbeStatus.SignedIn && fallbackCloud.User != null)
+        {
+            _preferCloudRelayForSession = true;
+            return fallbackCloud;
+        }
+        if (fallbackCloud.Status == VrchatSessionProbeStatus.Unauthenticated && localProbe.Status == VrchatSessionProbeStatus.Unauthenticated)
+        {
+            return fallbackCloud;
+        }
+        return fallbackCloud.Status == VrchatSessionProbeStatus.TransientError ? fallbackCloud : localProbe;
+    }
+
     public async Task<CurrentUserProfile?> FetchCurrentVrchatUserAsync(DesktopConfig cfg, CancellationToken ct = default)
     {
-        var (status, data, _) = await ExecuteVrchatApiAsync(cfg, "https://api.vrchat.cloud/api/1/auth/user", "GET", ct: ct).ConfigureAwait(false);
-        if (status != 200) return null;
-        JObject? obj = TryParseJsonNoDateMutation(data);
-        if (obj == null || obj["requiresTwoFactorAuth"] != null) return null;
-        return ParseCurrentUser(obj);
+        VrchatSessionProbeResult probe = await ProbeCurrentVrchatSessionAsync(cfg, ct).ConfigureAwait(false);
+        return probe.Status == VrchatSessionProbeStatus.SignedIn ? probe.User : null;
     }
 
     public async Task<List<FriendItem>> FetchVrchatFriendsDirectAsync(DesktopConfig cfg, bool offline, CancellationToken ct = default)
@@ -2547,6 +2942,8 @@ public sealed class CloudWorkerClient : IDisposable
     private static CurrentUserProfile? ParseCurrentUser(JObject? o)
     {
         if (o == null) return null;
+        string userId = (o.Value<string>("id") ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(userId)) return null;
         var (rank, color) = FriendItem.ResolveTrustFromTags(o["tags"]?.Values<string>());
         string thumb = o.Value<string>("userIcon") ?? string.Empty;
         if (string.IsNullOrWhiteSpace(thumb))
@@ -2555,7 +2952,7 @@ public sealed class CloudWorkerClient : IDisposable
         }
         return new CurrentUserProfile
         {
-            UserId = o.Value<string>("id") ?? string.Empty,
+            UserId = userId,
             DisplayName = o.Value<string>("displayName") ?? string.Empty,
             Username = o.Value<string>("username") ?? string.Empty,
             Status = o.Value<string>("status") ?? "active",

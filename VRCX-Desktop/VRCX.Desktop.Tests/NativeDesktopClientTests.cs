@@ -118,6 +118,7 @@ public sealed class NativeDesktopClientTests : IDisposable
 
         int directCalls = 0;
         var syncedCookiesTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? capturedSyncKeyHeader = null;
 
         var directHandler = new StubHttpMessageHandler((_, _) =>
         {
@@ -134,6 +135,7 @@ public sealed class NativeDesktopClientTests : IDisposable
         {
             if (req.Method == HttpMethod.Put && req.RequestUri!.AbsolutePath == "/api/vrc/cookies")
             {
+                if (req.Headers.TryGetValues("X-Sync-Key", out var sk)) capturedSyncKeyHeader = sk.FirstOrDefault();
                 syncedCookiesTcs.TrySetResult(await req.Content!.ReadAsStringAsync(ct));
             }
             return new HttpResponseMessage(HttpStatusCode.OK)
@@ -155,7 +157,15 @@ public sealed class NativeDesktopClientTests : IDisposable
 
         Task done = await Task.WhenAny(syncedCookiesTcs.Task, Task.Delay(3000));
         Assert.Same(syncedCookiesTcs.Task, done);
-        Assert.Contains("authcookie_native_777", await syncedCookiesTcs.Task);
+        string putBody = await syncedCookiesTcs.Task;
+        Assert.Equal(cfg.SyncSecret, capturedSyncKeyHeader);
+        JObject putJson = JObject.Parse(putBody);
+        string encodedCookies = putJson.Value<string>("cookies") ?? string.Empty;
+        // Verify PUT /api/vrc/cookies uses Worker's canonical UTF-8 Base64 JSON jar format (not plaintext k=v)
+        Dictionary<string, string> decodedJar = LocalVrcDirectClient.DecodeCloudCookiePayload(encodedCookies);
+        Assert.Equal("authcookie_native_777", decodedJar["auth"]);
+        string rawDecodedJson = Encoding.UTF8.GetString(Convert.FromBase64String(encodedCookies));
+        Assert.Contains("\"auth\":\"authcookie_native_777\"", rawDecodedJson);
 
         // SSRF blocked with status 403 and zero outbound calls
         var (badStatus, _, _) = await client.ExecuteVrchatApiAsync(cfg, "http://169.254.169.254/latest/meta-data");
@@ -1923,5 +1933,784 @@ public sealed class NativeDesktopClientTests : IDisposable
         Assert.Contains("Passcode", new DesktopLocaleService("en")["conn.desc"], StringComparison.Ordinal);
         Assert.DoesNotContain("Sync Key", new DesktopLocaleService("ja")["conn.desc"], StringComparison.Ordinal);
         Assert.DoesNotContain("Sync Key", new DesktopLocaleService("ko")["conn.desc"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CloudVrchatSessionReuse_HydratesBase64Cookies_ReusesCloudLoginWithoutReauth_AndFallsBackSafely()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "cloud-vrc-reuse"));
+
+        // 1. Canonical Worker Base64 JSON cookie encode/decode + legacy plaintext compatibility
+        var sampleJar = new Dictionary<string, string>
+        {
+            ["auth"] = "authcookie_cloud_123",
+            ["twoFactorAuth"] = "tfa_cloud_456"
+        };
+        string encoded = LocalVrcDirectClient.EncodeCloudCookiePayload(sampleJar);
+        Assert.False(string.IsNullOrWhiteSpace(encoded));
+        Dictionary<string, string> decoded = LocalVrcDirectClient.DecodeCloudCookiePayload(encoded);
+        Assert.Equal("authcookie_cloud_123", decoded["auth"]);
+        Assert.Equal("tfa_cloud_456", decoded["twoFactorAuth"]);
+
+        Dictionary<string, string> fromLegacy = LocalVrcDirectClient.DecodeCloudCookiePayload("auth=legacy_a; twoFactorAuth=legacy_b");
+        Assert.Equal("legacy_a", fromLegacy["auth"]);
+        Assert.Equal("legacy_b", fromLegacy["twoFactorAuth"]);
+
+        // Default DesktopConfig uses Cloud relay (1:1 Web parity)
+        Assert.False(new DesktopConfig().LocalDirectVrcApi);
+
+        // 2. Existing Cloud VRChat login is reused immediately even when persisted legacy config has LocalDirectVrcApi=true
+        //    and direct api.vrchat.cloud is unreachable (no local proxy)
+        var legacyDirectCfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud-logged.example.com",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            LocalDirectVrcApi = true
+        };
+        store.SaveConfig(legacyDirectCfg);
+
+        int unreachableDirectAttempts = 0;
+        var failingDirectHandler = new StubHttpMessageHandler((_, _) =>
+        {
+            unreachableDirectAttempts++;
+            throw new HttpRequestException("Simulated blocked direct connection to api.vrchat.cloud");
+        });
+
+        int cloudExecCalls = 0;
+        var cloudLoggedInHandler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/api/vrc/execute")
+            {
+                cloudExecCalls++;
+                string body = await req.Content!.ReadAsStringAsync(ct);
+                JObject payload = JObject.Parse(body);
+                string targetUrl = payload.Value<string>("url") ?? string.Empty;
+                if (targetUrl.EndsWith("/api/1/auth/user", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            "{\"ok\":true,\"data\":{\"status\":200,\"route\":\"cloud_direct\",\"data\":\"{\\\"id\\\":\\\"usr_cloud_already\\\",\\\"displayName\\\":\\\"PrincessCloud\\\",\\\"username\\\":\\\"princess\\\"}\"}}",
+                            Encoding.UTF8,
+                            "application/json")
+                    };
+                }
+                if (targetUrl.Contains("/api/1/auth/user/friends", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            "{\"ok\":true,\"data\":{\"status\":200,\"route\":\"cloud_direct\",\"data\":\"[{\\\"id\\\":\\\"usr_f1\\\",\\\"displayName\\\":\\\"Alice\\\",\\\"status\\\":\\\"active\\\"}]\"}}",
+                            Encoding.UTF8,
+                            "application/json")
+                    };
+                }
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using (var direct = new LocalVrcDirectClient(store, new HttpClient(failingDirectHandler), new HttpClient(cloudLoggedInHandler)))
+        using (var client = new CloudWorkerClient(store, direct, new HttpClient(cloudLoggedInHandler)))
+        {
+            CurrentUserProfile? user = await client.FetchCurrentVrchatUserAsync(legacyDirectCfg);
+            Assert.NotNull(user);
+            Assert.Equal("usr_cloud_already", user!.UserId);
+            Assert.Equal("PrincessCloud", user.DisplayName);
+            Assert.Equal(0, unreachableDirectAttempts);
+            Assert.True(client.IsUsingCloudRelayForSession);
+
+            // Subsequent VRChat API calls stay on Cloud relay without stalling on unreachable local direct
+            var friends = await client.FetchVrchatFriendsDirectAsync(legacyDirectCfg, offline: false);
+            Assert.Single(friends);
+            Assert.Equal("Alice", friends[0].DisplayName);
+            Assert.Equal(0, unreachableDirectAttempts);
+            Assert.Equal(2, cloudExecCalls);
+        }
+
+        // 3. When online Agent returns 401 on /api/vrc/execute, automatically retries with preferCloudDirect=true to use Cloud Vault
+        int agentFallbackStage = 0;
+        var agent401ThenVaultHandler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/api/vrc/execute")
+            {
+                string body = await req.Content!.ReadAsStringAsync(ct);
+                JObject payload = JObject.Parse(body);
+                bool preferCloudDirect = payload.Value<bool?>("preferCloudDirect") == true;
+                agentFallbackStage++;
+                if (!preferCloudDirect)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            "{\"ok\":true,\"data\":{\"status\":401,\"route\":\"agent_residential_ip\",\"data\":\"{\\\"error\\\":{\\\"message\\\":\\\"Requires Authentication\\\"}}\"}}",
+                            Encoding.UTF8,
+                            "application/json")
+                    };
+                }
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "{\"ok\":true,\"data\":{\"status\":200,\"route\":\"cloud_direct\",\"data\":\"{\\\"id\\\":\\\"usr_vault_ok\\\",\\\"displayName\\\":\\\"VaultUser\\\"}\"}}",
+                        Encoding.UTF8,
+                        "application/json")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using (var direct = new LocalVrcDirectClient(store))
+        using (var client = new CloudWorkerClient(store, direct, new HttpClient(agent401ThenVaultHandler)))
+        {
+            var cfgCloud = new DesktopConfig
+            {
+                CloudUrl = "https://vault-retry.example.com",
+                SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+                LocalDirectVrcApi = false
+            };
+            CurrentUserProfile? user = await client.FetchCurrentVrchatUserAsync(cfgCloud);
+            Assert.NotNull(user);
+            Assert.Equal("usr_vault_ok", user!.UserId);
+            Assert.Equal(2, agentFallbackStage);
+        }
+
+        // 4. When Cloud truly has no VRChat session (401), returns null (stays at Stage 2 Login);
+        //    when Cloud Worker itself returns 401, propagates CloudUnauthorizedException (never swallowed)
+        var cloudUnauthVrcHandler = new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"ok\":true,\"data\":{\"status\":401,\"route\":\"cloud_direct\",\"data\":\"{\\\"error\\\":{\\\"message\\\":\\\"Requires Authentication\\\"}}\"}}",
+                Encoding.UTF8,
+                "application/json")
+        }));
+        using (var direct = new LocalVrcDirectClient(store))
+        using (var client = new CloudWorkerClient(store, direct, new HttpClient(cloudUnauthVrcHandler)))
+        {
+            var cfg = new DesktopConfig
+            {
+                CloudUrl = "https://no-vrc.example.com",
+                SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+                LocalDirectVrcApi = false
+            };
+            Assert.Null(await client.FetchCurrentVrchatUserAsync(cfg));
+        }
+
+        var worker401Handler = new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+        {
+            Content = new StringContent("{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"Invalid token\"}}", Encoding.UTF8, "application/json")
+        }));
+        using (var direct = new LocalVrcDirectClient(store))
+        using (var client = new CloudWorkerClient(store, direct, new HttpClient(worker401Handler)))
+        {
+            var cfg = new DesktopConfig
+            {
+                CloudUrl = "https://worker-401.example.com",
+                SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+                LocalDirectVrcApi = false
+            };
+            await Assert.ThrowsAsync<CloudUnauthorizedException>(() => client.FetchCurrentVrchatUserAsync(cfg));
+        }
+
+        // 5. When Cloud disables fallback (503 AGENT_OFFLINE_READONLY) and LocalDirectVrcApi=true,
+        //    hydrates Base64 JSON cookies from GET /api/vrc/cookies (with X-Sync-Key) and recovers via local direct;
+        //    also verifies stale local cookie 401 triggers force-refresh from Cloud Base64 jar
+        var directRecoveryStore = new DesktopConfigStore(Path.Combine(_tempDir, "cloud-503-direct-recovery"));
+        var directRecoveryCfg = new DesktopConfig
+        {
+            CloudUrl = "https://fallback-off.example.com",
+            SyncSecret = "vrcx_sync_abcdef0123456789abcdef0123456789",
+            LocalDirectVrcApi = true
+        };
+        directRecoveryStore.SaveConfig(directRecoveryCfg);
+
+        string cloudB64Fresh = LocalVrcDirectClient.EncodeCloudCookiePayload(new Dictionary<string, string>
+        {
+            ["auth"] = "authcookie_fresh_from_cloud",
+            ["twoFactorAuth"] = "tfa_fresh_789"
+        });
+        int cookieGetCount = 0;
+        int cloud503ExecuteCalls = 0;
+        string? seenCookieGetSyncKey = null;
+        var cloud503WithCookiesHandler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/api/vrc/execute")
+            {
+                cloud503ExecuteCalls++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    Content = new StringContent("{\"ok\":false,\"error\":{\"code\":\"AGENT_OFFLINE_READONLY\",\"message\":\"Cloud direct fallback is disabled\"}}", Encoding.UTF8, "application/json")
+                });
+            }
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/vrc/cookies")
+            {
+                cookieGetCount++;
+                if (req.Headers.TryGetValues("X-Sync-Key", out var sk)) seenCookieGetSyncKey = sk.FirstOrDefault();
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        new JObject
+                        {
+                            ["ok"] = true,
+                            ["data"] = new JObject
+                            {
+                                ["cookies"] = cloudB64Fresh,
+                                ["count"] = 2
+                            }
+                        }.ToString(),
+                        Encoding.UTF8,
+                        "application/json")
+                });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+
+        int directVrcAttempts = 0;
+        var vrcNeedsFreshCookieHandler = new StubHttpMessageHandler((req, _) =>
+        {
+            directVrcAttempts++;
+            string cookie = req.Headers.TryGetValues("Cookie", out var cv) ? string.Join("; ", cv) : string.Empty;
+            if (cookie.Contains("auth=authcookie_fresh_from_cloud", StringComparison.Ordinal) &&
+                cookie.Contains("twoFactorAuth=tfa_fresh_789", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"id\":\"usr_direct_b64_ok\",\"displayName\":\"DirectRecovered\"}", Encoding.UTF8, "application/json")
+                });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            {
+                Content = new StringContent("{\"error\":{\"message\":\"Requires Authentication\"}}", Encoding.UTF8, "application/json")
+            });
+        });
+
+        using (var direct = new LocalVrcDirectClient(directRecoveryStore, new HttpClient(vrcNeedsFreshCookieHandler), new HttpClient(cloud503WithCookiesHandler)))
+        using (var client = new CloudWorkerClient(directRecoveryStore, direct, new HttpClient(cloud503WithCookiesHandler)))
+        {
+            // Seed a stale local cookie first to also test 401 -> force refresh from Cloud Base64 jar
+            await direct.SetCookiesAsync(directRecoveryCfg, "auth=stale_expired_cookie", syncToCloud: false, CancellationToken.None);
+            Assert.True(direct.HasLocalAuthCookie);
+
+            CurrentUserProfile? user = await client.FetchCurrentVrchatUserAsync(directRecoveryCfg);
+            Assert.NotNull(user);
+            Assert.Equal("usr_direct_b64_ok", user!.UserId);
+            Assert.Equal("DirectRecovered", user.DisplayName);
+            Assert.Equal(directRecoveryCfg.SyncSecret, seenCookieGetSyncKey);
+            Assert.Equal(1, cookieGetCount);
+            Assert.Equal(2, directVrcAttempts);
+            Assert.Equal(0, cloud503ExecuteCalls);
+        }
+
+        // 5b. Empty local jar + Cloud 503 AGENT_OFFLINE_READONLY -> MUST NOT double-call /api/vrc/execute (strictly 1 call),
+        //     then hydrates Base64 jar on demand and signs in directly when LocalDirectVrcApi=true
+        var emptyJar503Store = new DesktopConfigStore(Path.Combine(_tempDir, "cloud-503-empty-jar"));
+        emptyJar503Store.SaveConfig(directRecoveryCfg);
+        cookieGetCount = 0;
+        directVrcAttempts = 0;
+        cloud503ExecuteCalls = 0;
+        using (var direct = new LocalVrcDirectClient(emptyJar503Store, new HttpClient(vrcNeedsFreshCookieHandler), new HttpClient(cloud503WithCookiesHandler)))
+        using (var client = new CloudWorkerClient(emptyJar503Store, direct, new HttpClient(cloud503WithCookiesHandler)))
+        {
+            Assert.False(direct.HasLocalAuthCookie);
+            CurrentUserProfile? user = await client.FetchCurrentVrchatUserAsync(directRecoveryCfg);
+            Assert.NotNull(user);
+            Assert.Equal("usr_direct_b64_ok", user!.UserId);
+            Assert.Equal(1, cloud503ExecuteCalls);
+            Assert.Equal(1, cookieGetCount);
+            Assert.Equal(1, directVrcAttempts);
+            Assert.True(direct.HasLocalAuthCookie);
+        }
+
+        // 5c. Default LocalDirectVrcApi=false + Cloud 503 AGENT_OFFLINE_READONLY -> strictly 1 call, returns TransientError with clear Chinese guidance (NOT "请核对密码")
+        cloud503ExecuteCalls = 0;
+        using (var direct = new LocalVrcDirectClient(emptyJar503Store, new HttpClient(vrcNeedsFreshCookieHandler), new HttpClient(cloud503WithCookiesHandler)))
+        using (var client = new CloudWorkerClient(emptyJar503Store, direct, new HttpClient(cloud503WithCookiesHandler)))
+        {
+            var defaultCloudCfg = new DesktopConfig
+            {
+                CloudUrl = "https://fallback-off.example.com",
+                SyncSecret = "vrcx_sync_abcdef0123456789abcdef0123456789",
+                LocalDirectVrcApi = false
+            };
+            VrchatSessionProbeResult probe503 = await client.ProbeCurrentVrchatSessionAsync(defaultCloudCfg);
+            Assert.Equal(VrchatSessionProbeStatus.TransientError, probe503.Status);
+            Assert.True(probe503.IsCloudFallbackDisabled);
+            Assert.Equal(1, cloud503ExecuteCalls);
+            Assert.Contains("本机直连", probe503.ErrorMessage, StringComparison.Ordinal);
+            Assert.DoesNotContain("核对密码", probe503.ErrorMessage, StringComparison.Ordinal);
+        }
+
+        // 6. LoginVrchatAsync falls back seamlessly to Cloud relay when LocalDirectVrcApi=true cannot reach api.vrchat.cloud
+        var loginFallbackHandler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/api/vrc/execute")
+            {
+                string body = await req.Content!.ReadAsStringAsync(ct);
+                Assert.Contains("Basic ", body, StringComparison.Ordinal);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "{\"ok\":true,\"data\":{\"status\":200,\"route\":\"cloud_direct\",\"data\":\"{\\\"id\\\":\\\"usr_login_fallback\\\",\\\"displayName\\\":\\\"LoginFallback\\\"}\"}}",
+                        Encoding.UTF8,
+                        "application/json")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using (var direct = new LocalVrcDirectClient(store, new HttpClient(failingDirectHandler), new HttpClient(loginFallbackHandler)))
+        using (var client = new CloudWorkerClient(store, direct, new HttpClient(loginFallbackHandler)))
+        {
+            var (ok, req2fa, _, user, _) = await client.LoginVrchatAsync(legacyDirectCfg, "alice", "secret");
+            Assert.True(ok);
+            Assert.False(req2fa);
+            Assert.NotNull(user);
+            Assert.Equal("usr_login_fallback", user!.UserId);
+            Assert.True(client.IsUsingCloudRelayForSession);
+        }
+    }
+
+    [Fact]
+    public async Task CloudExecuteWriteContract_Agent502TwoFactor_AndDirectCookieSafetyHardening()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "hardening-suite"));
+        var cloudCfg = new DesktopConfig
+        {
+            CloudUrl = "https://hardened.example.com",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            LocalDirectVrcApi = false
+        };
+        store.SaveConfig(cloudCfg);
+
+        // 1. /api/vrc/execute write contract: body MUST be JSON string + Content-Type application/json;charset=utf-8
+        //    + Agent 502 AGENT_HTTP_ERROR on Basic Auth login retries via preferCloudDirect=true and keeps Vault sticky for 2FA POST
+        var recordedExecPayloads = new List<JObject>();
+        int loginExecCount = 0;
+        var agent502Then2FaHandler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/api/vrc/execute")
+            {
+                JObject p = JObject.Parse(await req.Content!.ReadAsStringAsync(ct));
+                recordedExecPayloads.Add(p);
+                string target = p.Value<string>("url") ?? string.Empty;
+                bool preferDirect = p.Value<bool?>("preferCloudDirect") == true;
+
+                if (target.EndsWith("/api/1/auth/user", StringComparison.Ordinal) &&
+                    p["headers"]?["Authorization"] != null)
+                {
+                    loginExecCount++;
+                    if (!preferDirect)
+                    {
+                        return new HttpResponseMessage(HttpStatusCode.BadGateway)
+                        {
+                            Content = new StringContent("{\"ok\":false,\"error\":{\"code\":\"AGENT_HTTP_ERROR\",\"message\":\"Agent proxy down\"}}", Encoding.UTF8, "application/json")
+                        };
+                    }
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            "{\"ok\":true,\"data\":{\"status\":200,\"route\":\"cloud_direct\",\"data\":\"{\\\"requiresTwoFactorAuth\\\":[\\\"totp\\\"]}\"}}",
+                            Encoding.UTF8,
+                            "application/json")
+                    };
+                }
+                if (target.EndsWith("/api/1/auth/twofactorauth/totp/verify", StringComparison.Ordinal))
+                {
+                    // Must stay sticky on Cloud Vault AND send stringified JSON body with JSON Content-Type
+                    Assert.True(preferDirect);
+                    Assert.Equal(JTokenType.String, p["body"]!.Type);
+                    Assert.Contains("\"code\":\"123456\"", p["body"]!.Value<string>());
+                    Assert.Contains("application/json", p["headers"]?["Content-Type"]?.Value<string>() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{\"ok\":true,\"data\":{\"status\":200,\"route\":\"cloud_direct\",\"data\":\"{\\\"verified\\\":true}\"}}", Encoding.UTF8, "application/json")
+                    };
+                }
+                if (target.EndsWith("/api/1/auth/user", StringComparison.Ordinal))
+                {
+                    Assert.True(preferDirect);
+                    // Also verifies ParseCurrentUser handles requiresTwoFactorAuth: null and empty [] cleanly
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            "{\"ok\":true,\"data\":{\"status\":200,\"route\":\"cloud_direct\",\"data\":\"{\\\"id\\\":\\\"usr_2fa_ok\\\",\\\"displayName\\\":\\\"TwoFactorOk\\\",\\\"requiresTwoFactorAuth\\\":[]}\"}}",
+                            Encoding.UTF8,
+                            "application/json")
+                    };
+                }
+                if (target.Contains("/api/1/users/usr_2fa_ok", StringComparison.Ordinal))
+                {
+                    Assert.Equal("PUT", p.Value<string>("method"));
+                    Assert.Equal(JTokenType.String, p["body"]!.Type);
+                    Assert.Contains("\"status\":\"join me\"", p["body"]!.Value<string>());
+                    Assert.Contains("application/json", p["headers"]?["Content-Type"]?.Value<string>() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{\"ok\":true,\"data\":{\"status\":200,\"route\":\"cloud_direct\",\"data\":\"{\\\"id\\\":\\\"usr_2fa_ok\\\"}\"}}", Encoding.UTF8, "application/json")
+                    };
+                }
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using (var direct = new LocalVrcDirectClient(store))
+        using (var client = new CloudWorkerClient(store, direct, new HttpClient(agent502Then2FaHandler)))
+        {
+            var (ok, req2fa, kind, _, _) = await client.LoginVrchatAsync(cloudCfg, "alice", "pw");
+            Assert.True(ok);
+            Assert.True(req2fa);
+            Assert.Equal("totp", kind);
+            Assert.Equal(2, loginExecCount);
+
+            var (vOk, user, _) = await client.VerifyVrchatTwoFactorAsync(cloudCfg, "totp", "123456");
+            Assert.True(vOk);
+            Assert.NotNull(user);
+            Assert.Equal("usr_2fa_ok", user!.UserId);
+
+            bool statusUpdated = await client.UpdateOwnVrchatStatusAsync(cloudCfg, "usr_2fa_ok", "join me", "hello");
+            Assert.True(statusUpdated);
+        }
+
+        // 2. Non-idempotent write request MUST NOT replay /api/vrc/execute to Cloud on local direct network timeout (status <= 0),
+        //    and MUST replay safely when explicitly rejected with 401
+        int writeCloudExecCalls = 0;
+        var writeFallbackCloudHandler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/vrc/cookies")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"ok\":true,\"data\":{\"cookies\":\"e30=\"}}", Encoding.UTF8, "application/json")
+                });
+            }
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/api/vrc/execute")
+            {
+                writeCloudExecCalls++;
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"ok\":true,\"data\":{\"status\":200,\"route\":\"cloud_direct\",\"data\":\"{\\\"ok\\\":true}\"}}", Encoding.UTF8, "application/json")
+            });
+        });
+        var timeoutDirectHandler = new StubHttpMessageHandler((_, _) => throw new HttpRequestException("Timed out"));
+        var unauthDirectHandler = new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+        {
+            Content = new StringContent("{\"error\":{\"message\":\"Requires Authentication\"}}", Encoding.UTF8, "application/json")
+        }));
+        var directCfg = new DesktopConfig
+        {
+            CloudUrl = "https://write-guard.example.com",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            LocalDirectVrcApi = true
+        };
+        using (var direct = new LocalVrcDirectClient(store, new HttpClient(timeoutDirectHandler), new HttpClient(writeFallbackCloudHandler)))
+        using (var client = new CloudWorkerClient(store, direct, new HttpClient(writeFallbackCloudHandler)))
+        {
+            var (st, _, route) = await client.ExecuteVrchatApiAsync(directCfg, "https://api.vrchat.cloud/api/1/favorites", "POST", new { type = "world" });
+            Assert.Equal(-1, st);
+            Assert.Equal("desktop_local_direct", route);
+            Assert.Equal(0, writeCloudExecCalls);
+        }
+        using (var direct = new LocalVrcDirectClient(store, new HttpClient(unauthDirectHandler), new HttpClient(writeFallbackCloudHandler)))
+        using (var client = new CloudWorkerClient(store, direct, new HttpClient(writeFallbackCloudHandler)))
+        {
+            var (st, _, route) = await client.ExecuteVrchatApiAsync(directCfg, "https://api.vrchat.cloud/api/1/favorites", "POST", new { type = "world" });
+            Assert.Equal(200, st);
+            Assert.Equal("cloud_direct", route);
+            Assert.Equal(1, writeCloudExecCalls);
+        }
+
+        // 3. Direct 401 with Set-Cookie __cf_bm or auth=; Max-Age=0 MUST NEVER PUT/DELETE Cloud Vault,
+        //    and __cf_bm alone MUST NOT count as HasLocalAuthCookie
+        var vaultProtectStore = new DesktopConfigStore(Path.Combine(_tempDir, "vault-protect"));
+        int vaultWriteOrDeleteCalls = 0;
+        var vaultProtectCloudHandler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/vrc/cookies" && (req.Method == HttpMethod.Put || req.Method == HttpMethod.Delete))
+            {
+                vaultWriteOrDeleteCalls++;
+            }
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/vrc/cookies")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"ok\":true,\"data\":{\"cookies\":\"e30=\"}}", Encoding.UTF8, "application/json")
+                });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"ok\":true,\"data\":{\"status\":200,\"route\":\"cloud_direct\",\"data\":\"{\\\"id\\\":\\\"usr_safe_vault\\\"}\"}}", Encoding.UTF8, "application/json")
+            });
+        });
+        var cfBm401DirectHandler = new StubHttpMessageHandler((_, _) =>
+        {
+            var res = new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            {
+                Content = new StringContent("{\"error\":{\"message\":\"Requires Authentication\"}}", Encoding.UTF8, "application/json")
+            };
+            res.Headers.TryAddWithoutValidation("Set-Cookie", "__cf_bm=bot_token_123; Path=/; HttpOnly");
+            res.Headers.TryAddWithoutValidation("Set-Cookie", "auth=; Max-Age=0; Path=/");
+            return Task.FromResult(res);
+        });
+        using (var direct = new LocalVrcDirectClient(vaultProtectStore, new HttpClient(cfBm401DirectHandler), new HttpClient(vaultProtectCloudHandler)))
+        using (var client = new CloudWorkerClient(vaultProtectStore, direct, new HttpClient(vaultProtectCloudHandler)))
+        {
+            await direct.SetCookiesAsync(directCfg, "__cf_bm=only_bot_cookie", syncToCloud: false, CancellationToken.None);
+            Assert.True(direct.HasLocalCookies);
+            Assert.False(direct.HasLocalAuthCookie);
+
+            // Because HasLocalAuthCookie is false, FetchCurrentVrchatUserAsync prefers Cloud directly without blocking on local direct
+            CurrentUserProfile? cloudUser = await client.FetchCurrentVrchatUserAsync(directCfg);
+            Assert.NotNull(cloudUser);
+            Assert.Equal("usr_safe_vault", cloudUser!.UserId);
+
+            // Even if ExecuteDirectAsync hits 401 with __cf_bm + auth=; Max-Age=0, Cloud Vault is NEVER overwritten or deleted
+            JObject raw401 = await direct.ExecuteDirectAsync(directCfg, new JObject { ["url"] = "https://api.vrchat.cloud/api/1/auth/user", ["method"] = "GET" }, CancellationToken.None);
+            Assert.Equal(401, raw401.Value<int>("status"));
+            await Task.Delay(120);
+            Assert.Equal(0, vaultWriteOrDeleteCalls);
+        }
+
+        // 4. Basic Auth login isolates from stale local cookies & replaces previous twoFactorAuth;
+        //    2FA verify 401 MUST NOT trigger cloud cookie hydration or replay
+        var basicIsoStore = new DesktopConfigStore(Path.Combine(_tempDir, "basic-iso"));
+        int basicCloudGetCalls = 0;
+        int twoFaDirectCalls = 0;
+        string? seenBasicReqCookie = "NOT_SET";
+        var basicIsoCloudHandler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/vrc/cookies")
+            {
+                basicCloudGetCalls++;
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"ok\":true,\"data\":{\"cookies\":\"e30=\"}}", Encoding.UTF8, "application/json")
+            });
+        });
+        var basicIsoDirectHandler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/auth/user", StringComparison.Ordinal))
+            {
+                seenBasicReqCookie = req.Headers.TryGetValues("Cookie", out var c) ? string.Join("; ", c) : null;
+                var okRes = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"id\":\"usr_new_acc\"}", Encoding.UTF8, "application/json")
+                };
+                okRes.Headers.TryAddWithoutValidation("Set-Cookie", "auth=new_auth_only; Path=/");
+                return Task.FromResult(okRes);
+            }
+            if (req.RequestUri!.AbsolutePath.Contains("/twofactorauth/", StringComparison.Ordinal))
+            {
+                twoFaDirectCalls++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                {
+                    Content = new StringContent("{\"error\":{\"message\":\"Invalid code\"}}", Encoding.UTF8, "application/json")
+                });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+        using (var direct = new LocalVrcDirectClient(basicIsoStore, new HttpClient(basicIsoDirectHandler), new HttpClient(basicIsoCloudHandler)))
+        {
+            await direct.SetCookiesAsync(directCfg, "auth=old_auth; twoFactorAuth=old_tfa_secret", syncToCloud: false, CancellationToken.None);
+            JObject loginRes = await direct.ExecuteDirectAsync(
+                directCfg,
+                new JObject
+                {
+                    ["url"] = "https://api.vrchat.cloud/api/1/auth/user",
+                    ["method"] = "GET",
+                    ["headers"] = new JObject { ["Authorization"] = "Basic dXNlcjpwdw==" }
+                },
+                CancellationToken.None);
+            Assert.Equal(200, loginRes.Value<int>("status"));
+            Assert.Null(seenBasicReqCookie);
+            Assert.Equal(0, basicCloudGetCalls);
+            Assert.Equal("auth=new_auth_only", direct.GetCookieHeaderString());
+
+            JObject bad2FaRes = await direct.ExecuteDirectAsync(
+                directCfg,
+                new JObject
+                {
+                    ["url"] = "https://api.vrchat.cloud/api/1/auth/twofactorauth/totp/verify",
+                    ["method"] = "POST",
+                    ["body"] = "{\"code\":\"000000\"}"
+                },
+                CancellationToken.None);
+            Assert.Equal(401, bad2FaRes.Value<int>("status"));
+            Assert.Equal(1, twoFaDirectCalls);
+            Assert.Equal(0, basicCloudGetCalls);
+        }
+
+        // 5. Passcode mode zero SyncSecret leakage on GET/PUT/DELETE /api/vrc/cookies + Origin header + Cloud 401 throws CloudUnauthorizedException
+        var passcodeStore = new DesktopConfigStore(Path.Combine(_tempDir, "passcode-cookies"));
+        var passcodeCfg = new DesktopConfig
+        {
+            CloudUrl = "https://passcode.example.com",
+            CloudAuthMode = DesktopCloudAuthModes.Passcode,
+            SyncSecret = "vrcx_sync_should_never_leak_0123456789ab",
+            CloudSessionCookie = "vrcx_cloud_session=pc_sess_1",
+            LocalDirectVrcApi = true
+        };
+        var observedMethods = new List<HttpMethod>();
+        var passcodeCloudHandler = new StubHttpMessageHandler((req, _) =>
+        {
+            observedMethods.Add(req.Method);
+            Assert.Null(req.Headers.Authorization);
+            Assert.False(req.Headers.Contains("X-Sync-Key"));
+            Assert.True(req.Headers.TryGetValues("Cookie", out var ck) && ck.Any(v => v.Contains("vrcx_cloud_session=pc_sess_1", StringComparison.Ordinal)));
+            Assert.True(req.Headers.TryGetValues("Origin", out var orig) && orig.Contains("https://passcode.example.com"));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"ok\":true,\"data\":{\"cookies\":\"e30=\"}}", Encoding.UTF8, "application/json")
+            });
+        });
+        using (var direct = new LocalVrcDirectClient(passcodeStore, new HttpClient(unauthDirectHandler), new HttpClient(passcodeCloudHandler)))
+        {
+            await direct.SetCookiesAsync(passcodeCfg, "auth=pc_vrc_1", syncToCloud: true, CancellationToken.None);
+            bool deleted = await direct.ClearCookiesAsync(passcodeCfg, syncToCloud: true, CancellationToken.None);
+            Assert.True(deleted);
+            await direct.GetCookiesWithCloudFallbackAsync(passcodeCfg, CancellationToken.None);
+        }
+        Assert.Equal(new[] { HttpMethod.Put, HttpMethod.Delete, HttpMethod.Get }, observedMethods);
+
+        // Cloud 401 during direct cookie hydration MUST throw CloudUnauthorizedException (never swallowed)
+        var worker401CookieHandler = new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+        {
+            Content = new StringContent("{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\"}}", Encoding.UTF8, "application/json")
+        }));
+        var unauthDirectStore = new DesktopConfigStore(Path.Combine(_tempDir, "direct-401-throw"));
+        using (var direct = new LocalVrcDirectClient(unauthDirectStore, new HttpClient(unauthDirectHandler), new HttpClient(worker401CookieHandler)))
+        using (var client = new CloudWorkerClient(unauthDirectStore, direct, new HttpClient(worker401CookieHandler)))
+        {
+            await Assert.ThrowsAsync<CloudUnauthorizedException>(() =>
+                direct.ExecuteDirectAsync(directCfg, new JObject { ["url"] = "https://api.vrchat.cloud/api/1/auth/user", ["method"] = "GET" }, CancellationToken.None));
+        }
+
+        // 6. Codec edge cases: ISO date strings (DateParseHandling.None), UTF-8, "e30=", malformed base64, key casing normalization,
+        //    non-VRCX JSON (missing ok:true) MUST NOT lock _cloudHydratedAttempted
+        var isoUtf8Jar = new Dictionary<string, string>
+        {
+            ["auth"] = "authcookie_中文_utf8",
+            ["expiresAt"] = "2026-11-29T12:00:00Z"
+        };
+        string isoUtf8B64 = LocalVrcDirectClient.EncodeCloudCookiePayload(isoUtf8Jar);
+        Dictionary<string, string> decodedIso = LocalVrcDirectClient.DecodeCloudCookiePayload(isoUtf8B64);
+        Assert.Equal("authcookie_中文_utf8", decodedIso["auth"]);
+        Assert.Equal("2026-11-29T12:00:00Z", decodedIso["expiresAt"]);
+        Assert.Empty(LocalVrcDirectClient.DecodeCloudCookiePayload("e30="));
+        Assert.Empty(LocalVrcDirectClient.DecodeCloudCookiePayload("!!!not-valid-base64!!!"));
+
+        string normalizedCaseJson = Encoding.UTF8.GetString(Convert.FromBase64String(
+            LocalVrcDirectClient.EncodeCloudCookiePayload(new Dictionary<string, string> { ["auth"] = "val1" })));
+        Assert.Contains("\"auth\":\"val1\"", normalizedCaseJson);
+
+        int hydrateAttempt = 0;
+        var gatewayThenRealCloudHandler = new StubHttpMessageHandler((_, _) =>
+        {
+            hydrateAttempt++;
+            if (hydrateAttempt == 1)
+            {
+                // Arbitrary non-VRCX 200 JSON (missing ok:true) must NOT lock hydration
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"status\":\"healthy\"}", Encoding.UTF8, "application/json")
+                });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    new JObject { ["ok"] = true, ["data"] = new JObject { ["cookies"] = isoUtf8B64 } }.ToString(),
+                    Encoding.UTF8,
+                    "application/json")
+            });
+        });
+        var retryHydrateStore = new DesktopConfigStore(Path.Combine(_tempDir, "retry-hydrate"));
+        using (var direct = new LocalVrcDirectClient(retryHydrateStore, new HttpClient(unauthDirectHandler), new HttpClient(gatewayThenRealCloudHandler)))
+        {
+            Assert.Equal(string.Empty, await direct.GetCookiesWithCloudFallbackAsync(directCfg, CancellationToken.None));
+            string second = await direct.GetCookiesWithCloudFallbackAsync(directCfg, CancellationToken.None);
+            Assert.Contains("auth=authcookie_中文_utf8", second, StringComparison.Ordinal);
+            Assert.Equal(2, hydrateAttempt);
+        }
+
+        // 7. Local valid auth cookie uses local direct with 0 Cloud calls; empty JSON {} rejected by ParseCurrentUser;
+        //    expired local cookie with unreachable direct falls back to Cloud relay
+        int zeroCloudCalls = 0;
+        var zeroCloudHandler = new StubHttpMessageHandler((_, _) =>
+        {
+            zeroCloudCalls++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"ok\":true,\"data\":{\"status\":200,\"route\":\"cloud_direct\",\"data\":\"{\\\"id\\\":\\\"usr_cloud_fb\\\"}\"}}", Encoding.UTF8, "application/json")
+            });
+        });
+        var validLocalDirectHandler = new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{\"id\":\"usr_local_direct\",\"displayName\":\"LocalOk\",\"requiresTwoFactorAuth\":null}", Encoding.UTF8, "application/json")
+        }));
+        var localOkStore = new DesktopConfigStore(Path.Combine(_tempDir, "local-valid-direct"));
+        using (var direct = new LocalVrcDirectClient(localOkStore, new HttpClient(validLocalDirectHandler), new HttpClient(zeroCloudHandler)))
+        using (var client = new CloudWorkerClient(localOkStore, direct, new HttpClient(zeroCloudHandler)))
+        {
+            await direct.SetCookiesAsync(directCfg, "auth=valid_local_cookie", syncToCloud: false, CancellationToken.None);
+            CurrentUserProfile? localUser = await client.FetchCurrentVrchatUserAsync(directCfg);
+            Assert.NotNull(localUser);
+            Assert.Equal("usr_local_direct", localUser!.UserId);
+            Assert.Equal(0, zeroCloudCalls);
+            Assert.False(client.IsUsingCloudRelayForSession);
+        }
+
+        // Expired local auth cookie (direct 401 even after cloud cookie check) falls back seamlessly to Cloud /api/vrc/execute
+        var expiredLocalFallbackStore = new DesktopConfigStore(Path.Combine(_tempDir, "expired-local-to-cloud"));
+        using (var direct = new LocalVrcDirectClient(expiredLocalFallbackStore, new HttpClient(unauthDirectHandler), new HttpClient(zeroCloudHandler)))
+        using (var client = new CloudWorkerClient(expiredLocalFallbackStore, direct, new HttpClient(zeroCloudHandler)))
+        {
+            await direct.SetCookiesAsync(directCfg, "auth=expired_local_cookie", syncToCloud: false, CancellationToken.None);
+            CurrentUserProfile? recovered = await client.FetchCurrentVrchatUserAsync(directCfg);
+            Assert.NotNull(recovered);
+            Assert.Equal("usr_cloud_fb", recovered!.UserId);
+            Assert.True(client.IsUsingCloudRelayForSession);
+        }
+
+        // Empty {} JSON must NOT be treated as signed in
+        var emptyUserJsonHandler = new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{\"ok\":true,\"data\":{\"status\":200,\"route\":\"cloud_direct\",\"data\":\"{}\"}}", Encoding.UTF8, "application/json")
+        }));
+        using (var direct = new LocalVrcDirectClient(store))
+        using (var client = new CloudWorkerClient(store, direct, new HttpClient(emptyUserJsonHandler)))
+        {
+            VrchatSessionProbeResult emptyProbe = await client.ProbeCurrentVrchatSessionAsync(cloudCfg);
+            Assert.Equal(VrchatSessionProbeStatus.TransientError, emptyProbe.Status);
+            Assert.Null(emptyProbe.User);
+        }
+
+        // 8. DesktopSessionHandoffEvaluator state-machine unit assertions (zero-flash, same-origin protection, cross-origin no empty shell)
+        var signedInProbe = new VrchatSessionProbeResult
+        {
+            Status = VrchatSessionProbeStatus.SignedIn,
+            User = new CurrentUserProfile { UserId = "usr_1", DisplayName = "Princess" }
+        };
+        var d1 = DesktopSessionHandoffEvaluator.Evaluate(signedInProbe, wasCloudAuthenticated: false, wasVrchatLoggedIn: false, switchedOrigin: false);
+        Assert.Equal(VrchatHandoffTarget.MainWorkspace, d1.Target);
+        Assert.True(d1.NextCloudAuthenticated && d1.NextVrchatLoggedIn);
+
+        var unauthProbe = new VrchatSessionProbeResult { Status = VrchatSessionProbeStatus.Unauthenticated };
+        var d2 = DesktopSessionHandoffEvaluator.Evaluate(unauthProbe, wasCloudAuthenticated: false, wasVrchatLoggedIn: false, switchedOrigin: false);
+        Assert.Equal(VrchatHandoffTarget.Stage2VrchatLogin, d2.Target);
+        Assert.True(d2.NextCloudAuthenticated && !d2.NextVrchatLoggedIn && d2.ClearLoginFeedback);
+
+        var transientProbe = new VrchatSessionProbeResult { Status = VrchatSessionProbeStatus.TransientError, ErrorMessage = "HTTP 503" };
+        var d3 = DesktopSessionHandoffEvaluator.Evaluate(transientProbe, wasCloudAuthenticated: false, wasVrchatLoggedIn: false, switchedOrigin: false);
+        Assert.Equal(VrchatHandoffTarget.Stage1CloudGateRetry, d3.Target);
+        Assert.False(d3.NextCloudAuthenticated || d3.NextVrchatLoggedIn);
+        Assert.Contains("HTTP 503", d3.GateErrorMessage, StringComparison.Ordinal);
+
+        // Same-origin settings save encountering transient error keeps Main Workspace intact
+        var d4 = DesktopSessionHandoffEvaluator.Evaluate(transientProbe, wasCloudAuthenticated: true, wasVrchatLoggedIn: true, switchedOrigin: false);
+        Assert.Equal(VrchatHandoffTarget.KeepCurrentWorkspaceWithError, d4.Target);
+        Assert.True(d4.NextCloudAuthenticated && d4.NextVrchatLoggedIn);
+        Assert.Equal("HTTP 503", d4.GlobalErrorMessage);
+
+        // Cross-origin switch encountering transient error NEVER leaves an empty Main Workspace shell
+        var d5 = DesktopSessionHandoffEvaluator.Evaluate(transientProbe, wasCloudAuthenticated: true, wasVrchatLoggedIn: true, switchedOrigin: true);
+        Assert.Equal(VrchatHandoffTarget.Stage1CloudGateRetry, d5.Target);
+        Assert.False(d5.NextCloudAuthenticated || d5.NextVrchatLoggedIn);
     }
 }

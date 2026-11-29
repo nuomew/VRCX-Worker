@@ -816,3 +816,100 @@ public sealed partial class CustomNavEntryOption : ObservableObject
     public Geometry? IconGeometry { get; set; }
     [ObservableProperty] private bool _isVisible = true;
 }
+
+public enum VrchatSessionProbeStatus
+{
+    SignedIn,
+    Unauthenticated,
+    TransientError
+}
+
+public sealed class VrchatSessionProbeResult
+{
+    public VrchatSessionProbeStatus Status { get; init; }
+    public CurrentUserProfile? User { get; init; }
+    public string ErrorMessage { get; init; } = string.Empty;
+    public bool IsCloudFallbackDisabled { get; init; }
+}
+
+public enum VrchatHandoffTarget
+{
+    MainWorkspace,
+    Stage2VrchatLogin,
+    Stage1CloudGateRetry,
+    KeepCurrentWorkspaceWithError
+}
+
+public sealed class VrchatSessionHandoffDecision
+{
+    public VrchatHandoffTarget Target { get; init; }
+    public bool NextCloudAuthenticated { get; init; }
+    public bool NextVrchatLoggedIn { get; init; }
+    public bool ClearLoginFeedback { get; init; }
+    public string GateErrorMessage { get; init; } = string.Empty;
+    public string GlobalErrorMessage { get; init; } = string.Empty;
+}
+
+/// <summary>
+/// Pure, unit-testable state-transition evaluator shared by `InitializeAsync` and `ApplySavedConnectionConfigAsync`
+/// so Stage 1 -> Main Workspace handoff never flashes Stage 2, same-origin transient errors never kick out signed-in
+/// users, and cross-origin transient errors never leave an empty main-workspace shell.
+/// </summary>
+public static class DesktopSessionHandoffEvaluator
+{
+    public static VrchatSessionHandoffDecision Evaluate(
+        VrchatSessionProbeResult probe,
+        bool wasCloudAuthenticated,
+        bool wasVrchatLoggedIn,
+        bool switchedOrigin)
+    {
+        if (probe.Status == VrchatSessionProbeStatus.SignedIn && probe.User != null)
+        {
+            return new VrchatSessionHandoffDecision
+            {
+                Target = VrchatHandoffTarget.MainWorkspace,
+                NextCloudAuthenticated = true,
+                NextVrchatLoggedIn = true,
+                ClearLoginFeedback = true
+            };
+        }
+
+        if (probe.Status == VrchatSessionProbeStatus.Unauthenticated)
+        {
+            return new VrchatSessionHandoffDecision
+            {
+                Target = VrchatHandoffTarget.Stage2VrchatLogin,
+                NextCloudAuthenticated = true,
+                NextVrchatLoggedIn = false,
+                ClearLoginFeedback = true
+            };
+        }
+
+        string err = string.IsNullOrWhiteSpace(probe.ErrorMessage)
+            ? "同步云端 VRChat 会话状态暂时失败，请检查网络或稍后重试。"
+            : probe.ErrorMessage;
+
+        // Same-origin settings save while already inside Main Workspace: keep workspace alive and surface non-fatal banner
+        if (wasCloudAuthenticated && wasVrchatLoggedIn && !switchedOrigin)
+        {
+            return new VrchatSessionHandoffDecision
+            {
+                Target = VrchatHandoffTarget.KeepCurrentWorkspaceWithError,
+                NextCloudAuthenticated = true,
+                NextVrchatLoggedIn = true,
+                GlobalErrorMessage = err
+            };
+        }
+
+        // Stage 1 startup/connect or cross-origin switch encountering a transient/503 error:
+        // stay cleanly at Stage 1 with actionable retry message instead of flashing an empty login page or empty workspace shell
+        return new VrchatSessionHandoffDecision
+        {
+            Target = VrchatHandoffTarget.Stage1CloudGateRetry,
+            NextCloudAuthenticated = false,
+            NextVrchatLoggedIn = false,
+            ClearLoginFeedback = true,
+            GateErrorMessage = $"云端认证已通过，但同步云端 VRChat 会话失败：{err}"
+        };
+    }
+}

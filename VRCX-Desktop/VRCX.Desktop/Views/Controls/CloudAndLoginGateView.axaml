@@ -42,10 +42,12 @@
                     BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
               <Grid ColumnDefinitions="*,*">
                 <Button Classes="seg-btn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        IsEnabled="{Binding !GateBusy}"
                         Classes.active="{Binding IsGateSyncKeyMode}"
                         Command="{Binding SelectGateAuthModeCommand}" CommandParameter="sync_key"
                         Content="{Binding L[gate.mode_sync_key]}" />
                 <Button Grid.Column="1" Classes="seg-btn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        IsEnabled="{Binding !GateBusy}"
                         Classes.active="{Binding IsGatePasscodeMode}"
                         Command="{Binding SelectGateAuthModeCommand}" CommandParameter="passcode"
                         Content="{Binding L[gate.mode_passcode]}" />

@@ -55,7 +55,8 @@ public sealed partial class VrcLoginDialog : Window
                     SetMsg("请输入 VRChat 用户名和密码", true);
                     return;
                 }
-                SetMsg("正在本机直连登录 VRChat…", false);
+                SetMsg("正在登录 VRChat…", false);
+                _vm.PrepareForDialogVrchatSwitch();
                 var (ok, req2Fa, kind, _, msg) = await _vm.Cloud.LoginVrchatAsync(_vm.CurrentConfig, user, pass);
                 if (!ok)
                 {
@@ -95,9 +96,14 @@ public sealed partial class VrcLoginDialog : Window
                 Close(true);
             }
         }
+        catch (CloudUnauthorizedException uex)
+        {
+            _vm.HandleCloudUnauthorized(uex.Message);
+            Close(false);
+        }
         catch (Exception ex)
         {
-            SetMsg(ex.Message, true);
+            SetMsg(MainViewModel.FormatFriendlyError(ex), true);
         }
         finally
         {
