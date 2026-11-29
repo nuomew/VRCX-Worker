@@ -8,14 +8,22 @@ import {
     createSqliteNoopShim,
     createVrcxStorageBridge
 } from './appApiWeb.js';
-import { bootstrapCache, loadBootstrap } from './bootstrapCache.js';
+import {
+    bootstrapCache,
+    hydrateBootstrapFromSwrCache,
+    loadBootstrap,
+    refreshBootstrapInBackground
+} from './bootstrapCache.js';
 import {
     clamp2faTrustSeconds,
     cloudState,
     MAX_CLOUD_2FA_TRUST_DAYS,
     normalizePublicUiPreferences
 } from './cloudState.js';
+import { initDesktopBridge } from './desktopBridge.js';
+import { prewarmUiLocale } from '../plugins/ui.js';
 import { createWebApiBridge } from './webApiRemote.js';
+import { clearWebSwrCache, writeCachedUiPreferences } from './webSwrCache.js';
 
 /**
  * Seeds allowlisted theme/locale keys into in-memory `bootstrapCache.configs` while unauthenticated
@@ -67,20 +75,53 @@ export async function refreshCloudAuthAndBootstrap() {
         cloudState.staticPasscodeTrustExpiresAt =
             typeof authInfo.staticPasscodeTrustExpiresAt === 'string' ? authInfo.staticPasscodeTrustExpiresAt : '';
         cloudState.subject = authInfo.subject || '';
+        if (authInfo.deviceId) {
+            cloudState.desktop.deviceId = String(authInfo.deviceId);
+        }
+        if (authInfo.deviceName) {
+            cloudState.desktop.deviceName = String(authInfo.deviceName);
+        }
         cloudState.r2Enabled = Boolean(authInfo.r2Enabled);
         cloudState.cloudFallbackAllowed = authInfo.cloudFallbackAllowed !== false;
         const uiPreferences = normalizePublicUiPreferences(authInfo.uiPreferences);
         cloudState.uiPreferences.themeMode = uiPreferences.themeMode;
         cloudState.uiPreferences.themeColor = uiPreferences.themeColor;
         cloudState.uiPreferences.appLanguage = uiPreferences.appLanguage;
+        writeCachedUiPreferences(uiPreferences);
 
         if (cloudState.authenticated) {
-            await loadBootstrap();
-            if (cloudState.wsAgentsOnline.length > 0) {
-                connectCloudHubWs();
+            const bridge = typeof window !== 'undefined' ? /** @type {any} */ (window).WebApi : null;
+            const [hydratedFromCache] = await Promise.all([
+                hydrateBootstrapFromSwrCache(cloudState.subject),
+                typeof bridge?.hydrateReadCache === 'function'
+                    ? bridge.hydrateReadCache(cloudState.subject).catch(() => {})
+                    : Promise.resolve()
+            ]);
+
+            if (hydratedFromCache) {
+                if (cloudState.wsAgentsOnline.length > 0) {
+                    connectCloudHubWs();
+                }
+                void refreshBootstrapInBackground({
+                    subject: cloudState.subject,
+                    onComplete: () => {
+                        if (cloudState.wsAgentsOnline.length > 0) {
+                            connectCloudHubWs();
+                        }
+                    }
+                });
+            } else {
+                await loadBootstrap();
+                if (cloudState.wsAgentsOnline.length > 0) {
+                    connectCloudHubWs();
+                }
             }
         } else {
             seedPreAuthUiConfigs(uiPreferences);
+            await clearWebSwrCache();
+            if (cloudState.desktop.active) {
+                cloudState.desktop.dialogOpen = true;
+            }
         }
         return true;
     } catch (err) {
@@ -93,6 +134,9 @@ export async function refreshCloudAuthAndBootstrap() {
         }
         cloudState.authCheckFailed = true;
         cloudState.authCheckError = err instanceof Error ? err.message : String(err);
+        if (cloudState.desktop.active) {
+            cloudState.desktop.dialogOpen = true;
+        }
         console.warn('[cloud] Initial auth/bootstrap check failed:', err);
         return false;
     } finally {
@@ -121,6 +165,17 @@ export async function initWebInteropApi() {
     window.AssetBundleManager = createAssetBundleManagerBridge();
     // @ts-ignore
     window.electron = createElectronShim();
+
+    // Pre-fetch the active locale JSON concurrently with /api/auth/me instead of waiting serially.
+    prewarmUiLocale();
+
+    const desktopStatus = await initDesktopBridge().catch(() => null);
+    if (desktopStatus && !desktopStatus.configured) {
+        cloudState.authenticated = false;
+        cloudState.initialized = true;
+        cloudState.desktop.dialogOpen = true;
+        return;
+    }
 
     await refreshCloudAuthAndBootstrap();
 }

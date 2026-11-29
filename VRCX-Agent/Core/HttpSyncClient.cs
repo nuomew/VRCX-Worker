@@ -102,46 +102,19 @@ public sealed class HttpSyncClient
     }
 
     /// <summary>
-    /// Validates Cloud URL + Sync Secret + selected proxy mode by sending a lightweight empty sync request
-    /// and returns the authoritative Web sync schedule from the server.
-    /// </summary>
-    /// <summary>
     /// Validates and normalizes a Cloud Worker base URL, stripping any hash-router `#fragment`
-    /// (e.g. `/#/settings` copied from the Web UI address bar) or `?query` before endpoint concatenation.
+    /// (e.g. `/#/settings` copied from the Web UI address bar), `?query`, or trailing `/index.html`
+    /// before endpoint concatenation.
     /// </summary>
     public static bool TryNormalizeCloudUrl(string? rawUrl, out string normalizedUrl)
     {
-        normalizedUrl = string.Empty;
-        string trimmed = (rawUrl ?? string.Empty).Trim();
-        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri) ||
-            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
-            string.IsNullOrWhiteSpace(uri.Host) ||
-            !string.IsNullOrEmpty(uri.UserInfo))
-        {
-            return false;
-        }
-
-        try
-        {
-            var builder = new UriBuilder(uri)
-            {
-                Query = string.Empty,
-                Fragment = string.Empty
-            };
-            if ((builder.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) && builder.Port == 443) ||
-                (builder.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && builder.Port == 80))
-            {
-                builder.Port = -1;
-            }
-            normalizedUrl = builder.Uri.AbsoluteUri.TrimEnd('/');
-            return !string.IsNullOrEmpty(normalizedUrl);
-        }
-        catch (UriFormatException)
-        {
-            normalizedUrl = string.Empty;
-            return false;
-        }
+        return HmacSigner.TryNormalizeCloudUrl(rawUrl, out normalizedUrl);
     }
+
+    /// <summary>
+    /// Validates Cloud URL + Sync Secret + selected proxy mode by sending a lightweight empty sync request
+    /// and returns the authoritative Web sync schedule from the server.
+    /// </summary>
 
     public async Task<(bool Ok, string Message, AgentSyncResponse? Response)> TestConnectionAsync(
         string cloudUrl,

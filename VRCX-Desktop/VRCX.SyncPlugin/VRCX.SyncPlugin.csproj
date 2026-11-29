@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>VRCX.SyncPlugin</AssemblyName>
+    <RootNamespace>VRCX.SyncPlugin</RootNamespace>
+    <Product>VRCX Cloud Sync Plugin</Product>
+    <Description>Ultra-lightweight background parallel sync plugin for VRCX Cloud Desktop (zero WebView2 / zero browser runtime)</Description>
+    <Version>1.0.0</Version>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
+    <ApplicationIcon>..\..\images\VRCX.ico</ApplicationIcon>
+    <OutputPath>..\..\build\VRCX-Desktop\plugins\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <!-- Ultra-low memory footprint GC profile for 24/7 background auto-start daemon -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
+    <TieredCompilation>true</TieredCompilation>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Shared Desktop config, DPAPI store, auto-start registry & RSS JS local cache -->
+    <Compile Include="..\Shared\DesktopConfig.cs" Link="Shared\DesktopConfig.cs" />
+    <Compile Include="..\Shared\DesktopConfigStore.cs" Link="Shared\DesktopConfigStore.cs" />
+    <Compile Include="..\Shared\DesktopAutoStartManager.cs" Link="Shared\DesktopAutoStartManager.cs" />
+    <Compile Include="..\Shared\RssJsLocalCache.cs" Link="Shared\RssJsLocalCache.cs" />
+
+    <!-- Reuse battle-tested zero-UI core primitives from VRCX-Agent (zero duplication) -->
+    <Compile Include="..\..\VRCX-Agent\Core\AgentModels.cs" Link="AgentCore\AgentModels.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\AgentStrings.cs" Link="AgentCore\AgentStrings.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\HmacSigner.cs" Link="AgentCore\HmacSigner.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\LogTailCollector.cs" Link="AgentCore\LogTailCollector.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\OscProtocol.cs" Link="AgentCore\OscProtocol.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\ProxyHttpClientFactory.cs" Link="AgentCore\ProxyHttpClientFactory.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\SyncScheduleGate.cs" Link="AgentCore\SyncScheduleGate.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\VmessAeadClient.cs" Link="AgentCore\VmessAeadClient.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\VmessConfig.cs" Link="AgentCore\VmessConfig.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\VrcLogParser.cs" Link="AgentCore\VrcLogParser.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\images\VRCX.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageReference Include="NLog" Version="6.2.2" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+  </ItemGroup>
+</Project>

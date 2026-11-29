@@ -5,6 +5,7 @@ import {
     setCloudFriendPresenceTime
 } from './bootstrapCache.js';
 import { clampWebSyncIntervalSeconds, cloudState } from './cloudState.js';
+import { fetchDesktopRssJsSnapshot } from './desktopRssLoader.js';
 import { removeFriendSearchIndex } from '../coordinators/searchIndexCoordinator.js';
 import { applyUser } from '../coordinators/userCoordinator.js';
 import { AppDebug } from '../services/appConfig.js';
@@ -417,9 +418,27 @@ export async function pollCloudRssFeed(options = {}) {
     const query = lastRssSyncedAt ? `?since=${encodeURIComponent(lastRssSyncedAt)}` : '';
     const currentTask = (async () => {
         try {
-            const data = forceSync
-                ? await cloudFetch(`/api/rss/sync${query}`, { method: 'POST' })
-                : await cloudFetch(`/api/rss/feed${query}`);
+            let data;
+            if (cloudState.desktop.active) {
+                try {
+                    data = await fetchDesktopRssJsSnapshot({
+                        since: lastRssSyncedAt,
+                        forceSync
+                    });
+                } catch (rssJsErr) {
+                    if (Number(rssJsErr?.status) !== 404) {
+                        throw rssJsErr;
+                    }
+                    // Graceful fallback if connected to an older Worker without `/api/desktop/rss/*.js`
+                    data = forceSync
+                        ? await cloudFetch(`/api/rss/sync${query}`, { method: 'POST' })
+                        : await cloudFetch(`/api/rss/feed${query}`);
+                }
+            } else {
+                data = forceSync
+                    ? await cloudFetch(`/api/rss/sync${query}`, { method: 'POST' })
+                    : await cloudFetch(`/api/rss/feed${query}`);
+            }
             // Re-check auth & logout epoch BEFORE stamping lastRssPollAttemptAt or mutating Pinia stores
             // so a stale pre-logout response cannot suppress passive RSS polling for the next 5-minute window.
             if (epochAtStart !== rssSyncEpoch || !watchState.isLoggedIn || !cloudState.authenticated) {

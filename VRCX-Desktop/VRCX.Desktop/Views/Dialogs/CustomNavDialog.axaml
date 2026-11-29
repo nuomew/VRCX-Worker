@@ -1,0 +1,57 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:models="using:VRCX.Desktop.Models"
+        x:Class="VRCX.Desktop.Views.Dialogs.CustomNavDialog"
+        Width="440"
+        Height="560"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="38"
+        WindowStartupLocation="CenterOwner"
+        CanResize="False"
+        Title="自定义导航栏">
+  <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" Background="{DynamicResource AppBgBrush}">
+    <DockPanel>
+      <Border DockPanel.Dock="Top" Height="38"
+              Background="{DynamicResource TitleBarBgBrush}"
+              BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1"
+              PointerPressed="OnTitleBarPointerPressed">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <TextBlock x:Name="TitleText" Margin="14,0,0,0" VerticalAlignment="Center" FontSize="12.5" FontWeight="SemiBold" Text="自定义导航栏" />
+          <Button x:Name="CloseBtn" Grid.Column="2" Classes="win-close" Height="37" Click="OnCancelClick" ToolTip.Tip="关闭">
+            <PathIcon Width="10" Height="10" Data="M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 1 0 5.7 7.11L10.59 12 5.7 16.89a1 1 0 1 0 1.41 1.41L12 13.41l4.89 4.89a1 1 0 0 0 1.41-1.41L13.41 12l4.89-4.89a1 1 0 0 0 0-1.4z" />
+          </Button>
+        </Grid>
+      </Border>
+
+      <Border DockPanel.Dock="Bottom"
+              Background="{DynamicResource TitleBarBgBrush}"
+              BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0"
+              Padding="16,11">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+          <Button x:Name="ResetBtn" Classes="ghost-btn" Content="恢复默认" Foreground="{DynamicResource DangerBrush}" Click="OnResetClick" />
+          <Button x:Name="CancelBtn" Grid.Column="2" Classes="pill-btn" Content="取消" Margin="0,0,8,0" Click="OnCancelClick" />
+          <Button x:Name="ConfirmBtn" Grid.Column="3" Classes="primary-btn" Content="确认" Click="OnSaveClick" />
+        </Grid>
+      </Border>
+
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <ItemsControl x:Name="NavOptionsList" Margin="14,12">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="models:CustomNavEntryOption">
+              <Border Padding="10,7" CornerRadius="7" Margin="0,0,0,4"
+                      Background="{DynamicResource CardBgBrush}"
+                      BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                  <PathIcon Width="14" Height="14" Margin="0,0,10,0" Data="{Binding IconGeometry}" />
+                  <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="12.5" VerticalAlignment="Center" />
+                  <CheckBox Grid.Column="2" IsChecked="{Binding IsVisible}" VerticalAlignment="Center" />
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</Window>

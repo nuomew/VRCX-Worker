@@ -35,7 +35,8 @@ vi.mock('@/plugins', () => ({
             t: vi.fn((key) => key)
         }
     },
-    loadLocalizedStrings: vi.fn(() => Promise.resolve())
+    loadLocalizedStrings: vi.fn(() => Promise.resolve()),
+    resolveSystemLocale: vi.fn(() => 'en')
 }));
 vi.mock('vue-i18n', () => ({
     useI18n: () => ({

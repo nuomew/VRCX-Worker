@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="VRCX.SyncPlugin/VRCX.SyncPlugin.csproj" />
+  <Project Path="VRCX.Desktop/VRCX.Desktop.csproj" />
+  <Project Path="VRCX.Desktop.Tests/VRCX.Desktop.Tests.csproj" />
+</Solution>

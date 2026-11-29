@@ -1,0 +1,231 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="using:VRCX.Desktop.Views.Converters"
+             x:Class="VRCX.Desktop.Views.Controls.FriendsSidebarPanel">
+  <UserControl.Resources>
+    <!-- 1:1 Web FriendItem.vue (clean avatar + status dot + name/location) -->
+    <DataTemplate x:Key="FriendRowTemplate">
+      <Button Classes="ghost-btn" Padding="7,5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+              CornerRadius="6" Click="OnFriendRowClick" Tag="{Binding}">
+        <Grid ColumnDefinitions="34,*">
+          <Grid Width="30" Height="30">
+            <Border CornerRadius="15" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}"
+                    BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+              <Grid>
+                <PathIcon Width="13" Height="13" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
+                          Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+              </Grid>
+            </Border>
+            <Ellipse Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                     Stroke="{DynamicResource SidebarBgBrush}" StrokeThickness="1.6"
+                     Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+          </Grid>
+
+          <StackPanel Grid.Column="1" Margin="8,0,2,0" VerticalAlignment="Center" Spacing="1">
+            <TextBlock Text="{Binding DisplayName}" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding LocationDisplay}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+        </Grid>
+      </Button>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <DockPanel Background="{DynamicResource SidebarBgBrush}">
+    <!-- Row 1: 1:1 Web Sidebar.vue Top Action Row (Filter Input + Refresh / Bell / Display Settings) -->
+    <Grid DockPanel.Dock="Top" Margin="8,8,6,4" ColumnDefinitions="*,Auto">
+      <Grid>
+        <TextBox Watermark="筛选好友…" FontSize="12" MinHeight="32" Padding="28,5,8,5"
+                 Text="{Binding FriendFilterText}" />
+        <PathIcon Width="13" Height="13" Margin="9,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                  IsHitTestVisible="False" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.65"
+                  Data="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
+      </Grid>
+
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" Margin="4,0,0,0" VerticalAlignment="Center">
+        <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" CornerRadius="14"
+                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                Command="{Binding TriggerParallelSyncNowCommand}" ToolTip.Tip="刷新好友列表">
+          <PathIcon Width="13" Height="13"
+                    Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+        </Button>
+
+        <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" CornerRadius="14"
+                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                Command="{Binding SelectNavCommand}" CommandParameter="notifications" ToolTip.Tip="通知">
+          <PathIcon Width="13" Height="13"
+                    Data="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z" />
+        </Button>
+
+        <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" CornerRadius="14"
+                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                ToolTip.Tip="显示设置">
+          <PathIcon Width="13" Height="13"
+                    Data="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.49.49 0 0 0 .12.61l2.03 1.58c-.05.31-.07.63-.07.94s.02.63.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z" />
+          <Button.Flyout>
+            <Flyout Placement="BottomEdgeAlignedRight">
+              <StackPanel Width="232" Spacing="10" Margin="4">
+                <TextBlock Text="显示" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="按房间实例分组" FontSize="12" VerticalAlignment="Center" />
+                  <ToggleSwitch Grid.Column="1" IsChecked="{Binding SidebarGroupByInstance}" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="收藏好友按分组拆分" FontSize="12" VerticalAlignment="Center" />
+                  <ToggleSwitch Grid.Column="1" IsChecked="{Binding SidebarSplitFavoriteFriends}" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="显示离线好友" FontSize="12" VerticalAlignment="Center" />
+                  <ToggleSwitch Grid.Column="1" IsChecked="{Binding SidebarShowOfflineFriends}" />
+                </Grid>
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+      </StackPanel>
+    </Grid>
+
+    <!-- Row 2: 1:1 Web Sidebar.vue Equal-Width Underline Tabs (Dynamic Counts) -->
+    <Border DockPanel.Dock="Top" Margin="8,2,8,4" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
+      <Grid ColumnDefinitions="*,*">
+        <Button Classes="tab-underline" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                Classes.active="{Binding IsSidebarFriendsTab}"
+                Command="{Binding SetSidebarTabCommand}" CommandParameter="friends">
+          <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <TextBlock Text="好友" FontSize="12" />
+            <TextBlock Text="{Binding OnlineCompactCountText, StringFormat='({0})'}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+          </StackPanel>
+        </Button>
+        <Button Grid.Column="1" Classes="tab-underline" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                Classes.active="{Binding IsSidebarGroupsTab}"
+                Command="{Binding SetSidebarTabCommand}" CommandParameter="groups">
+          <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <TextBlock Text="群组" FontSize="12" />
+            <TextBlock Text="{Binding ActiveGroupInstancesCount, StringFormat='({0})'}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+          </StackPanel>
+        </Button>
+      </Grid>
+    </Border>
+
+    <!-- Tab Content -->
+    <Grid>
+      <!-- Tab 1: Friends Roster (1:1 Web FriendsSidebar.vue: 我 -> 收藏 -> 在线[支持按房间分组] -> 活跃 -> 离线) -->
+      <ScrollViewer IsVisible="{Binding IsSidebarFriendsTab}" VerticalScrollBarVisibility="Auto" Padding="6,0,6,10">
+        <StackPanel Spacing="2">
+          <!-- 我 (Me) with 34px avatar + live status indicator dot -->
+          <Expander Classes="clean-group" IsExpanded="True">
+            <Expander.Header>
+              <TextBlock FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="我" />
+            </Expander.Header>
+            <Button Classes="ghost-btn" Padding="7,5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                    CornerRadius="6" Command="{Binding OpenVrcLoginDialogCommand}">
+              <Grid ColumnDefinitions="38,*">
+                <Grid Width="34" Height="34">
+                  <Border CornerRadius="17" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}"
+                          BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                    <Grid>
+                      <PathIcon Width="15" Height="15" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
+                                Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                      <Image Source="{Binding CurrentUserAvatarBitmap}" Stretch="UniformToFill" />
+                    </Grid>
+                  </Border>
+                  <Ellipse Width="10" Height="10" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                           Stroke="{DynamicResource SidebarBgBrush}" StrokeThickness="1.8"
+                           Fill="{Binding CurrentUserStatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                </Grid>
+                <StackPanel Grid.Column="1" Margin="8,0,2,0" VerticalAlignment="Center" Spacing="1">
+                  <TextBlock Text="{Binding CurrentUserDisplayName}" FontSize="12.5" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding CurrentUser.StatusDescription, FallbackValue='点击登录 VRChat'}" FontSize="11"
+                             Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+              </Grid>
+            </Button>
+          </Expander>
+
+          <!-- 收藏好友 -->
+          <Expander Classes="clean-group" IsExpanded="True" IsVisible="{Binding FavoriteOnlineFriends.Count}">
+            <Expander.Header>
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="收藏好友" />
+                <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding FavoriteOnlineFriends.Count, StringFormat='— {0}'}" />
+              </StackPanel>
+            </Expander.Header>
+            <ItemsControl ItemsSource="{Binding FavoriteOnlineFriends}" ItemTemplate="{StaticResource FriendRowTemplate}" />
+          </Expander>
+
+          <!-- 在线（实时响应 SidebarGroupByInstance：开启时按房间实例分组，关闭时平铺在线列表） -->
+          <Expander Classes="clean-group" IsExpanded="True">
+            <Expander.Header>
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="在线" />
+                <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding OnlineFriends.Count, StringFormat='— {0}'}" />
+              </StackPanel>
+            </Expander.Header>
+            <Grid>
+              <ItemsControl IsVisible="{Binding !SidebarGroupByInstance}" ItemsSource="{Binding OnlineFriends}" ItemTemplate="{StaticResource FriendRowTemplate}" />
+
+              <ItemsControl IsVisible="{Binding SidebarGroupByInstance}" ItemsSource="{Binding WorldGroups}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <StackPanel Margin="0,2,0,4">
+                      <Grid ColumnDefinitions="*,Auto" Margin="6,2,6,2">
+                        <TextBlock Text="{Binding WorldName}" FontSize="10.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{Binding FriendCount, StringFormat='({0})'}" FontSize="10"
+                                   Foreground="{DynamicResource TextMutedBrush}" Margin="4,0,0,0" />
+                      </Grid>
+                      <ItemsControl ItemsSource="{Binding Friends}" ItemTemplate="{StaticResource FriendRowTemplate}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </Grid>
+          </Expander>
+
+          <!-- 活跃 -->
+          <Expander Classes="clean-group" IsExpanded="True" IsVisible="{Binding ActiveWebFriends.Count}">
+            <Expander.Header>
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="活跃" />
+                <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding ActiveWebFriends.Count, StringFormat='— {0}'}" />
+              </StackPanel>
+            </Expander.Header>
+            <ItemsControl ItemsSource="{Binding ActiveWebFriends}" ItemTemplate="{StaticResource FriendRowTemplate}" />
+          </Expander>
+
+          <!-- 离线 -->
+          <Expander Classes="clean-group" IsExpanded="True" IsVisible="{Binding SidebarShowOfflineFriends}">
+            <Expander.Header>
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="离线" />
+                <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding OfflineFriends.Count, StringFormat='— {0}'}" />
+              </StackPanel>
+            </Expander.Header>
+            <ItemsControl ItemsSource="{Binding OfflineFriends}" ItemTemplate="{StaticResource FriendRowTemplate}" />
+          </Expander>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- Tab 2: Live Group Instances Roster (1:1 Web GroupsSidebar.vue) -->
+      <ScrollViewer IsVisible="{Binding IsSidebarGroupsTab}" VerticalScrollBarVisibility="Auto" Padding="8">
+        <StackPanel Spacing="6">
+          <TextBlock IsVisible="{Binding !HasActiveGroupInstances}" Margin="0,24" HorizontalAlignment="Center" FontSize="12"
+                     Foreground="{DynamicResource TextMutedBrush}" Text="暂无活跃群组实例" />
+          <ItemsControl ItemsSource="{Binding ActiveGroupInstances}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Button Classes="tool-card" Padding="9,7" Margin="0,0,0,6"
+                        Command="{Binding $parent[UserControl].DataContext.JoinLocationInVrchatCommand}" CommandParameter="{Binding Location}">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding GroupName}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding SummaryText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+  </DockPanel>
+</UserControl>

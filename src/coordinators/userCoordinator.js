@@ -821,6 +821,9 @@ export function handleConfig(args) {
         return;
     }
     userStore.setSubsetOfLanguages(languages);
+    if (userStore.currentUser?.id) {
+        userStore.applyUserLanguage(userStore.currentUser);
+    }
 }
 
 /**
@@ -1075,11 +1078,11 @@ export function getCurrentUser() {
     const authStore = useAuthStore();
     return request('auth/user', {
         method: 'GET'
-    }).then((json) => {
+    }).then(async (json) => {
         const args = {
             json
         };
-        authStore.handleCurrentUserUpdate(json);
+        await authStore.handleCurrentUserUpdate(json);
         return args;
     });
 }

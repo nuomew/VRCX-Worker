@@ -1,0 +1,74 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>VRCX.Desktop</AssemblyName>
+    <RootNamespace>VRCX.Desktop</RootNamespace>
+    <Product>VRCX Cloud Desktop</Product>
+    <Description>100% Pure Native Windows Desktop Application for VRCX-Worker (Avalonia UI Direct2D/Skia, zero WebView2/browser engine) with built-in background sync plugin</Description>
+    <Version>1.0.0</Version>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
+    <ApplicationIcon>..\..\images\VRCX.ico</ApplicationIcon>
+    <OutputPath>..\..\build\VRCX-Desktop\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
+    <DefineConstants>$(DefineConstants);HAS_DESKTOP_DISCORD</DefineConstants>
+    <NoWarn>$(NoWarn);CA1416;CS8618;CS8622;CS8625</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Reuse upstream zero-coupling Discord Rich Presence engine -->
+    <Compile Include="..\..\desktop\Dotnet\Discord.cs" Link="Shared\Discord.cs" />
+
+    <!-- Shared Desktop config, DPAPI store, auto-start registry, RSS cache & dual-channel client -->
+    <Compile Include="..\Shared\DesktopConfig.cs" Link="Shared\DesktopConfig.cs" />
+    <Compile Include="..\Shared\DesktopConfigStore.cs" Link="Shared\DesktopConfigStore.cs" />
+    <Compile Include="..\Shared\DesktopAutoStartManager.cs" Link="Shared\DesktopAutoStartManager.cs" />
+    <Compile Include="..\Shared\RssJsLocalCache.cs" Link="Shared\RssJsLocalCache.cs" />
+    <Compile Include="..\VRCX.SyncPlugin\DualChannelSyncClient.cs" Link="Sync\DualChannelSyncClient.cs" />
+    <Compile Include="..\VRCX.SyncPlugin\LightweightPngMetadataWriter.cs" Link="Sync\LightweightPngMetadataWriter.cs" />
+
+    <!-- Shared zero-UI auth, proxy, VMess & schedule helpers from VRCX-Agent -->
+    <Compile Include="..\..\VRCX-Agent\Core\AgentModels.cs" Link="AgentCore\AgentModels.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\AgentStrings.cs" Link="AgentCore\AgentStrings.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\HmacSigner.cs" Link="AgentCore\HmacSigner.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\LogTailCollector.cs" Link="AgentCore\LogTailCollector.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\OscProtocol.cs" Link="AgentCore\OscProtocol.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\ProxyHttpClientFactory.cs" Link="AgentCore\ProxyHttpClientFactory.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\SyncScheduleGate.cs" Link="AgentCore\SyncScheduleGate.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\VmessAeadClient.cs" Link="AgentCore\VmessAeadClient.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\VmessConfig.cs" Link="AgentCore\VmessConfig.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\VrcLogParser.cs" Link="AgentCore\VrcLogParser.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="..\..\images\VRCX.ico" Link="Assets\VRCX.ico" />
+    <AvaloniaResource Include="Assets\Fonts\*.otf" />
+    <Content Include="..\..\images\VRCX.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.2.5" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.2.5" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.5" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.2.5" />
+    <PackageReference Include="Avalonia.Controls.DataGrid" Version="11.2.5" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="DiscordRichPresence" Version="1.6.1.70" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageReference Include="NLog" Version="6.2.2" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+  </ItemGroup>
+</Project>

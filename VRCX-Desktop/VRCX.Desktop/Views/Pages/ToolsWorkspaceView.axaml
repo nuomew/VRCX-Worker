@@ -1,0 +1,1040 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="using:VRCX.Desktop.Views.Converters"
+             x:Class="VRCX.Desktop.Views.Pages.ToolsWorkspaceView">
+  <DockPanel>
+    <!-- Top Header: Exact Web Tools.vue Header OR `← 工具` Back Bar (NO extra 9 right buttons on parent header) -->
+    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="10" Margin="0,0,0,12" VerticalAlignment="Center">
+      <Button Classes="ghost-btn" IsVisible="{Binding ShowToolsBackBar}" Command="{Binding BackToToolsHubCommand}" Padding="8,4">
+        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+          <PathIcon Width="13" Height="13" Data="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
+          <TextBlock Text="工具" FontSize="12.5" FontWeight="SemiBold" />
+        </StackPanel>
+      </Button>
+      <TextBlock Text="{Binding ActiveToolsSubHeader}" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+    </StackPanel>
+
+    <Grid>
+      <!-- =======================================================================
+           VIEW 0: EXACT 8-CATEGORY 25-TOOL HUB (ALL 25 CARDS WITH MATCHING LEFT ICONS)
+           ======================================================================= -->
+      <ScrollViewer IsVisible="{Binding IsToolsHubTab}" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="12" Margin="0,0,14,16">
+
+          <!-- Category 1: 相册 (2 tools) -->
+          <Expander Classes="clean-group" IsExpanded="True">
+            <Expander.Header>
+              <TextBlock Text="相册" FontSize="13.5" FontWeight="SemiBold" />
+            </Expander.Header>
+            <Grid ColumnDefinitions="*,*" Margin="4,4,0,4">
+              <Button Classes="tool-card" Margin="0,0,6,0" Command="{Binding OpenToolByKeyCommand}" CommandParameter="screenshot_meta">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="截图管理" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="管理截图或查看截图元数据" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Column="1" Classes="tool-card" Margin="6,0,0,0" Command="{Binding OpenToolByKeyCommand}" CommandParameter="gallery">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="图片&amp;库存管理" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="管理图片和库存" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+            </Grid>
+          </Expander>
+
+          <!-- Category 2: 模型 (1 tool) -->
+          <Expander Classes="clean-group" IsExpanded="True">
+            <Expander.Header>
+              <TextBlock Text="模型" FontSize="13.5" FontWeight="SemiBold" />
+            </Expander.Header>
+            <Grid ColumnDefinitions="*,*" Margin="4,4,0,4">
+              <Button Classes="tool-card" Margin="0,0,6,0" Command="{Binding OpenToolByKeyCommand}" CommandParameter="avatar_search">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="模型查询" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="按模型 ID、作者名字或模型名称查询公开模型" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+            </Grid>
+          </Expander>
+
+          <!-- Category 3: 文件直通车 (5 tools, all with icons) -->
+          <Expander Classes="clean-group" IsExpanded="True">
+            <Expander.Header>
+              <TextBlock Text="文件直通车" FontSize="13.5" FontWeight="SemiBold" />
+            </Expander.Header>
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" Margin="4,4,0,4">
+              <Button Classes="tool-card" Margin="0,0,6,8" Command="{Binding OpenLocalFolderCommand}" CommandParameter="vrchat_photos">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="VRChat 截图" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="打开你的 VRChat 照片文件夹" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Column="1" Classes="tool-card" Margin="6,0,0,8" Command="{Binding OpenLocalFolderCommand}" CommandParameter="steam_screenshots">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="Steam 截图" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="打开你的 Steam 截图文件夹" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Row="1" Classes="tool-card" Margin="0,0,6,8" Command="{Binding OpenLocalFolderCommand}" CommandParameter="vrcx_data">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="VRCX 数据" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="打开 VRCX 的数据文件夹" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Row="1" Grid.Column="1" Classes="tool-card" Margin="6,0,0,8" Command="{Binding OpenLocalFolderCommand}" CommandParameter="vrchat_logs">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="VRChat 数据" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="打开 VRChat 的数据文件夹" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Row="2" Classes="tool-card" Margin="0,0,6,0" Command="{Binding OpenLocalFolderCommand}" CommandParameter="crash_dumps">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="崩溃转储" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="打开崩溃转储文件夹" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+            </Grid>
+          </Expander>
+
+          <!-- Category 4: 群组 (3 tools, all with icons) -->
+          <Expander Classes="clean-group" IsExpanded="True">
+            <Expander.Header>
+              <TextBlock Text="群组" FontSize="13.5" FontWeight="SemiBold" />
+            </Expander.Header>
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" Margin="4,4,0,4">
+              <Button Classes="tool-card" Margin="0,0,6,8" Command="{Binding OpenToolByKeyCommand}" CommandParameter="group_calendar">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M19 3h-1V1h-2v2H8V1H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V8h14v11z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="活动日历" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="查看活动日历" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Column="1" Classes="tool-card" Margin="6,0,0,8" Command="{Binding OpenToolByKeyCommand}" CommandParameter="blocked_groups">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9A7.902 7.902 0 0 1 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1A7.902 7.902 0 0 1 20 12c0 4.42-3.58 8-8 8z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="屏蔽群组" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="查看与取消屏蔽已屏蔽的群组" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Row="1" Classes="tool-card" Margin="0,0,6,0" Command="{Binding OpenToolByKeyCommand}" CommandParameter="group_invites">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="群组邀请" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="接受、拒绝或屏蔽待定的群组邀请" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+            </Grid>
+          </Expander>
+
+          <!-- Category 5: 实用工具 (5 tools, all with icons) -->
+          <Expander Classes="clean-group" IsExpanded="True">
+            <Expander.Header>
+              <TextBlock Text="实用工具" FontSize="13.5" FontWeight="SemiBold" />
+            </Expander.Header>
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" Margin="4,4,0,4">
+              <Button Classes="tool-card" Margin="0,0,6,8" Command="{Binding OpenToolByKeyCommand}" CommandParameter="vrchat_config">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.49.49 0 0 0 .12.61l2.03 1.58c-.05.31-.07.63-.07.94s.02.63.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="VRChat 配置选项" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="打开 VRChat 的 config.json 设置" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Column="1" Classes="tool-card" Margin="6,0,0,8" Command="{Binding OpenToolByKeyCommand}" CommandParameter="launch_options">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M8 5v14l11-7z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="启动选项" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="编辑 VRChat 的启动选项" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Row="1" Classes="tool-card" Margin="0,0,6,8" Command="{Binding OpenToolByKeyCommand}" CommandParameter="registry_backup">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="VRChat 设置数据备份工具" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="创建或恢复 VRChat 的设置备份" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Row="1" Grid.Column="1" Classes="tool-card" Margin="6,0,0,8" Command="{Binding OpenToolByKeyCommand}" CommandParameter="auto_status">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 11h4v-2h-3V7h-2v6z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="自动切换状态" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="根据房间人数自动切换在线状态" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Row="2" Classes="tool-card" Margin="0,0,6,0" Command="{Binding OpenToolByKeyCommand}" CommandParameter="osc_chat">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="聊天翻译" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="翻译对话并通过 OSC 发送至 VRChat 聊天框" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+            </Grid>
+          </Expander>
+
+          <!-- Category 6: 市场 (2 tools, all with icons) -->
+          <Expander Classes="clean-group" IsExpanded="True">
+            <Expander.Header>
+              <TextBlock Text="市场" FontSize="13.5" FontWeight="SemiBold" />
+            </Expander.Header>
+            <Grid ColumnDefinitions="*,*" Margin="4,4,0,4">
+              <Button Classes="tool-card" Margin="0,0,6,0" Command="{Binding OpenToolByKeyCommand}" CommandParameter="vrchat_store">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M7 18c-1.1 0-1.99.9-1.99 2S5.9 22 7 22s2-.9 2-2-.9-2-2-2zm10 0c-1.1 0-1.99.9-1.99 2s.89 2 1.99 2 2-.9 2-2-.9-2-2-2zM7.16 14.26l.03-.12.9-1.63h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49A1 1 0 0 0 20 3.5H5.21l-.94-2H1v2h2l3.6 7.59-1.35 2.44C4.52 15.37 5.48 17 7 17h12v-2H7.42c-.14 0-.25-.11-.26-.24z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="VRChat 商店" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="在 VRChat 商店浏览和购买物品" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Column="1" Classes="tool-card" Margin="6,0,0,0" Command="{Binding OpenToolByKeyCommand}" CommandParameter="purchase_history">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-2 10H7v-2h10v2zm0-4H7V7h10v2zm-4 8H7v-2h6v2z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="购买历史" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="查看从 VRChat 商店和市场购买的物品" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+            </Grid>
+          </Expander>
+
+          <!-- Category 7: 其它 (3 tools, all with icons) -->
+          <Expander Classes="clean-group" IsExpanded="True">
+            <Expander.Header>
+              <TextBlock Text="其它" FontSize="13.5" FontWeight="SemiBold" />
+            </Expander.Header>
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" Margin="4,4,0,4">
+              <Button Classes="tool-card" Margin="0,0,6,8" Command="{Binding OpenToolByKeyCommand}" CommandParameter="invite_messages">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="编辑邀请消息" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="编辑邀请或申请加入时使用的消息" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Column="1" Classes="tool-card" Margin="6,0,0,8" Command="{Binding OpenToolByKeyCommand}" CommandParameter="moderation_reports">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M14.4 6L14 4H5v17h2v-7h5.6l.4 2h7V6z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="我的举报" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="查看和删除提交的举报" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Row="1" Classes="tool-card" Margin="0,0,6,0" Command="{Binding OpenToolByKeyCommand}" CommandParameter="info_push">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="信息推送" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="浏览 VRChat 信息推送公告和内容" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+            </Grid>
+          </Expander>
+
+          <!-- Category 8: 导出 (4 tools, all with icons) -->
+          <Expander Classes="clean-group" IsExpanded="True">
+            <Expander.Header>
+              <TextBlock Text="导出" FontSize="13.5" FontWeight="SemiBold" />
+            </Expander.Header>
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" Margin="4,4,0,4">
+              <Button Classes="tool-card" Margin="0,0,6,8" Command="{Binding OpenToolByKeyCommand}" CommandParameter="export:discord">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="查找好友的 Discord 名称" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="查找好友的 Discord 名称" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Column="1" Classes="tool-card" Margin="6,0,0,8" Command="{Binding OpenToolByKeyCommand}" CommandParameter="export:notes">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="导出备注" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="导出好友备注到文本文件" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Row="1" Classes="tool-card" Margin="0,0,6,0" Command="{Binding OpenToolByKeyCommand}" CommandParameter="export:friends">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="导出好友列表" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="从 VRChat 导出好友列表" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Row="1" Grid.Column="1" Classes="tool-card" Margin="6,0,0,0" Command="{Binding OpenToolByKeyCommand}" CommandParameter="export:avatars">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="导出自己创建的模型 ID 列表" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="从 VRChat 中导出创建的模型 ID 列表" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+            </Grid>
+          </Expander>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- VIEW 1: GALLERY & INVENTORY (1:1 Web Gallery.vue 7 Underline Tabs + In-View Refresh) -->
+      <DockPanel IsVisible="{Binding IsToolsGalleryTab}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+          <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <Button Classes="tab-underline" Content="云端相册" Command="{Binding SetGallerySubTabCommand}" CommandParameter="cloud"
+                      Classes.active="{Binding ActiveGallerySubTab, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=cloud}" />
+              <Button Classes="tab-underline" Content="画廊" Command="{Binding SetGallerySubTabCommand}" CommandParameter="gallery"
+                      Classes.active="{Binding ActiveGallerySubTab, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=gallery}" />
+              <Button Classes="tab-underline" Content="图标" Command="{Binding SetGallerySubTabCommand}" CommandParameter="icons"
+                      Classes.active="{Binding ActiveGallerySubTab, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=icons}" />
+              <Button Classes="tab-underline" Content="表情" Command="{Binding SetGallerySubTabCommand}" CommandParameter="emojis"
+                      Classes.active="{Binding ActiveGallerySubTab, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=emojis}" />
+              <Button Classes="tab-underline" Content="贴纸" Command="{Binding SetGallerySubTabCommand}" CommandParameter="stickers"
+                      Classes.active="{Binding ActiveGallerySubTab, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=stickers}" />
+              <Button Classes="tab-underline" Content="打印" Command="{Binding SetGallerySubTabCommand}" CommandParameter="prints"
+                      Classes.active="{Binding ActiveGallerySubTab, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=prints}" />
+              <Button Classes="tab-underline" Content="库存" Command="{Binding SetGallerySubTabCommand}" CommandParameter="inventory"
+                      Classes.active="{Binding ActiveGallerySubTab, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=inventory}" />
+            </StackPanel>
+          </Border>
+          <Button Grid.Column="1" Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                  Command="{Binding LoadGalleryCommand}" ToolTip.Tip="刷新">
+            <PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+          </Button>
+        </Grid>
+
+        <Grid>
+          <ScrollViewer IsVisible="{Binding IsGalleryCloudSubTab}" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="12">
+              <TextBlock IsVisible="{Binding !GalleryDateGroups.Count}" Margin="0,48" HorizontalAlignment="Center"
+                         FontSize="13" Foreground="{DynamicResource TextMutedBrush}" Text="暂无云端相册照片" />
+              <ItemsControl ItemsSource="{Binding GalleryDateGroups}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <StackPanel Spacing="8" Margin="0,0,0,14">
+                      <Grid ColumnDefinitions="Auto,Auto,*">
+                        <TextBlock Text="{Binding DateHeading}" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Border Grid.Column="1" Margin="8,0,10,0" CornerRadius="8" Padding="7,1" Background="{DynamicResource SecondaryBgBrush}">
+                          <TextBlock Text="{Binding SummaryText}" FontSize="11" Foreground="{DynamicResource SecondaryFgBrush}" />
+                        </Border>
+                        <Border Grid.Column="2" Height="1" Background="{DynamicResource AppBorderBrush}" VerticalAlignment="Center" />
+                      </Grid>
+                      <ItemsControl ItemsSource="{Binding Items}">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Border Classes="card" Padding="8" Width="236" Margin="0,0,10,10">
+                              <StackPanel Spacing="5">
+                                <TextBlock Text="{Binding DisplayTime}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                                <Border Height="128" CornerRadius="6" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}">
+                                  <Image Source="{Binding ImageBitmap}" Stretch="UniformToFill" />
+                                </Border>
+                                <TextBlock Text="{Binding WorldName}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                              </StackPanel>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- Real VRChat Files / Inventory Grid for All 6 Non-Cloud Sub-Tabs (画廊/图标/表情/贴纸/打印/库存) -->
+          <ScrollViewer IsVisible="{Binding IsGalleryOtherSubTab}" VerticalScrollBarVisibility="Auto">
+            <Grid>
+              <TextBlock IsVisible="{Binding !CurrentGalleryFiles.Count}" Margin="0,48" HorizontalAlignment="Center"
+                         FontSize="13" Foreground="{DynamicResource TextMutedBrush}" Text="当前分类暂无文件（点击右上角刷新同步 VRChat 云端资源）" />
+
+              <ItemsControl ItemsSource="{Binding CurrentGalleryFiles}" IsVisible="{Binding CurrentGalleryFiles.Count}">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border Classes="card" Padding="8" Width="216" Margin="0,0,10,10">
+                      <StackPanel Spacing="6">
+                        <Border Height="112" CornerRadius="6" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}">
+                          <Grid>
+                            <PathIcon Width="20" Height="20" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.45"
+                                      Data="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z" />
+                            <Image Source="{Binding ImageBitmap}" Stretch="UniformToFill" />
+                          </Grid>
+                        </Border>
+                        <Grid ColumnDefinitions="*,Auto">
+                          <StackPanel Spacing="1">
+                            <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                          <Button Grid.Column="1" Classes="ghost-btn" Width="24" Height="24" Padding="0"
+                                  IsVisible="{Binding CanDelete}"
+                                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                  Command="{Binding $parent[UserControl].DataContext.DeleteGalleryFileCommand}" CommandParameter="{Binding}" ToolTip.Tip="删除">
+                            <PathIcon Width="12" Height="12" Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+                          </Button>
+                        </Grid>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </Grid>
+          </ScrollViewer>
+        </Grid>
+      </DockPanel>
+
+      <!-- VIEW 2: SCREENSHOT METADATA (Image Preview + File Picker + Metadata JSON + Copy) -->
+      <DockPanel IsVisible="{Binding IsToolsMetaTab}">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="0,0,0,10">
+          <Button Classes="primary-btn" Content="读取最新截图元数据" Command="{Binding InspectLatestScreenshotMetadataCommand}" />
+          <Button Classes="pill-btn" Content="选择本地 PNG 截图…" Click="OnBrowseScreenshotClick" />
+          <Button Classes="pill-btn" Content="打开 VRChat 截图文件夹" Command="{Binding OpenLocalFolderCommand}" CommandParameter="vrchat_photos" />
+          <Button Classes="pill-btn" Content="复制元数据" Click="OnCopyScreenshotMetaClick" />
+        </StackPanel>
+        <Grid ColumnDefinitions="280,*">
+          <Border Classes="card" Padding="10" Margin="0,0,10,0">
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Top" Text="截图预览" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,8" />
+              <Border CornerRadius="6" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}">
+                <Grid>
+                  <PathIcon Width="28" Height="28" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.4"
+                            Data="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z" />
+                  <Image Source="{Binding InspectedScreenshotBitmap}" Stretch="Uniform" />
+                </Grid>
+              </Border>
+            </DockPanel>
+          </Border>
+          <Border Grid.Column="1" Classes="card">
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Top" Text="{Binding InspectedScreenshotPath}" FontFamily="{StaticResource AppMonoFontFamily}"
+                         FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
+              <TextBox Text="{Binding InspectedScreenshotMetaJson}" IsReadOnly="True" AcceptsReturn="True"
+                       TextWrapping="Wrap" FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12" />
+            </DockPanel>
+          </Border>
+        </Grid>
+      </DockPanel>
+
+      <!-- VIEW 3: PUBLIC AVATAR SEARCH (1:1 Web AvatarSearch.vue: Pure Chinese Selects + Clear + Compact Cards) -->
+      <DockPanel IsVisible="{Binding IsToolsAvatarSearchTab}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="0,0,0,10">
+          <ComboBox Width="116" Margin="0,0,6,0" SelectedIndex="0" SelectionChanged="OnAvatarSearchTypeChanged">
+            <ComboBoxItem Tag="all" Content="综合查询" />
+            <ComboBoxItem Tag="name" Content="模型名称" />
+            <ComboBoxItem Tag="author" Content="作者" />
+            <ComboBoxItem Tag="id" Content="模型 ID" />
+          </ComboBox>
+          <TextBox Grid.Column="1" Watermark="输入模型名称、作者名字或模型 ID（avtr_...）" Text="{Binding PublicAvatarQuery}" Margin="0,0,6,0" />
+          <ComboBox Grid.Column="2" Width="108" Margin="0,0,6,0" SelectedIndex="0" SelectionChanged="OnAvatarSearchPlatformChanged">
+            <ComboBoxItem Tag="all" Content="全部平台" />
+            <ComboBoxItem Tag="pc" Content="PC" />
+            <ComboBoxItem Tag="android" Content="Android" />
+            <ComboBoxItem Tag="ios" Content="iOS" />
+          </ComboBox>
+          <Button Grid.Column="3" Classes="primary-btn" Margin="0,0,6,0" Content="查询" Command="{Binding SearchPublicAvatarsCommand}" />
+          <Button Grid.Column="4" Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                  Command="{Binding ClearPublicAvatarSearchCommand}" ToolTip.Tip="清空">
+            <PathIcon Width="13" Height="13" Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+          </Button>
+        </Grid>
+        <TextBlock DockPanel.Dock="Top" Text="{Binding PublicAvatarStatusText}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="2,0,0,8" />
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10" Margin="0,8,0,0"
+                    IsVisible="{Binding PublicAvatarResults.Count}">
+          <Button Classes="pill-btn" Padding="12,4" Content="上一页" Command="{Binding PrevPublicAvatarPageCommand}" />
+          <Button Classes="pill-btn" Padding="12,4" Content="下一页" Command="{Binding NextPublicAvatarPageCommand}" />
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <ItemsControl ItemsSource="{Binding PublicAvatarResults}">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Button Classes="tool-card" Padding="8" Width="284" Margin="0,0,10,10"
+                        Click="OnSelectPublicAvatarClick" Tag="{Binding}" ToolTip.Tip="点击换装">
+                  <Grid ColumnDefinitions="92,*">
+                    <Border Width="86" Height="64" CornerRadius="6" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}">
+                      <Image Source="{Binding ThumbnailBitmap}" Stretch="UniformToFill" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" Spacing="2">
+                      <TextBlock Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding AuthorName}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding PlatformText}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+                  </Grid>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </DockPanel>
+
+      <!-- VIEW 4: GROUP CALENDAR -->
+      <DockPanel IsVisible="{Binding IsToolsGroupCalendarTab}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+          <CheckBox IsChecked="{Binding GroupCalendarFeaturedOnly}" Content="仅查看精选活动" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                  Command="{Binding LoadGroupCalendarCommand}" ToolTip.Tip="刷新">
+            <PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+          </Button>
+        </Grid>
+        <DataGrid ItemsSource="{Binding GroupCalendarEvents}" AutoGenerateColumns="False" IsReadOnly="True">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="活动时间" Binding="{Binding TimeWindowText}" Width="210" />
+            <DataGridTextColumn Header="分类" Binding="{Binding Category}" Width="105" />
+            <DataGridTextColumn Header="活动标题" Binding="{Binding Title}" Width="220" />
+            <DataGridTextColumn Header="简介" Binding="{Binding Description}" Width="*" />
+          </DataGrid.Columns>
+        </DataGrid>
+      </DockPanel>
+
+      <!-- VIEW 5: BLOCKED GROUPS -->
+      <DockPanel IsVisible="{Binding IsToolsBlockedGroupsTab}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+          <Button Grid.Column="1" Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                  Command="{Binding LoadBlockedGroupsCommand}" ToolTip.Tip="刷新">
+            <PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+          </Button>
+        </Grid>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="8">
+            <TextBlock IsVisible="{Binding !BlockedGroups.Count}" Margin="0,40" HorizontalAlignment="Center"
+                       Foreground="{DynamicResource TextMutedBrush}" Text="暂无屏蔽群组" />
+            <ItemsControl ItemsSource="{Binding BlockedGroups}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Classes="card" Margin="0,0,0,8">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2">
+                        <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Classes="pill-btn" Content="取消屏蔽" Click="OnUnblockGroupClick" Tag="{Binding}" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+
+      <!-- VIEW 6: GROUP INVITES -->
+      <DockPanel IsVisible="{Binding IsToolsGroupInvitesTab}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+          <Button Grid.Column="1" Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                  Command="{Binding LoadGroupInvitesCommand}" ToolTip.Tip="刷新">
+            <PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+          </Button>
+        </Grid>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="8">
+            <TextBlock IsVisible="{Binding !GroupInvites.Count}" Margin="0,40" HorizontalAlignment="Center"
+                       Foreground="{DynamicResource TextMutedBrush}" Text="暂无待处理的群组邀请" />
+            <ItemsControl ItemsSource="{Binding GroupInvites}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Classes="card" Margin="0,0,0,8">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2">
+                        <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding MemberCount, StringFormat='成员数：{0} 人'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                        <Button Classes="primary-btn" Content="接受" Click="OnAcceptGroupInviteClick" Tag="{Binding}" />
+                        <Button Classes="pill-btn" Content="拒绝" Click="OnDeclineGroupInviteClick" Tag="{Binding}" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+
+      <!-- VIEW 7: VRCHAT CONFIG.JSON EDITOR -->
+      <Border Classes="card" IsVisible="{Binding IsToolsVrchatConfigTab}">
+        <DockPanel>
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+            <TextBlock Text="{Binding VrchatConfigPath}" FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12"
+                       Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+              <Button Classes="pill-btn" Content="重新读取" Command="{Binding ReloadVrchatConfigCommand}" />
+              <Button Classes="primary-btn" Content="保存" Command="{Binding SaveVrchatConfigCommand}" />
+            </StackPanel>
+          </Grid>
+          <TextBox Text="{Binding VrchatConfigJsonText}" AcceptsReturn="True" TextWrapping="Wrap"
+                   FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12.5" />
+        </DockPanel>
+      </Border>
+
+      <!-- VIEW 8: VRCHAT LAUNCH OPTIONS -->
+      <Border Classes="card" IsVisible="{Binding IsToolsLaunchOptionsTab}" VerticalAlignment="Top" MaxWidth="680" HorizontalAlignment="Left">
+        <StackPanel Spacing="12">
+          <TextBox Text="{Binding VrchatLaunchOptionsInput}" Watermark="--fps=90 --enable-debug-gui"
+                   FontFamily="{StaticResource AppMonoFontFamily}" />
+          <WrapPanel Orientation="Horizontal">
+            <Button Classes="seg-btn" Margin="0,0,6,6" Content="+ --fps=90" Command="{Binding AppendLaunchOptionPresetCommand}" CommandParameter="--fps=90" />
+            <Button Classes="seg-btn" Margin="0,0,6,6" Content="+ --no-vr" Command="{Binding AppendLaunchOptionPresetCommand}" CommandParameter="--no-vr" />
+            <Button Classes="seg-btn" Margin="0,0,6,6" Content="+ --enable-debug-gui" Command="{Binding AppendLaunchOptionPresetCommand}" CommandParameter="--enable-debug-gui" />
+            <Button Classes="seg-btn" Margin="0,0,6,6" Content="+ --enable-sdk-log-levels" Command="{Binding AppendLaunchOptionPresetCommand}" CommandParameter="--enable-sdk-log-levels" />
+            <Button Classes="seg-btn" Margin="0,0,6,6" Content="+ --watch-worlds" Command="{Binding AppendLaunchOptionPresetCommand}" CommandParameter="--watch-worlds" />
+          </WrapPanel>
+          <Button Classes="primary-btn" HorizontalAlignment="Left" Content="保存" Command="{Binding SaveLaunchOptionsCommand}" />
+        </StackPanel>
+      </Border>
+
+      <!-- VIEW 9: VRCHAT REGISTRY BACKUP & RESTORE -->
+      <DockPanel IsVisible="{Binding IsToolsRegistryBackupTab}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+          <TextBlock Text="HKCU\Software\VRChat\VRChat" FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12"
+                     Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="primary-btn" Content="创建备份" Command="{Binding CreateRegistryBackupCommand}" />
+        </Grid>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <ItemsControl ItemsSource="{Binding RegistryBackups}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Classes="card" Margin="0,0,0,8">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="{Binding FileName}" FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12.5" FontWeight="SemiBold" />
+                      <TextBlock Text="{Binding SummaryText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Classes="pill-btn" Content="恢复" Click="OnRestoreRegistryClick" Tag="{Binding}" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </DockPanel>
+
+      <!-- VIEW 10: AUTO CHANGE STATUS RULES -->
+      <Border Classes="card" IsVisible="{Binding IsToolsAutoStatusTab}" VerticalAlignment="Top" MaxWidth="620" HorizontalAlignment="Left">
+        <StackPanel Spacing="12">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="启用自动切换状态" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoStatusEnabled}" />
+          </Grid>
+          <Grid ColumnDefinitions="170,210" RowDefinitions="Auto,Auto,Auto">
+            <TextBlock Grid.Row="0" VerticalAlignment="Center" Text="独处房间目标状态：" Margin="0,6" />
+            <ComboBox Grid.Row="0" Grid.Column="1" Margin="0,4" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding AutoStatusAloneTarget}">
+              <ComboBoxItem Tag="join me" Content="可加入（蓝）" />
+              <ComboBoxItem Tag="active" Content="在线（绿）" />
+              <ComboBoxItem Tag="ask me" Content="需询问（橙）" />
+              <ComboBoxItem Tag="busy" Content="勿扰（红）" />
+            </ComboBox>
+            <TextBlock Grid.Row="1" VerticalAlignment="Center" Text="拥挤触发人数阈值：" Margin="0,6" />
+            <NumericUpDown Grid.Row="1" Grid.Column="1" Minimum="1" Maximum="80" Value="{Binding AutoStatusPlayerThreshold}" FormatString="0" Margin="0,4" />
+            <TextBlock Grid.Row="2" VerticalAlignment="Center" Text="人数达标目标状态：" Margin="0,6" />
+            <ComboBox Grid.Row="2" Grid.Column="1" Margin="0,4" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding AutoStatusBusyTarget}">
+              <ComboBoxItem Tag="ask me" Content="需询问（橙）" />
+              <ComboBoxItem Tag="busy" Content="勿扰（红）" />
+              <ComboBoxItem Tag="active" Content="在线（绿）" />
+              <ComboBoxItem Tag="join me" Content="可加入（蓝）" />
+            </ComboBox>
+          </Grid>
+          <Button Classes="primary-btn" HorizontalAlignment="Left" Content="保存" Command="{Binding SaveAutoStatusRulesCommand}" />
+        </StackPanel>
+      </Border>
+
+      <!-- VIEW 11: VRCHAT STORE (1:1 Web VRChatStore.vue: Search + Balance + Refresh + Product Card Grid) -->
+      <DockPanel IsVisible="{Binding IsToolsStoreTab}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,10">
+          <TextBox Width="260" HorizontalAlignment="Left" MinHeight="30" FontSize="12" Watermark="搜索商店" Text="{Binding StoreSearchFilter}" />
+          <Border Grid.Column="1" Margin="8,0" CornerRadius="12" Padding="10,4" Background="{DynamicResource SecondaryBgBrush}" VerticalAlignment="Center">
+            <TextBlock Text="{Binding VrchatCreditsBalance, StringFormat='{}{0:N0}V'}" FontSize="12" FontWeight="Bold" />
+          </Border>
+          <Button Grid.Column="2" Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                  Command="{Binding LoadVrchatStoreCommand}" ToolTip.Tip="刷新商店">
+            <PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+          </Button>
+        </Grid>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <Grid>
+            <TextBlock IsVisible="{Binding !FilteredStoreListings.Count}" Margin="0,48" HorizontalAlignment="Center"
+                       Foreground="{DynamicResource TextMutedBrush}" Text="暂无匹配的商店物品" />
+            <ItemsControl ItemsSource="{Binding FilteredStoreListings}" IsVisible="{Binding FilteredStoreListings.Count}">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Classes="card" Width="236" Margin="0,0,10,10" Padding="10">
+                    <StackPanel Spacing="6">
+                      <Border Height="86" CornerRadius="6" Background="{DynamicResource ControlBgBrush}">
+                        <PathIcon Width="22" Height="22" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.45"
+                                  Data="M7 18c-1.1 0-1.99.9-1.99 2S5.9 22 7 22s2-.9 2-2-.9-2-2-2zM1 2v2h2l3.6 7.59-1.35 2.45c-.16.28-.25.61-.25.96 0 1.1.9 2 2 2h12v-2H7.42c-.14 0-.25-.11-.25-.25l.03-.12.9-1.63h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49A1.003 1.003 0 0 0 20 4H5.21l-.94-2H1z" />
+                      </Border>
+                      <TextBlock Text="{Binding ShelfTitle}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+                      <Border CornerRadius="5" Padding="7,2" HorizontalAlignment="Left" Background="{DynamicResource SecondaryBgBrush}">
+                        <TextBlock Text="{Binding PriceText}" FontSize="11" FontWeight="SemiBold" />
+                      </Border>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Grid>
+        </ScrollViewer>
+      </DockPanel>
+
+      <!-- VIEW 12: PURCHASE HISTORY -->
+      <DockPanel IsVisible="{Binding IsToolsPurchaseHistoryTab}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+          <Button Grid.Column="1" Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                  Command="{Binding LoadPurchaseHistoryCommand}" ToolTip.Tip="刷新">
+            <PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+          </Button>
+        </Grid>
+        <DataGrid ItemsSource="{Binding PurchaseHistoryItems}" AutoGenerateColumns="False" IsReadOnly="True">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="时间" Binding="{Binding LocalTimeText}" Width="150" />
+            <DataGridTextColumn Header="物品" Binding="{Binding ItemName}" Width="*" />
+            <DataGridTextColumn Header="金额" Binding="{Binding AmountText}" Width="110" />
+            <DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="105" />
+          </DataGrid.Columns>
+        </DataGrid>
+      </DockPanel>
+
+      <!-- VIEW 13: INVITE MESSAGES EDITOR -->
+      <DockPanel IsVisible="{Binding IsToolsInviteMessagesTab}">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="4" Margin="0,0,0,10">
+          <Button Classes="seg-btn" Content="邀请消息" Click="OnInviteTypeClick" Tag="message"
+                  Classes.active="{Binding ActiveInviteMessageType, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=message}" />
+          <Button Classes="seg-btn" Content="请求邀请" Click="OnInviteTypeClick" Tag="request"
+                  Classes.active="{Binding ActiveInviteMessageType, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=request}" />
+          <Button Classes="seg-btn" Content="请求回复" Click="OnInviteTypeClick" Tag="requestResponse"
+                  Classes.active="{Binding ActiveInviteMessageType, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=requestResponse}" />
+          <Button Classes="seg-btn" Content="邀请回复" Click="OnInviteTypeClick" Tag="response"
+                  Classes.active="{Binding ActiveInviteMessageType, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=response}" />
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <ItemsControl ItemsSource="{Binding InviteMessageSlots}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Classes="card" Padding="10" Margin="0,0,0,8">
+                  <Grid ColumnDefinitions="42,*,Auto,Auto">
+                    <TextBlock Text="{Binding SlotLabel}" FontWeight="Bold" VerticalAlignment="Center" />
+                    <TextBox Grid.Column="1" Text="{Binding Message}" Margin="0,0,8,0" />
+                    <TextBlock Grid.Column="2" Text="{Binding CooldownText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <Button Grid.Column="3" Classes="primary-btn" Padding="10,4" Content="保存" Click="OnSaveInviteSlotClick" Tag="{Binding}" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </DockPanel>
+
+      <!-- VIEW 14: MODERATION REPORTS -->
+      <DockPanel IsVisible="{Binding IsToolsModerationReportsTab}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+          <Button Grid.Column="1" Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                  Command="{Binding LoadModerationReportsCommand}" ToolTip.Tip="刷新">
+            <PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+          </Button>
+        </Grid>
+        <DataGrid ItemsSource="{Binding ModerationReports}" AutoGenerateColumns="False" IsReadOnly="True">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="提交时间" Binding="{Binding LocalTimeText}" Width="150" />
+            <DataGridTextColumn Header="类型" Binding="{Binding Category}" Width="110" />
+            <DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="105" />
+            <DataGridTextColumn Header="目标" Binding="{Binding TargetDisplayName}" Width="160" />
+            <DataGridTextColumn Header="详情" Binding="{Binding Description}" Width="*" />
+          </DataGrid.Columns>
+        </DataGrid>
+      </DockPanel>
+
+      <!-- VIEW 15: INFO PUSH -->
+      <DockPanel IsVisible="{Binding IsToolsInfoPushTab}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+          <Button Grid.Column="1" Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                  Command="{Binding LoadInfoPushesCommand}" ToolTip.Tip="刷新">
+            <PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+          </Button>
+        </Grid>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="8">
+            <TextBlock IsVisible="{Binding !InfoPushItems.Count}" Margin="0,40" HorizontalAlignment="Center"
+                       Foreground="{DynamicResource TextMutedBrush}" Text="暂无信息推送" />
+            <ItemsControl ItemsSource="{Binding InfoPushItems}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Classes="card" Margin="0,0,0,8">
+                    <StackPanel Spacing="4">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Grid.Column="1" Text="{Binding DateText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                      </Grid>
+                      <TextBlock Text="{Binding Description}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+
+      <!-- VIEW 16: CHAT TRANSLATOR (1:1 Web ChatTranslator.vue: Two-Way 13-Lang Swap + Engine/Format/SFX Settings + Preview + Per-Bubble Actions) -->
+      <DockPanel IsVisible="{Binding IsToolsOscChatTab}">
+        <Border DockPanel.Dock="Top" Classes="card" Padding="10,8" Margin="0,0,0,10">
+          <Grid ColumnDefinitions="*,Auto">
+            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,12,0" VerticalAlignment="Center">
+                <ToggleSwitch IsChecked="{Binding OscAutoTranslate}" VerticalAlignment="Center" />
+                <TextBlock Text="自动翻译" FontSize="12" VerticalAlignment="Center" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,0,10,0" VerticalAlignment="Center" IsVisible="{Binding OscAutoTranslate}">
+                <ComboBox Width="108" MinHeight="28" Padding="8,3" FontSize="12"
+                          SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding OscSourceLang}">
+                  <ComboBoxItem Tag="auto" Content="自动检测" />
+                  <ComboBoxItem Tag="zh-CN" Content="简体中文" />
+                  <ComboBoxItem Tag="zh-TW" Content="繁體中文" />
+                  <ComboBoxItem Tag="en" Content="英语" />
+                  <ComboBoxItem Tag="ja" Content="日语" />
+                  <ComboBoxItem Tag="ko" Content="韩语" />
+                  <ComboBoxItem Tag="ru" Content="俄语" />
+                  <ComboBoxItem Tag="fr" Content="法语" />
+                  <ComboBoxItem Tag="de" Content="德语" />
+                  <ComboBoxItem Tag="es" Content="西班牙语" />
+                  <ComboBoxItem Tag="pt" Content="葡萄牙语" />
+                  <ComboBoxItem Tag="it" Content="意大利语" />
+                  <ComboBoxItem Tag="th" Content="泰语" />
+                </ComboBox>
+                <Button Classes="ghost-btn" Width="28" Height="28" Padding="0"
+                        HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                        Command="{Binding SwapOscLanguagesCommand}" ToolTip.Tip="互换语言">
+                  <PathIcon Width="13" Height="13" Data="M6.99 11L3 15l3.99 4v-3H14v-2H6.99v-3zM21 9l-3.99-4v3H10v2h7.01v3L21 9z" />
+                </Button>
+                <ComboBox Width="108" MinHeight="28" Padding="8,3" FontSize="12"
+                          SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding OscTargetLang}">
+                  <ComboBoxItem Tag="en" Content="英语" />
+                  <ComboBoxItem Tag="ja" Content="日语" />
+                  <ComboBoxItem Tag="ko" Content="韩语" />
+                  <ComboBoxItem Tag="zh-CN" Content="简体中文" />
+                  <ComboBoxItem Tag="zh-TW" Content="繁體中文" />
+                  <ComboBoxItem Tag="ru" Content="俄语" />
+                  <ComboBoxItem Tag="fr" Content="法语" />
+                  <ComboBoxItem Tag="de" Content="德语" />
+                  <ComboBoxItem Tag="es" Content="西班牙语" />
+                  <ComboBoxItem Tag="pt" Content="葡萄牙语" />
+                  <ComboBoxItem Tag="it" Content="意大利语" />
+                  <ComboBoxItem Tag="th" Content="泰语" />
+                </ComboBox>
+              </StackPanel>
+
+              <!-- Chatbox Display Format -->
+              <ComboBox Width="118" MinHeight="28" Padding="8,3" FontSize="11.5" Margin="0,0,8,0"
+                        SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding OscDisplayFormat}" ToolTip.Tip="聊天框显示格式">
+                <ComboBoxItem Tag="both" Content="译文 (原文)" />
+                <ComboBoxItem Tag="translated_only" Content="仅发送译文" />
+                <ComboBoxItem Tag="source_first" Content="原文 (译文)" />
+              </ComboBox>
+            </WrapPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Border CornerRadius="10" Padding="8,2" Background="{DynamicResource SecondaryBgBrush}">
+                <TextBlock Text="{Binding OscStatusBadgeText}" FontSize="11" />
+              </Border>
+              <!-- OSC & Engine Settings Popover -->
+              <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" CornerRadius="14"
+                      HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTip.Tip="翻译引擎与 OSC 设置">
+                <PathIcon Width="13" Height="13" Data="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.49.49 0 0 0 .12.61l2.03 1.58c-.05.31-.07.63-.07.94s.02.63.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z" />
+                <Button.Flyout>
+                  <Flyout Placement="BottomEdgeAlignedRight">
+                    <StackPanel Width="244" Spacing="8" Margin="4">
+                      <TextBlock Text="翻译与 OSC 配置" FontSize="12" FontWeight="SemiBold" />
+                      <StackPanel Spacing="3">
+                        <TextBlock Text="翻译引擎" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                        <ComboBox HorizontalAlignment="Stretch" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding OscTranslationProvider}">
+                          <ComboBoxItem Tag="workers-ai" Content="云端 Workers AI（默认）" />
+                          <ComboBoxItem Tag="none" Content="关闭翻译调用（直发原文）" />
+                        </ComboBox>
+                      </StackPanel>
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="发送时播放聊天框提示音" FontSize="12" VerticalAlignment="Center" />
+                        <ToggleSwitch Grid.Column="1" IsChecked="{Binding OscPlaySfx}" />
+                      </Grid>
+                      <Grid ColumnDefinitions="*,108">
+                        <TextBlock Text="OSC UDP 端口" FontSize="12" VerticalAlignment="Center" />
+                        <NumericUpDown Grid.Column="1" Minimum="1024" Maximum="65535" Value="{Binding OscSendPort}" FormatString="0" />
+                      </Grid>
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+              <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" CornerRadius="14"
+                      HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                      Command="{Binding ClearOscHistoryCommand}" ToolTip.Tip="清空记录">
+                <PathIcon Width="13" Height="13" Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+              </Button>
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <!-- Bottom Composer with Preview + 144-Char Counter -->
+        <Border DockPanel.Dock="Bottom" Classes="card" Margin="0,10,0,0" Padding="10">
+          <StackPanel Spacing="8">
+            <TextBlock IsVisible="{Binding OscPreviewText, Converter={x:Static conv:NotEmptyStringToBoolConverter.Instance}}"
+                       Text="{Binding OscPreviewText, StringFormat='译文预览：{0}'}"
+                       FontSize="11.5" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" />
+            <TextBox AcceptsReturn="True" MinHeight="52" MaxHeight="100" TextWrapping="Wrap"
+                     Watermark="输入要发送到 VRChat 聊天框的内容…" Text="{Binding OscInputText}" />
+            <Grid ColumnDefinitions="*,Auto,Auto">
+              <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding OscCounterText}" />
+              <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,6,0" Padding="10,5" Content="预览翻译" Command="{Binding PreviewOscTranslationCommand}" />
+              <Button Grid.Column="2" Classes="primary-btn" Padding="14,5" Content="发送到 VRChat" Command="{Binding SendOscChatCommand}" />
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <!-- Chat Bubble Stream (Right-aligned bubbles with Resend & Delete actions) -->
+        <Border Classes="card" Padding="12">
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="8">
+              <TextBlock IsVisible="{Binding !OscMessages.Count}" Margin="0,48" HorizontalAlignment="Center"
+                         FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" Text="暂无聊天翻译记录" />
+              <ItemsControl ItemsSource="{Binding OscMessages}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border HorizontalAlignment="Right" MaxWidth="540" CornerRadius="12" Padding="12,8" Margin="0,0,0,6"
+                            Background="{DynamicResource SecondaryBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                      <StackPanel Spacing="4">
+                        <TextBlock Text="{Binding TranslatedText}" FontSize="13" FontWeight="Medium" TextWrapping="Wrap" />
+                        <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                          <TextBlock Text="{Binding SourceText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                          <TextBlock Grid.Column="1" Margin="10,0,6,0" Text="{Binding LocalTimeText}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                          <Button Grid.Column="2" Classes="ghost-btn" Padding="4,1" MinHeight="20" FontSize="10.5" Content="重发"
+                                  Command="{Binding $parent[UserControl].DataContext.ResendOscMessageCommand}" CommandParameter="{Binding}" />
+                          <Button Grid.Column="3" Classes="ghost-btn" Padding="4,1" MinHeight="20" FontSize="10.5" Content="删"
+                                  Command="{Binding $parent[UserControl].DataContext.DeleteOscMessageCommand}" CommandParameter="{Binding}" />
+                        </Grid>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </ScrollViewer>
+        </Border>
+      </DockPanel>
+
+      <!-- VIEW 17: EXPORT VIEW (Single Focused Export Matching Web Individual Export Dialogs, NO 4-tab bar) -->
+      <Border Classes="card" IsVisible="{Binding IsToolsExportCenterTab}">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6" Margin="0,0,0,10">
+            <Button Classes="pill-btn" Content="复制" Click="OnCopyExportPreviewClick" />
+            <Button Classes="primary-btn" Content="导出文件" Command="{Binding SaveActiveExportFileCommand}" />
+          </StackPanel>
+          <TextBox Text="{Binding ExportPreviewText}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                   FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12" />
+        </DockPanel>
+      </Border>
+    </Grid>
+  </DockPanel>
+</UserControl>

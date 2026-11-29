@@ -14,7 +14,9 @@ import {
 import { createHistoryDateController, resolveHistoryPageBatchSize } from '../../composables/useHistoryDateNavigation';
 import { createMediaParsers } from './mediaParsers';
 import { createNowPlayingSpecHandler } from './nowPlayingSpec';
-import { database } from '../../services/database';
+import { database, dbVars } from '../../services/database';
+import { cloudState } from '../../ipc-web/cloudState';
+import { hydrateHistoryTableFromSwr, writeCachedTablePage } from '../../ipc-web/webSwrCache';
 import { tryLoadPlayerList } from '../../coordinators/gameLogCoordinator';
 import { useAdvancedSettingsStore } from '../settings/advanced';
 import { useFriendStore } from '../friend';
@@ -187,7 +189,7 @@ export const useGameLogStore = defineStore('GameLog', () => {
 
     watch(
         () => watchState.isLoggedIn,
-        () => {
+        (isLoggedIn) => {
             gameLogLookupEpoch++;
             gameLogTableData.value = [];
             gameLogTable.value.dateFrom = '';
@@ -201,24 +203,47 @@ export const useGameLogStore = defineStore('GameLog', () => {
             sessionsRawEvents.value = [];
             sessionsCursor.value = null;
             sessionsHasMore.value = true;
+            if (isLoggedIn) {
+                const route = router.currentRoute.value;
+                const isDashboardPanel =
+                    route?.name === 'dashboard' && dashboardStore.getDashboard(route?.params?.id, 'game-log');
+                if (route?.name === 'game-log' || isDashboardPanel) {
+                    if (sessionsViewMode.value === 'sessions') {
+                        loadSessionsSegments();
+                    } else {
+                        gameLogTableLookup();
+                    }
+                }
+            }
         },
         { flush: 'sync' }
     );
 
     watch(
-        [router.currentRoute, () => dashboardStore.dashboards],
-        async ([value]) => {
+        [
+            () => router.currentRoute.value?.name,
+            () => router.currentRoute.value?.params?.id,
+            () => dashboardStore.dashboards
+        ],
+        async ([routeName, routeId]) => {
             await initPromise;
             const isDashboardPanel =
-                value.name === 'dashboard' && dashboardStore.getDashboard(value.params.id, 'game-log');
-            if (value.name === 'game-log' || isDashboardPanel) {
+                routeName === 'dashboard' && dashboardStore.getDashboard(routeId, 'game-log');
+            if ((routeName === 'game-log' || isDashboardPanel) && watchState.isLoggedIn) {
                 if (sessionsViewMode.value === 'sessions') {
                     loadSessionsSegments();
                 } else {
                     gameLogTableLookup();
                 }
             } else {
+                gameLogLookupEpoch++;
                 gameLogTableData.value = [];
+                gameLogTable.value.dateFrom = '';
+                gameLogTable.value.dateTo = '';
+                gameLogTable.value.hasMore = false;
+                gameLogTable.value.loadingMore = false;
+                gameLogTable.value.historyExpanded = false;
+                gameLogDateNav.reset();
                 sessionsSegments.value = [];
                 sessionsRawLocations.value = [];
                 sessionsRawEvents.value = [];
@@ -226,7 +251,7 @@ export const useGameLogStore = defineStore('GameLog', () => {
                 sessionsHasMore.value = true;
             }
         },
-        { immediate: true, deep: true }
+        { immediate: true }
     );
 
     watch(
@@ -469,12 +494,42 @@ export const useGameLogStore = defineStore('GameLog', () => {
         gameLogTable.value.loadingMore = false;
         gameLogTable.value.historyExpanded = false;
         gameLogHistoryCapacity = 0;
+        const pageSize = getGameLogCloudPageSize();
+        const search = gameLogTable.value.search.trim();
+        const isWebMode = typeof WEB !== 'undefined' && WEB;
+        const swrEligible = Boolean(
+            isWebMode &&
+                cloudState.authenticated &&
+                watchState.isLoggedIn &&
+                dbVars.userId &&
+                !search &&
+                !gameLogTable.value.vip &&
+                (!gameLogTable.value.filter || gameLogTable.value.filter.length === 0) &&
+                !gameLogTable.value.dateFrom &&
+                !gameLogTable.value.dateTo &&
+                (!gameLogDateNav.enabled.value || !gameLogDateNav.initialized.value)
+        );
+        const swrSignature = swrEligible ? `${dbVars.userId}|${pageSize}|default` : '';
         try {
+            if (swrEligible) {
+                await hydrateHistoryTableFromSwr({
+                    subject: cloudState.subject,
+                    tableName: 'gamelog',
+                    signature: swrSignature,
+                    isStaleEpoch: () => epoch !== gameLogLookupEpoch,
+                    onHit: (cached) => {
+                        gameLogTableData.value = cached.rows;
+                        gameLogTable.value.hasMore = cached.hasMore;
+                        gameLogTable.value.historyExpanded = cached.historyExpanded;
+                        gameLogTable.value.loading = false;
+                    }
+                });
+                if (epoch !== gameLogLookupEpoch) return;
+            }
             let vipList = [];
             if (gameLogTable.value.vip) {
                 vipList = Array.from(friendStore.localFavoriteFriends.values());
             }
-            const search = gameLogTable.value.search.trim();
             const supportsCursor = Boolean(database.supportsHistoryCursorPagination);
             const supportsDateNav = Boolean(gameLogDateNav.enabled.value);
 
@@ -488,7 +543,6 @@ export const useGameLogStore = defineStore('GameLog', () => {
             }
 
             const { dateFrom, dateTo } = gameLogTable.value;
-            const pageSize = getGameLogCloudPageSize();
             const requestLimit = Math.min(GAMELOG_CLOUD_MAX_REQUEST_LIMIT, pageSize + 1);
             let rows = [];
             if (search) {
@@ -528,6 +582,13 @@ export const useGameLogStore = defineStore('GameLog', () => {
                 (supportsDateNav && !search && (dateFrom || dateTo)) || list.length > vrcxStore.maxTableSize
             );
             gameLogTable.value.hasMore = hasMore;
+            if (swrEligible && watchState.isLoggedIn && cloudState.authenticated && dbVars.userId) {
+                void writeCachedTablePage(cloudState.subject, 'gamelog', swrSignature, {
+                    rows: list,
+                    hasMore,
+                    historyExpanded: gameLogTable.value.historyExpanded
+                });
+            }
         } catch (err) {
             console.warn('[gameLog] Failed to lookup GameLog table:', err);
         } finally {

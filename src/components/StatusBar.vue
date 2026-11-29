@@ -14,6 +14,34 @@
                             -webkit-mask-image: linear-gradient(to right, black calc(100% - 20px), transparent 100%);
                         ">
                         <TooltipWrapper
+                            v-if="isDesktop"
+                            :content="
+                                cloudState.desktop.localDirectVrcApi
+                                    ? t('cloud_hub.desktop.status_bar_direct_tooltip')
+                                    : t('cloud_hub.desktop.status_bar_cloud_tooltip')
+                            "
+                            side="top">
+                            <div
+                                class="flex items-center gap-1 px-2 h-[22px] whitespace-nowrap border-r border-border cursor-pointer hover:bg-accent"
+                                @click="cloudState.desktop.dialogOpen = true">
+                                <span
+                                    class="inline-block size-2 rounded-full shrink-0"
+                                    :class="
+                                        cloudState.desktop.configured && cloudState.authenticated
+                                            ? 'bg-status-online'
+                                            : 'bg-status-offline-alt'
+                                    " />
+                                <span class="text-foreground text-[11px]">
+                                    {{
+                                        cloudState.desktop.localDirectVrcApi
+                                            ? t('cloud_hub.desktop.status_bar_direct')
+                                            : t('cloud_hub.desktop.status_bar_cloud')
+                                    }}
+                                </span>
+                            </div>
+                        </TooltipWrapper>
+
+                        <TooltipWrapper
                             v-if="isWeb"
                             :content="
                                 onlineAgentCount > 0
@@ -321,7 +349,7 @@
                         </template>
 
                         <TooltipWrapper
-                            v-if="!isWeb && visibility.zoom"
+                            v-if="(!isWeb || isDesktop) && visibility.zoom"
                             :content="t('status_bar.zoom_tooltip')"
                             side="top"
                             :disabled="zoomEditing">
@@ -440,7 +468,7 @@
                     {{ t('status_bar.app_uptime_short') }}
                 </ContextMenuCheckboxItem>
                 <ContextMenuCheckboxItem
-                    v-if="!isMacOS && !isWeb"
+                    v-if="!isMacOS && (!isWeb || isDesktop)"
                     :model-value="visibility.zoom"
                     @select.prevent
                     @update:model-value="toggleVisibility('zoom')">
@@ -525,6 +553,7 @@
         getOnlineAgentIds,
         syncGameRunningBridge
     } from '@/ipc-web/cloudState';
+    import { desktopNativeProbeGameState } from '@/ipc-web/desktopBridge';
 
     import dayjs from 'dayjs';
     import timezone from 'dayjs/plugin/timezone';
@@ -548,6 +577,7 @@
     const { t } = useI18n();
 
     const isWeb = computed(() => typeof WEB !== 'undefined' && WEB);
+    const isDesktop = computed(() => Boolean(cloudState.desktop.active));
     const isMacOS = computed(() => !isWeb.value && navigator.platform.includes('Mac'));
     const isLinux = computed(() => LINUX);
 
@@ -932,10 +962,21 @@
             }
         };
 
+        // Native desktop lightweight local process monitor (5s loopback probe, zero cloud calls)
+        let localProbeTimer = null;
+        if (cloudState.desktop.active) {
+            desktopNativeProbeGameState(false).catch(() => {});
+            localProbeTimer = setInterval(() => {
+                if (isUnmounted) return;
+                desktopNativeProbeGameState(false).catch(() => {});
+            }, 5000);
+        }
+
         document.addEventListener('visibilitychange', handleVisibility);
         window.addEventListener('pagehide', handlePageHide);
         cleanupCloudUptime = () => {
             clearInterval(timer);
+            if (localProbeTimer) clearInterval(localProbeTimer);
             document.removeEventListener('visibilitychange', handleVisibility);
             window.removeEventListener('pagehide', handlePageHide);
         };

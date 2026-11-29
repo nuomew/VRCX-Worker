@@ -1,0 +1,99 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="VRCX.Desktop.Views.Dialogs.UserDetailDialog"
+        Width="540"
+        Height="530"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="38"
+        WindowStartupLocation="CenterOwner"
+        CanResize="False"
+        Title="用户详情">
+  <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" Background="{DynamicResource AppBgBrush}">
+    <DockPanel>
+      <!-- Custom Frameless Dialog Title Bar -->
+      <Border DockPanel.Dock="Top" Height="38"
+              Background="{DynamicResource TitleBarBgBrush}"
+              BorderBrush="{DynamicResource AppBorderBrush}"
+              BorderThickness="0,0,0,1"
+              PointerPressed="OnTitleBarPointerPressed">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="14,0,0,0">
+            <PathIcon Width="14" Height="14" Foreground="{DynamicResource AccentBrush}"
+                      Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+            <TextBlock x:Name="TitleBarText" FontSize="12.5" FontWeight="SemiBold" Text="用户详情" VerticalAlignment="Center" />
+          </StackPanel>
+          <Button Grid.Column="2" Classes="win-close" Height="37" Click="OnCloseClick" ToolTip.Tip="关闭">
+            <PathIcon Width="10" Height="10" Data="M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 1 0 5.7 7.11L10.59 12 5.7 16.89a1 1 0 1 0 1.41 1.41L12 13.41l4.89 4.89a1 1 0 0 0 1.41-1.41L13.41 12l4.89-4.89a1 1 0 0 0 0-1.4z" />
+          </Button>
+        </Grid>
+      </Border>
+
+      <!-- Bottom Action Bar -->
+      <Border DockPanel.Dock="Bottom"
+              Background="{DynamicResource TitleBarBgBrush}"
+              BorderBrush="{DynamicResource AppBorderBrush}"
+              BorderThickness="0,1,0,0"
+              Padding="20,12">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+          <TextBlock x:Name="FeedbackText" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
+          <Button x:Name="JoinVrcBtn" Grid.Column="1" Classes="primary-btn" Content="启动 VRChat 进房" Margin="0,0,8,0" Click="OnJoinVrcClick" />
+          <Button x:Name="JoinDesktopBtn" Grid.Column="2" Classes="pill-btn" Content="桌面模式 (--no-vr)" Margin="0,0,8,0" Click="OnJoinDesktopClick" />
+          <Button Grid.Column="3" Classes="pill-btn" Content="关闭" Click="OnCloseClick" />
+        </Grid>
+      </Border>
+
+      <DockPanel Margin="20,16">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="72,*" Margin="0,0,0,14">
+          <Border Width="64" Height="64" CornerRadius="32" ClipToBounds="True"
+                  Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="2">
+            <Grid>
+              <PathIcon Width="26" Height="26" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
+                        Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+              <Image x:Name="AvatarImg" Stretch="UniformToFill" />
+            </Grid>
+          </Border>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4" Margin="10,0,0,0">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock x:Name="DisplayNameText" FontSize="18" FontWeight="Bold" />
+              <Border x:Name="TrustBadge" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
+                <TextBlock x:Name="TrustText" FontSize="11" FontWeight="SemiBold" Foreground="White" />
+              </Border>
+            </StackPanel>
+            <TextBlock x:Name="UserIdText" FontSize="11.5" FontFamily="Consolas, monospace" Foreground="{DynamicResource TextMutedBrush}" />
+            <TextBlock x:Name="StatusText" FontSize="12" TextWrapping="Wrap" />
+          </StackPanel>
+        </Grid>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="10">
+            <Border Classes="card">
+              <StackPanel Spacing="4">
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="当前所在世界 / 位置" />
+                <TextBlock x:Name="LocationText" FontWeight="Medium" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+
+            <Border Classes="card">
+              <StackPanel Spacing="4">
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="个人简介（Bio）" />
+                <TextBlock x:Name="BioText" TextWrapping="Wrap" FontSize="12.5" />
+              </StackPanel>
+            </Border>
+
+            <Border Classes="card">
+              <StackPanel Spacing="8">
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="云端个人备注（实时同步云端数据库）" />
+                <TextBox x:Name="MemoBox" AcceptsReturn="True" Height="74" TextWrapping="Wrap" Watermark="为该好友添加备注…" />
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                  <Button Classes="pill-btn" Content="复制 User ID" Click="OnCopyIdClick" />
+                  <Button x:Name="SaveMemoBtn" Classes="primary-btn" Content="保存云端备注" Click="OnSaveMemoClick" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </DockPanel>
+  </Border>
+</Window>

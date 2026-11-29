@@ -41,12 +41,11 @@ describe('router charts routes and chunk error recovery', () => {
         window.sessionStorage.clear();
     });
 
-    test('registers all three charts routes as eager components and navigates directly', async () => {
+    test('registers charts routes as lazy async chunks and navigates directly', async () => {
         for (const name of ['charts-instance', 'charts-mutual', 'charts-hot-worlds']) {
             const resolved = router.resolve({ name });
             const leaf = resolved.matched[resolved.matched.length - 1];
-            expect(leaf?.components?.default).toBeTruthy();
-            expect(typeof leaf?.components?.default).not.toBe('function');
+            expect(typeof leaf?.components?.default).toBe('function');
 
             await router.push({ name });
             expect(router.currentRoute.value.name).toBe(name);

@@ -124,6 +124,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
     const notificationTTSTest = ref('');
     const notificationPosition = ref('topCenter');
     const notificationTimeout = ref(3000);
+    let ttsVoiceWarmupScheduled = false;
 
     async function initNotificationsSettings() {
         const [
@@ -188,10 +189,13 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
 
         initSharedFeedFilters();
 
-        setTimeout(() => {
-            // some workaround for failing to get voice list first run
-            updateTTSVoices();
-        }, 5000);
+        if (!ttsVoiceWarmupScheduled) {
+            ttsVoiceWarmupScheduled = true;
+            setTimeout(() => {
+                // some workaround for failing to get voice list first run
+                updateTTSVoices();
+            }, 5000);
+        }
     }
 
     initNotificationsSettings();
@@ -484,6 +488,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
         speak,
         changeNotificationPosition,
         setNotificationTimeout,
-        promptNotificationTimeout
+        promptNotificationTimeout,
+        initNotificationsSettings
     };
 });

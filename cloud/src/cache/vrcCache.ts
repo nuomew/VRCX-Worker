@@ -749,6 +749,19 @@ export async function clearAllVrcCache(env: Env): Promise<void> {
     await db.batch([db.prepare('DELETE FROM vrc_api_cache'), db.prepare('DELETE FROM cloud_rss_snapshot')]);
 }
 
+export async function readRssSnapshotMeta(env: Env): Promise<{ syncedAt: string; payloadBytes: number } | null> {
+    const db = getCacheDb(env);
+    const row = await db
+        .prepare('SELECT synced_at, LENGTH(payload_json) AS payload_bytes FROM cloud_rss_snapshot WHERE snapshot_key = ? LIMIT 1')
+        .bind(RSS_SNAPSHOT_PRIMARY_KEY)
+        .first<{ synced_at?: string; payload_bytes?: number }>();
+    if (!row?.synced_at) return null;
+    return {
+        syncedAt: row.synced_at,
+        payloadBytes: Number(row.payload_bytes ?? 0) || 0
+    };
+}
+
 export async function readRssSnapshot(env: Env): Promise<RssSnapshotPayload | null> {
     const db = getCacheDb(env);
     const row = await db

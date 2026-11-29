@@ -136,7 +136,7 @@ export const cloudState = reactive({
      * sync.
      */
     webSyncIntervalSeconds: DEFAULT_WEB_SYNC_INTERVAL_SECONDS,
-    /** @type {'agent_residential_ip' | 'cloud_direct' | 'offline' | ''} */
+    /** @type {'desktop_local_direct' | 'agent_residential_ip' | 'cloud_direct' | 'offline' | ''} */
     lastVrcRoute: '',
     /** @type {string[]} All active/known companion devices (WS + HTTP sync). */
     agentsOnline: [],
@@ -162,6 +162,36 @@ export const cloudState = reactive({
         reason: '',
         dismissed: false,
         updatedAt: 0
+    },
+    /** Windows lightweight Cloud Desktop shell + built-in Sync Plugin runtime state (inactive in normal browsers). */
+    desktop: {
+        active: false,
+        configured: false,
+        dialogOpen: false,
+        cloudUrl: '',
+        deviceId: '',
+        deviceName: '',
+        /** 'on_open' (sync only while desktop is open) | 'background_autostart' (built-in plugin auto-starts with Windows) */
+        syncMode: 'on_open',
+        localDirectVrcApi: true,
+        minimizeToTrayOnClose: false,
+        writePngMetadata: true,
+        localVrcRunning: false,
+        localSteamVrRunning: false,
+        localVrcStartedAtMs: 0,
+        localSteamVrStartedAtMs: 0,
+        localCacheSizeBytes: 0,
+        localCacheLocation: '',
+        pluginRunning: false,
+        pluginAutoStartRegistered: false,
+        proxyEnabled: false,
+        proxyAddress: '',
+        lastUploadAt: '',
+        lastPullAt: '',
+        lastRssSyncedAt: '',
+        rssCachedChunks: 0,
+        lastRssChunksFetched: 0,
+        lastError: ''
     },
     hubDialogOpen: false
 });
@@ -222,8 +252,8 @@ export function getOnlineAgentIds(nowMs = Date.now()) {
  * @returns {{ vrcRunning: boolean; steamVrRunning: boolean }}
  */
 export function getAggregatedGameState(nowMs = Date.now()) {
-    let vrcRunning = false;
-    let steamVrRunning = false;
+    let vrcRunning = Boolean(cloudState.desktop.active && cloudState.desktop.localVrcRunning);
+    let steamVrRunning = Boolean(cloudState.desktop.active && cloudState.desktop.localSteamVrRunning);
     for (const deviceId of getOnlineAgentIds(nowMs)) {
         const st = cloudState.deviceStates[deviceId]?.state;
         if (!st || typeof st !== 'object') continue;
@@ -246,8 +276,16 @@ export function getAggregatedGameState(nowMs = Date.now()) {
  * @returns {{ vrcStartedAtMs: number; steamVrStartedAtMs: number }}
  */
 export function getAggregatedGameStartTimes(nowMs = Date.now()) {
-    let earliestVrcMs = 0;
-    let earliestSteamMs = 0;
+    let earliestVrcMs =
+        cloudState.desktop.active && cloudState.desktop.localVrcRunning && cloudState.desktop.localVrcStartedAtMs > 0
+            ? Math.min(cloudState.desktop.localVrcStartedAtMs, nowMs)
+            : 0;
+    let earliestSteamMs =
+        cloudState.desktop.active &&
+        cloudState.desktop.localSteamVrRunning &&
+        cloudState.desktop.localSteamVrStartedAtMs > 0
+            ? Math.min(cloudState.desktop.localSteamVrStartedAtMs, nowMs)
+            : 0;
 
     const parseStartMs = (raw, fallbackIso) => {
         const primary = typeof raw === 'string' && raw ? Date.parse(raw) : NaN;
@@ -432,4 +470,33 @@ export function getPrimaryAgentState() {
     const firstId = getOnlineAgentIds()[0];
     if (!firstId) return null;
     return cloudState.deviceStates[firstId]?.state ?? null;
+}
+
+let authSessionEpoch = 0;
+let swrSessionRevalidating = false;
+let twoFactorFallbackActive = false;
+
+export function getAuthSessionEpoch() {
+    return authSessionEpoch;
+}
+
+export function bumpAuthSessionEpoch() {
+    authSessionEpoch += 1;
+    return authSessionEpoch;
+}
+
+export function isSwrSessionRevalidating() {
+    return swrSessionRevalidating;
+}
+
+export function setSwrSessionRevalidating(active) {
+    swrSessionRevalidating = Boolean(active);
+}
+
+export function isTwoFactorFallbackActive() {
+    return twoFactorFallbackActive;
+}
+
+export function setTwoFactorFallbackActive(active) {
+    twoFactorFallbackActive = Boolean(active);
 }

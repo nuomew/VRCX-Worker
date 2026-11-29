@@ -5734,5 +5734,107 @@ describe('External MySQL 5.7+ Database Integration (Hybrid New-Writes Mode & Ful
         ).data;
         expect(flP2.length).toBe(7);
         expect(flP2[flP2.length - 1]?.display_name).toBe('Friend_0');
+
+        // Verify batched `WHERE id IN (...)` direct MySQL routing, /api/history/dates, and FriendLog straddler + type filter + mixed-ISO dual-read sorting
+        const activeCoreMysqlTbl = fakeMysql.tables.get('vrcx_core_archive_chunks')!;
+        coreChunksTbl.rows.length = 0;
+        activeCoreMysqlTbl.rows = activeCoreMysqlTbl.rows.filter((r) => String(r.core_kind ?? '') !== 'friend_log');
+        // Seed 6 small legacy chunks in MySQL (`id >= 1,000,000`) + 1 hybrid D1 chunk (`+08:00` mixed ISO) + 1 MySQL straddler
+        const mysqlIdsStart = 1_000_500;
+        coreChunksTbl.autoInc = Math.max(coreChunksTbl.autoInc, mysqlIdsStart + 10);
+        const twoMonthMysqlTuples: unknown[][] = [
+            ['2026-11-20T03:40:00.000Z', 'Unfriend', 'usr_my_uf', 'MysqlCap', '', '', '', 0],
+            ['2026-10-15T19:59:59+08:00', 'Unfriend', 'usr_my_tz1', 'MysqlPlus08', '', '', '', 0], // 11:59:59Z
+            ['2026-10-02T08:00:00.000Z', 'Friend', 'usr_my_fr', 'MysqlOctFriend', '', '', '', 0]
+        ];
+        coreChunksTbl.rows.push({
+            id: mysqlIdsStart,
+            chunk_key: 'mysql_2m_chunk',
+            core_kind: 'friend_log',
+            min_created_at: '2026-10-02T08:00:00.000Z',
+            max_created_at: '2026-11-20T03:40:00.000Z',
+            row_count: 3,
+            payload_json: JSON.stringify(twoMonthMysqlTuples)
+        });
+        // Add 6 more sequential Unfriend chunks in MySQL (`id >= 1,000,000`) to confirm single `WHERE id IN (...)` batching works cleanly
+        for (let idx = 0; idx < 6; idx++) {
+            const ts = `2026-0${9 - idx}-10T10:00:00.000Z`;
+            coreChunksTbl.rows.push({
+                id: mysqlIdsStart + 1 + idx,
+                chunk_key: `mysql_seq_${idx}`,
+                core_kind: 'friend_log',
+                min_created_at: ts,
+                max_created_at: ts,
+                row_count: 1,
+                payload_json: JSON.stringify([[ts, 'Unfriend', `usr_mseq_${idx}`, `MysqlSeq_${idx}`, '', '', '', 0]])
+            });
+        }
+        // Seed a straddler in MySQL core chunks covering 2026-12..2025-12 (`ORDER BY max_created_at ASC, id ASC`)
+        activeCoreMysqlTbl.autoInc = Math.max(activeCoreMysqlTbl.autoInc, 1_000_800);
+        activeCoreMysqlTbl.rows.push({
+            id: 1_000_801,
+            chunk_key: 'mysql_core_straddle',
+            core_kind: 'friend_log',
+            min_created_at: '2025-12-01T00:00:00.000Z',
+            max_created_at: '2026-12-05T00:00:00.000Z',
+            row_count: 2,
+            payload_json: JSON.stringify([
+                ['2026-12-05T00:00:00.000Z', 'Unfriend', 'usr_mcs_top', 'MysqlStraddleTop', '', '', '', 0],
+                ['2025-12-01T00:00:00.000Z', 'Unfriend', 'usr_mcs_low', 'MysqlStraddleLow', '', '', '', 0]
+            ])
+        });
+        // Also seed a D1-side chunk at `2026-10-15T12:00:00Z` to verify dual-read UTC merge sorting vs `MysqlPlus08` (`11:59:59Z`)
+        await env.DB_CORE.prepare(
+            `INSERT INTO core_archive_chunks (chunk_key, core_kind, min_created_at, max_created_at, row_count, payload_json)
+             VALUES ('d1_core_oct_1200z', 'friend_log', '2026-10-15T12:00:00Z', '2026-10-15T12:00:00Z', 1, ?)`
+        )
+            .bind(JSON.stringify([['2026-10-15T12:00:00Z', 'Unfriend', 'usr_d1_tz', 'D1Oct1200Z', '', '', '', 0]]))
+            .run();
+
+        const sqlLogStartIdx = fakeMysql.executedSqls.length;
+        const myDatesRes = await exports.default.fetch(
+            'http://example.com/api/history/dates?scope=friendlog&tzOffsetMinutes=-480',
+            { headers }
+        );
+        expect(myDatesRes.status).toBe(200);
+        const myDatesJson = (await myDatesRes.json()) as {
+            ok: boolean;
+            data: { activeMonth: string; months: Array<{ month: string; approxRows: number }>; days: string[] };
+        };
+        expect(myDatesJson.data.months.find((m) => m.month === '2026-11')?.approxRows).toBe(1);
+        expect(myDatesJson.data.months.find((m) => m.month === '2026-10')?.approxRows).toBe(3);
+
+        const myHistRes = await exports.default.fetch(
+            'http://example.com/api/friend-log/history?types=Unfriend&dateTo=2026-11-30T23:59:59.999Z&limit=20',
+            { headers }
+        );
+        expect(myHistRes.status).toBe(200);
+        const myHistJson = (await myHistRes.json()) as {
+            ok: boolean;
+            data: Array<{ display_name: string; created_at: string }>;
+        };
+        expect(myHistJson.data.map((r) => r.display_name)).toEqual([
+            'MysqlCap',
+            'D1Oct1200Z',
+            'MysqlPlus08',
+            'MysqlSeq_0',
+            'MysqlSeq_1',
+            'MysqlSeq_2',
+            'MysqlSeq_3',
+            'MysqlSeq_4',
+            'MysqlSeq_5',
+            'MysqlStraddleLow'
+        ]);
+        const myExRes = await exports.default.fetch(
+            'http://example.com/api/friend-log/history?excludeTypes=Unfriend&dateTo=2026-11-30T23:59:59.999Z&limit=10',
+            { headers }
+        );
+        expect(myExRes.status).toBe(200);
+        expect(((await myExRes.json()) as { data: Array<{ display_name: string }> }).data.map((r) => r.display_name)).toEqual([
+            'MysqlOctFriend'
+        ]);
+        // Confirm batched `WHERE id IN (...)` was used on MySQL chunks instead of N individual `WHERE id = ?` queries
+        const emittedSql = fakeMysql.executedSqls.slice(sqlLogStartIdx).join('\n');
+        expect(emittedSql).toMatch(/WHERE\s+`?id`?\s+IN\s*\(\s*\?,/i);
     });
 });

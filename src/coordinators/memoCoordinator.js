@@ -82,9 +82,30 @@ async function saveUserMemo(id, memo) {
  * @returns {Promise<void>}
  */
 async function getAllUserMemos() {
+    const userStore = useUserStore();
+    const friendStore = useFriendStore();
     const memos = await database.getAllUserMemos();
+    const activeMemoUserIds = new Set(memos.map((m) => m.userId));
+
+    for (const [userId, userRef] of userStore.cachedUsers.entries()) {
+        if (userRef?.$memo && !activeMemoUserIds.has(userId)) {
+            applyUserMemo(userId, '');
+        }
+    }
+    for (const [userId, ctx] of friendStore.friends.entries()) {
+        if (ctx?.$nickName && !activeMemoUserIds.has(userId)) {
+            applyUserMemo(userId, '');
+        }
+    }
+    if (userStore.userDialog.id && !activeMemoUserIds.has(userStore.userDialog.id)) {
+        userStore.setUserDialogMemo('');
+    }
+
     memos.forEach((memo) => {
         applyUserMemo(memo.userId, memo.memo);
+        if (userStore.userDialog.id === memo.userId) {
+            userStore.setUserDialogMemo(memo.memo);
+        }
     });
 }
 

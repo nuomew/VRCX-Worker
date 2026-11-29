@@ -141,9 +141,7 @@ export const useLaunchStore = defineStore('Launch', () => {
             if (isWeb) {
                 const result = await AppApi.StartGame(args.join(' '));
                 if (!result) {
-                    toast.error(
-                        'No online Windows Companion Agent found. Connect VRCX.Agent in Cloud Hub or use Self Invite.'
-                    );
+                    toast.error(t('cloud_hub.commands.no_online_sync_client'));
                 } else {
                     toast.success('VRChat launched');
                 }

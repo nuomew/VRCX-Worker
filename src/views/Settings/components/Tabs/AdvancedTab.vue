@@ -153,11 +153,11 @@
         </SettingsGroup>
 
         <SettingsGroup :title="t('view.settings.advanced.advanced.cache_debug.header')">
-            <div v-if="!isWeb" class="flex gap-2 flex-wrap">
+            <div v-if="!isWeb || isDesktop" class="flex gap-2 flex-wrap">
                 <Button size="sm" variant="outline" @click="clearVRCXCache">{{
                     t('view.settings.advanced.advanced.cache_debug.clear_cache')
                 }}</Button>
-                <Button size="sm" variant="outline" @click="promptAutoClearVRCXCacheFrequency">{{
+                <Button v-if="!isWeb" size="sm" variant="outline" @click="promptAutoClearVRCXCacheFrequency">{{
                     t('view.settings.advanced.advanced.cache_debug.auto_clear_cache')
                 }}</Button>
                 <Button size="sm" variant="outline" @click="refreshCacheSize">{{
@@ -208,7 +208,7 @@
                 ></span>
             </div>
 
-            <SettingsItem v-if="!isWeb" :label="t('view.settings.advanced.advanced.cache_debug.show_console')">
+            <SettingsItem v-if="!isWeb || isDesktop" :label="t('view.settings.advanced.advanced.cache_debug.show_console')">
                 <Button size="sm" variant="outline" @click="showConsole">{{
                     t('view.settings.advanced.advanced.cache_debug.show_console')
                 }}</Button>
@@ -471,6 +471,7 @@
     import RegistryBackupDialog from '../../../Tools/dialogs/RegistryBackupDialog.vue';
     import SettingsGroup from '../SettingsGroup.vue';
     import SettingsItem from '../SettingsItem.vue';
+    import { cloudState } from '@/ipc-web/cloudState';
 
     const { t } = useI18n();
 
@@ -544,6 +545,7 @@
     });
 
     const isWeb = computed(() => typeof WEB !== 'undefined' && WEB);
+    const isDesktop = computed(() => Boolean(cloudState.desktop.active));
     const isLinux = computed(() => LINUX);
 
     function handlePurge() {

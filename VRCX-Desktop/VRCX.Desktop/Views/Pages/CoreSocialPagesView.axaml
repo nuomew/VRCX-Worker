@@ -1,0 +1,723 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="using:VRCX.Desktop.Views.Converters"
+             x:Class="VRCX.Desktop.Views.Pages.CoreSocialPagesView">
+  <UserControl.Resources>
+    <!-- Single-Friend Card Template (1:1 Web FriendsLocationsCard.vue) -->
+    <DataTemplate x:Key="LocationFriendCardTemplate">
+      <Button Classes="tool-card"
+              Width="{Binding $parent[UserControl].DataContext.FriendsLocationCardWidth}"
+              Margin="{Binding $parent[UserControl].DataContext.FriendsLocationCardMargin}"
+              Padding="10"
+              Click="OnFriendItemClick" Tag="{Binding}">
+        <StackPanel Spacing="7">
+          <Grid ColumnDefinitions="40,*">
+            <Grid Width="36" Height="36">
+              <Border CornerRadius="18" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}"
+                      BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                <Grid>
+                  <PathIcon Width="15" Height="15" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
+                            Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                  <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+                </Grid>
+              </Border>
+              <Ellipse Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                       Stroke="{DynamicResource CardBgBrush}" StrokeThickness="1.8"
+                       Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+            </Grid>
+            <StackPanel Grid.Column="1" Margin="8,0,2,0" VerticalAlignment="Center" Spacing="2">
+              <TextBlock Text="{Binding DisplayName}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding StatusDescription}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
+                         TextTrimming="CharacterEllipsis"
+                         IsVisible="{Binding $parent[UserControl].DataContext.FriendsLocationShowStatusDesc}" />
+            </StackPanel>
+          </Grid>
+          <Border Height="1" Background="{DynamicResource AppBorderBrush}" Opacity="0.55" />
+          <TextBlock Text="{Binding LocationDisplay}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+      </Button>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <Grid>
+    <!-- =========================================================================
+         1. FRIENDS LOCATIONS (1:1 Web FriendsLocations.vue: Single-Row Tabs + Search + Gear + 4-Col Grid + Same-Instance Grouping)
+         ========================================================================= -->
+    <DockPanel IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=friends_locations}">
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,10">
+        <!-- Segmented Tabs -->
+        <Border CornerRadius="8" Padding="3" Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+          <StackPanel Orientation="Horizontal" Spacing="2">
+            <Button Classes="seg-btn" Content="在线" Click="OnLocationSegmentClick" Tag="online"
+                    Classes.active="{Binding FriendsLocationSegment, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=online}" />
+            <Button Classes="seg-btn" Content="收藏" Click="OnLocationSegmentClick" Tag="favorite"
+                    Classes.active="{Binding FriendsLocationSegment, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=favorite}" />
+            <Button Classes="seg-btn" Content="同一房间" Click="OnLocationSegmentClick" Tag="same-instance"
+                    IsVisible="{Binding FriendsLocationShowSameInstance}"
+                    Classes.active="{Binding FriendsLocationSegment, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=same-instance}" />
+            <Button Classes="seg-btn" Content="活跃" Click="OnLocationSegmentClick" Tag="active"
+                    Classes.active="{Binding FriendsLocationSegment, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=active}" />
+            <Button Classes="seg-btn" Content="离线" Click="OnLocationSegmentClick" Tag="offline"
+                    Classes.active="{Binding FriendsLocationSegment, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=offline}" />
+          </StackPanel>
+        </Border>
+
+        <!-- Right Search + Settings Gear Popover -->
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <TextBox Width="220" MinHeight="30" FontSize="12" Watermark="搜索好友…" Text="{Binding FriendsLocationSearch}" />
+          <Button Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTip.Tip="设置">
+            <PathIcon Width="14" Height="14"
+                      Data="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.49.49 0 0 0 .12.61l2.03 1.58c-.05.31-.07.63-.07.94s.02.63.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z" />
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight">
+                <StackPanel Width="264" Spacing="10" Margin="4">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="分开显示同一房间的好友" FontSize="12" VerticalAlignment="Center" />
+                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding FriendsLocationShowSameInstance}" />
+                  </Grid>
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="显示状态签名" FontSize="12" VerticalAlignment="Center" />
+                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding FriendsLocationShowStatusDesc}" />
+                  </Grid>
+                  <StackPanel Spacing="3">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Text="卡片缩放" FontSize="12" />
+                      <TextBlock Grid.Column="1" Text="{Binding FriendsLocationCardScale, StringFormat='{}{0:F0}%'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                    </Grid>
+                    <Slider Minimum="65" Maximum="120" Value="{Binding FriendsLocationCardScale}" />
+                  </StackPanel>
+                  <StackPanel Spacing="3">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Text="卡片间距" FontSize="12" />
+                      <TextBlock Grid.Column="1" Text="{Binding FriendsLocationCardSpacing, StringFormat='{}{0:F0}px'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                    </Grid>
+                    <Slider Minimum="4" Maximum="20" Value="{Binding FriendsLocationCardSpacing}" />
+                  </StackPanel>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        </StackPanel>
+      </Grid>
+
+      <!-- Single-Friend 4-Col Card Grid (or Grouped by World Instance when in Same-Instance tab) -->
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <Grid>
+          <TextBlock IsVisible="{Binding !FilteredLocationFriends.Count}" Margin="0,48"
+                     HorizontalAlignment="Center" FontSize="13" Foreground="{DynamicResource TextMutedBrush}"
+                     Text="无匹配数据" />
+
+          <!-- Flat 4-Col Grid -->
+          <ItemsControl ItemsSource="{Binding FilteredLocationFriends}"
+                        ItemTemplate="{StaticResource LocationFriendCardTemplate}"
+                        IsVisible="{Binding !IsFriendsLocationSameInstanceSegment}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel Orientation="Horizontal" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+          </ItemsControl>
+
+          <!-- Instance-Grouped View for Same-Instance Tab -->
+          <ItemsControl ItemsSource="{Binding SameInstanceWorldGroups}"
+                        IsVisible="{Binding IsFriendsLocationSameInstanceSegment}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <StackPanel Spacing="6" Margin="0,0,0,12">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBlock Text="{Binding WorldName}" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding InstanceLabel}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding FriendCount, StringFormat='({0})'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                  </StackPanel>
+                  <ItemsControl ItemsSource="{Binding Friends}" ItemTemplate="{StaticResource LocationFriendCardTemplate}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                  </ItemsControl>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Grid>
+      </ScrollViewer>
+    </DockPanel>
+
+    <!-- =========================================================================
+         2. SOCIAL FEED (1:1 Web Feed.vue: Multi-Select ToggleGroup + Date Range Badge + Expandable Row Detail)
+         ========================================================================= -->
+    <DockPanel IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=feed}">
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,0,0,8">
+        <!-- Date Range Filter Popover with Active Count Badge -->
+        <Button Classes="pill-btn" Margin="0,0,6,0" Padding="9,4" MinHeight="30">
+          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <PathIcon Width="13" Height="13" Data="M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z" />
+            <TextBlock Text="筛选" FontSize="12" />
+            <Border IsVisible="{Binding HasFeedDateFilter}" CornerRadius="8" Padding="5,0" Background="{DynamicResource AccentBrush}">
+              <TextBlock Text="{Binding FeedDateFilterCount}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AccentFgBrush}" />
+            </Border>
+          </StackPanel>
+          <Button.Flyout>
+            <Flyout Placement="BottomEdgeAlignedLeft">
+              <StackPanel Width="256" Spacing="8" Margin="4">
+                <TextBlock Text="按日期范围筛选" FontSize="12" FontWeight="SemiBold" />
+                <TextBox Watermark="起始日期（例如 2026-11-01）" Text="{Binding FeedDateFromText}" />
+                <TextBox Watermark="结束日期（例如 2026-11-30）" Text="{Binding FeedDateToText}" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+                  <Button Classes="ghost-btn" Content="清空" Command="{Binding ClearFeedDateFilterCommand}" />
+                  <Button Classes="primary-btn" Content="应用" Command="{Binding ApplyFeedDateFilterCommand}" />
+                </StackPanel>
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+
+        <!-- Icon-Only Favorites Star Toggle -->
+        <Button Grid.Column="1" Classes="seg-btn" Classes.active="{Binding FeedVipOnly}" Width="30" Height="30" Padding="0"
+                Margin="0,0,8,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                Click="OnToggleFeedVipClick" ToolTip.Tip="仅收藏好友">
+          <PathIcon Width="13" Height="13" Data="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+        </Button>
+
+        <!-- Multi-Select Type ToggleGroup -->
+        <ScrollViewer Grid.Column="2" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+          <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+            <Button Classes="seg-btn" Content="所有" Command="{Binding ToggleFeedTypeCommand}" CommandParameter="All" Classes.active="{Binding IsFeedTypeAll}" />
+            <Button Classes="seg-btn" Content="位置变动" Command="{Binding ToggleFeedTypeCommand}" CommandParameter="GPS" Classes.active="{Binding IsFeedTypeGps}" />
+            <Button Classes="seg-btn" Content="上线" Command="{Binding ToggleFeedTypeCommand}" CommandParameter="Online" Classes.active="{Binding IsFeedTypeOnline}" />
+            <Button Classes="seg-btn" Content="下线" Command="{Binding ToggleFeedTypeCommand}" CommandParameter="Offline" Classes.active="{Binding IsFeedTypeOffline}" />
+            <Button Classes="seg-btn" Content="状态变动" Command="{Binding ToggleFeedTypeCommand}" CommandParameter="Status" Classes.active="{Binding IsFeedTypeStatus}" />
+            <Button Classes="seg-btn" Content="模型变动" Command="{Binding ToggleFeedTypeCommand}" CommandParameter="Avatar" Classes.active="{Binding IsFeedTypeAvatar}" />
+            <Button Classes="seg-btn" Content="简介变更" Command="{Binding ToggleFeedTypeCommand}" CommandParameter="Bio" Classes.active="{Binding IsFeedTypeBio}" />
+          </StackPanel>
+        </ScrollViewer>
+
+        <TextBox Grid.Column="3" Width="210" MinHeight="30" Margin="8,0,0,0" FontSize="12"
+                 Watermark="搜索" Text="{Binding FeedSearchQuery}" />
+      </Grid>
+
+      <!-- Expandable Row Detail Strip (Visible when user clicks row expand chevron) -->
+      <Border DockPanel.Dock="Bottom" Margin="0,6,0,0" Padding="10,8" CornerRadius="6"
+              Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1"
+              IsVisible="{Binding HasSelectedFeedDetail}">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Spacing="3">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Text="{Binding SelectedFeedDetail.DisplayName}" FontSize="12.5" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding SelectedFeedDetail.TypeLabelZh}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+              <TextBlock Text="{Binding SelectedFeedDetail.LocalTimeText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+            </StackPanel>
+            <TextBlock Text="{Binding SelectedFeedDetail.Detail}" FontSize="12" TextWrapping="Wrap" />
+          </StackPanel>
+          <Button Grid.Column="1" Classes="ghost-btn" Content="✕" Padding="6,2" Command="{Binding CloseFeedDetailCommand}" />
+        </Grid>
+      </Border>
+
+      <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto" Margin="2,6,2,0">
+        <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                   Text="{Binding FilteredFeedEntries.Count, StringFormat='共 {0} 条'}" />
+        <Button Grid.Column="1" Classes="ghost-btn" Padding="10,3" MinHeight="24" FontSize="11.5"
+                Content="加载更多" Command="{Binding LoadMoreFeedCommand}" />
+      </Grid>
+
+      <!-- 1:1 Web Feed Columns (Expand Chevron | 时间 | 类型 | 玩家 | 详细信息) -->
+      <DataGrid x:Name="FeedDataGrid" ItemsSource="{Binding FilteredFeedEntries}" AutoGenerateColumns="False" DoubleTapped="OnFeedGridDoubleTapped">
+        <DataGrid.Columns>
+          <DataGridTemplateColumn Header="" Width="36">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <Button Classes="ghost-btn" Width="24" Height="24" Padding="0" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                        Click="OnFeedExpandRowClick" Tag="{Binding}" ToolTip.Tip="展开详情">
+                  <PathIcon Width="10" Height="10" Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+                </Button>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTextColumn Header="时间" Binding="{Binding LocalTimeText}" Width="140" />
+          <DataGridTemplateColumn Header="类型" Width="100">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <Border CornerRadius="5" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0"
+                        Background="Transparent" BorderThickness="1"
+                        BorderBrush="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}">
+                  <TextBlock Text="{Binding TypeLabelZh}" FontSize="11" FontWeight="Medium"
+                             Foreground="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                </Border>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTextColumn Header="玩家" Binding="{Binding DisplayName}" Width="168" />
+          <DataGridTextColumn Header="详细信息" Binding="{Binding Detail}" Width="*" />
+        </DataGrid.Columns>
+      </DataGrid>
+    </DockPanel>
+
+    <!-- =========================================================================
+         3. GAME LOG (1:1 Web GameLog.vue + GameLogSessions.vue: Date Filter + Multi-Select Type Popover + Accurate Action Rules)
+         ========================================================================= -->
+    <DockPanel IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=game_log}">
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,*,Auto" Margin="0,0,0,8">
+        <!-- Icon-Only Sessions / Table ToggleGroup -->
+        <StackPanel Orientation="Horizontal" Spacing="2" Margin="0,0,6,0" VerticalAlignment="Center">
+          <Button Classes="seg-btn" Width="30" Height="30" Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                  Classes.active="{Binding IsGameLogSessionsMode}" Click="OnGameLogViewModeClick" Tag="sessions" ToolTip.Tip="会话视图">
+            <PathIcon Width="13" Height="13" Data="M4 5h16v2H4V5zm0 6h16v2H4v-2zm0 6h10v2H4v-2z" />
+          </Button>
+          <Button Classes="seg-btn" Width="30" Height="30" Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                  Classes.active="{Binding IsGameLogTableMode}" Click="OnGameLogViewModeClick" Tag="table" ToolTip.Tip="表格视图">
+            <PathIcon Width="13" Height="13" Data="M3 3h18v18H3V3zm2 4v3h14V7H5zm0 5v3h6v-3H5zm8 0v3h6v-3h-6zm-8 5v2h6v-2H5zm8 0v2h6v-2h-6z" />
+          </Button>
+        </StackPanel>
+
+        <!-- Date Range Popover -->
+        <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,6,0" Padding="9,4" MinHeight="30">
+          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <PathIcon Width="13" Height="13" Data="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14v11z" />
+            <TextBlock Text="日期" FontSize="12" />
+          </StackPanel>
+          <Button.Flyout>
+            <Flyout Placement="BottomEdgeAlignedLeft">
+              <StackPanel Width="256" Spacing="8" Margin="4">
+                <TextBlock Text="按日期范围筛选" FontSize="12" FontWeight="SemiBold" />
+                <TextBox Watermark="起始日期（例如 2026-11-01）" Text="{Binding GameLogDateFromText}" />
+                <TextBox Watermark="结束日期（例如 2026-11-30）" Text="{Binding GameLogDateToText}" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+                  <Button Classes="ghost-btn" Content="清空" Command="{Binding ClearGameLogDateFilterCommand}" />
+                  <Button Classes="primary-btn" Content="应用" Command="{Binding ApplyGameLogDateFilterCommand}" />
+                </StackPanel>
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+
+        <!-- Icon-Only Star Toggle -->
+        <Button Grid.Column="2" Classes="seg-btn" Classes.active="{Binding GameLogVipOnly}" Width="30" Height="30" Padding="0"
+                Margin="0,0,8,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                Click="OnToggleGameLogVipClick" ToolTip.Tip="仅收藏好友">
+          <PathIcon Width="13" Height="13" Data="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+        </Button>
+
+        <!-- Mode-Accurate Multi-Select Filters -->
+        <Grid Grid.Column="3">
+          <StackPanel IsVisible="{Binding IsGameLogSessionsMode}" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+            <Button Classes="seg-btn" Content="所有" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="All" Classes.active="{Binding IsGlTypeAll}" />
+            <Button Classes="seg-btn" Content="玩家加入" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="OnPlayerJoined" Classes.active="{Binding IsGlTypeJoined}" />
+            <Button Classes="seg-btn" Content="玩家离开" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="OnPlayerLeft" Classes.active="{Binding IsGlTypeLeft}" />
+            <Button Classes="seg-btn" Content="视频播放" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="VideoPlay" Classes.active="{Binding IsGlTypeVideo}" />
+          </StackPanel>
+
+          <!-- Multi-Select Type Dropdown Popover for Table Mode (Exact 8 Web GameLog types, NO PortalSpawn) -->
+          <Button IsVisible="{Binding IsGameLogTableMode}" Classes="pill-btn" HorizontalAlignment="Left" Padding="10,4" MinHeight="30">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <TextBlock Text="{Binding GameLogTypeFilterSummary}" FontSize="12" />
+              <PathIcon Width="9" Height="9" Opacity="0.7" Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft">
+                <StackPanel Width="188" Spacing="4" Margin="4">
+                  <CheckBox Content="位置变动" IsChecked="{Binding IsGlTypeLocation, Mode=OneWay}" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="Location" />
+                  <CheckBox Content="玩家加入" IsChecked="{Binding IsGlTypeJoined, Mode=OneWay}" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="OnPlayerJoined" />
+                  <CheckBox Content="玩家离开" IsChecked="{Binding IsGlTypeLeft, Mode=OneWay}" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="OnPlayerLeft" />
+                  <CheckBox Content="视频播放" IsChecked="{Binding IsGlTypeVideo, Mode=OneWay}" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="VideoPlay" />
+                  <CheckBox Content="事件" IsChecked="{Binding IsGlTypeEvent, Mode=OneWay}" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="Event" />
+                  <CheckBox Content="外部事件" IsChecked="{Binding IsGlTypeExternal, Mode=OneWay}" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="External" />
+                  <CheckBox Content="字符串加载" IsChecked="{Binding IsGlTypeStringLoad, Mode=OneWay}" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="StringLoad" />
+                  <CheckBox Content="图片加载" IsChecked="{Binding IsGlTypeImageLoad, Mode=OneWay}" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="ImageLoad" />
+                  <Border Height="1" Background="{DynamicResource AppBorderBrush}" Margin="0,2" />
+                  <Button Classes="ghost-btn" HorizontalAlignment="Right" Content="清空筛选" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="All" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        </Grid>
+
+        <TextBox Grid.Column="4" Width="210" MinHeight="30" Margin="8,0,0,0" FontSize="12"
+                 Watermark="搜索" Text="{Binding GameLogSearchQuery}" />
+      </Grid>
+
+      <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto" Margin="2,6,2,0" IsVisible="{Binding IsGameLogTableMode}">
+        <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                   Text="{Binding FilteredGameLogEntries.Count, StringFormat='共 {0} 条'}" />
+        <Button Grid.Column="1" Classes="ghost-btn" Padding="10,3" MinHeight="24" FontSize="11.5"
+                Content="加载更多" Command="{Binding LoadMoreGameLogCommand}" />
+      </Grid>
+
+      <Grid>
+        <!-- View A: Collapsible Sessions Headers with Join/Leave/Video Counters -->
+        <ScrollViewer IsVisible="{Binding IsGameLogSessionsMode}" VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="4">
+            <TextBlock IsVisible="{Binding !GameLogSessions.Count}" Margin="0,48"
+                       HorizontalAlignment="Center" FontSize="13" Foreground="{DynamicResource TextMutedBrush}"
+                       Text="暂无数据" />
+
+            <ItemsControl ItemsSource="{Binding GameLogSessions}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Expander Classes="clean-group" IsExpanded="True" Margin="0,0,0,4">
+                    <Expander.Header>
+                      <Grid ColumnDefinitions="Auto,*,Auto">
+                        <TextBlock Text="{Binding WorldName}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Margin="10,0,0,0" Text="{Binding StartTimeText}" FontSize="11.5"
+                                   Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding DurationText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                          <TextBlock Text="{Binding JoinCount, StringFormat='加入 {0}'}" FontSize="11" Foreground="#2ED319" />
+                          <TextBlock Text="{Binding LeaveCount, StringFormat='离开 {0}'}" FontSize="11" Foreground="#EF4444" />
+                          <TextBlock Text="{Binding VideoCount, StringFormat='视频 {0}'}" FontSize="11" Foreground="#E97C03" />
+                        </StackPanel>
+                      </Grid>
+                    </Expander.Header>
+                    <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Padding="8,4,4,6">
+                      <ItemsControl ItemsSource="{Binding Events}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Grid ColumnDefinitions="112,92,165,*" Margin="0,3">
+                              <TextBlock Text="{Binding LocalTimeText}" FontSize="11.5" FontFamily="{StaticResource AppMonoFontFamily}" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                              <Border Grid.Column="1" CornerRadius="4" Padding="6,1" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                      Background="Transparent" BorderThickness="1"
+                                      BorderBrush="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}">
+                                <TextBlock Text="{Binding TypeLabelZh}" FontSize="10.5"
+                                           Foreground="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                              </Border>
+                              <TextBlock Grid.Column="2" Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="3" Text="{Binding Detail}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            </Grid>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </Border>
+                  </Expander>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+
+        <!-- View B: Exact 5-Column Web GameLog Table (Accurate Per-Type Action Visibility) -->
+        <DataGrid IsVisible="{Binding IsGameLogTableMode}" ItemsSource="{Binding FilteredGameLogEntries}" AutoGenerateColumns="False">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="时间" Binding="{Binding LocalTimeText}" Width="144" />
+            <DataGridTemplateColumn Header="类型" Width="102">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate>
+                  <Border CornerRadius="5" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0"
+                          Background="Transparent" BorderThickness="1"
+                          BorderBrush="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}">
+                    <TextBlock Text="{Binding TypeLabelZh}" FontSize="11" FontWeight="Medium"
+                               Foreground="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                  </Border>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTextColumn Header="玩家" Binding="{Binding DisplayName}" Width="168" />
+            <DataGridTextColumn Header="详细信息" Binding="{Binding Detail}" Width="*" />
+            <DataGridTemplateColumn Header="操作" Width="68">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate>
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="2">
+                    <Button Classes="ghost-btn" Width="26" Height="26" Padding="0"
+                            IsVisible="{Binding IsLocationRow}"
+                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            Command="{Binding $parent[UserControl].DataContext.JoinLocationInVrchatCommand}" CommandParameter="{Binding Location}"
+                            ToolTip.Tip="查看 / 前往该房间实例">
+                      <PathIcon Width="13" Height="13" Data="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z" />
+                    </Button>
+                    <Button Classes="ghost-btn" Width="26" Height="26" Padding="0"
+                            IsVisible="{Binding CanDeleteRow}"
+                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            Command="{Binding $parent[UserControl].DataContext.DeleteGameLogRowCommand}" CommandParameter="{Binding}"
+                            ToolTip.Tip="删除">
+                      <PathIcon Width="13" Height="13" Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+                    </Button>
+                  </StackPanel>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+          </DataGrid.Columns>
+        </DataGrid>
+      </Grid>
+    </DockPanel>
+
+    <!-- =========================================================================
+         4. CURRENT INSTANCE PLAYER LIST (1:1 Web PlayerList.vue: Real Image Bindings + 3-Row Capacity/Updated/Created + 11 Columns)
+         ========================================================================= -->
+    <DockPanel IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=player_list}">
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="164,*,Auto" Margin="0,0,0,12"
+            IsVisible="{Binding HasCurrentInstanceWorld}">
+        <Border Width="154" Height="108" CornerRadius="6" ClipToBounds="True"
+                Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+          <Grid>
+            <PathIcon Width="24" Height="24" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.45"
+                      Data="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5S10.62 6.5 12 6.5s2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" />
+            <Image Source="{Binding CurrentInstanceWorldThumbBitmap}" Stretch="UniformToFill" />
+          </Grid>
+        </Border>
+
+        <StackPanel Grid.Column="1" Margin="14,2,12,2" VerticalAlignment="Center" Spacing="4">
+          <TextBlock Text="{Binding CurrentInstanceWorldName}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock Text="{Binding CurrentInstanceAuthorName, StringFormat='作者：{0}'}" FontSize="11.5"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       IsVisible="{Binding CurrentInstanceAuthorName, Converter={x:Static conv:NotEmptyStringToBoolConverter.Instance}}" />
+            <TextBlock Text="{Binding CurrentInstanceWorldTags}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+          </StackPanel>
+          <TextBlock Text="{Binding CurrentInstanceLocation}" FontSize="11" FontFamily="{StaticResource AppMonoFontFamily}"
+                     Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+
+        <!-- Exact Web PlayerList.vue Right 3-Row World Metadata (容量 / 最后更新 / 创建时间) -->
+        <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="4" MinWidth="156">
+          <Grid ColumnDefinitions="Auto,*">
+            <TextBlock Text="容量：" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+            <TextBlock Grid.Column="1" Text="{Binding CurrentInstanceCapacityText}" FontSize="11.5" FontWeight="Medium" />
+          </Grid>
+          <Grid ColumnDefinitions="Auto,*">
+            <TextBlock Text="最后更新：" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+            <TextBlock Grid.Column="1" Text="{Binding CurrentInstanceUpdatedText}" FontSize="11.5" FontWeight="Medium" />
+          </Grid>
+          <Grid ColumnDefinitions="Auto,*">
+            <TextBlock Text="创建时间：" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+            <TextBlock Grid.Column="1" Text="{Binding CurrentInstanceCreatedText}" FontSize="11.5" FontWeight="Medium" />
+          </Grid>
+        </StackPanel>
+      </Grid>
+
+      <!-- 1:1 Web PlayerList 11 Columns (模型 | 时长 | 昵称 | 信誉等级 | 状态 | 图标 | 语言 | 社交 | 平台 | 备注 | 备忘录) -->
+      <DataGrid x:Name="PlayerListGrid" ItemsSource="{Binding InstancePlayers}" AutoGenerateColumns="False" DoubleTapped="OnPlayerGridDoubleTapped">
+        <DataGrid.Columns>
+          <DataGridTemplateColumn Header="模型" Width="48">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <Border Width="26" Height="26" CornerRadius="13" ClipToBounds="True" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Background="{DynamicResource ControlBgBrush}">
+                  <Grid>
+                    <PathIcon Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.6"
+                              Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                    <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="时长" Width="80">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding DurationText}" FontSize="11.5" VerticalAlignment="Center" Margin="6,0" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="昵称" Width="1.0*">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding DisplayName}" FontSize="12" VerticalAlignment="Center" Margin="6,0" TextTrimming="CharacterEllipsis" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="信誉等级" Width="76">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding TrustRankZh}" FontSize="12" VerticalAlignment="Center" Margin="6,0"
+                           Foreground="{Binding TrustColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="状态" Width="1.0*">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="6,0">
+                  <Ellipse Width="7" Height="7" Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                  <TextBlock Text="{Binding StatusDescription}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="图标" Width="46">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding RelationIconText}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="语言" Width="88">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding LanguagesLabel}" FontSize="11.5" VerticalAlignment="Center" Margin="6,0" TextTrimming="CharacterEllipsis" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTextColumn Header="社交" Binding="{Binding SocialLinksLabel}" Width="46" />
+          <DataGridTemplateColumn Header="平台" Width="62">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding PlatformText}" FontSize="11.5" VerticalAlignment="Center" Margin="6,0" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="备注" Width="0.65*">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding Note}" FontSize="11.5" VerticalAlignment="Center" Margin="6,0" TextTrimming="CharacterEllipsis" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="备忘录" Width="1.35*">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding Memo}" FontSize="11.5" VerticalAlignment="Center" Margin="6,0" TextTrimming="CharacterEllipsis" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+        </DataGrid.Columns>
+      </DataGrid>
+    </DockPanel>
+
+    <!-- =========================================================================
+         5. FRIEND LIST (1:1 Web FriendList.vue: Field Filter + Mutual Graph Button + Real Load Missing + Full Columns)
+         ========================================================================= -->
+    <DockPanel IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=friend_list}">
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,*,Auto" Margin="0,0,0,8">
+        <Button Classes="seg-btn" Classes.active="{Binding FriendListVipOnly}" Width="30" Height="30" Padding="0"
+                Margin="0,0,6,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                Click="OnToggleFriendListVipClick" ToolTip.Tip="仅收藏好友">
+          <PathIcon Width="13" Height="13" Data="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+        </Button>
+
+        <ComboBox Grid.Column="1" Width="106" MinHeight="30" Padding="8,4" Margin="0,0,6,0" FontSize="12"
+                  SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding FriendSearchField}">
+          <ComboBoxItem Tag="all" Content="全部字段" />
+          <ComboBoxItem Tag="name" Content="昵称" />
+          <ComboBoxItem Tag="memo" Content="备注" />
+          <ComboBoxItem Tag="userid" Content="用户 ID" />
+        </ComboBox>
+
+        <TextBox Grid.Column="2" Width="196" MinHeight="30" FontSize="12"
+                 Watermark="搜索好友" Text="{Binding FriendTableSearch}" />
+
+        <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button Classes="pill-btn" Foreground="#EF4444" Content="删除已选好友"
+                  IsVisible="{Binding FriendListBulkMode}" Command="{Binding BulkUnfriendSelectedCommand}" />
+          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <TextBlock Text="批量删除模式" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+            <ToggleSwitch IsChecked="{Binding FriendListBulkMode}" VerticalAlignment="Center" />
+          </StackPanel>
+          <Button Classes="pill-btn" Padding="9,4" Content="查看关系网" Command="{Binding OpenMutualGraphFromFriendsCommand}" />
+          <Button Classes="pill-btn" Padding="9,4" Content="读取缺失的项目" Command="{Binding LoadMissingFriendDetailsCommand}" />
+        </StackPanel>
+      </Grid>
+
+      <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto" Margin="2,6,2,0">
+        <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                   Text="{Binding FilteredFriendTable.Count, StringFormat='共 {0} 位好友'}" />
+      </Grid>
+
+      <!-- 1:1 Web FriendList Rich Columns -->
+      <DataGrid x:Name="FriendsDataGrid" ItemsSource="{Binding FilteredFriendTable}" AutoGenerateColumns="False" DoubleTapped="OnFriendGridDoubleTapped">
+        <DataGrid.Columns>
+          <DataGridTemplateColumn Header="" Width="36" IsVisible="{Binding FriendListBulkMode}">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <CheckBox IsChecked="{Binding IsSelectedForBulk}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="序号" Width="46">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding RowNumber}" FontSize="11.5" VerticalAlignment="Center" Margin="8,0" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="模型" Width="46">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <Border Width="24" Height="24" CornerRadius="12" ClipToBounds="True" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Background="{DynamicResource ControlBgBrush}">
+                  <Grid>
+                    <PathIcon Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
+                              Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                    <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="昵称" Width="100">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding DisplayName}" FontSize="12" VerticalAlignment="Center" Margin="6,0" TextTrimming="CharacterEllipsis" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="信誉等级" Width="70">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding TrustRankZh}" FontSize="11.5" VerticalAlignment="Center" Margin="4,0"
+                           Foreground="{Binding TrustColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <!-- 1:1 Web FriendList/columns.jsx: Status Dot + StatusDescription (fallback StatusLabelZh) -->
+          <DataGridTemplateColumn Header="状态" Width="*">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <Grid ColumnDefinitions="Auto,*" VerticalAlignment="Center" Margin="6,0">
+                  <Ellipse Width="7" Height="7" Margin="0,0,6,0" Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                  <TextBlock Grid.Column="1" Text="{Binding StatusOrDescription}" FontSize="11.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                </Grid>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="语言" Width="84">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding LanguagesLabel}" FontSize="11.5" VerticalAlignment="Center" Margin="4,0" TextTrimming="CharacterEllipsis" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="共同好友" Width="70">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding SharedFriendsCount}" FontSize="11.5" VerticalAlignment="Center" Margin="6,0" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="一起玩时长" Width="82">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding TimeSpentTogetherText}" FontSize="11.5" VerticalAlignment="Center" Margin="6,0" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="最后登录" Width="116">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding LastLoginShort}" FontSize="11.5" VerticalAlignment="Center" Margin="4,0" TextTrimming="CharacterEllipsis" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="注册日期" Width="92">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding DateJoinedShort}" FontSize="11.5" VerticalAlignment="Center" Margin="4,0" TextTrimming="CharacterEllipsis" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="操作" Width="46">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <Button Classes="ghost-btn" Width="26" Height="26" Padding="0" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                        Command="{Binding $parent[UserControl].DataContext.UnfriendSingleCommand}" CommandParameter="{Binding}" ToolTip.Tip="删除好友">
+                  <PathIcon Width="13" Height="13" Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+                </Button>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+        </DataGrid.Columns>
+      </DataGrid>
+    </DockPanel>
+  </Grid>
+</UserControl>

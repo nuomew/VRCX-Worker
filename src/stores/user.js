@@ -675,6 +675,16 @@ export const useUserStore = defineStore('User', () => {
         try {
             const users = cachedUsers;
             const dbNotes = await database.getAllUserNotes();
+            const dbNoteIds = new Set(dbNotes.map((note) => note.userId));
+            for (const [userId, user] of users.entries()) {
+                if (user?.note && !dbNoteIds.has(userId)) {
+                    user.note = '';
+                    const friendCtx = friendStore.friends.get(userId);
+                    if (friendCtx) {
+                        syncFriendSearchIndex(friendCtx);
+                    }
+                }
+            }
             for (const note of dbNotes) {
                 state.notes.set(note.userId, note.note);
                 const user = users.get(note.userId);

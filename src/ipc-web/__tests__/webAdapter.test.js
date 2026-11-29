@@ -3072,6 +3072,58 @@ describe('WEB cloud adapter (stateless)', () => {
         expect(enJson.default.cloud_hub.settings.restoring_session).toBeTruthy();
         expect(zhCnJson.default.cloud_hub.settings.restoring_session).toBeTruthy();
         expect(zhTwJson.default.cloud_hub.settings.restoring_session).toBeTruthy();
+
+        // 8. Trilingual parity, placeholder parity, and unified "Sync Key" regression guard across cloud_hub
+        const extractPlaceholders = (str) => (String(str).match(/\{[a-zA-Z0-9_]+\}/g) || []).sort();
+        const assertSectionParity = (sectionKey) => {
+            const enSec = enJson.default.cloud_hub[sectionKey];
+            const cnSec = zhCnJson.default.cloud_hub[sectionKey];
+            const twSec = zhTwJson.default.cloud_hub[sectionKey];
+            const keys = Object.keys(enSec).sort();
+            expect(Object.keys(cnSec).sort()).toEqual(keys);
+            expect(Object.keys(twSec).sort()).toEqual(keys);
+            for (const k of keys) {
+                expect(typeof enSec[k]).toBe('string');
+                expect(enSec[k].length).toBeGreaterThan(0);
+                expect(cnSec[k].length).toBeGreaterThan(0);
+                expect(twSec[k].length).toBeGreaterThan(0);
+                expect(extractPlaceholders(cnSec[k])).toEqual(extractPlaceholders(enSec[k]));
+                expect(extractPlaceholders(twSec[k])).toEqual(extractPlaceholders(enSec[k]));
+            }
+        };
+        for (const sec of ['tabs', 'devices', 'desktop', 'settings', 'commands']) {
+            assertSectionParity(sec);
+        }
+        for (const rootKey of [
+            'status_bar_online',
+            'status_bar_idle',
+            'total_uptime_tooltip',
+            'agent_online',
+            'agent_synced',
+            'agent_idle'
+        ]) {
+            expect(typeof enJson.default.cloud_hub[rootKey]).toBe('string');
+            expect(enJson.default.cloud_hub[rootKey].length).toBeGreaterThan(0);
+            expect(zhCnJson.default.cloud_hub[rootKey].length).toBeGreaterThan(0);
+            expect(zhTwJson.default.cloud_hub[rootKey].length).toBeGreaterThan(0);
+            expect(extractPlaceholders(zhCnJson.default.cloud_hub[rootKey])).toEqual(
+                extractPlaceholders(enJson.default.cloud_hub[rootKey])
+            );
+            expect(extractPlaceholders(zhTwJson.default.cloud_hub[rootKey])).toEqual(
+                extractPlaceholders(enJson.default.cloud_hub[rootKey])
+            );
+        }
+        expect(zhCnJson.default.cloud_hub.tabs.devices).toBe('同步密钥');
+        expect(zhTwJson.default.cloud_hub.tabs.devices).toBe('同步金鑰');
+        expect(enJson.default.cloud_hub.tabs.devices).toBe('Sync Key');
+        expect(zhCnJson.default.cloud_hub.devices.heading).toContain('同步密钥');
+        expect(zhCnJson.default.cloud_hub.devices.desc).not.toContain('仅控制');
+        expect(zhCnJson.default.cloud_hub.devices.sync_interval_label).not.toContain('仅控制');
+        expect(zhCnJson.default.cloud_hub.desktop.key_label).toContain('通用');
+        expect(zhCnJson.default.cloud_hub.settings.hub_desc).toContain('同步密钥');
+        expect(enJson.default.cloud_hub.desktop.minimize_tray_desc).not.toContain('WebView2');
+        expect(zhCnJson.default.cloud_hub.commands.no_online_sync_client).toContain('同步密钥');
+        expect(enJson.default.cloud_hub.commands.no_online_sync_client).toContain('Sync Key');
     });
 
     it('hydrates friendPresenceTimes from /api/bootstrap, propagates $online_for/$location_at through RSS sync, clears them on offline, and passes lastPresence in getUserStats', async () => {

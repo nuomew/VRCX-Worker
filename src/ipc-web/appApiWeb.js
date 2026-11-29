@@ -1,5 +1,6 @@
 import { cloudFetch, onCloudGameLogEvent } from './apiClient.js';
 import { bootstrapCache, flushStorageNow, scheduleStoragePatch } from './bootstrapCache.js';
+import { clearWebSwrCache } from './webSwrCache.js';
 import {
     cloudState,
     getAggregatedGameState,
@@ -7,6 +8,15 @@ import {
     isAnyAgentOnline,
     syncGameRunningBridge
 } from './cloudState.js';
+import {
+    desktopNativeClearCache,
+    desktopNativeLaunchVrc,
+    desktopNativeOpenFolder,
+    desktopNativeProbeGameState,
+    desktopNativeQuitVrc,
+    desktopNativeUpdateDiscord,
+    desktopNativeWindowAction
+} from './desktopBridge.js';
 import {
     clearActiveCloudGameLogRowMeta,
     clearCloudActivitySyncStateCache,
@@ -504,7 +514,11 @@ export function createVrcxStorageBridge() {
             for (const k of Object.keys(bootstrapCache.storage)) {
                 scheduleStoragePatch(k, null);
             }
-            await flushStorageNow();
+            try {
+                await flushStorageNow();
+            } finally {
+                await clearWebSwrCache({ clearUiPrefs: true });
+            }
         },
         async Save() {
             await flushStorageNow();
@@ -615,13 +629,18 @@ export function createDiscordBridge() {
 
     function queueSync() {
         if (syncTimer) clearTimeout(syncTimer);
+        const delayMs = cloudState.desktop.active ? 300 : 2500;
         syncTimer = setTimeout(() => {
             syncTimer = null;
+            if (cloudState.desktop.active) {
+                desktopNativeUpdateDiscord({ ...state }).catch(() => {});
+                return;
+            }
             if (!cloudState.authenticated || cloudState.agentsOnline.length === 0) {
                 return;
             }
             dispatchRemoteCommand('discord_update', { ...state });
-        }, 2500);
+        }, delayMs);
     }
 
     return {
@@ -690,10 +709,24 @@ export function createAssetBundleManagerBridge() {
             return '';
         },
         async GetCacheSize() {
+            if (cloudState.desktop.active) {
+                try {
+                    const state = await desktopNativeProbeGameState(true);
+                    if (state && state.cacheSizeBytes !== undefined) {
+                        return Number(state.cacheSizeBytes) || 0;
+                    }
+                } catch {
+                    // Fall back to cached value
+                }
+                return Number(cloudState.desktop.localCacheSizeBytes || 0);
+            }
             const st = getPrimaryAgentState();
             return Number(st?.cacheSizeBytes ?? 0);
         },
         async GetVRChatCacheFullLocation() {
+            if (cloudState.desktop.active) {
+                return cloudState.desktop.localCacheLocation || '';
+            }
             return '';
         },
         async CheckVRChatCache() {
@@ -703,25 +736,43 @@ export function createAssetBundleManagerBridge() {
             const itemId = String(id || '').trim();
             if (!itemId) return;
             const cleanVariant = typeof variant === 'string' ? variant.trim() : '';
+            if (cloudState.desktop.active) {
+                await desktopNativeClearCache('single', itemId, cleanVariant);
+                return;
+            }
             await dispatchRemoteCommand(
                 'clear_cache',
                 cleanVariant ? { scope: 'single', id: itemId, variant: cleanVariant } : { scope: 'single', id: itemId }
             );
         },
         async DeleteAllCache() {
+            if (cloudState.desktop.active) {
+                await desktopNativeClearCache('all');
+                return;
+            }
             await dispatchRemoteCommand('clear_cache', { scope: 'all' });
         }
     };
 }
 
 export function createAppApiBridge() {
-    let zoomLevel = 1;
+    // Upstream VRCX convention: zoom = 0 equals 100% (`Math.round((zoom + 10) * 10)`)
+    let zoomLevel = 0;
 
     const api = {
-        async ShowDevTools() {},
+        async ShowDevTools() {
+            if (cloudState.desktop.active) {
+                await desktopNativeWindowAction('devtools').catch(() => {});
+            }
+        },
         async SetVR() {},
         async SetZoom(val) {
-            zoomLevel = Number(val) || 1;
+            const next = Number(val);
+            zoomLevel = Number.isFinite(next) ? next : 0;
+            if (cloudState.desktop.active) {
+                const factor = Math.min(3, Math.max(0.5, (zoomLevel + 10) / 10));
+                await desktopNativeWindowAction('zoom', factor).catch(() => {});
+            }
         },
         async GetZoom() {
             return zoomLevel;
@@ -749,6 +800,10 @@ export function createAppApiBridge() {
         },
         async ExecuteVrOverlayFunction() {},
         async FocusWindow() {
+            if (cloudState.desktop.active) {
+                await desktopNativeWindowAction('focus').catch(() => {});
+                return;
+            }
             window.focus?.();
         },
         async ChangeTheme() {},
@@ -823,7 +878,47 @@ export function createAppApiBridge() {
             return navigator.language || 'en-US';
         },
         async GetVersion() {
-            return `VRCX Cloud ${typeof VERSION === 'string' ? VERSION : '2026.11'}`;
+            const ver = typeof VERSION === 'string' ? VERSION : '2026.11';
+            return cloudState.desktop.active ? `VRCX Cloud Desktop ${ver}` : `VRCX Cloud ${ver}`;
+        },
+        async OpenVrcPhotosFolder() {
+            if (!cloudState.desktop.active) return false;
+            try {
+                await desktopNativeOpenFolder('vrchat_photos');
+                return true;
+            } catch {
+                return false;
+            }
+        },
+        async OpenVrcScreenshotsFolder() {
+            return this.OpenVrcPhotosFolder();
+        },
+        async OpenVrcxAppDataFolder() {
+            if (!cloudState.desktop.active) return false;
+            try {
+                await desktopNativeOpenFolder('vrcx_data');
+                return true;
+            } catch {
+                return false;
+            }
+        },
+        async OpenVrcAppDataFolder() {
+            if (!cloudState.desktop.active) return false;
+            try {
+                await desktopNativeOpenFolder('vrchat_logs');
+                return true;
+            } catch {
+                return false;
+            }
+        },
+        async OpenVrcxAppDataDirectory() {
+            return this.OpenVrcxAppDataFolder();
+        },
+        async OpenVrchatAppDataDirectory() {
+            return this.OpenVrcAppDataFolder();
+        },
+        async OpenVrchatPhotosDirectory() {
+            return this.OpenVrcPhotosFolder();
         },
         async VrcClosedGracefully() {
             return true;
@@ -836,6 +931,14 @@ export function createAppApiBridge() {
             const raw = String(launchUrl || '').trim();
             if (!raw.startsWith('vrchat://launch?')) return false;
             const urlWithAttach = raw.includes('attach=') ? raw : `${raw}&attach=1`;
+            if (cloudState.desktop.active) {
+                try {
+                    await desktopNativeLaunchVrc(urlWithAttach, false);
+                    return true;
+                } catch {
+                    return false;
+                }
+            }
             return dispatchRemoteCommand('launch_vrc', { launchUrl: urlWithAttach }, { requireOnline: true });
         },
         async StartGame(args) {
@@ -843,6 +946,14 @@ export function createAppApiBridge() {
             const match = rawArgs.match(/vrchat:\/\/launch\?[^\s"']+/);
             if (!match) return false;
             const desktopMode = /(?:^|\s)--no-vr(?:\s|$)/.test(rawArgs);
+            if (cloudState.desktop.active) {
+                try {
+                    await desktopNativeLaunchVrc(match[0], desktopMode);
+                    return true;
+                } catch {
+                    return false;
+                }
+            }
             return dispatchRemoteCommand(
                 'launch_vrc',
                 desktopMode ? { launchUrl: match[0], desktopMode: true } : { launchUrl: match[0] },
@@ -853,10 +964,21 @@ export function createAppApiBridge() {
             return this.StartGame(args);
         },
         async QuitGame() {
+            if (cloudState.desktop.active) {
+                try {
+                    const res = await desktopNativeQuitVrc();
+                    return Number(res?.closedCount ?? 1);
+                } catch {
+                    return 0;
+                }
+            }
             const ok = await dispatchRemoteCommand('quit_vrc', {});
             return ok ? 1 : 0;
         },
         async CheckGameRunning() {
+            if (cloudState.desktop.active) {
+                await desktopNativeProbeGameState(false).catch(() => {});
+            }
             syncGameRunningBridge();
         },
         async IsGameRunning() {

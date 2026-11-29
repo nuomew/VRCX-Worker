@@ -1,0 +1,3187 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using VRCX.Agent.Core;
+using VRCX.Desktop.Models;
+using VRCX.Desktop.Shared;
+using VRCX.SyncPlugin;
+
+namespace VRCX.Desktop.Services;
+
+public sealed class CloudUnauthorizedException : InvalidOperationException
+{
+    public CloudUnauthorizedException(string message) : base(message) { }
+}
+
+/// <summary>
+/// Full native Cloud Worker + Local Direct VRChat API SDK for pure-native `VRCX.Desktop`.
+/// - Authenticates every Cloud Worker call via `Authorization: Bearer <SyncSecret>` + `X-Device-Id` (`authMode: device_key`)
+/// - Loads cloud snapshot via bounded `<10ms` RSS `.js` files (reading pre-fetched local plugin chunks first)
+/// - Routes VRChat API requests directly from this PC via <see cref="LocalVrcDirectClient"/> when `LocalDirectVrcApi=true`
+///   (or falls back seamlessly to Cloud `/api/vrc/execute` when toggled off)
+/// </summary>
+public sealed class CloudWorkerClient : IDisposable
+{
+    private readonly DesktopConfigStore _configStore;
+    private readonly RssJsLocalCache _rssCache;
+    private readonly LocalVrcDirectClient _vrcDirect;
+    private readonly object _httpLock = new();
+    private readonly HttpClient? _injectedCloudHttp;
+    private readonly Action<string> _directUnauthorizedHandler;
+
+    private HttpClient _cloudHttp;
+    private string _proxyFingerprint;
+
+    public CloudWorkerClient(
+        DesktopConfigStore configStore,
+        LocalVrcDirectClient vrcDirect,
+        HttpClient? injectedCloudHttp = null)
+    {
+        _configStore = configStore;
+        _rssCache = new RssJsLocalCache(configStore.RssCacheDirectory);
+        _vrcDirect = vrcDirect;
+        _injectedCloudHttp = injectedCloudHttp;
+        _directUnauthorizedHandler = msg => UnauthorizedResponseDetected?.Invoke(msg);
+        _vrcDirect.CloudUnauthorizedDetected += _directUnauthorizedHandler;
+
+        DesktopConfig cfg = configStore.LoadConfig();
+        _proxyFingerprint = $"{cfg.ProxyEnabled}|{cfg.ProxyAddress?.Trim()}";
+        _cloudHttp = injectedCloudHttp ?? BuildCloudHttpClient(cfg);
+    }
+
+    public LocalVrcDirectClient VrcDirect => _vrcDirect;
+    public RssJsLocalCache RssCache => _rssCache;
+    public event Action<string>? UnauthorizedResponseDetected;
+
+    public void RefreshProxy(DesktopConfig cfg)
+    {
+        _vrcDirect.RefreshProxyIfNeeded(cfg);
+        if (_injectedCloudHttp != null) return;
+        string fp = $"{cfg.ProxyEnabled}|{cfg.ProxyAddress?.Trim()}";
+        lock (_httpLock)
+        {
+            if (string.Equals(fp, _proxyFingerprint, StringComparison.Ordinal)) return;
+            HttpClient old = _cloudHttp;
+            _cloudHttp = BuildCloudHttpClient(cfg);
+            _proxyFingerprint = fp;
+            try { old.Dispose(); } catch { /* ignore */ }
+        }
+    }
+
+    private HttpClient GetCloudHttp(DesktopConfig cfg)
+    {
+        RefreshProxy(cfg);
+        lock (_httpLock) { return _cloudHttp; }
+    }
+
+    public async Task<(bool Ok, string Message, SplitPullResponse? Pull)> TestConnectionAsync(DesktopConfig probeCfg, CancellationToken ct = default)
+    {
+        CloudProbeResult probe = await ProbeAndAuthenticateCloudAsync(probeCfg, ct: ct).ConfigureAwait(false);
+        if (!probe.Ok)
+        {
+            return (false, probe.Message, null);
+        }
+
+        if (!probeCfg.CanRunSyncKey)
+        {
+            return (true, probe.Message, null);
+        }
+
+        DesktopConfig effectiveCfg = probeCfg.Clone();
+        if (!string.IsNullOrWhiteSpace(probe.NormalizedCloudUrl))
+        {
+            effectiveCfg.CloudUrl = probe.NormalizedCloudUrl;
+        }
+
+        HttpClient? owned = null;
+        try
+        {
+            HttpClient client = _injectedCloudHttp ?? (owned = BuildCloudHttpClient(effectiveCfg));
+            var sync = new DualChannelSyncClient(client);
+            try
+            {
+                SplitPullResponse pull = await sync.PullControlAsync(effectiveCfg, claimCommands: false, ct).ConfigureAwait(false);
+                return (true, AgentStrings.FormatTestConnected(pull.DeviceName, SyncScheduleGate.ClampInterval(pull.SyncIntervalSeconds)), pull);
+            }
+            catch
+            {
+                // Older Workers without `/api/agent/sync/pull` still work via Web API session or bootstrap
+                return (true, probe.Message, null);
+            }
+        }
+        finally
+        {
+            owned?.Dispose();
+        }
+    }
+
+    private sealed record CloudHttpSnapshot(
+        HttpStatusCode StatusCode,
+        bool IsSuccessStatusCode,
+        Uri? RedirectLocation,
+        string Body,
+        JObject? Root,
+        JObject? Data,
+        string UpdatedCookies,
+        bool IsHtml,
+        bool IsRedirect);
+
+    /// <summary>
+    /// Verifies Cloud Worker reachability and authentication (Sync Key or Passcode + TOTP/Static Passphrase),
+    /// auto-rebasing mistaken SPA sub-paths to verified same-origin Worker roots without masking HTML/401/5xx errors.
+    /// </summary>
+    public async Task<CloudProbeResult> ProbeAndAuthenticateCloudAsync(
+        DesktopConfig probeCfg,
+        string? passcode = null,
+        string? totp = null,
+        string? staticPasscode = null,
+        CancellationToken ct = default)
+    {
+        if (!HmacSigner.TryNormalizeCloudUrl(probeCfg.CloudUrl, out string baseUrl))
+        {
+            return new CloudProbeResult { Ok = false, Message = AgentStrings.InvalidCloudUrlMessage };
+        }
+        if (probeCfg.ProxyEnabled)
+        {
+            var (proxyOk, _, proxyErr) = ProxyHttpClientFactory.NormalizeAndValidateProxyUri(probeCfg.ProxyAddress);
+            if (!proxyOk)
+            {
+                return new CloudProbeResult { Ok = false, Message = proxyErr };
+            }
+        }
+
+        bool isPasscodeMode = probeCfg.EffectiveCloudAuthMode == DesktopCloudAuthModes.Passcode;
+        string rawSecret = (probeCfg.SyncSecret ?? string.Empty).Trim();
+        if (!isPasscodeMode)
+        {
+            if (string.IsNullOrWhiteSpace(rawSecret))
+            {
+                return new CloudProbeResult { Ok = false, Message = "请输入以 vrcx_sync_ 开头的同步密钥，或切换为云端访问密码登录。" };
+            }
+            if (rawSecret.Length == 6 && rawSecret.All(char.IsDigit))
+            {
+                return new CloudProbeResult { Ok = false, Message = "请填写云端生成的 vrcx_sync_... 同步密钥，而非 6 位一次性配对码。" };
+            }
+            if (!HmacSigner.IsValidSyncSecret(rawSecret))
+            {
+                return new CloudProbeResult { Ok = false, Message = AgentStrings.InvalidSyncSecretMessage };
+            }
+        }
+
+        HttpClient? owned = null;
+        try
+        {
+            HttpClient client = _injectedCloudHttp ?? (owned = BuildCloudHttpClient(probeCfg));
+            DesktopConfig workCfg = probeCfg.Clone();
+            workCfg.CloudUrl = baseUrl;
+            string rebasedUrl = string.Empty;
+
+            // Step 1: Primary Passcode (+ optional env TOTP) login — only run when user provided a primary passcode.
+            // Standalone static passphrase / 2FA gates (e.g. open_setup or existing primary cookie) skip Step 1 so
+            // they never overwrite valid primary sessions or hit PASSCODE_LOGIN_DISABLED.
+            bool step1Succeeded = false;
+            bool totpConsumed = false;
+            if (isPasscodeMode && !string.IsNullOrWhiteSpace(passcode))
+            {
+                var (loginFail, updatedRebase) = await AuthenticatePasscodeStepAsync(client, workCfg, passcode, totp, rebasedUrl, ct).ConfigureAwait(false);
+                rebasedUrl = updatedRebase;
+                if (loginFail != null)
+                {
+                    return loginFail;
+                }
+                step1Succeeded = true;
+                if (!string.IsNullOrWhiteSpace(totp))
+                {
+                    // Never re-submit the exact same TOTP code to /api/auth/2fa/verify in the same probe attempt.
+                    totpConsumed = true;
+                }
+            }
+
+            // Step 2: Query /api/auth/me (sending Bearer + X-Sync-Key in SyncKey mode, Session Cookie in Passcode mode)
+            var (meSnap, meRebase) = await SendSnapshotWithSubpathFallbackAsync(
+                client,
+                workCfg,
+                HttpMethod.Get,
+                "/api/auth/me",
+                null,
+                includeSyncKey: !isPasscodeMode,
+                allowJsonProbeFallback: false,
+                currentRebasedUrl: rebasedUrl,
+                ct).ConfigureAwait(false);
+            rebasedUrl = meRebase;
+
+            string authMode = meSnap.Data?.Value<string>("authMode") ?? string.Empty;
+            bool meAuthed = meSnap.IsSuccessStatusCode && (meSnap.Data?.Value<bool?>("authenticated") ?? false);
+            bool primaryAuthed = meSnap.Data?.Value<bool?>("primaryAuthenticated")
+                                 ?? (string.Equals(authMode, "open_setup", StringComparison.OrdinalIgnoreCase) ||
+                                     step1Succeeded ||
+                                     HasPrimarySessionCookie(workCfg.CloudSessionCookie));
+            bool totpGateEnabled = meSnap.Data?.Value<bool?>("totpGateEnabled") ?? false;
+            bool totpVerified = meSnap.Data?.Value<bool?>("totpVerified") ?? !totpGateEnabled;
+            bool staticGateEnabled = meSnap.Data?.Value<bool?>("staticPasscodeGateEnabled") ?? false;
+            bool staticVerified = meSnap.Data?.Value<bool?>("staticPasscodeVerified") ?? !staticGateEnabled;
+            bool reqTotp = (meSnap.Data?.Value<bool?>("requiresTotp") ?? false) ||
+                           (!meAuthed && totpGateEnabled && !totpVerified);
+            bool reqStatic = !meAuthed && staticGateEnabled && !staticVerified;
+            bool reqPrimaryPass = !meAuthed && !primaryAuthed &&
+                                  string.Equals(authMode, "passcode_session", StringComparison.OrdinalIgnoreCase);
+
+            // Step 2b: Static passphrase verification when enabled (supports both passcode_session and open_setup)
+            if (isPasscodeMode && !meAuthed && primaryAuthed && reqStatic && !string.IsNullOrWhiteSpace(staticPasscode))
+            {
+                string? step2bTotp = totpConsumed ? null : totp;
+                var (verifyOk, recheckSnap, step2bTotpConsumed, verifyFail) = await VerifyStaticPasscodeStepAsync(
+                    client, workCfg, step2bTotp, staticPasscode, authMode, reqPrimaryPass, reqTotp, rebasedUrl, ct).ConfigureAwait(false);
+                if (!verifyOk && verifyFail != null)
+                {
+                    return verifyFail;
+                }
+                if (step2bTotpConsumed)
+                {
+                    totpConsumed = true;
+                }
+                if (recheckSnap != null)
+                {
+                    meSnap = recheckSnap;
+                    if (!meSnap.IsHtml && !meSnap.IsRedirect && (meSnap.IsSuccessStatusCode || meSnap.Data != null))
+                    {
+                        authMode = meSnap.Data?.Value<string>("authMode") ?? authMode;
+                        meAuthed = meSnap.IsSuccessStatusCode && (meSnap.Data?.Value<bool?>("authenticated") ?? false);
+                        primaryAuthed = meSnap.Data?.Value<bool?>("primaryAuthenticated")
+                                        ?? (string.Equals(authMode, "open_setup", StringComparison.OrdinalIgnoreCase) ||
+                                            step1Succeeded ||
+                                            HasPrimarySessionCookie(workCfg.CloudSessionCookie));
+                        totpGateEnabled = meSnap.Data?.Value<bool?>("totpGateEnabled") ?? totpGateEnabled;
+                        totpVerified = meSnap.Data?.Value<bool?>("totpVerified") ?? (meAuthed || !totpGateEnabled);
+                        staticGateEnabled = meSnap.Data?.Value<bool?>("staticPasscodeGateEnabled") ?? staticGateEnabled;
+                        staticVerified = meSnap.Data?.Value<bool?>("staticPasscodeVerified") ?? (meAuthed || !staticGateEnabled);
+                        reqTotp = (meSnap.Data?.Value<bool?>("requiresTotp") ?? false) ||
+                                  (!meAuthed && totpGateEnabled && !totpVerified);
+                        reqStatic = !meAuthed && staticGateEnabled && !staticVerified;
+                        reqPrimaryPass = !meAuthed && !primaryAuthed &&
+                                         string.Equals(authMode, "passcode_session", StringComparison.OrdinalIgnoreCase);
+                    }
+                    else
+                    {
+                        meAuthed = false;
+                    }
+                }
+            }
+
+            // Step 2c: Standalone 2FA verification (/api/auth/2fa/verify) when primary auth is satisfied,
+            // previous recheck succeeded cleanly, and the current TOTP code was not already consumed by Step 1 / 2b.
+            if (isPasscodeMode && !meAuthed && primaryAuthed && totpGateEnabled && !totpVerified &&
+                !totpConsumed && !meSnap.IsHtml && !meSnap.IsRedirect &&
+                (meSnap.IsSuccessStatusCode || meSnap.Data != null) &&
+                !string.IsNullOrWhiteSpace(totp))
+            {
+                var (verifyOk, recheckSnap, verifyFail) = await VerifyStandaloneTotpStepAsync(
+                    client, workCfg, totp, authMode, reqPrimaryPass, reqStatic, rebasedUrl, ct).ConfigureAwait(false);
+                if (!verifyOk && verifyFail != null)
+                {
+                    return verifyFail;
+                }
+                if (recheckSnap != null)
+                {
+                    meSnap = recheckSnap;
+                    if (!meSnap.IsHtml && !meSnap.IsRedirect && (meSnap.IsSuccessStatusCode || meSnap.Data != null))
+                    {
+                        authMode = meSnap.Data?.Value<string>("authMode") ?? authMode;
+                        meAuthed = meSnap.IsSuccessStatusCode && (meSnap.Data?.Value<bool?>("authenticated") ?? false);
+                        primaryAuthed = meSnap.Data?.Value<bool?>("primaryAuthenticated")
+                                        ?? (string.Equals(authMode, "open_setup", StringComparison.OrdinalIgnoreCase) ||
+                                            step1Succeeded ||
+                                            HasPrimarySessionCookie(workCfg.CloudSessionCookie));
+                        totpGateEnabled = meSnap.Data?.Value<bool?>("totpGateEnabled") ?? totpGateEnabled;
+                        totpVerified = meSnap.Data?.Value<bool?>("totpVerified") ?? (meAuthed || !totpGateEnabled);
+                        staticGateEnabled = meSnap.Data?.Value<bool?>("staticPasscodeGateEnabled") ?? staticGateEnabled;
+                        staticVerified = meSnap.Data?.Value<bool?>("staticPasscodeVerified") ?? (meAuthed || !staticGateEnabled);
+                        reqTotp = (meSnap.Data?.Value<bool?>("requiresTotp") ?? false) ||
+                                  (!meAuthed && totpGateEnabled && !totpVerified);
+                        reqStatic = !meAuthed && staticGateEnabled && !staticVerified;
+                        reqPrimaryPass = !meAuthed && !primaryAuthed &&
+                                         string.Equals(authMode, "passcode_session", StringComparison.OrdinalIgnoreCase);
+                    }
+                    else
+                    {
+                        meAuthed = false;
+                    }
+                }
+            }
+
+            if (!meAuthed)
+            {
+                if (meSnap.IsHtml || meSnap.IsRedirect)
+                {
+                    return new CloudProbeResult
+                    {
+                        Ok = false,
+                        Unauthorized = false,
+                        RequiresPasscode = isPasscodeMode,
+                        NormalizedCloudUrl = rebasedUrl,
+                        AuthMode = authMode,
+                        Message = BuildHtmlBlockedMessage(meSnap)
+                    };
+                }
+
+                if (isPasscodeMode)
+                {
+                    if (!meSnap.IsSuccessStatusCode && meSnap.Data == null)
+                    {
+                        bool is401 = meSnap.StatusCode == HttpStatusCode.Unauthorized;
+                        return new CloudProbeResult
+                        {
+                            Ok = false,
+                            Unauthorized = is401,
+                            RequiresPasscode = is401 || !primaryAuthed,
+                            RequiresTotp = reqTotp,
+                            RequiresStaticPasscode = reqStatic,
+                            NormalizedCloudUrl = rebasedUrl,
+                            AuthMode = authMode,
+                            SessionCookie = is401 ? string.Empty : workCfg.CloudSessionCookie,
+                            Message = is401
+                                ? "云端访问会话已失效（401），请重新输入访问密码。"
+                                : $"云端服务暂时异常（HTTP {(int)meSnap.StatusCode}），请稍后重试。"
+                        };
+                    }
+
+                    string passcodeGateMsg = string.Equals(authMode, "cloudflare_access", StringComparison.OrdinalIgnoreCase) && !primaryAuthed
+                        ? "当前云端处于 Cloudflare Access 访问认证模式，无法直接通过密码解锁；请部署最新云端 Worker 后使用通用同步密钥直连，或为接口放行访问策略。"
+                        : string.Equals(authMode, "bearer_token", StringComparison.OrdinalIgnoreCase) && !primaryAuthed
+                            ? "当前云端为管理员令牌模式，不支持密码登录；请切换「同步密钥」模式输入通用同步密钥或管理员令牌直连。"
+                            : primaryAuthed && reqStatic && reqTotp
+                                ? "此云端已同时开启静态安全口令与二步验证（2FA），请填写静态安全口令与 6 位动态验证码后再验证。"
+                                : primaryAuthed && reqStatic
+                                    ? "此云端已开启静态安全口令保护，请填写静态安全口令后再验证。"
+                                    : primaryAuthed && reqTotp
+                                        ? "此云端已开启二步验证（2FA），请填写 6 位动态验证码后再验证。"
+                                        : "云端访问尚未解锁，请输入正确的云端访问密码。";
+
+                    return new CloudProbeResult
+                    {
+                        Ok = false,
+                        Unauthorized = true,
+                        RequiresPasscode = reqPrimaryPass,
+                        RequiresTotp = reqTotp,
+                        RequiresStaticPasscode = reqStatic,
+                        NormalizedCloudUrl = rebasedUrl,
+                        AuthMode = authMode,
+                        SessionCookie = workCfg.CloudSessionCookie,
+                        Message = passcodeGateMsg
+                    };
+                }
+
+                var (agentOk, agentUnauthorized) = await ProbeAgentSyncChannelAsync(client, workCfg, ct).ConfigureAwait(false);
+                return BuildSyncKeyRejectedResult(
+                    meSnap,
+                    authMode,
+                    rawSecret,
+                    reqTotp,
+                    reqStatic,
+                    rebasedUrl,
+                    agentOk,
+                    agentUnauthorized);
+            }
+
+            // Step 3: Verify business/RSS endpoint so closing the gate never leads to post-gate 401/HTML errors
+            return await VerifyBusinessEndpointAsync(client, workCfg, isPasscodeMode, authMode, rebasedUrl, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return new CloudProbeResult { Ok = false, Message = TranslateNetworkException(ex) };
+        }
+        finally
+        {
+            owned?.Dispose();
+        }
+    }
+
+    private async Task<(CloudProbeResult? Failure, string RebasedUrl)> AuthenticatePasscodeStepAsync(
+        HttpClient client,
+        DesktopConfig workCfg,
+        string? passcode,
+        string? totp,
+        string currentRebasedUrl,
+        CancellationToken ct)
+    {
+        var loginBody = new Dictionary<string, object?>
+        {
+            ["trustSeconds"] = 30 * 24 * 3600
+        };
+        if (!string.IsNullOrWhiteSpace(passcode)) loginBody["passcode"] = passcode;
+        if (!string.IsNullOrWhiteSpace(totp)) loginBody["totp"] = totp.Trim();
+
+        var (loginSnap, updatedRebase) = await SendSnapshotWithSubpathFallbackAsync(
+            client,
+            workCfg,
+            HttpMethod.Post,
+            "/api/auth/login",
+            loginBody,
+            includeSyncKey: false,
+            allowJsonProbeFallback: true,
+            currentRebasedUrl,
+            ct).ConfigureAwait(false);
+
+        workCfg.CloudSessionCookie = loginSnap.UpdatedCookies;
+
+        if (loginSnap.IsSuccessStatusCode && loginSnap.Root != null && loginSnap.Root["ok"]?.Value<bool>() != false)
+        {
+            return (null, updatedRebase);
+        }
+
+        if (loginSnap.IsHtml || loginSnap.IsRedirect)
+        {
+            return (new CloudProbeResult
+            {
+                Ok = false,
+                Unauthorized = false,
+                RequiresPasscode = true,
+                NormalizedCloudUrl = updatedRebase,
+                Message = BuildHtmlBlockedMessage(loginSnap)
+            }, updatedRebase);
+        }
+
+        bool reqTotp = false;
+        bool reqStatic = false;
+        string authMode = string.Empty;
+        try
+        {
+            using HttpResponseMessage meRes = await SendCloudHttpAsync(
+                client, workCfg, HttpMethod.Get, workCfg.CloudUrl + "/api/auth/me", null, includeSyncKey: false, ct).ConfigureAwait(false);
+            CloudHttpSnapshot meHint = await CaptureSnapshotAsync(meRes, workCfg.CloudSessionCookie, ct).ConfigureAwait(false);
+            if (meHint.Data != null)
+            {
+                authMode = meHint.Data.Value<string>("authMode") ?? string.Empty;
+                reqTotp = (meHint.Data.Value<bool?>("requiresTotp") ?? false) ||
+                          (meHint.Data.Value<bool?>("totpGateEnabled") ?? false);
+                reqStatic = meHint.Data.Value<bool?>("staticPasscodeGateEnabled") ?? false;
+            }
+        }
+        catch
+        {
+            // Keep login failure response primary if follow-up gate query fails
+        }
+
+        string? errCode = loginSnap.Root?["error"]?["code"]?.Value<string>();
+        string? errRaw = loginSnap.Root?["error"]?["message"]?.Value<string>();
+        string localizedMsg = loginSnap.Root == null
+            ? "云端登录接口返回了异常内容，请确认填入了正确的 VRCX 云端 Worker 地址。"
+            : LocalizeAuthApiError(errCode, errRaw, loginSnap.StatusCode, isStaticGate: false);
+
+        return (new CloudProbeResult
+        {
+            Ok = false,
+            Unauthorized = loginSnap.StatusCode == HttpStatusCode.Unauthorized,
+            RequiresPasscode = true,
+            RequiresTotp = reqTotp,
+            RequiresStaticPasscode = reqStatic,
+            NormalizedCloudUrl = updatedRebase,
+            AuthMode = authMode,
+            SessionCookie = loginSnap.StatusCode == HttpStatusCode.Unauthorized ? string.Empty : workCfg.CloudSessionCookie,
+            Message = localizedMsg
+        }, updatedRebase);
+    }
+
+    private static bool HasPrimarySessionCookie(string? cookieHeader)
+    {
+        if (string.IsNullOrWhiteSpace(cookieHeader)) return false;
+        foreach (string part in cookieHeader.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = part.IndexOf('=');
+            if (eq <= 0) continue;
+            string name = part[..eq].Trim();
+            string val = part[(eq + 1)..].Trim();
+            if (string.Equals(name, "vrcx_cloud_session", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(val))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsPrimaryAuthRequiredError(HttpStatusCode status, string? errCode, string? errRaw)
+    {
+        if (status != HttpStatusCode.Unauthorized) return false;
+        string code = (errCode ?? string.Empty).Trim();
+        string raw = (errRaw ?? string.Empty).Trim();
+        return string.Equals(code, "UNAUTHORIZED", StringComparison.OrdinalIgnoreCase) ||
+               raw.Contains("Primary authentication required", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<(bool Ok, CloudHttpSnapshot? LatestSnapshot, bool TotpConsumed, CloudProbeResult? Failure)> VerifyStaticPasscodeStepAsync(
+        HttpClient client,
+        DesktopConfig workCfg,
+        string? totp,
+        string staticPasscode,
+        string authMode,
+        bool reqPrimaryPass,
+        bool reqTotp,
+        string rebasedUrl,
+        CancellationToken ct)
+    {
+        bool sentTotp = !string.IsNullOrWhiteSpace(totp);
+        var verifyBody = new Dictionary<string, object?>
+        {
+            ["passphrase"] = staticPasscode,
+            ["trustSeconds"] = 30 * 24 * 3600
+        };
+        if (sentTotp) verifyBody["code"] = totp!.Trim();
+
+        CloudHttpSnapshot verifySnap;
+        using (HttpResponseMessage verifyRes = await SendCloudHttpAsync(
+            client, workCfg, HttpMethod.Post, workCfg.CloudUrl + "/api/auth/static-passcode/verify", verifyBody, includeSyncKey: false, ct).ConfigureAwait(false))
+        {
+            verifySnap = await CaptureSnapshotAsync(verifyRes, workCfg.CloudSessionCookie, ct).ConfigureAwait(false);
+        }
+        workCfg.CloudSessionCookie = verifySnap.UpdatedCookies;
+
+        if (!verifySnap.IsSuccessStatusCode || verifySnap.Root == null || verifySnap.Root["ok"]?.Value<bool>() == false)
+        {
+            string? errCode = verifySnap.Root?["error"]?["code"]?.Value<string>();
+            string? errRaw = verifySnap.Root?["error"]?["message"]?.Value<string>();
+            bool primaryExpired = IsPrimaryAuthRequiredError(verifySnap.StatusCode, errCode, errRaw);
+            string vErr = (verifySnap.IsHtml || verifySnap.IsRedirect)
+                ? BuildHtmlBlockedMessage(verifySnap)
+                : primaryExpired
+                    ? "云端主会话已失效，请重新输入云端访问密码后再验证。"
+                    : verifySnap.Root == null
+                        ? $"静态安全口令校验收到非预期响应（HTTP {(int)verifySnap.StatusCode}），请确认云端地址正确。"
+                        : LocalizeAuthApiError(errCode, errRaw, verifySnap.StatusCode, isStaticGate: true);
+            return (false, null, false, new CloudProbeResult
+            {
+                Ok = false,
+                Unauthorized = verifySnap.StatusCode == HttpStatusCode.Unauthorized,
+                RequiresPasscode = primaryExpired || reqPrimaryPass,
+                RequiresTotp = reqTotp,
+                RequiresStaticPasscode = true,
+                NormalizedCloudUrl = rebasedUrl,
+                AuthMode = authMode,
+                SessionCookie = primaryExpired ? string.Empty : workCfg.CloudSessionCookie,
+                Message = vErr
+            });
+        }
+
+        bool totpConsumed = sentTotp && (verifySnap.Data?.Value<bool?>("totpVerified") ?? true);
+        using HttpResponseMessage recheckRes = await SendCloudHttpAsync(
+            client, workCfg, HttpMethod.Get, workCfg.CloudUrl + "/api/auth/me", null, includeSyncKey: false, ct).ConfigureAwait(false);
+        CloudHttpSnapshot recheckSnap = await CaptureSnapshotAsync(recheckRes, workCfg.CloudSessionCookie, ct).ConfigureAwait(false);
+        workCfg.CloudSessionCookie = recheckSnap.UpdatedCookies;
+        return (true, recheckSnap, totpConsumed, null);
+    }
+
+    private async Task<(bool Ok, CloudHttpSnapshot? LatestSnapshot, CloudProbeResult? Failure)> VerifyStandaloneTotpStepAsync(
+        HttpClient client,
+        DesktopConfig workCfg,
+        string totp,
+        string authMode,
+        bool reqPrimaryPass,
+        bool reqStatic,
+        string rebasedUrl,
+        CancellationToken ct)
+    {
+        var verifyBody = new Dictionary<string, object?>
+        {
+            ["code"] = totp.Trim(),
+            ["trustSeconds"] = 30 * 24 * 3600
+        };
+
+        CloudHttpSnapshot verifySnap;
+        using (HttpResponseMessage verifyRes = await SendCloudHttpAsync(
+            client, workCfg, HttpMethod.Post, workCfg.CloudUrl + "/api/auth/2fa/verify", verifyBody, includeSyncKey: false, ct).ConfigureAwait(false))
+        {
+            verifySnap = await CaptureSnapshotAsync(verifyRes, workCfg.CloudSessionCookie, ct).ConfigureAwait(false);
+        }
+        workCfg.CloudSessionCookie = verifySnap.UpdatedCookies;
+
+        if (!verifySnap.IsSuccessStatusCode || verifySnap.Root == null || verifySnap.Root["ok"]?.Value<bool>() == false)
+        {
+            string? errCode = verifySnap.Root?["error"]?["code"]?.Value<string>();
+            string? errRaw = verifySnap.Root?["error"]?["message"]?.Value<string>();
+            bool primaryExpired = IsPrimaryAuthRequiredError(verifySnap.StatusCode, errCode, errRaw);
+            string vErr = (verifySnap.IsHtml || verifySnap.IsRedirect)
+                ? BuildHtmlBlockedMessage(verifySnap)
+                : primaryExpired
+                    ? "云端主会话已失效，请重新输入云端访问密码后再验证。"
+                    : verifySnap.Root == null
+                        ? $"二步验证（2FA）收到非预期响应（HTTP {(int)verifySnap.StatusCode}），请确认云端地址正确。"
+                        : LocalizeAuthApiError(errCode, errRaw, verifySnap.StatusCode, isStaticGate: false);
+            return (false, null, new CloudProbeResult
+            {
+                Ok = false,
+                Unauthorized = verifySnap.StatusCode == HttpStatusCode.Unauthorized,
+                RequiresPasscode = primaryExpired || reqPrimaryPass,
+                RequiresTotp = true,
+                RequiresStaticPasscode = reqStatic,
+                NormalizedCloudUrl = rebasedUrl,
+                AuthMode = authMode,
+                SessionCookie = primaryExpired ? string.Empty : workCfg.CloudSessionCookie,
+                Message = vErr
+            });
+        }
+
+        using HttpResponseMessage recheckRes = await SendCloudHttpAsync(
+            client, workCfg, HttpMethod.Get, workCfg.CloudUrl + "/api/auth/me", null, includeSyncKey: false, ct).ConfigureAwait(false);
+        CloudHttpSnapshot recheckSnap = await CaptureSnapshotAsync(recheckRes, workCfg.CloudSessionCookie, ct).ConfigureAwait(false);
+        workCfg.CloudSessionCookie = recheckSnap.UpdatedCookies;
+        return (true, recheckSnap, null);
+    }
+
+    private async Task<CloudProbeResult> VerifyBusinessEndpointAsync(
+        HttpClient client,
+        DesktopConfig workCfg,
+        bool isPasscodeMode,
+        string authMode,
+        string rebasedUrl,
+        CancellationToken ct)
+    {
+        CloudHttpSnapshot rssSnap;
+        using (HttpResponseMessage rssRes = await SendCloudHttpAsync(
+            client, workCfg, HttpMethod.Get, workCfg.CloudUrl + "/api/desktop/rss/manifest.js", null, includeSyncKey: !isPasscodeMode, ct).ConfigureAwait(false))
+        {
+            rssSnap = await CaptureSnapshotAsync(rssRes, workCfg.CloudSessionCookie, ct).ConfigureAwait(false);
+        }
+
+        if (rssSnap.IsHtml || rssSnap.IsRedirect)
+        {
+            return new CloudProbeResult
+            {
+                Ok = false,
+                Unauthorized = false,
+                NormalizedCloudUrl = rebasedUrl,
+                AuthMode = authMode,
+                Message = BuildHtmlBlockedMessage(rssSnap)
+            };
+        }
+
+        if (rssSnap.IsSuccessStatusCode)
+        {
+            if (!TryIsValidRssManifest(rssSnap.Body))
+            {
+                return new CloudProbeResult
+                {
+                    Ok = false,
+                    Unauthorized = false,
+                    NormalizedCloudUrl = rebasedUrl,
+                    AuthMode = authMode,
+                    Message = "云端 RSS 清单返回内容格式异常（非有效 VRCX 数据脚本），请检查云端地址或中间网关规则。"
+                };
+            }
+            return new CloudProbeResult
+            {
+                Ok = true,
+                NormalizedCloudUrl = rebasedUrl,
+                AuthMode = authMode,
+                SessionCookie = workCfg.CloudSessionCookie,
+                Message = isPasscodeMode ? "已通过云端密码会话连接验证" : "云端连接与同步密钥验证通过"
+            };
+        }
+
+        if (rssSnap.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            bool suggestPasscode = !isPasscodeMode && string.Equals(authMode, "passcode_session", StringComparison.OrdinalIgnoreCase);
+            return new CloudProbeResult
+            {
+                Ok = false,
+                Unauthorized = true,
+                SuggestPasscodeFallback = suggestPasscode,
+                NormalizedCloudUrl = rebasedUrl,
+                AuthMode = authMode,
+                Message = !isPasscodeMode
+                    ? "云端 RSS 数据接口返回 401（线上云端 Worker 尚未部署「同步密钥」通用直通更新），请切换「云端密码 / 安全口令」或先部署最新云端 Worker。"
+                    : "云端会话已过期或未授权（401），请重新验证云端密码或安全口令。"
+            };
+        }
+
+        if (rssSnap.StatusCode == HttpStatusCode.NotFound)
+        {
+            CloudHttpSnapshot bootSnap;
+            using (HttpResponseMessage bootRes = await SendCloudHttpAsync(
+                client, workCfg, HttpMethod.Get, workCfg.CloudUrl + "/api/bootstrap?part=core", null, includeSyncKey: !isPasscodeMode, ct).ConfigureAwait(false))
+            {
+                bootSnap = await CaptureSnapshotAsync(bootRes, workCfg.CloudSessionCookie, ct).ConfigureAwait(false);
+            }
+
+            if (bootSnap.IsHtml || bootSnap.IsRedirect)
+            {
+                return new CloudProbeResult
+                {
+                    Ok = false,
+                    Unauthorized = false,
+                    NormalizedCloudUrl = rebasedUrl,
+                    AuthMode = authMode,
+                    Message = BuildHtmlBlockedMessage(bootSnap)
+                };
+            }
+            if (bootSnap.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                bool suggestPasscode = !isPasscodeMode && string.Equals(authMode, "passcode_session", StringComparison.OrdinalIgnoreCase);
+                return new CloudProbeResult
+                {
+                    Ok = false,
+                    Unauthorized = true,
+                    SuggestPasscodeFallback = suggestPasscode,
+                    NormalizedCloudUrl = rebasedUrl,
+                    AuthMode = authMode,
+                    Message = !isPasscodeMode
+                        ? "云端基础数据接口返回 401，请切换「云端密码 / 安全口令」登录或先部署最新云端 Worker。"
+                        : "云端会话未授权（401），请重新验证密码或安全口令。"
+                };
+            }
+            if (bootSnap.IsSuccessStatusCode && bootSnap.Root != null && bootSnap.Root["ok"]?.Value<bool>() != false)
+            {
+                return new CloudProbeResult
+                {
+                    Ok = true,
+                    IsLegacyWorker = true,
+                    NormalizedCloudUrl = rebasedUrl,
+                    AuthMode = authMode,
+                    SessionCookie = workCfg.CloudSessionCookie,
+                    Message = "已连接云端（兼容模式）"
+                };
+            }
+
+            string? bootErr = bootSnap.Root?["error"]?["message"]?.Value<string>();
+            return new CloudProbeResult
+            {
+                Ok = false,
+                Unauthorized = false,
+                NormalizedCloudUrl = rebasedUrl,
+                AuthMode = authMode,
+                Message = !string.IsNullOrWhiteSpace(bootErr)
+                    ? LocalizeAuthApiError(bootSnap.Root?["error"]?["code"]?.Value<string>(), bootErr, bootSnap.StatusCode, isStaticGate: false)
+                    : bootSnap.Root == null
+                        ? bootSnap.IsSuccessStatusCode
+                            ? "云端基础接口返回了无效数据格式，请核对云端服务状态。"
+                            : $"云端基础接口返回了无效数据格式（HTTP {(int)bootSnap.StatusCode}），请核对云端服务状态。"
+                        : bootSnap.IsSuccessStatusCode
+                            ? "云端基础接口返回未成功状态，请确认云端服务正常运行。"
+                            : $"云端基础接口探测异常（HTTP {(int)bootSnap.StatusCode}），请确认云端服务正常运行。"
+            };
+        }
+
+        return new CloudProbeResult
+        {
+            Ok = false,
+            NormalizedCloudUrl = rebasedUrl,
+            AuthMode = authMode,
+            Message = $"云端业务接口探测异常（HTTP {(int)rssSnap.StatusCode}），请检查云端服务版本。"
+        };
+    }
+
+    private async Task<(CloudHttpSnapshot Snapshot, string ConfirmedRebaseUrl)> SendSnapshotWithSubpathFallbackAsync(
+        HttpClient client,
+        DesktopConfig workCfg,
+        HttpMethod method,
+        string path,
+        object? body,
+        bool includeSyncKey,
+        bool allowJsonProbeFallback,
+        string currentRebasedUrl,
+        CancellationToken ct)
+    {
+        CloudHttpSnapshot first;
+        using (HttpResponseMessage res = await SendCloudHttpAsync(
+            client, workCfg, method, workCfg.CloudUrl + path, body, includeSyncKey, ct).ConfigureAwait(false))
+        {
+            first = await CaptureSnapshotAsync(res, workCfg.CloudSessionCookie, ct).ConfigureAwait(false);
+        }
+
+        bool shouldCheckRoot = TryExtractRootOrigin(workCfg.CloudUrl, out string rootOrigin) &&
+                               (first.IsHtml || first.IsRedirect ||
+                                (allowJsonProbeFallback && !first.IsSuccessStatusCode &&
+                                 first.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.Unauthorized));
+        if (!shouldCheckRoot)
+        {
+            return (first, currentRebasedUrl);
+        }
+
+        DesktopConfig probeRootCfg = workCfg.Clone();
+        probeRootCfg.CloudUrl = rootOrigin;
+        CloudHttpSnapshot rootAuthMe;
+        using (HttpResponseMessage probeRes = await SendCloudHttpAsync(
+            client, probeRootCfg, HttpMethod.Get, rootOrigin + "/api/auth/me", null, includeSyncKey, ct).ConfigureAwait(false))
+        {
+            rootAuthMe = await CaptureSnapshotAsync(probeRes, workCfg.CloudSessionCookie, ct).ConfigureAwait(false);
+        }
+
+        bool rootIsRealWorker = !rootAuthMe.IsHtml && !rootAuthMe.IsRedirect &&
+                                rootAuthMe.Root != null && rootAuthMe.Data != null &&
+                                rootAuthMe.Root["ok"]?.Type == JTokenType.Boolean;
+        if (!rootIsRealWorker)
+        {
+            // Keep original subpath untouched when root origin itself is NOT a verified VRCX Worker API
+            return (first, currentRebasedUrl);
+        }
+
+        workCfg.CloudUrl = rootOrigin;
+        if (method == HttpMethod.Get && string.Equals(path, "/api/auth/me", StringComparison.Ordinal))
+        {
+            return (rootAuthMe, rootOrigin);
+        }
+
+        CloudHttpSnapshot retried;
+        using (HttpResponseMessage retryRes = await SendCloudHttpAsync(
+            client, workCfg, method, rootOrigin + path, body, includeSyncKey, ct).ConfigureAwait(false))
+        {
+            retried = await CaptureSnapshotAsync(retryRes, workCfg.CloudSessionCookie, ct).ConfigureAwait(false);
+        }
+        return (retried, rootOrigin);
+    }
+
+    private static async Task<CloudHttpSnapshot> CaptureSnapshotAsync(
+        HttpResponseMessage res,
+        string existingCookies,
+        CancellationToken ct)
+    {
+        string body = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        JObject? root = TryParseJsonNoDateMutation(body);
+        JObject? data = root?["data"] as JObject;
+        string mergedCookies = MergeSetCookies(existingCookies, res);
+        bool isHtml = LooksLikeHtmlResponse(res, body);
+        bool isRedirect = (int)res.StatusCode is >= 300 and < 400;
+        return new CloudHttpSnapshot(
+            res.StatusCode,
+            res.IsSuccessStatusCode,
+            res.Headers.Location,
+            body,
+            root,
+            data,
+            mergedCookies,
+            isHtml,
+            isRedirect);
+    }
+
+    private static bool TryExtractRootOrigin(string baseUrl, out string rootOrigin)
+    {
+        rootOrigin = string.Empty;
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out Uri? uri))
+        {
+            return false;
+        }
+        rootOrigin = uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+        return !string.IsNullOrEmpty(rootOrigin) &&
+               !string.Equals(rootOrigin, baseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool LooksLikeHtmlResponse(HttpResponseMessage res, string body)
+    {
+        string? mediaType = res.Content.Headers.ContentType?.MediaType;
+        if (string.Equals(mediaType, "text/html", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        string trimmed = (body ?? string.Empty).TrimStart();
+        return trimmed.StartsWith("<!doctype", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.StartsWith("<html", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryIsValidRssManifest(string jsBody)
+    {
+        try
+        {
+            var (_, parsed) = RssJsLocalCache.ParseRssJsPayload(jsBody);
+            return parsed != null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string BuildHtmlBlockedMessage(CloudHttpSnapshot snap)
+    {
+        Uri? loc = snap.RedirectLocation;
+        bool cfAccess = (loc != null && loc.Host.Contains("cloudflareaccess.com", StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrEmpty(snap.Body) &&
+                         (snap.Body.Contains("cloudflareaccess", StringComparison.OrdinalIgnoreCase) ||
+                          snap.Body.Contains("cf-access", StringComparison.OrdinalIgnoreCase)));
+        if (cfAccess)
+        {
+            return "当前云端被 Cloudflare Access 登录墙拦截，原生桌面端无法完成网页登录跳转；请在 Cloudflare Zero Trust 放行 /api/* 接口或改用直通域名。";
+        }
+        if (snap.IsRedirect && loc != null)
+        {
+            string dest = loc.IsAbsoluteUri ? loc.Host : loc.ToString();
+            return $"云端服务重定向至外部地址（{dest}），已安全拦截；请核对云端域名配置。";
+        }
+        return "云端返回了网页 HTML 而非 VRCX API 数据，请确认填入的是云端 Worker 根地址（例如 https://your-worker.workers.dev，勿带具体页面路径）。";
+    }
+
+    private static async Task<(bool Ok, bool Unauthorized)> ProbeAgentSyncChannelAsync(
+        HttpClient client,
+        DesktopConfig workCfg,
+        CancellationToken ct)
+    {
+        try
+        {
+            var probeBody = new Dictionary<string, object?>
+            {
+                ["probeOnly"] = true,
+                ["events"] = Array.Empty<object>(),
+                ["agentVersion"] = "1.0.0"
+            };
+            using var res = await SendCloudHttpAsync(
+                client,
+                workCfg,
+                HttpMethod.Post,
+                workCfg.CloudUrl + "/api/agent/sync",
+                probeBody,
+                includeSyncKey: true,
+                ct).ConfigureAwait(false);
+            string text = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            JObject? json = TryParseJsonNoDateMutation(text);
+            if (res.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                return (false, true);
+            }
+            if (res.IsSuccessStatusCode && json != null && json["ok"]?.Value<bool>() != false)
+            {
+                return (true, false);
+            }
+            string errCode = json?["error"]?["code"]?.Value<string>() ?? string.Empty;
+            bool rejected = errCode.Contains("UNAUTHORIZED", StringComparison.OrdinalIgnoreCase) ||
+                            errCode.Contains("REVOKED", StringComparison.OrdinalIgnoreCase);
+            return (false, rejected);
+        }
+        catch
+        {
+            return (false, false);
+        }
+    }
+
+    private static CloudProbeResult BuildSyncKeyRejectedResult(
+        CloudHttpSnapshot meSnap,
+        string authMode,
+        string rawSecret,
+        bool reqTotp,
+        bool reqStatic,
+        string rebasedUrl,
+        bool agentOk,
+        bool agentUnauthorized)
+    {
+        bool looksLikeLegacy64Hex = !rawSecret.StartsWith("vrcx_sync_", StringComparison.OrdinalIgnoreCase) &&
+                                    rawSecret.Length == 64 &&
+                                    HmacSigner.IsHexString(rawSecret);
+
+        if (!meSnap.IsSuccessStatusCode && meSnap.Data == null)
+        {
+            return new CloudProbeResult
+            {
+                Ok = false,
+                Unauthorized = meSnap.StatusCode == HttpStatusCode.Unauthorized,
+                SuggestPasscodeFallback = false,
+                NormalizedCloudUrl = rebasedUrl,
+                AuthMode = authMode,
+                Message = meSnap.StatusCode == HttpStatusCode.Unauthorized && agentOk
+                    ? "通用同步密钥在同步通道验证有效，但 /api/auth/me 返回 401；请先部署最新云端 Worker 或改用「云端密码 / 安全口令」登录。"
+                    : $"云端服务返回异常状态 HTTP {(int)meSnap.StatusCode}，请确认云端地址与服务状态。"
+            };
+        }
+
+        if (meSnap.Root == null || meSnap.Data == null)
+        {
+            return new CloudProbeResult
+            {
+                Ok = false,
+                Unauthorized = false,
+                NormalizedCloudUrl = rebasedUrl,
+                AuthMode = authMode,
+                Message = "云端返回了非标准 JSON 响应，请确认填入的地址是否为有效的 VRCX 云端 Worker 地址。"
+            };
+        }
+
+        if (looksLikeLegacy64Hex && string.Equals(authMode, "passcode_session", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CloudProbeResult
+            {
+                Ok = false,
+                Unauthorized = true,
+                RequiresPasscode = true,
+                RequiresTotp = reqTotp,
+                RequiresStaticPasscode = reqStatic,
+                SuggestPasscodeFallback = true,
+                NormalizedCloudUrl = rebasedUrl,
+                AuthMode = authMode,
+                Message = "检测到您输入了类似旧版 64 位配对设备密钥，请使用在网页端「云端中心 -> 同步密钥」生成的 vrcx_sync_ 开头通用同步密钥，或改用云端密码登录。"
+            };
+        }
+
+        if (string.Equals(authMode, "passcode_session", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CloudProbeResult
+            {
+                Ok = false,
+                Unauthorized = true,
+                RequiresPasscode = true,
+                RequiresTotp = reqTotp,
+                RequiresStaticPasscode = reqStatic,
+                SuggestPasscodeFallback = true,
+                NormalizedCloudUrl = rebasedUrl,
+                AuthMode = authMode,
+                Message = agentOk
+                    ? "通用同步密钥有效，但当前线上云端 Worker 尚未部署「同步密钥」通用直通更新；已为您切换至云端密码登录，输入访问密码即可进入（或先部署最新云端 Worker）。"
+                    : "当前云端开启了访问密码保护，且同步密钥未能在网页鉴权接口生效；请改用云端密码登录，或确认已部署最新云端 Worker 与有效密钥。"
+            };
+        }
+
+        if (string.Equals(authMode, "device_key", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CloudProbeResult
+            {
+                Ok = false,
+                Unauthorized = true,
+                NormalizedCloudUrl = rebasedUrl,
+                AuthMode = authMode,
+                Message = agentOk
+                    ? "该密钥仅支持旧版 Agent HMAC 协议，无法直通通用业务接口；请在网页端「云端中心 -> 同步密钥」重新生成 vrcx_sync_ 开头的通用同步密钥。"
+                    : looksLikeLegacy64Hex
+                        ? "检测到 64 位旧版配对密钥未通过校验，请在网页端「云端中心 -> 同步密钥」重新生成以 vrcx_sync_ 开头的通用同步密钥。"
+                        : "同步密钥无效或已在云端吊销，请前往网页端「云端中心 -> 同步密钥」重新生成 vrcx_sync_ 开头的通用同步密钥（或核对服务端环境变量配置）。"
+            };
+        }
+
+        if (string.Equals(authMode, "cloudflare_access", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CloudProbeResult
+            {
+                Ok = false,
+                Unauthorized = true,
+                NormalizedCloudUrl = rebasedUrl,
+                AuthMode = authMode,
+                Message = agentOk
+                    ? "通用同步密钥在同步通道验证有效，但当前线上云端 Worker 仍为旧版 Cloudflare Access 模式（尚未部署「同步密钥」通用直通更新）；请先部署最新云端 Worker。"
+                    : "云端当前为 Cloudflare Access 认证模式，未识别到有效的同步密钥或 Access 会话；请确认已部署最新云端 Worker 并核对同步密钥。"
+            };
+        }
+
+        if (string.Equals(authMode, "bearer_token", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CloudProbeResult
+            {
+                Ok = false,
+                Unauthorized = true,
+                NormalizedCloudUrl = rebasedUrl,
+                AuthMode = authMode,
+                Message = agentOk
+                    ? "通用同步密钥在同步通道验证有效，但当前线上云端 Worker 仍为旧版管理员令牌模式（尚未部署「同步密钥」通用直通更新）；请先部署最新云端 Worker。"
+                    : "云端当前为管理员令牌模式，填写的同步密钥未通过认证；请核对同步密钥或管理员令牌配置。"
+            };
+        }
+
+        if (string.Equals(authMode, "open_setup", StringComparison.OrdinalIgnoreCase) && (reqStatic || reqTotp))
+        {
+            return new CloudProbeResult
+            {
+                Ok = false,
+                Unauthorized = true,
+                RequiresPasscode = false,
+                RequiresTotp = reqTotp,
+                RequiresStaticPasscode = reqStatic,
+                SuggestPasscodeFallback = true,
+                NormalizedCloudUrl = rebasedUrl,
+                AuthMode = authMode,
+                Message = agentOk
+                    ? "通用同步密钥验证有效，但当前线上云端 Worker 尚未部署「同步密钥」通用直通更新；已为您切换至安全口令验证，输入页面静态口令或验证码即可直接登录（部署最新云端 Worker 后可直接凭通用同步密钥免密直通）。"
+                    : "当前云端开启了页面安全验证，且填写的同步密钥未通过校验；请先填写静态安全口令或动态验证码登录，或前往网页端「云端中心 -> 同步密钥」核对密钥。"
+            };
+        }
+
+        string modeLabel = string.Equals(authMode, "open_setup", StringComparison.OrdinalIgnoreCase)
+            ? "开放设置模式"
+            : "当前云端认证模式";
+        return new CloudProbeResult
+        {
+            Ok = false,
+            Unauthorized = meSnap.StatusCode == HttpStatusCode.Unauthorized || agentUnauthorized || meSnap.Data != null,
+            NormalizedCloudUrl = rebasedUrl,
+            AuthMode = authMode,
+            Message = agentOk
+                ? $"通用同步密钥在同步通道验证有效，但当前线上云端 Worker（{modeLabel}）尚未部署「同步密钥」通用直通更新；请先部署最新云端 Worker。"
+                : $"云端身份认证未通过（{modeLabel}），请核对同步密钥是否有效以及云端 Worker 是否已部署最新版本。"
+        };
+    }
+
+    private static string LocalizeAuthApiError(string? code, string? rawMsg, HttpStatusCode status, bool isStaticGate)
+    {
+        string c = (code ?? string.Empty).Trim().ToUpperInvariant();
+        string r = (rawMsg ?? string.Empty).Trim();
+        if (c == "INVALID_CREDENTIALS" || r.Contains("Invalid credentials", StringComparison.OrdinalIgnoreCase))
+            return isStaticGate
+                ? "静态安全口令或 6 位动态验证码不正确，请核对后重试。"
+                : "云端访问密码或动态验证码不正确，请核对后重试。";
+        if (c == "TOTP_CODE_REUSED" || r.Contains("already used", StringComparison.OrdinalIgnoreCase))
+            return "该 6 位动态验证码已使用过，请等待下一组新验证码后重试。";
+        if (c == "INVALID_TOTP" || r.Contains("totp", StringComparison.OrdinalIgnoreCase))
+            return "动态验证码（6 位 TOTP）不正确或已过期，请核对后重试。";
+        if (c == "UNAUTHORIZED" || r.Contains("Primary authentication required", StringComparison.OrdinalIgnoreCase))
+            return isStaticGate
+                ? "云端主会话已失效，请重新输入云端访问密码后再验证。"
+                : "云端身份认证未通过（401），请核对密码或同步密钥。";
+        if (c is "INVALID_STATIC_PASSCODE" or "INVALID_PASSPHRASE" ||
+            r.Contains("static passphrase", StringComparison.OrdinalIgnoreCase) ||
+            (isStaticGate && status == HttpStatusCode.Unauthorized))
+            return "静态安全口令不正确，请核对后重试。";
+        if (c == "RATE_LIMITED" || r.Contains("Too many failed", StringComparison.OrdinalIgnoreCase) || status == HttpStatusCode.TooManyRequests)
+            return "失败次数过多，请稍后再试。";
+        if (c == "PASSCODE_LOGIN_DISABLED" || r.Contains("Passcode login is unavailable", StringComparison.OrdinalIgnoreCase))
+            return "当前云端未开启访问密码登录模式，请改用同步密钥直连。";
+        if (c == "FORBIDDEN_ORIGIN" || r.Contains("Cross-origin", StringComparison.OrdinalIgnoreCase))
+            return "跨来源认证请求被云端拦截，请确认填写的云端根地址正确。";
+        if (status == HttpStatusCode.Unauthorized)
+            return "云端身份认证未通过（401），请核对密码或同步密钥。";
+        if (!string.IsNullOrWhiteSpace(r) && ContainsCjk(r))
+            return r;
+        return isStaticGate
+            ? $"静态安全口令校验失败（HTTP {(int)status}），请重试。"
+            : $"云端验证失败（HTTP {(int)status}），请核对密码及服务端状态。";
+    }
+
+    private static string TranslateNetworkException(Exception ex)
+    {
+        if (ex is TaskCanceledException or OperationCanceledException)
+            return "连接云端请求超时或已取消，请检查网络与代理设置后重试。";
+        string msg = ex.Message ?? string.Empty;
+        if (msg.Contains("SSL", StringComparison.OrdinalIgnoreCase) || msg.Contains("TLS", StringComparison.OrdinalIgnoreCase))
+            return "安全加密连接（TLS）建立失败，请检查云端域名、代理配置或本机系统时间。";
+        if (msg.Contains("No such host", StringComparison.OrdinalIgnoreCase) || msg.Contains("Name or service", StringComparison.OrdinalIgnoreCase))
+            return "无法解析云端服务器域名，请检查网络连接或云端地址拼写。";
+        if (msg.Contains("Connection refused", StringComparison.OrdinalIgnoreCase))
+            return "目标主机或本地代理拒绝连接，请检查端口与代理状态。";
+        return ContainsCjk(msg) ? msg : "无法连接到云端服务，请检查网络、代理或云端地址配置。";
+    }
+
+    private static bool ContainsCjk(string s)
+    {
+        foreach (char ch in s)
+        {
+            if (ch >= '\u4E00' && ch <= '\u9FFF') return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Generic authenticated JSON request to Cloud Worker (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`).
+    /// </summary>
+    public async Task<JToken?> CloudRequestAsync(
+        DesktopConfig cfg,
+        HttpMethod method,
+        string pathAndQuery,
+        object? jsonBody = null,
+        CancellationToken ct = default)
+    {
+        if (!cfg.IsConfigured || !HmacSigner.TryNormalizeCloudUrl(cfg.CloudUrl, out string baseUrl))
+        {
+            throw new InvalidOperationException("尚未配置有效的云端连接地址与认证凭据。");
+        }
+
+        using HttpResponseMessage res = await SendCloudHttpAsync(
+            GetCloudHttp(cfg),
+            cfg,
+            method,
+            baseUrl + pathAndQuery,
+            jsonBody,
+            includeSyncKey: cfg.EffectiveCloudAuthMode != DesktopCloudAuthModes.Passcode,
+            ct).ConfigureAwait(false);
+        string text = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        if (LooksLikeHtmlResponse(res, text) || (int)res.StatusCode is >= 300 and < 400)
+        {
+            throw new InvalidOperationException("云端接口返回了网页 HTML 或登录跳转，当前会话可能受限或地址配置异常。");
+        }
+        JObject? root = TryParseJsonNoDateMutation(text);
+        if (res.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            const string msg = "云端身份凭证已失效（401），请重新验证同步密钥或访问密码。";
+            UnauthorizedResponseDetected?.Invoke(msg);
+            throw new CloudUnauthorizedException(msg);
+        }
+        if (res.IsSuccessStatusCode && root == null && !string.IsNullOrWhiteSpace(text))
+        {
+            throw new InvalidOperationException("云端接口返回了非 JSON 数据内容，无法解析业务响应。");
+        }
+        if (!res.IsSuccessStatusCode || root?["ok"]?.Value<bool>() == false)
+        {
+            string? code = root?["error"]?["code"]?.Value<string>();
+            string? rawErr = root?["error"]?["message"]?.Value<string>();
+            string msg = LocalizeAuthApiError(code, rawErr, res.StatusCode, isStaticGate: false);
+            throw new InvalidOperationException(msg);
+        }
+        return root?["data"];
+    }
+
+    /// <summary>
+    /// Executes a VRChat API request either directly from this Windows PC (`LocalDirectVrcApi=true`)
+    /// or via Cloud Worker `/api/vrc/execute` when toggled off.
+    /// </summary>
+    public async Task<(int Status, string Data, string Route)> ExecuteVrchatApiAsync(
+        DesktopConfig cfg,
+        string url,
+        string method = "GET",
+        object? body = null,
+        Dictionary<string, string>? headers = null,
+        CancellationToken ct = default)
+    {
+        var opts = new JObject
+        {
+            ["url"] = url,
+            ["method"] = method
+        };
+        if (body != null)
+        {
+            opts["body"] = JToken.FromObject(body);
+        }
+        if (headers != null && headers.Count > 0)
+        {
+            opts["headers"] = JObject.FromObject(headers);
+        }
+
+        if (cfg.LocalDirectVrcApi)
+        {
+            JObject res = await _vrcDirect.ExecuteDirectAsync(cfg, opts, ct).ConfigureAwait(false);
+            return (
+                res.Value<int?>("status") ?? -1,
+                res.Value<string>("data") ?? string.Empty,
+                "desktop_local_direct"
+            );
+        }
+
+        JToken? cloudRes = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/vrc/execute", opts, ct).ConfigureAwait(false);
+        return (
+            cloudRes?["status"]?.Value<int?>() ?? -1,
+            cloudRes?["data"]?.Value<string>() ?? string.Empty,
+            cloudRes?["route"]?.Value<string>() ?? "cloud_direct"
+        );
+    }
+
+    /// <summary>
+    /// Instantaneous local cache hydration from pre-fetched RSS `.js` chunks saved by `VRCX.SyncPlugin` (0 network latency).
+    /// </summary>
+    public RssSnapshotBundle? TryLoadLocalCachedRssSnapshot()
+    {
+        if (!_rssCache.TryReadManifestJs(out string manifestJs)) return null;
+        try
+        {
+            var (_, manifest) = RssJsLocalCache.ParseRssJsPayload(manifestJs);
+            var bundle = new RssSnapshotBundle
+            {
+                Changed = true,
+                SyncedAt = manifest.Value<string>("syncedAt") ?? string.Empty,
+                SyncIntervalSeconds = manifest.Value<int?>("syncIntervalSeconds") ?? 60,
+                WebSyncIntervalSeconds = manifest.Value<int?>("webSyncIntervalSeconds") ?? 300
+            };
+
+            if (manifest.Value<bool?>("singleShot") == true && manifest["inline"] is JObject inlineObj)
+            {
+                PopulateFromInlineOrChunks(bundle, inlineObj, null);
+                bundle.ChunksFetched = 1;
+                return bundle;
+            }
+
+            if (manifest["chunks"] is JArray chunkArr)
+            {
+                int loaded = 0;
+                foreach (JToken desc in chunkArr)
+                {
+                    string? key = desc["key"]?.Value<string>();
+                    string? kind = desc["kind"]?.Value<string>();
+                    if (!RssJsLocalCache.IsSafeChunkKey(key)) continue;
+                    if (_rssCache.TryReadChunkJs(key!, out string chunkJs))
+                    {
+                        var (_, chunkObj) = RssJsLocalCache.ParseRssJsPayload(chunkJs);
+                        MergeRssChunk(bundle, kind ?? string.Empty, chunkObj);
+                        loaded++;
+                    }
+                }
+                bundle.ChunksFetched = loaded;
+                if (loaded > 0) return bundle;
+            }
+        }
+        catch
+        {
+            // Ignore malformed cache
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Pulls cloud snapshot via bounded `<10ms` RSS `.js` manifest + multi-chunk `.js` files
+    /// (single-shot inline when small, bounded parallel chunks when large).
+    /// </summary>
+    public async Task<RssSnapshotBundle> PullRssJsSnapshotAsync(
+        DesktopConfig cfg,
+        string? sinceSyncedAt = null,
+        bool forceSync = false,
+        CancellationToken ct = default)
+    {
+        if (!cfg.IsConfigured || !DualChannelSyncClient.TryNormalizeCloudUrl(cfg.CloudUrl, out string baseUrl))
+        {
+            throw new InvalidOperationException("Cloud URL and Sync Key are not configured.");
+        }
+
+        string path = forceSync
+            ? "/api/desktop/rss/sync.js"
+            : string.IsNullOrWhiteSpace(sinceSyncedAt)
+                ? "/api/desktop/rss/manifest.js"
+                : "/api/desktop/rss/manifest.js?since=" + Uri.EscapeDataString(sinceSyncedAt);
+
+        bool includeSyncKey = cfg.EffectiveCloudAuthMode != DesktopCloudAuthModes.Passcode;
+        using HttpResponseMessage res = await SendCloudHttpAsync(
+            GetCloudHttp(cfg),
+            cfg,
+            forceSync ? HttpMethod.Post : HttpMethod.Get,
+            baseUrl + path,
+            forceSync ? new { } : null,
+            includeSyncKey,
+            ct).ConfigureAwait(false);
+        string manifestJs = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        if (res.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            const string msg = "云端同步清单鉴权失效（401），请重新验证同步密钥或访问密码。";
+            UnauthorizedResponseDetected?.Invoke(msg);
+            throw new CloudUnauthorizedException(msg);
+        }
+        if (res.StatusCode == HttpStatusCode.NotFound)
+        {
+            return await PullLegacyFallbackSnapshotAsync(cfg, ct).ConfigureAwait(false);
+        }
+        if (!res.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"云端同步清单拉取失败（HTTP {(int)res.StatusCode}）");
+        }
+        if (LooksLikeHtmlResponse(res, manifestJs))
+        {
+            throw new InvalidOperationException("云端同步清单返回了网页 HTML 而非数据脚本，请检查云端地址或访问限制。");
+        }
+
+        var (_, manifest) = RssJsLocalCache.ParseRssJsPayload(manifestJs);
+        bool changed = manifest.Value<bool?>("changed") ?? false;
+        string syncedAt = manifest.Value<string>("syncedAt") ?? string.Empty;
+        bool singleShot = manifest.Value<bool?>("singleShot") ?? false;
+
+        var bundle = new RssSnapshotBundle
+        {
+            Changed = changed,
+            SyncedAt = syncedAt,
+            SyncIntervalSeconds = manifest.Value<int?>("syncIntervalSeconds") ?? 60,
+            WebSyncIntervalSeconds = manifest.Value<int?>("webSyncIntervalSeconds") ?? 300
+        };
+        if (!changed)
+        {
+            return bundle;
+        }
+
+        var chunkDescriptors = new List<(string Key, string Kind, string Url)>();
+        if (manifest["chunks"] is JArray chunksArr)
+        {
+            foreach (JToken c in chunksArr)
+            {
+                string? key = c["key"]?.Value<string>();
+                string? kind = c["kind"]?.Value<string>();
+                string? url = c["url"]?.Value<string>();
+                if (RssJsLocalCache.IsSafeChunkKey(key) && !string.IsNullOrWhiteSpace(url))
+                {
+                    chunkDescriptors.Add((key!, kind ?? string.Empty, url!));
+                }
+            }
+        }
+
+        _rssCache.PruneStaleChunks(chunkDescriptors.Select(x => x.Key));
+        _rssCache.SaveManifestAndMeta(manifestJs, new RssJsCacheMeta
+        {
+            SyncedAt = syncedAt,
+            Version = manifest.Value<string>("version") ?? syncedAt,
+            SingleShot = singleShot,
+            ChunkKeys = chunkDescriptors.Select(x => x.Key).ToList()
+        });
+
+        if (singleShot && manifest["inline"] is JObject inlineObj)
+        {
+            PopulateFromInlineOrChunks(bundle, inlineObj, null);
+            bundle.ChunksFetched = 1;
+            return bundle;
+        }
+
+        // Fetch bounded `.js` chunks with concurrency 2 so Worker CPU stays strictly <10ms per request
+        using var gate = new SemaphoreSlim(2, 2);
+        var chunkResults = new JObject?[chunkDescriptors.Count];
+        Task[] tasks = chunkDescriptors.Select(async (desc, idx) =>
+        {
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                string chunkJs;
+                using HttpResponseMessage cRes = await SendCloudHttpAsync(
+                    GetCloudHttp(cfg),
+                    cfg,
+                    HttpMethod.Get,
+                    baseUrl + desc.Url,
+                    null,
+                    includeSyncKey,
+                    ct).ConfigureAwait(false);
+                chunkJs = await cRes.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                if (cRes.StatusCode == HttpStatusCode.Unauthorized)
+                {
+                    const string msg = "云端同步分片鉴权失效（401），请重新验证同步密钥或访问密码。";
+                    UnauthorizedResponseDetected?.Invoke(msg);
+                    throw new CloudUnauthorizedException(msg);
+                }
+                if (cRes.IsSuccessStatusCode && !LooksLikeHtmlResponse(cRes, chunkJs))
+                {
+                    _rssCache.SaveChunkJs(desc.Key, chunkJs);
+                    var (_, parsed) = RssJsLocalCache.ParseRssJsPayload(chunkJs);
+                    chunkResults[idx] = parsed;
+                }
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }).ToArray();
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+
+        int fetched = 0;
+        for (int i = 0; i < chunkDescriptors.Count; i++)
+        {
+            if (chunkResults[i] != null)
+            {
+                MergeRssChunk(bundle, chunkDescriptors[i].Kind, chunkResults[i]!);
+                fetched++;
+            }
+        }
+        bundle.ChunksFetched = fetched;
+        return bundle;
+    }
+
+    // --- VRChat Auth & Profile ---
+    public async Task<(bool Ok, bool RequiresTwoFactor, string TwoFactorType, CurrentUserProfile? User, string Message)> LoginVrchatAsync(
+        DesktopConfig cfg, string username, string password, CancellationToken ct = default)
+    {
+        string basic = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{Uri.EscapeDataString(username)}:{Uri.EscapeDataString(password)}"));
+        var (status, data, _) = await ExecuteVrchatApiAsync(
+            cfg,
+            "https://api.vrchat.cloud/api/1/auth/user",
+            "GET",
+            headers: new Dictionary<string, string> { ["Authorization"] = "Basic " + basic },
+            ct: ct).ConfigureAwait(false);
+
+        if (status != 200)
+        {
+            return (false, false, string.Empty, null, ExtractVrcErrorMessage(data, status));
+        }
+
+        JObject? obj = TryParseJsonNoDateMutation(data);
+        if (obj?["requiresTwoFactorAuth"] is JArray twoFa && twoFa.Count > 0)
+        {
+            string kind = twoFa.Select(t => t.Value<string>()).FirstOrDefault(s => !string.IsNullOrEmpty(s)) ?? "totp";
+            return (true, true, kind, null, $"Requires {kind} verification code.");
+        }
+
+        return (true, false, string.Empty, ParseCurrentUser(obj), "Signed in.");
+    }
+
+    public async Task<(bool Ok, CurrentUserProfile? User, string Message)> VerifyVrchatTwoFactorAsync(
+        DesktopConfig cfg, string twoFactorType, string code, CancellationToken ct = default)
+    {
+        string endpoint = twoFactorType.Equals("emailOtp", StringComparison.OrdinalIgnoreCase)
+            ? "https://api.vrchat.cloud/api/1/auth/twofactorauth/emailotp/verify"
+            : twoFactorType.Equals("otp", StringComparison.OrdinalIgnoreCase)
+                ? "https://api.vrchat.cloud/api/1/auth/twofactorauth/otp/verify"
+                : "https://api.vrchat.cloud/api/1/auth/twofactorauth/totp/verify";
+
+        var (status, data, _) = await ExecuteVrchatApiAsync(cfg, endpoint, "POST", new { code = code.Trim() }, ct: ct).ConfigureAwait(false);
+        if (status != 200)
+        {
+            return (false, null, ExtractVrcErrorMessage(data, status));
+        }
+        CurrentUserProfile? user = await FetchCurrentVrchatUserAsync(cfg, ct).ConfigureAwait(false);
+        return (user != null, user, user != null ? "2FA verified." : "Verified, failed to load user profile.");
+    }
+
+    public async Task<CurrentUserProfile?> FetchCurrentVrchatUserAsync(DesktopConfig cfg, CancellationToken ct = default)
+    {
+        var (status, data, _) = await ExecuteVrchatApiAsync(cfg, "https://api.vrchat.cloud/api/1/auth/user", "GET", ct: ct).ConfigureAwait(false);
+        if (status != 200) return null;
+        JObject? obj = TryParseJsonNoDateMutation(data);
+        if (obj == null || obj["requiresTwoFactorAuth"] != null) return null;
+        return ParseCurrentUser(obj);
+    }
+
+    public async Task<List<FriendItem>> FetchVrchatFriendsDirectAsync(DesktopConfig cfg, bool offline, CancellationToken ct = default)
+    {
+        var list = new List<FriendItem>();
+        int offset = 0;
+        const int pageSize = 100;
+        for (int page = 0; page < 15; page++)
+        {
+            string url = $"https://api.vrchat.cloud/api/1/auth/user/friends?offline={(offline ? "true" : "false")}&n={pageSize}&offset={offset}";
+            var (status, data, _) = await ExecuteVrchatApiAsync(cfg, url, "GET", ct: ct).ConfigureAwait(false);
+            if (status != 200) break;
+            JArray? arr = TryParseArrayNoDateMutation(data);
+            if (arr == null || arr.Count == 0) break;
+            foreach (JToken t in arr)
+            {
+                if (t is JObject fo) list.Add(ParseFriendObject(fo));
+            }
+            if (arr.Count < pageSize) break;
+            offset += pageSize;
+        }
+        return list;
+    }
+
+    public async Task<bool> UpdateOwnVrchatStatusAsync(DesktopConfig cfg, string userId, string status, string statusDescription, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return false;
+        var (code, _, _) = await ExecuteVrchatApiAsync(
+            cfg,
+            $"https://api.vrchat.cloud/api/1/users/{Uri.EscapeDataString(userId)}",
+            "PUT",
+            new { status, statusDescription },
+            ct: ct).ConfigureAwait(false);
+        return code >= 200 && code < 300;
+    }
+
+    public async Task<bool> SelectVrchatAvatarAsync(DesktopConfig cfg, string avatarId, CancellationToken ct = default)
+    {
+        var (code, _, _) = await ExecuteVrchatApiAsync(
+            cfg,
+            $"https://api.vrchat.cloud/api/1/avatars/{Uri.EscapeDataString(avatarId)}/select",
+            "PUT",
+            new { },
+            ct: ct).ConfigureAwait(false);
+        return code >= 200 && code < 300;
+    }
+
+    public async Task<List<AvatarCardItem>> FetchOwnAvatarsAsync(DesktopConfig cfg, string currentAvatarId, CancellationToken ct = default)
+    {
+        var list = new List<AvatarCardItem>();
+        var (code, data, _) = await ExecuteVrchatApiAsync(
+            cfg,
+            "https://api.vrchat.cloud/api/1/avatars?releaseStatus=all&organization=vrchat&sort=updated&order=descending&user=me&n=100&offset=0",
+            "GET",
+            ct: ct).ConfigureAwait(false);
+        if (code != 200) return list;
+        JArray? arr = TryParseArrayNoDateMutation(data);
+        if (arr == null) return list;
+        foreach (JToken t in arr)
+        {
+            if (t is not JObject o) continue;
+            string id = o.Value<string>("id") ?? string.Empty;
+            var plats = new List<string>();
+            if (o["unityPackages"] is JArray upArr)
+            {
+                foreach (JToken up in upArr)
+                {
+                    string? p = up["platform"]?.Value<string>();
+                    if (string.Equals(p, "standalonewindows", StringComparison.OrdinalIgnoreCase) && !plats.Contains("PC")) plats.Add("PC");
+                    else if (string.Equals(p, "android", StringComparison.OrdinalIgnoreCase) && !plats.Contains("Android")) plats.Add("Android");
+                    else if (string.Equals(p, "ios", StringComparison.OrdinalIgnoreCase) && !plats.Contains("iOS")) plats.Add("iOS");
+                }
+            }
+            if (plats.Count == 0) plats.Add("PC");
+            list.Add(new AvatarCardItem
+            {
+                Id = id,
+                Name = o.Value<string>("name") ?? id,
+                AuthorName = o.Value<string>("authorName") ?? string.Empty,
+                ReleaseStatus = o.Value<string>("releaseStatus") ?? string.Empty,
+                PlatformsLabel = string.Join(" / ", plats),
+                UpdatedAt = o.Value<string>("updated_at") ?? o.Value<string>("created_at") ?? string.Empty,
+                Description = o.Value<string>("description") ?? string.Empty,
+                ThumbnailUrl = o.Value<string>("thumbnailImageUrl") ?? o.Value<string>("imageUrl") ?? string.Empty,
+                IsCurrent = string.Equals(id, currentAvatarId, StringComparison.Ordinal)
+            });
+        }
+        return list;
+    }
+
+    public async Task<List<SearchResultCard>> SearchVrchatAsync(
+        DesktopConfig cfg,
+        string kind,
+        string query,
+        CancellationToken ct = default,
+        int offset = 0,
+        bool sortByLastLogin = false,
+        bool includeLabs = false,
+        string worldTag = "",
+        string avatarProvider = "avtrdb")
+    {
+        var list = new List<SearchResultCard>();
+        string trimmed = (query ?? string.Empty).Trim();
+        string q = Uri.EscapeDataString(trimmed);
+        if (string.IsNullOrWhiteSpace(q)) return list;
+
+        string normalizedKind = (kind ?? "user").Trim().ToLowerInvariant();
+        if (normalizedKind == "avatar")
+        {
+            if (string.Equals(avatarProvider, "vrchat", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(avatarProvider, "vrcdb", StringComparison.OrdinalIgnoreCase))
+            {
+                int safeAvatarOffset = Math.Max(0, offset);
+                string vrcAvatarUrl = $"https://api.vrchat.cloud/api/1/avatars?releaseStatus=public&search={q}&n=24&offset={safeAvatarOffset}";
+                var (vrcCode, vrcData, _) = await ExecuteVrchatApiAsync(cfg, vrcAvatarUrl, "GET", ct: ct).ConfigureAwait(false);
+                if (vrcCode == 200)
+                {
+                    JArray? vrcArr = TryParseArrayNoDateMutation(vrcData);
+                    if (vrcArr != null)
+                    {
+                        foreach (JToken t in vrcArr)
+                        {
+                            if (t is not JObject o) continue;
+                            list.Add(new SearchResultCard
+                            {
+                                Kind = "avatar",
+                                Id = o.Value<string>("id") ?? string.Empty,
+                                Name = o.Value<string>("name") ?? string.Empty,
+                                Subtitle = $"作者：{o.Value<string>("authorName") ?? "-"} · VRChat 公开库",
+                                Extra = o.Value<string>("description") ?? string.Empty,
+                                ThumbnailUrl = o.Value<string>("thumbnailImageUrl") ?? o.Value<string>("imageUrl") ?? string.Empty
+                            });
+                        }
+                    }
+                }
+                return list;
+            }
+
+            int page = Math.Max(0, offset / 24);
+            var avatars = await SearchPublicAvatarsAsync(cfg, trimmed, "all", "all", page, ct).ConfigureAwait(false);
+            foreach (PublicAvatarSearchCard a in avatars.Take(24))
+            {
+                list.Add(new SearchResultCard
+                {
+                    Kind = "avatar",
+                    Id = a.Id,
+                    Name = a.Name,
+                    Subtitle = string.IsNullOrWhiteSpace(a.AuthorName) ? a.PlatformText : $"{a.AuthorName} · {a.PlatformText}",
+                    Extra = a.Description,
+                    ThumbnailUrl = a.ThumbnailUrl
+                });
+            }
+            return list;
+        }
+
+        if (normalizedKind == "listing")
+        {
+            var (_, listings) = await FetchVrchatStoreAsync(cfg, string.Empty, ct).ConfigureAwait(false);
+            foreach (StoreListingItem s in listings
+                .Where(x => x.DisplayName.Contains(trimmed, StringComparison.OrdinalIgnoreCase) ||
+                            x.Description.Contains(trimmed, StringComparison.OrdinalIgnoreCase) ||
+                            x.ShelfTitle.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+                .Skip(Math.Max(0, offset))
+                .Take(24))
+            {
+                list.Add(new SearchResultCard
+                {
+                    Kind = "listing",
+                    Id = s.ListingId,
+                    Name = s.DisplayName,
+                    Subtitle = $"{s.ShelfTitle} · {s.PriceText}",
+                    Extra = s.Description
+                });
+            }
+            return list;
+        }
+
+        int safeOffset = Math.Max(0, offset);
+        string tagSuffix = !string.IsNullOrWhiteSpace(worldTag) && !string.Equals(worldTag, "all", StringComparison.OrdinalIgnoreCase)
+            ? $"&tag={Uri.EscapeDataString(worldTag.Trim())}"
+            : string.Empty;
+        string url = normalizedKind switch
+        {
+            "world" => $"https://api.vrchat.cloud/api/1/worlds?search={q}&n=24&offset={safeOffset}&releaseStatus={(includeLabs ? "all" : "public")}{tagSuffix}",
+            "group" => $"https://api.vrchat.cloud/api/1/groups?query={q}&n=24&offset={safeOffset}",
+            _ => $"https://api.vrchat.cloud/api/1/users?search={q}&n=24&offset={safeOffset}{(sortByLastLogin ? "&sort=last_login&order=descending" : "")}"
+        };
+
+        var (code, data, _) = await ExecuteVrchatApiAsync(cfg, url, "GET", ct: ct).ConfigureAwait(false);
+        if (code != 200) return list;
+        JArray? arr = TryParseArrayNoDateMutation(data);
+        if (arr == null) return list;
+
+        foreach (JToken t in arr)
+        {
+            if (t is not JObject o) continue;
+            if (normalizedKind == "world")
+            {
+                list.Add(new SearchResultCard
+                {
+                    Kind = "world",
+                    Id = o.Value<string>("id") ?? string.Empty,
+                    Name = o.Value<string>("name") ?? string.Empty,
+                    Subtitle = $"作者：{o.Value<string>("authorName") ?? "-"}",
+                    Extra = $"在线 {o.Value<int?>("occupants") ?? 0} · 收藏 {o.Value<int?>("favorites") ?? 0}",
+                    ThumbnailUrl = o.Value<string>("thumbnailImageUrl") ?? o.Value<string>("imageUrl") ?? string.Empty
+                });
+            }
+            else if (normalizedKind == "group")
+            {
+                list.Add(new SearchResultCard
+                {
+                    Kind = "group",
+                    Id = o.Value<string>("id") ?? string.Empty,
+                    Name = o.Value<string>("name") ?? string.Empty,
+                    Subtitle = $"{o.Value<string>("shortCode") ?? string.Empty} · {o.Value<int?>("memberCount") ?? 0} 名成员",
+                    Extra = o.Value<string>("description") ?? string.Empty,
+                    ThumbnailUrl = o.Value<string>("iconUrl") ?? o.Value<string>("bannerUrl") ?? string.Empty
+                });
+            }
+            else
+            {
+                var (rank, rankColor) = FriendItem.ResolveTrustFromTags(o["tags"]?.Values<string>());
+                list.Add(new SearchResultCard
+                {
+                    Kind = "user",
+                    Id = o.Value<string>("id") ?? string.Empty,
+                    Name = o.Value<string>("displayName") ?? string.Empty,
+                    Subtitle = FriendItem.ResolveTrustRankZh(rank),
+                    TrustColorHex = rankColor,
+                    Extra = o.Value<string>("statusDescription") ?? o.Value<string>("bio") ?? string.Empty,
+                    ThumbnailUrl = o.Value<string>("userIcon")?.Length > 0
+                        ? o.Value<string>("userIcon")!
+                        : (o.Value<string>("currentAvatarThumbnailImageUrl") ?? string.Empty)
+                });
+            }
+        }
+        return list;
+    }
+
+    public async Task<bool> UnfriendUserAsync(DesktopConfig cfg, string userId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return false;
+        var (code, _, _) = await ExecuteVrchatApiAsync(cfg, $"https://api.vrchat.cloud/api/1/auth/user/friends/{Uri.EscapeDataString(userId)}", "DELETE", ct: ct).ConfigureAwait(false);
+        return code >= 200 && code < 300;
+    }
+
+    public async Task<bool> HideNotificationAsync(DesktopConfig cfg, string notificationId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(notificationId)) return false;
+        var (code, _, _) = await ExecuteVrchatApiAsync(cfg, $"https://api.vrchat.cloud/api/1/auth/user/notifications/{Uri.EscapeDataString(notificationId)}/hide", "PUT", new { }, ct: ct).ConfigureAwait(false);
+        return code >= 200 && code < 300;
+    }
+
+    public async Task<bool> DeleteModerationAsync(DesktopConfig cfg, string targetUserId, string type, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(targetUserId)) return false;
+        var (code, _, _) = await ExecuteVrchatApiAsync(cfg, "https://api.vrchat.cloud/api/1/auth/user/unplayermoderate", "PUT", new { moderated = targetUserId, type }, ct: ct).ConfigureAwait(false);
+        return code >= 200 && code < 300;
+    }
+
+    public async Task<(bool Ok, string Message, ModerationRowItem? Created)> AddPlayerModerationAsync(
+        DesktopConfig cfg,
+        string targetUserId,
+        string type,
+        string? currentUserId = null,
+        CancellationToken ct = default)
+    {
+        string id = (targetUserId ?? string.Empty).Trim();
+        if (!id.StartsWith("usr_", StringComparison.OrdinalIgnoreCase) || id.Length < 12)
+        {
+            return (false, "请输入有效的 VRChat User ID（usr_ 开头）", null);
+        }
+        if (!string.IsNullOrWhiteSpace(currentUserId) && string.Equals(id, currentUserId, StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, "不能屏蔽当前登录的自己", null);
+        }
+        var (code, data, err) = await ExecuteVrchatApiAsync(
+            cfg,
+            "https://api.vrchat.cloud/api/1/auth/user/playermoderations",
+            "POST",
+            new { moderated = id, type },
+            ct: ct).ConfigureAwait(false);
+        if (code < 200 || code >= 300)
+        {
+            return (false, string.IsNullOrWhiteSpace(err) ? $"VRChat API 返回 HTTP {code}" : err, null);
+        }
+        JObject? o = TryParseJsonNoDateMutation(data);
+        var created = new ModerationRowItem
+        {
+            TargetUserId = o?.Value<string>("targetUserId") ?? id,
+            TargetDisplayName = o?.Value<string>("targetDisplayName") ?? id,
+            SourceUserId = o?.Value<string>("sourceUserId") ?? (currentUserId ?? string.Empty),
+            SourceDisplayName = o?.Value<string>("sourceDisplayName") ?? "我",
+            IsOwnedByMe = true,
+            Type = o?.Value<string>("type") ?? type,
+            CreatedAt = o?.Value<string>("created") ?? DateTimeOffset.UtcNow.ToString("O")
+        };
+        return (true, "操作已生效", created);
+    }
+
+    public async Task<bool> DeleteFavoriteAsync(DesktopConfig cfg, string favoriteId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(favoriteId)) return false;
+        var (code, _, _) = await ExecuteVrchatApiAsync(
+            cfg,
+            $"https://api.vrchat.cloud/api/1/favorites/{Uri.EscapeDataString(favoriteId)}",
+            "DELETE",
+            ct: ct).ConfigureAwait(false);
+        return code >= 200 && code < 300;
+    }
+
+    public async Task<(bool Ok, string Error)> DeleteCloudGameLogRowAsync(DesktopConfig cfg, GameLogRowItem row, CancellationToken ct = default)
+    {
+        if (row == null || !cfg.IsConfigured) return (false, "云端未配置或记录无效");
+        string kind = string.IsNullOrWhiteSpace(row.Type) ? "Event" : row.Type.Trim();
+        string path = row.Id > 0
+            ? $"/api/gamelog?kind={Uri.EscapeDataString(kind)}&rowId={row.Id}"
+            : $"/api/gamelog?kind={Uri.EscapeDataString(kind)}&createdAt={Uri.EscapeDataString(row.CreatedAt ?? string.Empty)}&location={Uri.EscapeDataString(row.Location ?? string.Empty)}&displayName={Uri.EscapeDataString(row.DisplayName ?? string.Empty)}";
+        try
+        {
+            await CloudRequestAsync(cfg, HttpMethod.Delete, path, ct: ct).ConfigureAwait(false);
+            return (true, string.Empty);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { return (false, ex.Message); }
+    }
+
+    public async Task<(bool Ok, string Error)> DeleteCloudFriendLogRowAsync(DesktopConfig cfg, FriendLogRowItem row, CancellationToken ct = default)
+    {
+        if (row == null || !cfg.IsConfigured) return (false, "云端未配置或记录无效");
+        string path = row.Id > 0
+            ? $"/api/friend-log/history?rowId={row.Id}"
+            : $"/api/friend-log/history?createdAt={Uri.EscapeDataString(row.CreatedAt ?? string.Empty)}&type={Uri.EscapeDataString(row.Type ?? string.Empty)}&userId={Uri.EscapeDataString(row.UserId ?? string.Empty)}";
+        try
+        {
+            await CloudRequestAsync(cfg, HttpMethod.Delete, path, ct: ct).ConfigureAwait(false);
+            return (true, string.Empty);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { return (false, ex.Message); }
+    }
+
+    public async Task<JObject?> FetchUserPublicProfileAsync(DesktopConfig cfg, string userId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return null;
+        var (code, data, _) = await ExecuteVrchatApiAsync(cfg, $"https://api.vrchat.cloud/api/1/users/{Uri.EscapeDataString(userId)}", "GET", ct: ct).ConfigureAwait(false);
+        return code == 200 ? TryParseJsonNoDateMutation(data) : null;
+    }
+
+    public async Task<List<VrchatGalleryFileItem>> FetchVrchatGalleryFilesAsync(DesktopConfig cfg, string subTab, CancellationToken ct = default)
+    {
+        var list = new List<VrchatGalleryFileItem>();
+        string cat = (subTab ?? "gallery").Trim().ToLowerInvariant();
+        if (cat == "inventory")
+        {
+            var (code, data, _) = await ExecuteVrchatApiAsync(cfg, "https://api.vrchat.cloud/api/1/inventory?n=60&offset=0", "GET", ct: ct).ConfigureAwait(false);
+            if (code != 200) return list;
+            JToken? root = TryParseJsonNoDateMutation(data) ?? (JToken?)TryParseArrayNoDateMutation(data);
+            JArray? arr = root is JArray a ? a : root?["data"] as JArray ?? root?["items"] as JArray;
+            if (arr == null) return list;
+            foreach (JToken t in arr)
+            {
+                if (t is not JObject o) continue;
+                list.Add(new VrchatGalleryFileItem
+                {
+                    Id = o.Value<string>("id") ?? string.Empty,
+                    Category = "inventory",
+                    Name = o.Value<string>("name") ?? "库存物品",
+                    Subtitle = o.Value<string>("itemType") ?? o.Value<string>("description") ?? string.Empty,
+                    ImageUrl = o.Value<string>("imageUrl") ?? string.Empty,
+                    CreatedAt = o.Value<string>("created_at") ?? o.Value<string>("createdAt") ?? string.Empty
+                });
+            }
+            return list;
+        }
+
+        string tag = cat switch
+        {
+            "icons" => "icon",
+            "emojis" => "emoji",
+            "stickers" => "sticker",
+            "prints" => "print",
+            _ => "gallery"
+        };
+        var (fCode, fData, _) = await ExecuteVrchatApiAsync(cfg, $"https://api.vrchat.cloud/api/1/files?tag={tag}&n=60&offset=0", "GET", ct: ct).ConfigureAwait(false);
+        if (fCode != 200) return list;
+        JArray? files = TryParseArrayNoDateMutation(fData);
+        if (files == null) return list;
+        foreach (JToken t in files)
+        {
+            if (t is not JObject o) continue;
+            string fid = o.Value<string>("id") ?? string.Empty;
+            int latestVer = o["versions"] is JArray vers && vers.Count > 0 ? vers.Count - 1 : 1;
+            list.Add(new VrchatGalleryFileItem
+            {
+                Id = fid,
+                Category = cat,
+                Name = o.Value<string>("name") ?? fid,
+                Subtitle = $"{o.Value<string>("mimeType") ?? "image/png"} · {tag}",
+                ImageUrl = string.IsNullOrWhiteSpace(fid) ? string.Empty : $"https://api.vrchat.cloud/api/1/file/{fid}/{Math.Max(1, latestVer)}/file",
+                CreatedAt = o["versions"]?.Last?["created_at"]?.Value<string>() ?? string.Empty
+            });
+        }
+        return list;
+    }
+
+    public async Task<bool> DeleteVrchatFileAsync(DesktopConfig cfg, string fileId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(fileId)) return false;
+        var (code, _, _) = await ExecuteVrchatApiAsync(cfg, $"https://api.vrchat.cloud/api/1/file/{Uri.EscapeDataString(fileId)}", "DELETE", ct: ct).ConfigureAwait(false);
+        return code >= 200 && code < 300;
+    }
+
+    public async Task<List<MutualFriendEdge>> FetchMutualFriendEdgesAsync(DesktopConfig cfg, IReadOnlyList<FriendItem> friends, CancellationToken ct = default)
+    {
+        var edges = new List<MutualFriendEdge>();
+        var knownIds = new HashSet<string>(friends.Select(f => f.UserId), StringComparer.OrdinalIgnoreCase);
+        var seenPairs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (FriendItem f in friends.Take(20))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(f.UserId)) continue;
+            var (code, data, _) = await ExecuteVrchatApiAsync(cfg, $"https://api.vrchat.cloud/api/1/users/{Uri.EscapeDataString(f.UserId)}/mutuals/friends?n=50&offset=0", "GET", ct: ct).ConfigureAwait(false);
+            if (code != 200) continue;
+            JArray? arr = TryParseArrayNoDateMutation(data);
+            if (arr == null) continue;
+            int mutualCount = 0;
+            foreach (JToken t in arr)
+            {
+                string? otherId = t["id"]?.Value<string>();
+                if (string.IsNullOrWhiteSpace(otherId) || !knownIds.Contains(otherId) || string.Equals(otherId, f.UserId, StringComparison.OrdinalIgnoreCase)) continue;
+                mutualCount++;
+                string pairKey = string.CompareOrdinal(f.UserId, otherId) < 0 ? $"{f.UserId}|{otherId}" : $"{otherId}|{f.UserId}";
+                if (seenPairs.Add(pairKey))
+                {
+                    edges.Add(new MutualFriendEdge { SourceUserId = f.UserId, TargetUserId = otherId, Weight = 1 });
+                }
+            }
+            f.SharedFriendsCount = Math.Max(f.SharedFriendsCount, mutualCount);
+        }
+        return edges;
+    }
+
+    public async Task<(bool Healthy, string StatusText)> FetchVrchatServiceStatusAsync(DesktopConfig cfg, CancellationToken ct = default)
+    {
+        try
+        {
+            var (code, data, _) = await ExecuteVrchatApiAsync(cfg, "https://status.vrchat.com/api/v2/status.json", "GET", ct: ct).ConfigureAwait(false);
+            if (code == 200)
+            {
+                JObject? root = TryParseJsonNoDateMutation(data);
+                string ind = root?["status"]?["indicator"]?.Value<string>() ?? "none";
+                if (string.Equals(ind, "none", StringComparison.OrdinalIgnoreCase))
+                    return (true, "服务器正常");
+                return (false, ind.Equals("major", StringComparison.OrdinalIgnoreCase) ? "服务器故障" : "服务器波动");
+            }
+        }
+        catch { /* fall back */ }
+        return (true, "服务器正常");
+    }
+
+    public async Task<List<HotWorldVisitorItem>> FetchHotWorldDetailAsync(DesktopConfig cfg, string worldId, int days = 30, CancellationToken ct = default)
+    {
+        var list = new List<HotWorldVisitorItem>();
+        if (string.IsNullOrWhiteSpace(worldId)) return list;
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, $"/api/feed/hot-worlds/detail?worldId={Uri.EscapeDataString(worldId)}&days={days}", ct: ct).ConfigureAwait(false);
+        JArray? rows = data is JArray a ? a : data?["friends"] as JArray ?? data?["visitors"] as JArray ?? data?["items"] as JArray;
+        if (rows == null) return list;
+        foreach (JToken t in rows)
+        {
+            if (t is not JObject o) continue;
+            list.Add(new HotWorldVisitorItem
+            {
+                UserId = o.Value<string>("userId") ?? o.Value<string>("user_id") ?? string.Empty,
+                DisplayName = o.Value<string>("displayName") ?? o.Value<string>("display_name") ?? "Unknown",
+                VisitCount = o.Value<int?>("visitCount") ?? o.Value<int?>("visits") ?? 1,
+                LastVisitedText = FeedEntryItem.FormatShortTime(o.Value<string>("lastVisited") ?? o.Value<string>("last_visited") ?? o.Value<string>("created_at"))
+            });
+        }
+        return list;
+    }
+
+    // --- Cloud Worker Data APIs ---
+    public async Task<List<FeedEntryItem>> FetchCloudFeedAsync(DesktopConfig cfg, string? search = null, string? typeFilter = null, int limit = 60, CancellationToken ct = default)
+    {
+        JToken? data;
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            data = await CloudRequestAsync(cfg, HttpMethod.Get, $"/api/feed/search?q={Uri.EscapeDataString(search.Trim())}&limit={limit}", ct: ct).ConfigureAwait(false);
+        }
+        else if (!string.IsNullOrWhiteSpace(typeFilter) && typeFilter != "All")
+        {
+            data = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/feed/query", new { types = new[] { typeFilter }, limit }, ct: ct).ConfigureAwait(false);
+        }
+        else
+        {
+            data = await CloudRequestAsync(cfg, HttpMethod.Get, $"/api/feed?limit={limit}", ct: ct).ConfigureAwait(false);
+        }
+
+        var list = new List<FeedEntryItem>();
+        JArray? rows = data is JArray a ? a : data?["entries"] as JArray ?? data?["items"] as JArray;
+        if (rows == null) return list;
+        foreach (JToken t in rows)
+        {
+            if (t is JObject o) list.Add(ParseFeedRow(o));
+        }
+        return list;
+    }
+
+    public async Task<List<GameLogRowItem>> FetchCloudGameLogAsync(DesktopConfig cfg, string? search = null, string? typeFilter = null, int limit = 60, CancellationToken ct = default)
+    {
+        JToken? data;
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            data = await CloudRequestAsync(cfg, HttpMethod.Get, $"/api/gamelog/search?q={Uri.EscapeDataString(search.Trim())}&limit={limit}", ct: ct).ConfigureAwait(false);
+        }
+        else if (!string.IsNullOrWhiteSpace(typeFilter) && typeFilter != "All")
+        {
+            data = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/gamelog/query", new { types = new[] { typeFilter }, limit }, ct: ct).ConfigureAwait(false);
+        }
+        else
+        {
+            data = await CloudRequestAsync(cfg, HttpMethod.Get, $"/api/gamelog?limit={limit}", ct: ct).ConfigureAwait(false);
+        }
+
+        var list = new List<GameLogRowItem>();
+        JArray? rows = data is JArray a ? a : data?["entries"] as JArray ?? data?["items"] as JArray;
+        if (rows == null) return list;
+        foreach (JToken t in rows)
+        {
+            if (t is not JObject o) continue;
+            string type = o.Value<string>("type") ?? string.Empty;
+            string detail = type switch
+            {
+                "Location" => o.Value<string>("worldName") ?? o.Value<string>("world_name") ?? o.Value<string>("location") ?? string.Empty,
+                "VideoPlay" => o.Value<string>("videoName") ?? o.Value<string>("video_url") ?? o.Value<string>("videoUrl") ?? string.Empty,
+                "Event" => o.Value<string>("data") ?? string.Empty,
+                _ => o.Value<string>("displayName") ?? o.Value<string>("display_name") ?? o.Value<string>("data") ?? string.Empty
+            };
+            list.Add(new GameLogRowItem
+            {
+                Id = o.Value<long?>("id") ?? 0,
+                CreatedAt = o.Value<string>("created_at") ?? o.Value<string>("createdAt") ?? string.Empty,
+                Type = type,
+                DisplayName = o.Value<string>("displayName") ?? o.Value<string>("display_name") ?? string.Empty,
+                UserId = o.Value<string>("userId") ?? o.Value<string>("user_id") ?? string.Empty,
+                WorldName = o.Value<string>("worldName") ?? o.Value<string>("world_name") ?? string.Empty,
+                Location = o.Value<string>("location") ?? string.Empty,
+                Detail = detail,
+                DurationSeconds = o.Value<int?>("time") ?? 0
+            });
+        }
+        return list;
+    }
+
+    public async Task<(string WorldName, string Location, List<InstancePlayerItem> Players)> FetchCurrentInstancePlayersAsync(DesktopConfig cfg, CancellationToken ct = default)
+    {
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/gamelog/current-instance", ct: ct).ConfigureAwait(false);
+        string worldName = string.Empty;
+        string location = string.Empty;
+        var activeMap = new Dictionary<string, InstancePlayerItem>(StringComparer.OrdinalIgnoreCase);
+
+        JArray? rows = data is JArray a ? a : data?["entries"] as JArray ?? data?["rows"] as JArray;
+        if (rows != null)
+        {
+            foreach (JToken t in rows)
+            {
+                if (t is not JObject o) continue;
+                string type = o.Value<string>("type") ?? string.Empty;
+                if (type == "Location")
+                {
+                    worldName = o.Value<string>("worldName") ?? o.Value<string>("world_name") ?? worldName;
+                    location = o.Value<string>("location") ?? location;
+                    activeMap.Clear();
+                }
+                else if (type == "OnPlayerJoined")
+                {
+                    string dn = o.Value<string>("displayName") ?? o.Value<string>("display_name") ?? string.Empty;
+                    string uid = o.Value<string>("userId") ?? o.Value<string>("user_id") ?? string.Empty;
+                    string key = !string.IsNullOrEmpty(uid) ? uid : dn;
+                    if (!string.IsNullOrEmpty(key))
+                    {
+                        activeMap[key] = new InstancePlayerItem
+                        {
+                            UserId = uid,
+                            DisplayName = string.IsNullOrEmpty(dn) ? uid : dn,
+                            JoinedAt = o.Value<string>("created_at") ?? string.Empty
+                        };
+                    }
+                }
+                else if (type == "OnPlayerLeft")
+                {
+                    string dn = o.Value<string>("displayName") ?? o.Value<string>("display_name") ?? string.Empty;
+                    string uid = o.Value<string>("userId") ?? o.Value<string>("user_id") ?? string.Empty;
+                    if (!string.IsNullOrEmpty(uid)) activeMap.Remove(uid);
+                    if (!string.IsNullOrEmpty(dn)) activeMap.Remove(dn);
+                }
+            }
+        }
+        return (worldName, location, activeMap.Values.ToList());
+    }
+
+    public async Task<List<FriendLogRowItem>> FetchFriendLogHistoryAsync(DesktopConfig cfg, int limit = 100, CancellationToken ct = default)
+    {
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, $"/api/friend-log/history?limit={limit}", ct: ct).ConfigureAwait(false);
+        var list = new List<FriendLogRowItem>();
+        JArray? rows = data is JArray a ? a : data?["entries"] as JArray;
+        if (rows == null) return list;
+        foreach (JToken t in rows)
+        {
+            if (t is not JObject o) continue;
+            list.Add(new FriendLogRowItem
+            {
+                Id = o.Value<long?>("id") ?? 0,
+                CreatedAt = o.Value<string>("created_at") ?? o.Value<string>("createdAt") ?? string.Empty,
+                Type = o.Value<string>("type") ?? string.Empty,
+                UserId = o.Value<string>("user_id") ?? o.Value<string>("userId") ?? string.Empty,
+                DisplayName = o.Value<string>("display_name") ?? o.Value<string>("displayName") ?? string.Empty,
+                PreviousValue = o.Value<string>("previous_display_name") ?? o.Value<string>("previous_trust_level") ?? string.Empty,
+                NewValue = o.Value<string>("trust_level") ?? o.Value<string>("display_name") ?? string.Empty
+            });
+        }
+        return list;
+    }
+
+    public async Task<List<ModerationRowItem>> FetchModerationListAsync(DesktopConfig cfg, string? currentUserId = null, CancellationToken ct = default)
+    {
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/moderation", ct: ct).ConfigureAwait(false);
+        var list = new List<ModerationRowItem>();
+        JArray? rows = data is JArray a ? a : data?["entries"] as JArray;
+        if (rows == null) return list;
+        foreach (JToken t in rows)
+        {
+            if (t is not JObject o) continue;
+            string sourceId = o.Value<string>("source_user_id") ?? o.Value<string>("sourceUserId") ?? string.Empty;
+            string sourceName = o.Value<string>("source_display_name") ?? o.Value<string>("sourceDisplayName") ?? string.Empty;
+            bool ownedByMe = string.IsNullOrWhiteSpace(sourceId) ||
+                             string.IsNullOrWhiteSpace(currentUserId) ||
+                             string.Equals(sourceId, currentUserId, StringComparison.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(sourceName))
+            {
+                sourceName = ownedByMe ? "我" : sourceId;
+            }
+            list.Add(new ModerationRowItem
+            {
+                TargetUserId = o.Value<string>("user_id") ?? o.Value<string>("targetUserId") ?? string.Empty,
+                TargetDisplayName = o.Value<string>("display_name") ?? o.Value<string>("targetDisplayName") ?? string.Empty,
+                SourceUserId = sourceId,
+                SourceDisplayName = sourceName,
+                IsOwnedByMe = ownedByMe,
+                Type = o.Value<string>("type") ?? string.Empty,
+                CreatedAt = o.Value<string>("created_at") ?? o.Value<string>("created") ?? string.Empty
+            });
+        }
+        return list;
+    }
+
+    public async Task<List<NotificationRowItem>> FetchCloudNotificationsAsync(DesktopConfig cfg, int limit = 80, CancellationToken ct = default)
+    {
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, $"/api/notifications?limit={limit}", ct: ct).ConfigureAwait(false);
+        return ParseNotificationsList(data);
+    }
+
+    private static List<NotificationRowItem> ParseNotificationsList(JToken? data)
+    {
+        var list = new List<NotificationRowItem>();
+        if (data == null) return list;
+        JArray? rows = data as JArray
+                       ?? data["entries"] as JArray
+                       ?? data["items"] as JArray
+                       ?? data["notifications"] as JArray
+                       ?? data["notificationsV2"] as JArray
+                       ?? data["notificationsV1"] as JArray;
+        if (rows == null) return list;
+        foreach (JToken t in rows)
+        {
+            if (t is JObject o) list.Add(ParseNotificationRow(o));
+        }
+        return list;
+    }
+
+    public async Task<List<FavoriteCardItem>> FetchCloudFavoritesAsync(DesktopConfig cfg, CancellationToken ct = default)
+    {
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/favorites", ct: ct).ConfigureAwait(false);
+        var list = new List<FavoriteCardItem>();
+        if (data is JObject obj)
+        {
+            void AddGroup(string key, string cat)
+            {
+                if (obj[key] is not JArray arr) return;
+                foreach (JToken t in arr)
+                {
+                    if (t is not JObject o) continue;
+                    string target = o.Value<string>("favoriteId") ?? o.Value<string>("target_id") ?? o.Value<string>("id") ?? string.Empty;
+                    list.Add(new FavoriteCardItem
+                    {
+                        Id = o.Value<string>("id") ?? target,
+                        TargetId = target,
+                        Category = cat,
+                        GroupName = o.Value<string>("groupName") ?? o.Value<string>("group_name") ?? "Default",
+                        Name = o.Value<string>("name") ?? target,
+                        Subtitle = o.Value<string>("authorName") ?? o.Value<string>("memo") ?? string.Empty,
+                        ThumbnailUrl = o.Value<string>("thumbnailImageUrl") ?? string.Empty
+                    });
+                }
+            }
+            AddGroup("friends", "friend");
+            AddGroup("worlds", "world");
+            AddGroup("avatars", "avatar");
+            if (list.Count == 0 && obj["entries"] is JArray flat)
+            {
+                foreach (JToken t in flat)
+                {
+                    if (t is not JObject o) continue;
+                    list.Add(new FavoriteCardItem
+                    {
+                        Id = o.Value<string>("id") ?? string.Empty,
+                        TargetId = o.Value<string>("target_id") ?? o.Value<string>("favorite_id") ?? string.Empty,
+                        Category = o.Value<string>("type") ?? "friend",
+                        GroupName = o.Value<string>("group_name") ?? "Default",
+                        Name = o.Value<string>("name") ?? o.Value<string>("target_id") ?? string.Empty
+                    });
+                }
+            }
+        }
+        return list;
+    }
+
+    public async Task<Dictionary<string, string>> FetchUserMemosAsync(DesktopConfig cfg, CancellationToken ct = default)
+    {
+        var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/memos?type=user", ct: ct).ConfigureAwait(false);
+            JArray? rows = data is JArray a ? a : data?["entries"] as JArray;
+            if (rows != null)
+            {
+                foreach (JToken t in rows)
+                {
+                    string? id = t["target_id"]?.Value<string>() ?? t["userId"]?.Value<string>();
+                    string? memo = t["memo"]?.Value<string>();
+                    if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(memo))
+                    {
+                        dict[id!] = memo!;
+                    }
+                }
+            }
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch { /* non-fatal */ }
+        return dict;
+    }
+
+    public async Task SaveUserMemoAsync(DesktopConfig cfg, string userId, string memo, CancellationToken ct = default)
+    {
+        await CloudRequestAsync(cfg, HttpMethod.Put, "/api/memos", new
+        {
+            type = "user",
+            targetId = userId,
+            memo = memo ?? string.Empty
+        }, ct).ConfigureAwait(false);
+    }
+
+    public async Task<List<HotWorldStatItem>> FetchHotWorldsAsync(DesktopConfig cfg, int days = 30, CancellationToken ct = default)
+    {
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, $"/api/feed/hot-worlds?days={days}&limit=20", ct: ct).ConfigureAwait(false);
+        var list = new List<HotWorldStatItem>();
+        JArray? rows = data is JArray a ? a : data?["worlds"] as JArray ?? data?["items"] as JArray;
+        if (rows == null) return list;
+        int maxVisits = 1;
+        foreach (JToken t in rows)
+        {
+            if (t is not JObject o) continue;
+            int visits = o.Value<int?>("visitCount") ?? o.Value<int?>("visits") ?? 0;
+            if (visits > maxVisits) maxVisits = visits;
+            list.Add(new HotWorldStatItem
+            {
+                WorldId = o.Value<string>("worldId") ?? string.Empty,
+                WorldName = o.Value<string>("worldName") ?? o.Value<string>("worldId") ?? "Unknown",
+                VisitCount = visits,
+                UniqueFriends = o.Value<int?>("uniqueFriends") ?? 0,
+                Trend = o.Value<string>("trend") ?? "stable"
+            });
+        }
+        int rank = 1;
+        foreach (var item in list)
+        {
+            item.Rank = rank++;
+            item.Ratio = Math.Clamp((double)item.VisitCount / maxVisits, 0.05, 1.0);
+        }
+        return list;
+    }
+
+    public async Task<List<ActivitySliceItem>> FetchTodayInstanceActivityAsync(DesktopConfig cfg, DateTimeOffset dateLocal, CancellationToken ct = default)
+    {
+        DateTimeOffset start = new DateTimeOffset(dateLocal.Year, dateLocal.Month, dateLocal.Day, 0, 0, 0, dateLocal.Offset);
+        DateTimeOffset end = start.AddDays(1);
+        string qs = $"?start={Uri.EscapeDataString(start.UtcDateTime.ToString("O"))}&end={Uri.EscapeDataString(end.UtcDateTime.ToString("O"))}";
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/gamelog/instance-activity" + qs, ct: ct).ConfigureAwait(false);
+        var list = new List<ActivitySliceItem>();
+        JArray? locs = data?["locations"] as JArray ?? data?["sessions"] as JArray;
+        if (locs == null) return list;
+        foreach (JToken t in locs)
+        {
+            if (t is not JObject o) continue;
+            string? created = o.Value<string>("created_at") ?? o.Value<string>("start");
+            if (!DateTimeOffset.TryParse(created, out DateTimeOffset st)) continue;
+            int secs = o.Value<int?>("time") ?? 600;
+            if (secs <= 0) secs = 600;
+            list.Add(new ActivitySliceItem
+            {
+                WorldName = o.Value<string>("worldName") ?? o.Value<string>("world_name") ?? "VRChat World",
+                Location = o.Value<string>("location") ?? string.Empty,
+                StartTime = st,
+                EndTime = st.AddSeconds(secs)
+            });
+        }
+        return list;
+    }
+
+    public async Task<List<CloudScreenshotItem>> FetchCloudScreenshotsAsync(DesktopConfig cfg, int limit = 40, CancellationToken ct = default)
+    {
+        if (!DualChannelSyncClient.TryNormalizeCloudUrl(cfg.CloudUrl, out string baseUrl)) return new List<CloudScreenshotItem>();
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, $"/api/screenshots?limit={limit}", ct: ct).ConfigureAwait(false);
+        var list = new List<CloudScreenshotItem>();
+        JArray? rows = data is JArray a ? a : data?["items"] as JArray ?? data?["screenshots"] as JArray;
+        if (rows == null) return list;
+        foreach (JToken t in rows)
+        {
+            if (t is not JObject o) continue;
+            string id = o.Value<string>("id") ?? string.Empty;
+            string rawUrl = o.Value<string>("url") ?? $"/api/screenshots/{id}/image";
+            string fullUrl = rawUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? rawUrl : baseUrl + rawUrl;
+            list.Add(new CloudScreenshotItem
+            {
+                Id = id,
+                TakenAt = o.Value<string>("taken_at") ?? o.Value<string>("created_at") ?? string.Empty,
+                WorldName = o.Value<string>("world_name") ?? o.Value<string>("worldName") ?? string.Empty,
+                FileName = o.Value<string>("local_filename") ?? id,
+                ImageUrl = fullUrl
+            });
+        }
+        return list;
+    }
+
+    public async Task<string> TranslateTextViaWorkersAiAsync(DesktopConfig cfg, string text, string targetLang, string sourceLang = "auto", CancellationToken ct = default)
+    {
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/chat/translate/workers-ai", new
+        {
+            text,
+            sourceLang = string.IsNullOrWhiteSpace(sourceLang) ? "auto" : sourceLang,
+            targetLang
+        }, ct).ConfigureAwait(false);
+        return data?["translatedText"]?.Value<string>()
+               ?? data?["translation"]?.Value<string>()
+               ?? text;
+    }
+
+    public async Task<(List<CloudDeviceItem> Devices, List<CloudDbQuotaItem> Quotas)> FetchCloudHubStatusAsync(DesktopConfig cfg, CancellationToken ct = default)
+    {
+        var devices = new List<CloudDeviceItem>();
+        var quotas = new List<CloudDbQuotaItem>();
+        try
+        {
+            JToken? devData = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/agent/devices", ct: ct).ConfigureAwait(false);
+            JArray? arr = devData is JArray a ? a : devData?["devices"] as JArray;
+            if (arr != null)
+            {
+                foreach (JToken t in arr)
+                {
+                    if (t is not JObject o) continue;
+                    string lastSeen = o.Value<string>("last_seen_at") ?? o.Value<string>("lastSeenAt") ?? string.Empty;
+                    bool online = DateTimeOffset.TryParse(lastSeen, out DateTimeOffset dto) &&
+                                  (DateTimeOffset.UtcNow - dto) < TimeSpan.FromMinutes(6);
+                    devices.Add(new CloudDeviceItem
+                    {
+                        DeviceId = o.Value<string>("device_id") ?? o.Value<string>("deviceId") ?? string.Empty,
+                        DeviceName = o.Value<string>("device_name") ?? o.Value<string>("deviceName") ?? "Windows PC",
+                        LastSeenAt = lastSeen,
+                        IsOnline = online
+                    });
+                }
+            }
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch { /* ignore */ }
+
+        try
+        {
+            JToken? qData = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/admin/quota", ct: ct).ConfigureAwait(false);
+            if (qData?["databases"] is JObject dbs)
+            {
+                foreach (JProperty prop in dbs.Properties())
+                {
+                    long bytes = prop.Value["sizeBytes"]?.Value<long?>() ?? prop.Value["bytes"]?.Value<long?>() ?? 0;
+                    double pct = Math.Clamp(bytes / (500.0 * 1024 * 1024) * 100.0, 0, 100);
+                    quotas.Add(new CloudDbQuotaItem
+                    {
+                        Name = prop.Name.ToUpperInvariant(),
+                        SizeBytes = bytes,
+                        UsagePercent = pct
+                    });
+                }
+            }
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch { /* ignore */ }
+
+        return (devices, quotas);
+    }
+
+    // --- Parsing Helpers ---
+    private static void PopulateFromInlineOrChunks(RssSnapshotBundle bundle, JObject inlineObj, string? kind)
+    {
+        if (inlineObj["onlineFriends"] is JArray fArr)
+        {
+            foreach (JToken t in fArr)
+            {
+                if (t is JObject o) bundle.Friends.Add(ParseFriendObject(o));
+            }
+        }
+        if (inlineObj["recentFeeds"] is JArray feedArr)
+        {
+            foreach (JToken t in feedArr)
+            {
+                if (t is JObject o) bundle.Feed.Add(ParseFeedRow(o));
+            }
+        }
+        if (inlineObj["notificationsV1"] is JArray n1)
+        {
+            foreach (JToken t in n1)
+            {
+                if (t is JObject o) bundle.Notifications.Add(ParseNotificationRow(o));
+            }
+        }
+        if (inlineObj["notificationsV2"] is JArray n2)
+        {
+            foreach (JToken t in n2)
+            {
+                if (t is JObject o) bundle.Notifications.Add(ParseNotificationRow(o));
+            }
+        }
+        if (inlineObj["presence"] is JObject pres)
+        {
+            bundle.TotalUptimeSeconds = pres["statsCounters"]?["cloud_total_uptime_seconds"]?.Value<long?>() ?? 0;
+        }
+    }
+
+    private static void MergeRssChunk(RssSnapshotBundle bundle, string kind, JObject chunkObj)
+    {
+        JArray? items = chunkObj["items"] as JArray;
+        switch (kind)
+        {
+            case "friends":
+                if (items != null)
+                {
+                    foreach (JToken t in items)
+                    {
+                        if (t is JObject o) bundle.Friends.Add(ParseFriendObject(o));
+                    }
+                }
+                break;
+            case "feeds":
+                if (items != null)
+                {
+                    foreach (JToken t in items)
+                    {
+                        if (t is JObject o) bundle.Feed.Add(ParseFeedRow(o));
+                    }
+                }
+                break;
+            case "notifications":
+                var seenNotifIds = new HashSet<string>(bundle.Notifications.Select(n => n.Id), StringComparer.OrdinalIgnoreCase);
+                void AppendNotifs(JArray? arr)
+                {
+                    if (arr == null) return;
+                    foreach (JToken t in arr)
+                    {
+                        if (t is not JObject o) continue;
+                        NotificationRowItem row = ParseNotificationRow(o);
+                        if (string.IsNullOrEmpty(row.Id) || seenNotifIds.Add(row.Id))
+                        {
+                            bundle.Notifications.Add(row);
+                        }
+                    }
+                }
+                AppendNotifs(items);
+                AppendNotifs(chunkObj["notificationsV1"] as JArray);
+                AppendNotifs(chunkObj["notificationsV2"] as JArray);
+                break;
+            case "presence":
+                bundle.TotalUptimeSeconds = chunkObj["statsCounters"]?["cloud_total_uptime_seconds"]?.Value<long?>() ?? bundle.TotalUptimeSeconds;
+                break;
+        }
+    }
+
+    public static FriendItem ParseFriendObject(JObject o)
+    {
+        string[] tags = o["tags"]?.Values<string>().Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToArray() ?? Array.Empty<string>();
+        var (rank, color) = FriendItem.ResolveTrustFromTags(tags);
+        string langs = string.Join(", ", tags
+            .Where(t => t.StartsWith("language_", StringComparison.OrdinalIgnoreCase))
+            .Select(t => t["language_".Length..].ToUpperInvariant())
+            .Take(3));
+        string loc = o.Value<string>("location") ?? "offline";
+        string worldId = loc.StartsWith("wrld_", StringComparison.Ordinal) ? loc.Split(':')[0] : string.Empty;
+        string avatarUrl = o.Value<string>("userIcon") ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(avatarUrl))
+        {
+            avatarUrl = o.Value<string>("currentAvatarThumbnailImageUrl") ?? o.Value<string>("profilePicOverride") ?? string.Empty;
+        }
+        return new FriendItem
+        {
+            UserId = o.Value<string>("id") ?? o.Value<string>("userId") ?? string.Empty,
+            DisplayName = o.Value<string>("displayName") ?? o.Value<string>("username") ?? "Unknown",
+            Status = o.Value<string>("status") ?? "offline",
+            StatusDescription = o.Value<string>("statusDescription") ?? string.Empty,
+            Location = loc,
+            WorldId = worldId,
+            WorldName = o.Value<string>("worldName") ?? string.Empty,
+            Platform = o.Value<string>("platform") ?? o.Value<string>("last_platform") ?? string.Empty,
+            Bio = o.Value<string>("bio") ?? string.Empty,
+            TrustRank = rank,
+            TrustColorHex = color,
+            AvatarThumbnailUrl = avatarUrl,
+            LastLogin = o.Value<string>("last_login") ?? string.Empty,
+            DateJoined = o.Value<string>("date_joined") ?? string.Empty,
+            LanguagesLabel = langs
+        };
+    }
+
+    private static CurrentUserProfile? ParseCurrentUser(JObject? o)
+    {
+        if (o == null) return null;
+        var (rank, color) = FriendItem.ResolveTrustFromTags(o["tags"]?.Values<string>());
+        string thumb = o.Value<string>("userIcon") ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(thumb))
+        {
+            thumb = o.Value<string>("currentAvatarThumbnailImageUrl") ?? string.Empty;
+        }
+        return new CurrentUserProfile
+        {
+            UserId = o.Value<string>("id") ?? string.Empty,
+            DisplayName = o.Value<string>("displayName") ?? string.Empty,
+            Username = o.Value<string>("username") ?? string.Empty,
+            Status = o.Value<string>("status") ?? "active",
+            StatusDescription = o.Value<string>("statusDescription") ?? string.Empty,
+            Bio = o.Value<string>("bio") ?? string.Empty,
+            CurrentAvatarId = o.Value<string>("currentAvatar") ?? string.Empty,
+            AvatarThumbnailUrl = thumb,
+            TrustRank = rank,
+            TrustColorHex = color
+        };
+    }
+
+    private static FeedEntryItem ParseFeedRow(JObject o)
+    {
+        string type = o.Value<string>("type") ?? string.Empty;
+        string worldName = o.Value<string>("worldName") ?? o.Value<string>("world_name") ?? string.Empty;
+        string location = o.Value<string>("location") ?? string.Empty;
+        string detail = type switch
+        {
+            "GPS" => !string.IsNullOrWhiteSpace(worldName) ? worldName : location,
+            "Status" => $"{o.Value<string>("status") ?? ""} {o.Value<string>("statusDescription") ?? o.Value<string>("status_description") ?? ""}".Trim(),
+            "Bio" => o.Value<string>("bio") ?? string.Empty,
+            "Avatar" => o.Value<string>("avatarName") ?? o.Value<string>("avatar_name") ?? string.Empty,
+            _ => !string.IsNullOrWhiteSpace(worldName) ? worldName : location
+        };
+        return new FeedEntryItem
+        {
+            Id = o.Value<long?>("id") ?? 0,
+            CreatedAt = o.Value<string>("created_at") ?? o.Value<string>("createdAt") ?? string.Empty,
+            Type = type,
+            UserId = o.Value<string>("user_id") ?? o.Value<string>("userId") ?? string.Empty,
+            DisplayName = o.Value<string>("display_name") ?? o.Value<string>("displayName") ?? string.Empty,
+            Location = location,
+            WorldName = worldName,
+            Detail = detail
+        };
+    }
+
+    private static NotificationRowItem ParseNotificationRow(JObject o)
+    {
+        JObject? detObj = o["details"] as JObject;
+        string img = o.Value<string>("imageUrl") ?? detObj?.Value<string>("imageUrl") ?? detObj?.Value<string>("worldImageUrl") ?? string.Empty;
+        string grpName = o.Value<string>("groupName") ?? detObj?.Value<string>("groupName") ?? string.Empty;
+        return new NotificationRowItem
+        {
+            Id = o.Value<string>("id") ?? string.Empty,
+            Version = o.Value<int?>("version") ?? 1,
+            CreatedAt = o.Value<string>("created_at") ?? o.Value<string>("createdAt") ?? string.Empty,
+            Type = o.Value<string>("type") ?? string.Empty,
+            SenderUserId = o.Value<string>("senderUserId") ?? o.Value<string>("sender_user_id") ?? string.Empty,
+            SenderUsername = o.Value<string>("senderUsername") ?? o.Value<string>("sender_username") ?? o.Value<string>("title") ?? string.Empty,
+            GroupName = grpName,
+            ImageUrl = img,
+            Message = o.Value<string>("message") ?? string.Empty,
+            Detail = o.Value<string>("details") is string ds ? ds : (o["details"]?.ToString(Formatting.None) ?? string.Empty)
+        };
+    }
+
+    private static string ExtractVrcErrorMessage(string data, int status)
+    {
+        JObject? obj = TryParseJsonNoDateMutation(data);
+        string? errMsg = obj?["error"]?["message"]?.Value<string>();
+        return !string.IsNullOrWhiteSpace(errMsg) ? $"{errMsg} (HTTP {status})" : $"VRChat API error (HTTP {status})";
+    }
+
+    private static JObject? TryParseJsonNoDateMutation(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        try
+        {
+            using var sr = new StringReader(text);
+            using var jr = new JsonTextReader(sr) { DateParseHandling = DateParseHandling.None };
+            return JToken.Load(jr) as JObject;
+        }
+        catch { return null; }
+    }
+
+    private static JArray? TryParseArrayNoDateMutation(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        try
+        {
+            using var sr = new StringReader(text);
+            using var jr = new JsonTextReader(sr) { DateParseHandling = DateParseHandling.None };
+            return JToken.Load(jr) as JArray;
+        }
+        catch { return null; }
+    }
+
+    // --- Full 25-Tool Web Parity APIs (AvatarSearch, Groups, Store, Purchases, InviteMessages, Reports, InfoPush) ---
+
+    public async Task<List<PublicAvatarSearchCard>> SearchPublicAvatarsAsync(
+        DesktopConfig cfg,
+        string query,
+        string searchType = "all",
+        string platform = "all",
+        int page = 0,
+        CancellationToken ct = default)
+    {
+        var list = new List<PublicAvatarSearchCard>();
+        string q = (query ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(q)) return list;
+
+        // Direct avatar ID lookup via official VRChat API
+        if (q.StartsWith("avtr_", StringComparison.OrdinalIgnoreCase))
+        {
+            var (code, data, _) = await ExecuteVrchatApiAsync(cfg, $"https://api.vrchat.cloud/api/1/avatars/{Uri.EscapeDataString(q)}", "GET", ct: ct).ConfigureAwait(false);
+            if (code == 200)
+            {
+                JObject? o = TryParseJsonNoDateMutation(data);
+                if (o != null && !string.IsNullOrWhiteSpace(o.Value<string>("id")))
+                {
+                    list.Add(new PublicAvatarSearchCard
+                    {
+                        Id = o.Value<string>("id") ?? string.Empty,
+                        Name = o.Value<string>("name") ?? string.Empty,
+                        AuthorName = o.Value<string>("authorName") ?? string.Empty,
+                        Description = o.Value<string>("description") ?? string.Empty,
+                        ReleaseStatus = o.Value<string>("releaseStatus") ?? "public",
+                        PlatformText = "PC / Android",
+                        ThumbnailUrl = o.Value<string>("thumbnailImageUrl") ?? o.Value<string>("imageUrl") ?? string.Empty
+                    });
+                }
+            }
+            return list;
+        }
+
+        // Public avatar index via avtrDB v2 (1:1 Web src/ipc-web/publicAvatarSearch.js)
+        string fieldParam = searchType switch
+        {
+            "author" => $"author={Uri.EscapeDataString(q)}",
+            _ => $"query={Uri.EscapeDataString(q)}"
+        };
+        string platParam = platform is "pc" or "android" or "ios" ? $"&platform={platform}" : string.Empty;
+        string url = $"https://api.avtrdb.com/v2/avatar/search?{fieldParam}{platParam}&page={Math.Max(0, page)}&page_size=36";
+        var (status, raw, _) = await ExecuteVrchatApiAsync(cfg, url, "GET", ct: ct).ConfigureAwait(false);
+        if (status < 200 || status >= 300) return list;
+        JObject? root = TryParseJsonNoDateMutation(raw);
+        JArray? arr = root?["avatars"] as JArray ?? TryParseArrayNoDateMutation(raw);
+        if (arr == null) return list;
+
+        foreach (JToken t in arr)
+        {
+            if (t is not JObject o) continue;
+            string id = o.Value<string>("vrc_id") ?? o.Value<string>("id") ?? string.Empty;
+            if (!id.StartsWith("avtr_", StringComparison.OrdinalIgnoreCase)) continue;
+            var platforms = new List<string>();
+            if (o["platforms"] is JArray pa)
+            {
+                foreach (JToken p in pa) platforms.Add(p.ToString().ToUpperInvariant());
+            }
+            list.Add(new PublicAvatarSearchCard
+            {
+                Id = id,
+                Name = o.Value<string>("name") ?? id,
+                AuthorName = o.Value<string>("author_name") ?? o.Value<string>("authorName") ?? "-",
+                Description = o.Value<string>("description") ?? string.Empty,
+                PlatformText = platforms.Count > 0 ? string.Join(" · ", platforms) : "PC",
+                ReleaseStatus = "public",
+                ThumbnailUrl = o.Value<string>("image_url") ?? o.Value<string>("thumbnailImageUrl") ?? string.Empty
+            });
+        }
+        return list;
+    }
+
+    public async Task<List<GroupCalendarEventItem>> FetchGroupCalendarAsync(DesktopConfig cfg, bool featuredOnly = false, CancellationToken ct = default)
+    {
+        var list = new List<GroupCalendarEventItem>();
+        string endpoint = featuredOnly
+            ? "https://api.vrchat.cloud/api/1/calendar/featured?n=60"
+            : "https://api.vrchat.cloud/api/1/calendar?n=60";
+        var (code, data, _) = await ExecuteVrchatApiAsync(cfg, endpoint, "GET", ct: ct).ConfigureAwait(false);
+        if (code != 200) return list;
+
+        JToken? root = TryParseJsonNoDateMutation(data) ?? (JToken?)TryParseArrayNoDateMutation(data);
+        JArray? rows = root is JArray a ? a : root?["results"] as JArray ?? root?["events"] as JArray;
+        if (rows == null) return list;
+
+        foreach (JToken t in rows)
+        {
+            if (t is not JObject o) continue;
+            list.Add(new GroupCalendarEventItem
+            {
+                EventId = o.Value<string>("id") ?? string.Empty,
+                GroupId = o.Value<string>("ownerId") ?? o.Value<string>("groupId") ?? string.Empty,
+                Title = o.Value<string>("title") ?? "Group Event",
+                Description = o.Value<string>("description") ?? string.Empty,
+                Category = o.Value<string>("category") ?? "event",
+                StartsAt = o.Value<string>("startsAt") ?? string.Empty,
+                EndsAt = o.Value<string>("endsAt") ?? string.Empty,
+                AccessType = o.Value<string>("accessType") ?? "group"
+            });
+        }
+        return list;
+    }
+
+    public async Task<List<GroupStatusRowItem>> FetchMyGroupsByStatusAsync(DesktopConfig cfg, string userId, string membershipStatus, CancellationToken ct = default)
+    {
+        var list = new List<GroupStatusRowItem>();
+        if (string.IsNullOrWhiteSpace(userId)) return list;
+        string url = $"https://api.vrchat.cloud/api/1/users/{Uri.EscapeDataString(userId)}/groups/{Uri.EscapeDataString(membershipStatus)}";
+        var (code, data, _) = await ExecuteVrchatApiAsync(cfg, url, "GET", ct: ct).ConfigureAwait(false);
+        if (code != 200) return list;
+        JArray? arr = TryParseArrayNoDateMutation(data);
+        if (arr == null) return list;
+
+        foreach (JToken t in arr)
+        {
+            if (t is not JObject o) continue;
+            list.Add(new GroupStatusRowItem
+            {
+                GroupId = o.Value<string>("id") ?? string.Empty,
+                Name = o.Value<string>("name") ?? string.Empty,
+                ShortCode = o.Value<string>("shortCode") ?? string.Empty,
+                MemberCount = o.Value<int?>("memberCount") ?? 0,
+                Description = o.Value<string>("description") ?? string.Empty,
+                MembershipStatus = membershipStatus
+            });
+        }
+        return list;
+    }
+
+    public async Task<bool> UnblockOrDeclineGroupAsync(DesktopConfig cfg, string groupId, string userId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(groupId) || string.IsNullOrWhiteSpace(userId)) return false;
+        string url = $"https://api.vrchat.cloud/api/1/groups/{Uri.EscapeDataString(groupId)}/members/{Uri.EscapeDataString(userId)}";
+        var (code, _, _) = await ExecuteVrchatApiAsync(cfg, url, "DELETE", ct: ct).ConfigureAwait(false);
+        return code >= 200 && code < 300;
+    }
+
+    public async Task<bool> JoinGroupAsync(DesktopConfig cfg, string groupId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(groupId)) return false;
+        string url = $"https://api.vrchat.cloud/api/1/groups/{Uri.EscapeDataString(groupId)}/join";
+        var (code, _, _) = await ExecuteVrchatApiAsync(cfg, url, "POST", new { }, ct: ct).ConfigureAwait(false);
+        return code >= 200 && code < 300;
+    }
+
+    public async Task<(int Credits, List<StoreListingItem> Listings)> FetchVrchatStoreAsync(DesktopConfig cfg, string userId, CancellationToken ct = default)
+    {
+        int credits = 0;
+        var list = new List<StoreListingItem>();
+        if (!string.IsNullOrWhiteSpace(userId))
+        {
+            var (balCode, balData, _) = await ExecuteVrchatApiAsync(cfg, $"https://api.vrchat.cloud/api/1/user/{Uri.EscapeDataString(userId)}/economy/balance", "GET", ct: ct).ConfigureAwait(false);
+            if (balCode == 200)
+            {
+                JObject? balObj = TryParseJsonNoDateMutation(balData);
+                credits = balObj?.Value<int?>("balance") ?? 0;
+            }
+        }
+
+        var (code, data, _) = await ExecuteVrchatApiAsync(cfg, "https://api.vrchat.cloud/api/1/economy/store/shelves?storeId=sto_e63726c2-a791-48f3-863c-8f4e2269923d", "GET", ct: ct).ConfigureAwait(false);
+        if (code != 200)
+        {
+            (code, data, _) = await ExecuteVrchatApiAsync(cfg, "https://api.vrchat.cloud/api/1/economy/store/shelves", "GET", ct: ct).ConfigureAwait(false);
+        }
+        if (code != 200) return (credits, list);
+
+        JArray? shelves = TryParseArrayNoDateMutation(data);
+        if (shelves == null) return (credits, list);
+        foreach (JToken st in shelves)
+        {
+            if (st is not JObject shelf) continue;
+            string shelfTitle = shelf.Value<string>("shelfTitle") ?? shelf.Value<string>("displayName") ?? "VRChat Store";
+            if (shelf["listings"] is not JArray listings) continue;
+            foreach (JToken lt in listings)
+            {
+                if (lt is not JObject l) continue;
+                list.Add(new StoreListingItem
+                {
+                    ListingId = l.Value<string>("id") ?? string.Empty,
+                    ShelfTitle = shelfTitle,
+                    DisplayName = l.Value<string>("displayName") ?? string.Empty,
+                    Subtitle = l.Value<string>("subtitle") ?? string.Empty,
+                    Description = l.Value<string>("description") ?? string.Empty,
+                    PriceCredits = l.Value<int?>("price") ?? 0,
+                    IsOwned = l.Value<bool?>("owned") == true
+                });
+            }
+        }
+        return (credits, list);
+    }
+
+    public async Task<List<PurchaseTransactionItem>> FetchPurchaseHistoryAsync(DesktopConfig cfg, string userId, CancellationToken ct = default)
+    {
+        var list = new List<PurchaseTransactionItem>();
+        if (string.IsNullOrWhiteSpace(userId)) return list;
+        string url = $"https://api.vrchat.cloud/api/1/user/{Uri.EscapeDataString(userId)}/economy/transactions?n=60&offset=0";
+        var (code, data, _) = await ExecuteVrchatApiAsync(cfg, url, "GET", ct: ct).ConfigureAwait(false);
+        if (code != 200) return list;
+        JToken? root = TryParseJsonNoDateMutation(data) ?? (JToken?)TryParseArrayNoDateMutation(data);
+        JArray? rows = root is JArray a ? a : root?["transactions"] as JArray ?? root?["data"] as JArray;
+        if (rows == null) return list;
+
+        foreach (JToken t in rows)
+        {
+            if (t is not JObject o) continue;
+            string amount = o.Value<string>("amount") ?? o["steam"]?.Value<string>("price") ?? o.Value<string>("totalPrice") ?? "-";
+            list.Add(new PurchaseTransactionItem
+            {
+                TransactionId = o.Value<string>("id") ?? string.Empty,
+                CreatedAt = o.Value<string>("created_at") ?? o.Value<string>("createdAt") ?? string.Empty,
+                Status = o.Value<string>("status") ?? "completed",
+                ItemName = o.Value<string>("description") ?? o["agreement"]?.Value<string>("name") ?? o.Value<string>("productId") ?? "VRChat Economy Item",
+                AmountText = amount
+            });
+        }
+        return list;
+    }
+
+    public async Task<List<InviteMessageSlotItem>> FetchInviteMessagesAsync(DesktopConfig cfg, string userId, string messageType, CancellationToken ct = default)
+    {
+        var list = new List<InviteMessageSlotItem>();
+        if (string.IsNullOrWhiteSpace(userId)) return list;
+        string url = $"https://api.vrchat.cloud/api/1/message/{Uri.EscapeDataString(userId)}/{Uri.EscapeDataString(messageType)}";
+        var (code, data, _) = await ExecuteVrchatApiAsync(cfg, url, "GET", ct: ct).ConfigureAwait(false);
+        if (code != 200) return list;
+        JArray? arr = TryParseArrayNoDateMutation(data);
+        if (arr == null) return list;
+        foreach (JToken t in arr)
+        {
+            if (t is not JObject o) continue;
+            list.Add(new InviteMessageSlotItem
+            {
+                MessageType = messageType,
+                Slot = o.Value<int?>("slot") ?? 0,
+                Message = o.Value<string>("message") ?? string.Empty,
+                CanEdit = o.Value<bool?>("canBeUpdated") ?? true,
+                RemainingCooldownMinutes = o.Value<int?>("remainingCooldownMinutes") ?? 0
+            });
+        }
+        return list;
+    }
+
+    public async Task<bool> UpdateInviteMessageAsync(DesktopConfig cfg, string userId, string messageType, int slot, string message, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return false;
+        string url = $"https://api.vrchat.cloud/api/1/message/{Uri.EscapeDataString(userId)}/{Uri.EscapeDataString(messageType)}/{slot}";
+        var (code, _, _) = await ExecuteVrchatApiAsync(cfg, url, "PUT", new { message }, ct: ct).ConfigureAwait(false);
+        return code >= 200 && code < 300;
+    }
+
+    public async Task<List<ModerationReportRowItem>> FetchModerationReportsAsync(DesktopConfig cfg, CancellationToken ct = default)
+    {
+        var list = new List<ModerationReportRowItem>();
+        var (code, data, _) = await ExecuteVrchatApiAsync(cfg, "https://api.vrchat.cloud/api/1/moderationReports?n=60&offset=0", "GET", ct: ct).ConfigureAwait(false);
+        if (code != 200) return list;
+        JToken? root = TryParseJsonNoDateMutation(data) ?? (JToken?)TryParseArrayNoDateMutation(data);
+        JArray? rows = root is JArray a ? a : root?["results"] as JArray ?? root?["reports"] as JArray;
+        if (rows == null) return list;
+        foreach (JToken t in rows)
+        {
+            if (t is not JObject o) continue;
+            list.Add(new ModerationReportRowItem
+            {
+                Id = o.Value<string>("id") ?? string.Empty,
+                CreatedAt = o.Value<string>("created_at") ?? o.Value<string>("createdAt") ?? string.Empty,
+                Category = o.Value<string>("category") ?? o.Value<string>("type") ?? "report",
+                Status = o.Value<string>("status") ?? "open",
+                TargetDisplayName = o.Value<string>("targetName") ?? o.Value<string>("contentId") ?? "-",
+                Description = o.Value<string>("reason") ?? o.Value<string>("description") ?? string.Empty
+            });
+        }
+        return list;
+    }
+
+    public async Task<List<InfoPushRowItem>> FetchInfoPushesAsync(DesktopConfig cfg, CancellationToken ct = default)
+    {
+        var list = new List<InfoPushRowItem>();
+        var (code, data, _) = await ExecuteVrchatApiAsync(cfg, "https://api.vrchat.cloud/api/1/infoPush?require=true&include=all", "GET", ct: ct).ConfigureAwait(false);
+        if (code != 200) return list;
+        JArray? arr = TryParseArrayNoDateMutation(data);
+        if (arr == null) return list;
+        foreach (JToken t in arr)
+        {
+            if (t is not JObject o) continue;
+            JObject? payload = o["data"] as JObject;
+            list.Add(new InfoPushRowItem
+            {
+                Id = o.Value<string>("id") ?? string.Empty,
+                Category = o.Value<string>("releaseStatus") ?? o["tags"]?.First?.ToString() ?? "announcement",
+                Title = payload?.Value<string>("name") ?? o.Value<string>("name") ?? "VRChat Announcement",
+                Description = payload?.Value<string>("description") ?? o.Value<string>("description") ?? string.Empty,
+                StartDate = o.Value<string>("startDate") ?? o.Value<string>("createdAt") ?? string.Empty,
+                EndDate = o.Value<string>("endDate") ?? string.Empty
+            });
+        }
+        return list;
+    }
+
+    private async Task<RssSnapshotBundle> PullLegacyFallbackSnapshotAsync(DesktopConfig cfg, CancellationToken ct)
+    {
+        var bundle = new RssSnapshotBundle
+        {
+            Changed = true,
+            SyncedAt = DateTimeOffset.UtcNow.ToString("O"),
+            SyncIntervalSeconds = 60,
+            WebSyncIntervalSeconds = 300
+        };
+
+        // 1. Hydrate sync intervals & total uptime from legacy /api/bootstrap?part=core & ?part=presence
+        try
+        {
+            JToken? coreData = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/bootstrap?part=core", ct: ct).ConfigureAwait(false);
+            if (coreData is JObject coreObj)
+            {
+                bundle.SyncIntervalSeconds = coreObj.Value<int?>("syncIntervalSeconds") ?? bundle.SyncIntervalSeconds;
+                bundle.WebSyncIntervalSeconds = coreObj.Value<int?>("webSyncIntervalSeconds") ?? bundle.WebSyncIntervalSeconds;
+            }
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch { /* best-effort legacy bootstrap core */ }
+
+        try
+        {
+            JToken? presData = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/bootstrap?part=presence", ct: ct).ConfigureAwait(false);
+            if (presData is JObject presObj)
+            {
+                long? topUptime = presObj.Value<long?>("totalUptimeSeconds");
+                long? counterUptime = presObj["statsCounters"]?["cloud_total_uptime_seconds"]?.Value<long?>();
+                bundle.TotalUptimeSeconds = topUptime ?? counterUptime ?? bundle.TotalUptimeSeconds;
+            }
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch { /* best-effort legacy bootstrap presence */ }
+
+        try
+        {
+            List<FeedEntryItem> feed = await FetchCloudFeedAsync(cfg, limit: 60, ct: ct).ConfigureAwait(false);
+            bundle.Feed.AddRange(feed);
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch { /* best-effort legacy feed */ }
+
+        try
+        {
+            List<NotificationRowItem> notifs = await FetchCloudNotificationsAsync(cfg, limit: 60, ct: ct).ConfigureAwait(false);
+            bundle.Notifications.AddRange(notifs);
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch { /* best-effort legacy notifications */ }
+
+        return bundle;
+    }
+
+    private static async Task<HttpResponseMessage> SendCloudHttpAsync(
+        HttpClient client,
+        DesktopConfig cfg,
+        HttpMethod method,
+        string absoluteUrl,
+        object? jsonBody,
+        bool includeSyncKey,
+        CancellationToken ct)
+    {
+        string targetUrl = absoluteUrl;
+        HttpMethod currentMethod = method;
+        object? currentBody = jsonBody;
+        List<string>? carriedSetCookies = null;
+        for (int hop = 0; hop < 3; hop++)
+        {
+            using var req = BuildAuthenticatedCloudRequest(cfg, currentMethod, targetUrl, currentBody, includeSyncKey);
+            HttpResponseMessage res = await client.SendAsync(req, ct).ConfigureAwait(false);
+            if ((int)res.StatusCode is 301 or 302 or 303 or 307 or 308 &&
+                res.Headers.Location is Uri redirectUri)
+            {
+                Uri current = new(targetUrl);
+                Uri next = redirectUri.IsAbsoluteUri ? redirectUri : new Uri(current, redirectUri);
+                bool sameHost = string.Equals(current.Host, next.Host, StringComparison.OrdinalIgnoreCase);
+                bool stdHttpToHttpsUpgrade = current.Scheme == Uri.UriSchemeHttp && next.Scheme == Uri.UriSchemeHttps &&
+                                             current.IsDefaultPort && next.IsDefaultPort;
+                bool sameSchemeAndPort = string.Equals(current.Scheme, next.Scheme, StringComparison.OrdinalIgnoreCase) &&
+                                         current.Port == next.Port;
+                // Strictly preserve Bearer/Cookie ONLY across same-host HTTP(80)->HTTPS(443) or same-origin host+scheme+port redirects
+                if (sameHost && (stdHttpToHttpsUpgrade || (next.Scheme == Uri.UriSchemeHttps && sameSchemeAndPort) || sameSchemeAndPort))
+                {
+                    if (res.Headers.TryGetValues("Set-Cookie", out var hopCookies))
+                    {
+                        carriedSetCookies ??= new List<string>();
+                        carriedSetCookies.AddRange(hopCookies);
+                    }
+                    if ((int)res.StatusCode == 303 && currentMethod != HttpMethod.Get && currentMethod != HttpMethod.Head)
+                    {
+                        currentMethod = HttpMethod.Get;
+                        currentBody = null;
+                    }
+                    else if (((int)res.StatusCode is 301 or 302) && !stdHttpToHttpsUpgrade &&
+                             currentMethod != HttpMethod.Get && currentMethod != HttpMethod.Head)
+                    {
+                        currentMethod = HttpMethod.Get;
+                        currentBody = null;
+                    }
+                    res.Dispose();
+                    targetUrl = next.AbsoluteUri;
+                    continue;
+                }
+            }
+            AppendCarriedSetCookies(res, carriedSetCookies);
+            return res;
+        }
+        using var finalReq = BuildAuthenticatedCloudRequest(cfg, currentMethod, targetUrl, currentBody, includeSyncKey);
+        HttpResponseMessage finalRes = await client.SendAsync(finalReq, ct).ConfigureAwait(false);
+        AppendCarriedSetCookies(finalRes, carriedSetCookies);
+        return finalRes;
+    }
+
+    private static void AppendCarriedSetCookies(HttpResponseMessage res, List<string>? carriedSetCookies)
+    {
+        if (carriedSetCookies == null || carriedSetCookies.Count == 0) return;
+        foreach (string raw in carriedSetCookies)
+        {
+            res.Headers.TryAddWithoutValidation("Set-Cookie", raw);
+        }
+    }
+
+    private static HttpRequestMessage BuildAuthenticatedCloudRequest(
+        DesktopConfig cfg,
+        HttpMethod method,
+        string url,
+        object? jsonBody,
+        bool includeSyncKey)
+    {
+        var req = new HttpRequestMessage(method, url);
+        if (Uri.TryCreate(url, UriKind.Absolute, out Uri? targetUri))
+        {
+            req.Headers.TryAddWithoutValidation("Origin", targetUri.GetLeftPart(UriPartial.Authority));
+        }
+        if (includeSyncKey && cfg.CanRunSyncKey)
+        {
+            HmacSigner.ApplySyncAuthHeaders(req, cfg.ToAgentConfig());
+            string rawSecret = (cfg.SyncSecret ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(rawSecret))
+            {
+                req.Headers.TryAddWithoutValidation("X-Sync-Key", rawSecret);
+            }
+        }
+        else
+        {
+            string deviceId = HmacSigner.ResolveDeviceId(cfg.ToAgentConfig());
+            req.Headers.TryAddWithoutValidation("X-Device-Id", deviceId);
+        }
+        if (!string.IsNullOrWhiteSpace(cfg.CloudSessionCookie))
+        {
+            req.Headers.TryAddWithoutValidation("Cookie", cfg.CloudSessionCookie);
+        }
+        if (jsonBody != null && method != HttpMethod.Get && method != HttpMethod.Head)
+        {
+            string json = JsonConvert.SerializeObject(jsonBody);
+            req.Content = new StringContent(json, Encoding.UTF8, "application/json");
+        }
+        return req;
+    }
+
+    private static string MergeSetCookies(string existingCookieHeader, HttpResponseMessage res)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(existingCookieHeader))
+        {
+            foreach (string part in existingCookieHeader.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                int eq = part.IndexOf('=');
+                if (eq > 0)
+                {
+                    string k = part[..eq].Trim();
+                    string v = part[(eq + 1)..].Trim();
+                    if (!string.IsNullOrEmpty(k)) map[k] = v;
+                }
+            }
+        }
+        if (res.Headers.TryGetValues("Set-Cookie", out var setCookies))
+        {
+            foreach (string raw in setCookies)
+            {
+                string[] segments = raw.Split(';');
+                string kv = segments[0].Trim();
+                int eq = kv.IndexOf('=');
+                if (eq > 0)
+                {
+                    string k = kv[..eq].Trim();
+                    string v = kv[(eq + 1)..].Trim();
+                    if (!string.IsNullOrEmpty(k))
+                    {
+                        bool expired = string.IsNullOrEmpty(v);
+                        for (int s = 1; s < segments.Length && !expired; s++)
+                        {
+                            string attr = segments[s].Trim();
+                            if (attr.StartsWith("Max-Age=", StringComparison.OrdinalIgnoreCase) &&
+                                long.TryParse(attr["Max-Age=".Length..].Trim(), out long maxAge) &&
+                                maxAge <= 0)
+                            {
+                                expired = true;
+                            }
+                            else if (attr.StartsWith("Expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase))
+                            {
+                                expired = true;
+                            }
+                        }
+                        if (expired) map.Remove(k);
+                        else map[k] = v;
+                    }
+                }
+            }
+        }
+        return string.Join("; ", map.Select(kv => $"{kv.Key}={kv.Value}"));
+    }
+
+    private static HttpClient BuildCloudHttpClient(DesktopConfig cfg)
+    {
+        SocketsHttpHandler handler = ProxyHttpClientFactory.CreateHandler(cfg.ProxyEnabled, cfg.ProxyAddress, TimeSpan.FromSeconds(15));
+        handler.UseCookies = false;
+        handler.AllowAutoRedirect = false;
+        return new HttpClient(handler, disposeHandler: true)
+        {
+            Timeout = TimeSpan.FromSeconds(25)
+        };
+    }
+
+    public void Dispose()
+    {
+        _vrcDirect.CloudUnauthorizedDetected -= _directUnauthorizedHandler;
+        if (_injectedCloudHttp == null)
+        {
+            lock (_httpLock)
+            {
+                try { _cloudHttp.Dispose(); } catch { /* ignore */ }
+            }
+        }
+    }
+}

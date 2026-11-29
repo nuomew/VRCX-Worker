@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Pure native Desktop shared models, SDK, theme/locale engines & dual-channel sync plugin -->
+    <Compile Include="..\Shared\DesktopConfig.cs" Link="Shared\DesktopConfig.cs" />
+    <Compile Include="..\Shared\DesktopConfigStore.cs" Link="Shared\DesktopConfigStore.cs" />
+    <Compile Include="..\Shared\DesktopAutoStartManager.cs" Link="Shared\DesktopAutoStartManager.cs" />
+    <Compile Include="..\Shared\RssJsLocalCache.cs" Link="Shared\RssJsLocalCache.cs" />
+    <Compile Include="..\VRCX.SyncPlugin\DualChannelSyncClient.cs" Link="SyncPlugin\DualChannelSyncClient.cs" />
+    <Compile Include="..\VRCX.SyncPlugin\LightweightPngMetadataWriter.cs" Link="SyncPlugin\LightweightPngMetadataWriter.cs" />
+    <Compile Include="..\VRCX.SyncPlugin\SplitSyncCoordinator.cs" Link="SyncPlugin\SplitSyncCoordinator.cs" />
+    <Compile Include="..\VRCX.Desktop\Models\CloudModels.cs" Link="Desktop\CloudModels.cs" />
+    <Compile Include="..\VRCX.Desktop\Services\DesktopLocaleService.cs" Link="Desktop\DesktopLocaleService.cs" />
+    <Compile Include="..\VRCX.Desktop\Services\DesktopThemeManager.cs" Link="Desktop\DesktopThemeManager.cs" />
+    <Compile Include="..\VRCX.Desktop\Services\CloudWorkerClient.cs" Link="Desktop\CloudWorkerClient.cs" />
+    <Compile Include="..\VRCX.Desktop\Services\ImageCacheService.cs" Link="Desktop\ImageCacheService.cs" />
+    <Compile Include="..\VRCX.Desktop\DesktopNativeEngine.cs" Link="Desktop\DesktopNativeEngine.cs" />
+    <Compile Include="..\VRCX.Desktop\LocalVrcDirectClient.cs" Link="Desktop\LocalVrcDirectClient.cs" />
+    <Compile Include="..\VRCX.Desktop\PluginProcessManager.cs" Link="Desktop\PluginProcessManager.cs" />
+
+    <!-- Reused VRCX-Agent core modules -->
+    <Compile Include="..\..\VRCX-Agent\Core\AgentModels.cs" Link="AgentCore\AgentModels.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\AgentStrings.cs" Link="AgentCore\AgentStrings.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\HmacSigner.cs" Link="AgentCore\HmacSigner.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\LogTailCollector.cs" Link="AgentCore\LogTailCollector.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\OscProtocol.cs" Link="AgentCore\OscProtocol.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\ProxyHttpClientFactory.cs" Link="AgentCore\ProxyHttpClientFactory.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\SyncScheduleGate.cs" Link="AgentCore\SyncScheduleGate.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\VmessAeadClient.cs" Link="AgentCore\VmessAeadClient.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\VmessConfig.cs" Link="AgentCore\VmessConfig.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\VrcLogParser.cs" Link="AgentCore\VrcLogParser.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.2.5" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageReference Include="NLog" Version="6.2.2" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.0.2" />
+  </ItemGroup>
+</Project>

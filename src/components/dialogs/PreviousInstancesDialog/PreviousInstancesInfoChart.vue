@@ -18,8 +18,7 @@
 
     import { useAppearanceSettingsStore, useGameLogStore, useUserStore } from '../../../stores';
     import { timeToText } from '../../../shared/utils';
-
-    import * as echarts from 'echarts';
+    import { loadEcharts } from '../../../shared/utils/chart';
     import { showUserDialog } from '../../../coordinators/userCoordinator';
     import InstanceActivityTooltip from '@/views/Charts/components/InstanceActivityTooltip.jsx';
     import { renderToHtml } from '@/lib/utils';
@@ -193,6 +192,10 @@
             }
         };
 
+        const echarts = await loadEcharts();
+        if (!chartRef.value || !chartDom.isConnected) {
+            return;
+        }
         if (!echartsInstance) {
             echartsInstance = echarts.init(chartDom, `${isDarkMode.value ? 'dark' : null}`, {
                 height: chartsHeight,

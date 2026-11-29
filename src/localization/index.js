@@ -1,40 +1,44 @@
-const localizedStringsUrls = import.meta.glob('./*.json', {
-    eager: true,
-    query: '?url',
+const localizedStringsLoaders = import.meta.glob('./*.json', {
     import: 'default'
 });
 
+const LANGUAGE_NAMES = {
+    cs: 'Čeština (cs)',
+    en: 'English (en)',
+    es: 'Español (es)',
+    fr: 'Français (fr)',
+    hu: 'Magyar (hu)',
+    ja: '日本語 (ja)',
+    ko: '한국어 (ko)',
+    pl: 'Polski (pl)',
+    pt: 'Português Brasileiro (pt-br)',
+    ru: 'Русский (ru)',
+    th: 'ภาษาไทย (th)',
+    vi: 'Tiếng Việt (vi)',
+    'zh-CN': '简体中文 (zh-CN)',
+    'zh-TW': '繁體中文 (zh-TW)'
+};
+
 /**
- * Retrieves localized strings for the specified language code
+ * Retrieves localized strings for the specified language code lazily via Vite chunk import.
+ * Rejects on chunk failure or empty object so caller promise caching never locks an empty `{}` map.
  *
  * @param {string} code - The language code
  * @returns {Promise<Object>} A promise that resolves to the localized strings
  */
 async function getLocalizedStrings(code) {
-    const fallbackUrl = localizedStringsUrls['./en.json'];
-    const url = localizedStringsUrls[`./${code}.json`] || fallbackUrl;
-
-    try {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`${res.status}`);
-        return await res.json();
-    } catch {
-        if (url !== fallbackUrl) {
-            try {
-                const res = await fetch(fallbackUrl);
-                return await res.json();
-            } catch {
-                return {};
-            }
-        }
-        return {};
+    const targetCode = LANGUAGE_NAMES[code] ? code : 'en';
+    const loader = localizedStringsLoaders[`./${targetCode}.json`] || localizedStringsLoaders['./en.json'];
+    if (typeof loader !== 'function') {
+        throw new Error(`Missing localization loader for ${targetCode}`);
     }
-}
 
-const languageNames = import.meta.glob('./*.json', {
-    eager: true,
-    import: 'language'
-});
+    const data = await loader();
+    if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).length === 0) {
+        throw new Error(`Empty localization payload for ${targetCode}`);
+    }
+    return data;
+}
 
 /**
  * Retrieves the name of the specified language code
@@ -43,7 +47,7 @@ const languageNames = import.meta.glob('./*.json', {
  * @returns {string} The language name
  */
 function getLanguageName(code) {
-    return String(languageNames[`./${code}.json`] ?? code);
+    return String(LANGUAGE_NAMES[code] ?? code);
 }
 
 /**

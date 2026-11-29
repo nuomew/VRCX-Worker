@@ -1,6 +1,13 @@
 import { cloudFetch, onCloudUnauthorized } from './apiClient.js';
 import { normalizeUploadImageInBrowser } from './appApiWeb.js';
 import { clampWebSyncIntervalSeconds, cloudState } from './cloudState.js';
+import { onUserScopedSwrClear, readCachedWebApiEntries, schedulePersistWebApiEntries } from './webSwrCache.js';
+import {
+    desktopVrcClearCookies,
+    desktopVrcExecute,
+    desktopVrcGetCookies,
+    desktopVrcSetCookies
+} from './desktopBridge.js';
 
 const MAX_CACHE_ENTRIES = 800;
 const MAX_CACHE_ENTRY_CHARS = 256 * 1024; // Avoid retaining multi-MB image Data URLs or oversized payloads in browser RAM
@@ -47,8 +54,15 @@ function classifyThrottleableReadGet(options) {
         return null;
     }
     const p = parsed.pathname;
-    // Never cache direct login/auth/2FA/logout probes
-    if (p === '/api/1/auth' || p === '/api/1/auth/user' || p === '/api/1/logout') {
+    // Never cache direct login/auth/2FA/logout probes (including trailing slash variants)
+    if (
+        p === '/api/1/auth' ||
+        p === '/api/1/auth/' ||
+        p === '/api/1/auth/user' ||
+        p === '/api/1/auth/user/' ||
+        p.startsWith('/api/1/auth/twofactor') ||
+        p === '/api/1/logout'
+    ) {
         return null;
     }
     if (p === '/api/1/config' || p === '/api/1/auth/permissions') {
@@ -141,14 +155,40 @@ export function createWebApiBridge() {
     let pendingBatch = [];
     let batchScheduled = false;
     let writeGeneration = 0;
+    let hydratedSubject = '';
 
-    function clearReadCache() {
+    async function hydrateReadCache(subject = cloudState.subject) {
+        const cleanSubject = String(subject || '').trim();
+        if (!cleanSubject || hydratedSubject === cleanSubject) return;
+        const genAtStart = writeGeneration;
+        const saved = await readCachedWebApiEntries(cleanSubject);
+        if (genAtStart !== writeGeneration) return;
+        const now = Date.now();
+        for (const [k, item] of Object.entries(saved)) {
+            if (!item || item.expiresAt <= now) continue;
+            if (!getCache.has(k)) {
+                getCache.set(k, item);
+            }
+        }
+        hydratedSubject = cleanSubject;
+    }
+
+    function resetInMemoryCacheOnly() {
         writeGeneration++;
+        hydratedSubject = '';
         getCache.clear();
         inflightGets.clear();
     }
 
-    onCloudUnauthorized(clearReadCache);
+    function clearReadCache() {
+        resetInMemoryCacheOnly();
+        if (cloudState.authenticated && cloudState.subject) {
+            schedulePersistWebApiEntries(cloudState.subject, getCache);
+        }
+    }
+
+    onCloudUnauthorized(resetInMemoryCacheOnly);
+    onUserScopedSwrClear(resetInMemoryCacheOnly);
 
     function extractEntityPrefix(pathname) {
         const match = String(pathname || '').match(/^(\/api\/1\/(?:groups|worlds|avatars|users|file)\/[^/]+)/);
@@ -291,6 +331,9 @@ export function createWebApiBridge() {
                 inflightGets.delete(key);
             }
         }
+        if (cloudState.authenticated && cloudState.subject) {
+            schedulePersistWebApiEntries(cloudState.subject, getCache);
+        }
     }
 
     function setCachedResponse(url, responseJson, tier, rawMessage = '') {
@@ -312,9 +355,19 @@ export function createWebApiBridge() {
             responseJson,
             tier
         });
+        if (tier !== 'volatile' && cloudState.authenticated && cloudState.subject) {
+            schedulePersistWebApiEntries(cloudState.subject, getCache);
+        }
+    }
+
+    function isDesktopLocalDirectActive() {
+        return Boolean(cloudState.desktop.active && cloudState.desktop.localDirectVrcApi);
     }
 
     function shouldPreferCloudDirect(options) {
+        if (isDesktopLocalDirectActive()) {
+            return false;
+        }
         return Boolean(
             options &&
             typeof options === 'object' &&
@@ -326,13 +379,16 @@ export function createWebApiBridge() {
 
     async function executeSingleRequest(options, cacheTier, cacheKey, startGen = writeGeneration) {
         try {
-            const payload = shouldPreferCloudDirect(options) ? { ...options, preferCloudDirect: true } : options;
-            const data = await cloudFetch('/api/vrc/execute', {
-                method: 'POST',
-                json: payload
-            });
+            const data = isDesktopLocalDirectActive()
+                ? await desktopVrcExecute(options)
+                : await cloudFetch('/api/vrc/execute', {
+                      method: 'POST',
+                      json: shouldPreferCloudDirect(options) ? { ...options, preferCloudDirect: true } : options
+                  });
             if (data?.route) {
                 cloudState.lastVrcRoute = data.route;
+            } else if (isDesktopLocalDirectActive()) {
+                cloudState.lastVrcRoute = 'desktop_local_direct';
             }
             const status = data?.status ?? 200;
             const serialized = JSON.stringify({
@@ -447,18 +503,30 @@ export function createWebApiBridge() {
     }
 
     return {
+        hydrateReadCache,
         async ClearCookies() {
             clearReadCache();
+            if (isDesktopLocalDirectActive()) {
+                await desktopVrcClearCookies();
+                return;
+            }
             await cloudFetch('/api/vrc/cookies', { method: 'DELETE' });
         },
 
         async GetCookies() {
+            if (isDesktopLocalDirectActive()) {
+                return desktopVrcGetCookies();
+            }
             const data = await cloudFetch('/api/vrc/cookies');
             return data?.cookies || '';
         },
 
         async SetCookies(cookie) {
             clearReadCache();
+            if (isDesktopLocalDirectActive()) {
+                await desktopVrcSetCookies(cookie || '');
+                return;
+            }
             await cloudFetch('/api/vrc/cookies', {
                 method: 'PUT',
                 json: { cookies: cookie || '' }

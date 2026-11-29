@@ -1,7 +1,7 @@
 <template>
     <div class="flex flex-col gap-10 py-2">
         <!-- Discord Rich Presence -->
-        <SettingsGroup v-if="!isWeb" :title="t('view.settings.discord_presence.discord_presence.header')">
+        <SettingsGroup v-if="!isWeb || cloudState.desktop.active" :title="t('view.settings.discord_presence.discord_presence.header')">
             <template #description>
                 <p class="m-0">{{ t('view.settings.discord_presence.discord_presence.description') }}</p>
                 <p class="m-0 cursor-pointer hover:text-foreground transition-colors" @click="showVRChatConfig">
@@ -210,6 +210,7 @@
     import YouTubeApiDialog from '../../dialogs/YouTubeApiDialog.vue';
     import SettingsGroup from '../SettingsGroup.vue';
     import SettingsItem from '../SettingsItem.vue';
+    import { cloudState } from '@/ipc-web/cloudState';
 
     const { t } = useI18n();
     const isWeb = typeof WEB !== 'undefined' && WEB;

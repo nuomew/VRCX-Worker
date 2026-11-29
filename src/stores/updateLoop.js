@@ -60,7 +60,8 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
             state.nextCurrentUserRefresh = 300;
             state.nextFriendsRefresh = 3600;
             state.nextGroupInstanceRefresh = 0;
-            state.nextCloudRssRefresh = rssIntervalSec;
+            // In Cloud Desktop mode, pull RSS .js chunks immediately upon launch instead of waiting a full 5-min cycle.
+            state.nextCloudRssRefresh = cloudState.desktop?.active ? 1 : rssIntervalSec;
             state.nextBundleCheck = 60;
         },
         { flush: 'sync' }

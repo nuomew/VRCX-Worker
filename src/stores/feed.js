@@ -2,7 +2,9 @@ import { ref, shallowRef, watch } from 'vue';
 import { defineStore } from 'pinia';
 
 import { createHistoryDateController, resolveHistoryPageBatchSize } from '../composables/useHistoryDateNavigation';
-import { database } from '../services/database';
+import { database, dbVars } from '../services/database';
+import { cloudState } from '../ipc-web/cloudState';
+import { hydrateHistoryTableFromSwr, writeCachedTablePage } from '../ipc-web/webSwrCache';
 import { useFriendStore } from './friend';
 import { useVrcxStore } from './vrcx';
 import { watchState } from '../services/watchState';
@@ -208,12 +210,43 @@ export const useFeedStore = defineStore('Feed', () => {
         feedTable.value.loadingMore = false;
         feedTable.value.historyExpanded = false;
         feedHistoryCapacity = 0;
+        const pageSize = getFeedCloudPageSize();
+        const search = feedTable.value.search.trim();
+        const isWebMode = typeof WEB !== 'undefined' && WEB;
+        const swrEligible = Boolean(
+            isWebMode &&
+                cloudState.authenticated &&
+                watchState.isLoggedIn &&
+                dbVars.userId &&
+                !search &&
+                !feedTable.value.vip &&
+                (!feedTable.value.filter || feedTable.value.filter.length === 0) &&
+                !feedTable.value.customDateRange &&
+                !feedTable.value.dateFrom &&
+                !feedTable.value.dateTo &&
+                (!feedDateNav.enabled.value || !feedDateNav.initialized.value)
+        );
+        const swrSignature = swrEligible ? `${dbVars.userId}|${pageSize}|default` : '';
         try {
+            if (swrEligible) {
+                await hydrateHistoryTableFromSwr({
+                    subject: cloudState.subject,
+                    tableName: 'feed',
+                    signature: swrSignature,
+                    isStaleEpoch: () => epoch !== feedLookupEpoch,
+                    onHit: (cached) => {
+                        feedTableData.value = cached.rows;
+                        feedTable.value.hasMore = cached.hasMore;
+                        feedTable.value.historyExpanded = cached.historyExpanded;
+                        feedTable.value.loading = false;
+                    }
+                });
+                if (epoch !== feedLookupEpoch) return;
+            }
             let vipList = [];
             if (feedTable.value.vip) {
                 vipList = Array.from(friendStore.localFavoriteFriends.values());
             }
-            const search = feedTable.value.search.trim();
             const supportsCursor = Boolean(database.supportsHistoryCursorPagination);
             const supportsDateNav = Boolean(feedDateNav.enabled.value);
 
@@ -227,7 +260,6 @@ export const useFeedStore = defineStore('Feed', () => {
             }
 
             const { dateFrom, dateTo } = feedTable.value;
-            const pageSize = getFeedCloudPageSize();
             const requestLimit = Math.min(FEED_CLOUD_MAX_REQUEST_LIMIT, pageSize + 1);
             const rows =
                 search || (!supportsCursor && (dateFrom || dateTo))
@@ -265,6 +297,13 @@ export const useFeedStore = defineStore('Feed', () => {
                 (supportsDateNav && !search && (dateFrom || dateTo)) || list.length > vrcxStore.maxTableSize
             );
             feedTable.value.hasMore = hasMore;
+            if (swrEligible && watchState.isLoggedIn && cloudState.authenticated && dbVars.userId) {
+                void writeCachedTablePage(cloudState.subject, 'feed', swrSignature, {
+                    rows: list,
+                    hasMore,
+                    historyExpanded: feedTable.value.historyExpanded
+                });
+            }
         } catch (err) {
             console.warn('[feed] Failed to lookup feed table:', err);
         } finally {
@@ -442,9 +481,7 @@ export const useFeedStore = defineStore('Feed', () => {
     }
 
     async function initFeedTable() {
-        feedTable.value.loading = true;
         await feedTableLookup();
-        feedTable.value.loading = false;
     }
 
     return {

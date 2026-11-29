@@ -35,6 +35,8 @@ import {
 } from '../../shared/utils/notificationMessage';
 import { createHistoryDateController, resolveHistoryPageBatchSize } from '../../composables/useHistoryDateNavigation';
 import { database, dbVars } from '../../services/database';
+import { cloudState } from '../../ipc-web/cloudState';
+import { hydrateHistoryTableFromSwr, writeCachedTablePage } from '../../ipc-web/webSwrCache';
 import { getNotificationCategory, getNotificationTs } from '../../shared/utils/notificationCategory';
 import { AppDebug } from '../../services/appConfig';
 import { createOverlayDispatch } from './overlayDispatch';
@@ -1207,8 +1209,35 @@ export const useNotificationStore = defineStore('Notification', () => {
         notificationTable.value.historyExpanded = false;
         notifHasMoreV1 = false;
         notifHasMoreV2 = false;
-        const getNotifCreatedAt = (row) => String(row?.created_at || row?.createdAt || '').trim();
+        const pageSize = getNotificationCloudPageSize();
+        const isWebMode = typeof WEB !== 'undefined' && WEB;
+        const swrEligible = Boolean(
+            isWebMode &&
+                cloudState.authenticated &&
+                watchState.isLoggedIn &&
+                dbVars.userId &&
+                refreshLive &&
+                !notificationTable.value.dateFrom &&
+                !notificationTable.value.dateTo &&
+                (!notificationDateNav.enabled.value || !notificationDateNav.initialized.value)
+        );
+        const swrSignature = swrEligible ? `${dbVars.userId}|${pageSize}|default` : '';
         try {
+            if (swrEligible) {
+                await hydrateHistoryTableFromSwr({
+                    subject: cloudState.subject,
+                    tableName: 'notification',
+                    signature: swrSignature,
+                    isStaleEpoch: () => epoch !== notifLoadEpoch,
+                    onHit: (cached) => {
+                        notificationTable.value.data = cached.rows;
+                        notificationTable.value.hasMore = cached.hasMore;
+                        notificationTable.value.historyExpanded = cached.historyExpanded;
+                        notificationTable.value.loading = false;
+                    }
+                });
+                if (epoch !== notifLoadEpoch) return;
+            }
             const supportsCursor = Boolean(database.supportsHistoryCursorPagination);
             const supportsDateNav = Boolean(notificationDateNav.enabled.value);
             if (supportsDateNav && refreshLive) {
@@ -1220,7 +1249,6 @@ export const useNotificationStore = defineStore('Notification', () => {
                 }
             }
             const { dateFrom, dateTo } = notificationTable.value;
-            const pageSize = getNotificationCloudPageSize();
             const requestLimit = Math.min(NOTIFICATION_CLOUD_MAX_REQUEST_LIMIT, pageSize + 1);
             const [v2Rows, v1Rows] = await Promise.all([
                 Promise.resolve(
@@ -1232,7 +1260,7 @@ export const useNotificationStore = defineStore('Notification', () => {
                               throwOnError: true
                           })
                         : database.getNotificationsV2()
-                ).catch(() => []),
+                ),
                 Promise.resolve(
                     supportsCursor
                         ? database.getNotifications({
@@ -1242,7 +1270,7 @@ export const useNotificationStore = defineStore('Notification', () => {
                               throwOnError: true
                           })
                         : database.getNotifications()
-                ).catch(() => [])
+                )
             ]);
             if (epoch !== notifLoadEpoch) return;
             const listV2 = Array.isArray(v2Rows) ? v2Rows : [];
@@ -1273,6 +1301,13 @@ export const useNotificationStore = defineStore('Notification', () => {
             notificationTable.value.data = tableData;
             notificationTable.value.historyExpanded = Boolean(supportsDateNav && (dateFrom || dateTo));
             notificationTable.value.hasMore = notifHasMoreV1 || notifHasMoreV2;
+            if (swrEligible && watchState.isLoggedIn && cloudState.authenticated && dbVars.userId) {
+                void writeCachedTablePage(cloudState.subject, 'notification', swrSignature, {
+                    rows: tableData,
+                    hasMore: notificationTable.value.hasMore,
+                    historyExpanded: notificationTable.value.historyExpanded
+                });
+            }
         } catch (err) {
             console.error('Failed to hydrate notifications from database:', err);
         } finally {

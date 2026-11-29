@@ -87,7 +87,7 @@ const SESSION_ONLY_2FA_MAX_EXP_SECONDS = 24 * 60 * 60; // 24h server-side ceilin
 const PENDING_TOTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_AUTH_BODY_BYTES = 16 * 1024;
 
-export type AuthMode = 'cloudflare_access' | 'passcode_session' | 'bearer_token' | 'open_setup';
+export type AuthMode = 'cloudflare_access' | 'passcode_session' | 'bearer_token' | 'device_key' | 'open_setup';
 
 export interface WebAuthResult {
     authenticated: boolean;
@@ -105,6 +105,8 @@ export interface WebAuthResult {
     staticPasscodeDefaultTrustSeconds: number;
     staticPasscodeTrustExpiresAt: string;
     subject: string;
+    deviceId?: string;
+    deviceName?: string;
 }
 
 interface StoredCloudTotpConfig {
@@ -793,15 +795,76 @@ async function readBoundedJsonBody<T extends Record<string, unknown>>(
 async function authenticatePrimaryWeb(
     request: Request,
     env: Env
-): Promise<{ primaryAuthenticated: boolean; authMode: AuthMode; subject: string; isBearerOverride: boolean }> {
+): Promise<{
+    primaryAuthenticated: boolean;
+    authMode: AuthMode;
+    subject: string;
+    isBearerOverride: boolean;
+    deviceId?: string;
+    deviceName?: string;
+}> {
     const authMode = detectAuthMode(env);
+    const authHeader = request.headers.get('Authorization') ?? '';
+    const syncKeyHeader = request.headers.get('X-Sync-Key')?.trim() ?? '';
+    const rawBearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const rawToken = rawBearer || syncKeyHeader;
 
     // Optional bearer override when POC_ADMIN_TOKEN is also configured
     const bearer = env.POC_ADMIN_TOKEN?.trim();
-    if (bearer) {
-        const authHeader = request.headers.get('Authorization') ?? '';
-        if (authHeader.startsWith('Bearer ') && timingSafeEqual(authHeader.slice(7).trim(), bearer)) {
-            return { primaryAuthenticated: true, authMode, subject: 'bearer-admin', isBearerOverride: true };
+    if (bearer && rawBearer && timingSafeEqual(rawBearer, bearer)) {
+        return { primaryAuthenticated: true, authMode, subject: 'bearer-admin', isBearerOverride: true };
+    }
+
+    // Desktop / Sync Plugin direct key authentication (same URL + Sync Key model as VRCX.Agent).
+    // Valid keys bypass browser passcode/2FA gates and can be revoked immediately from Cloud Hub.
+    if (rawToken) {
+        const deviceIdHeader = request.headers.get('X-Device-Id')?.trim();
+        const deviceNameHeader = request.headers.get('X-Device-Name')?.trim() || '';
+        if (env.AGENT_SYNC_KEY?.trim() && timingSafeEqual(rawToken, env.AGENT_SYNC_KEY.trim())) {
+            const devId = deviceIdHeader || 'win-desktop-sync';
+            return {
+                primaryAuthenticated: true,
+                authMode: 'device_key',
+                subject: `device:${devId}`,
+                isBearerOverride: true,
+                deviceId: devId,
+                deviceName: deviceNameHeader || 'Windows Desktop'
+            };
+        }
+
+        if (env.DB_CORE) {
+            const tokenHash = await sha256Hex(rawToken);
+            const device = await env.DB_CORE.prepare(
+                'SELECT device_id, device_name, hmac_secret_enc FROM cloud_devices WHERE token_hash = ? LIMIT 1'
+            )
+                .bind(tokenHash)
+                .first<{ device_id: string; device_name: string; hmac_secret_enc: string }>();
+
+            if (device && !device.hmac_secret_enc?.trim()) {
+                return {
+                    primaryAuthenticated: true,
+                    authMode: 'device_key',
+                    subject: `device:${device.device_id}`,
+                    isBearerOverride: true,
+                    deviceId: device.device_id,
+                    deviceName: device.device_name || 'Windows PC'
+                };
+            }
+        }
+
+        // Explicitly reject invalid or revoked sync keys even in open_setup mode so Desktop
+        // connection tests and remote device revocations fail closed immediately.
+        if (
+            syncKeyHeader ||
+            rawBearer.startsWith('vrcx_sync_') ||
+            (Boolean(env.AGENT_SYNC_KEY?.trim()) && Boolean(rawBearer))
+        ) {
+            return {
+                primaryAuthenticated: false,
+                authMode: 'device_key',
+                subject: '',
+                isBearerOverride: false
+            };
         }
     }
 
@@ -851,9 +914,37 @@ async function authenticatePrimaryWeb(
     return { primaryAuthenticated: false, authMode, subject: '', isBearerOverride: false };
 }
 
-export async function authenticateWeb(request: Request, env: Env): Promise<WebAuthResult> {
+export async function authenticateWeb(
+    request: Request,
+    env: Env,
+    options: { skipGateMetaOnOverride?: boolean } = {}
+): Promise<WebAuthResult> {
     const primary = await authenticatePrimaryWeb(request, env);
     const envTotpConfigured = Boolean(env.ADMIN_TOTP_SECRET?.trim());
+
+    // Fast path for authenticated device_key / bearer API requests: skip extra D1 gate metadata reads (<0.5ms CPU).
+    if (options.skipGateMetaOnOverride && primary.isBearerOverride && primary.primaryAuthenticated) {
+        return {
+            authenticated: true,
+            primaryAuthenticated: true,
+            authMode: primary.authMode,
+            requiresTotp: false,
+            totpGateEnabled: false,
+            totpVerified: true,
+            envTotpConfigured,
+            defaultTrustSeconds: DEFAULT_2FA_TRUST_SECONDS,
+            maxTrustDays: MAX_2FA_TRUST_DAYS,
+            trustExpiresAt: '',
+            staticPasscodeGateEnabled: false,
+            staticPasscodeVerified: true,
+            staticPasscodeDefaultTrustSeconds: DEFAULT_2FA_TRUST_SECONDS,
+            staticPasscodeTrustExpiresAt: '',
+            subject: primary.subject,
+            ...(primary.deviceId ? { deviceId: primary.deviceId } : {}),
+            ...(primary.deviceName ? { deviceName: primary.deviceName } : {})
+        };
+    }
+
     const [totpCfg, staticPasscodeCfg] = await Promise.all([
         loadCloudTotpConfig(env),
         loadCloudStaticPasscodeConfig(env)
@@ -883,7 +974,9 @@ export async function authenticateWeb(request: Request, env: Env): Promise<WebAu
             staticPasscodeVerified: true,
             staticPasscodeDefaultTrustSeconds,
             staticPasscodeTrustExpiresAt: '',
-            subject: primary.subject
+            subject: primary.subject,
+            ...(primary.deviceId ? { deviceId: primary.deviceId } : {}),
+            ...(primary.deviceName ? { deviceName: primary.deviceName } : {})
         };
     }
 
@@ -1215,6 +1308,8 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
                     staticPasscodeDefaultTrustSeconds: result.staticPasscodeDefaultTrustSeconds,
                     staticPasscodeTrustExpiresAt: result.staticPasscodeTrustExpiresAt,
                     subject: result.subject,
+                    ...(result.deviceId ? { deviceId: result.deviceId } : {}),
+                    ...(result.deviceName ? { deviceName: result.deviceName } : {}),
                     r2Enabled: Boolean(env.R2_MEDIA),
                     cloudFallbackAllowed: env.VRC_ALLOW_CLOUD_FALLBACK !== 'false',
                     uiPreferences

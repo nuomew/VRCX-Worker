@@ -1,0 +1,230 @@
+name: Release VRCX.Desktop (Pure Native Avalonia Windows Client + Sync Plugin)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Desktop release tag (e.g. desktop-v1.0.0)'
+        required: true
+        default: 'desktop-v1.0.0'
+  push:
+    tags:
+      - 'desktop-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run VRCX.Desktop & SyncPlugin unit tests
+        run: dotnet test VRCX-Desktop/VRCX.Desktop.Tests/VRCX.Desktop.Tests.csproj -c Release
+
+      - name: Determine version & tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag -replace '^desktop-v?', ''
+          $ver = $ver.TrimStart('v', 'V')
+          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = '1.0.0' }
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "ver=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Publish VRCX.Desktop + built-in VRCX.SyncPlugin + Inno Setup Installer
+        id: publish
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $ver = "${{ steps.meta.outputs.ver }}"
+          $stage = Join-Path $env:RUNNER_TEMP "vrcx-desktop-release"
+          New-Item -ItemType Directory -Force -Path "$stage\bundle", "$stage\installer" | Out-Null
+
+          # 1. Publish pure-native Desktop host first, then built-in SyncPlugin into the same runtime folder
+          #    so both binaries share ONE .NET 10 runtime (~40% smaller). Keep this publish order so the
+          #    WindowsDesktop runtime facade assemblies needed by VRCX.SyncPlugin remain intact.
+          dotnet publish VRCX-Desktop/VRCX.Desktop/VRCX.Desktop.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=false `
+            -p:DebugType=None -p:DebugSymbols=false `
+            -p:Version=$ver `
+            -o "$stage\bundle"
+          if ($LASTEXITCODE -ne 0) {
+            throw "dotnet publish VRCX.Desktop failed with exit code $LASTEXITCODE"
+          }
+
+          # 2. Publish ultra-lightweight background Sync Plugin into the same runtime directory (zero duplicate .NET runtime)
+          dotnet publish VRCX-Desktop/VRCX.SyncPlugin/VRCX.SyncPlugin.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=false `
+            -p:DebugType=None -p:DebugSymbols=false `
+            -p:Version=$ver `
+            -o "$stage\bundle"
+          if ($LASTEXITCODE -ne 0) {
+            throw "dotnet publish VRCX.SyncPlugin failed with exit code $LASTEXITCODE"
+          }
+
+          Copy-Item "images\VRCX.ico" "$stage\bundle\VRCX.ico" -Force
+
+          # Hard gate: verify required pure-native binaries exist and ZERO WebView2 / web/ artifacts slipped in
+          foreach ($req in @("VRCX.Desktop.exe", "VRCX.SyncPlugin.exe", "VRCX.ico")) {
+            $reqPath = Join-Path "$stage\bundle" $req
+            if (-not (Test-Path $reqPath)) {
+              throw "Required release artifact missing in bundle: $reqPath"
+            }
+          }
+          $wv2Hits = Get-ChildItem -Path "$stage\bundle" -Recurse -Filter "*WebView2*" -ErrorAction SilentlyContinue
+          if ($wv2Hits) {
+            throw "Forbidden WebView2 artifact detected in pure-native bundle: $($wv2Hits.FullName -join ', ')"
+          }
+          if (Test-Path "$stage\bundle\web") {
+            throw "Forbidden embedded web/ directory detected in pure-native bundle"
+          }
+
+          # 3. Locate or install/upgrade Inno Setup 6 compiler (ISCC.exe)
+          $isccCandidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) {
+              throw "choco install innosetup failed with exit code $LASTEXITCODE"
+            }
+            $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc -or -not (Test-Path $iscc)) {
+            throw "Could not locate Inno Setup 6 ISCC.exe"
+          }
+
+          # Prepare Simplified Chinese language file matching installed Inno Setup version
+          $innoDir = Split-Path -Parent $iscc
+          $localCnIsl = Join-Path $innoDir "Languages\ChineseSimplified.isl"
+          if (-not (Test-Path $localCnIsl)) {
+            choco upgrade innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) {
+              throw "choco upgrade innosetup failed with exit code $LASTEXITCODE"
+            }
+            $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $iscc -or -not (Test-Path $iscc)) {
+              throw "Could not locate Inno Setup 6 ISCC.exe after upgrade"
+            }
+            $innoDir = Split-Path -Parent $iscc
+            $localCnIsl = Join-Path $innoDir "Languages\ChineseSimplified.isl"
+          }
+          Write-Host "Using Inno Setup compiler: $iscc"
+
+          $cnIslPath = Join-Path $stage "ChineseSimplified.isl"
+          if (Test-Path $localCnIsl) {
+            Copy-Item $localCnIsl $cnIslPath -Force
+          } else {
+            Invoke-WebRequest `
+              -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl" `
+              -OutFile $cnIslPath `
+              -UseBasicParsing
+          }
+          if (-not (Test-Path $cnIslPath) -or (Get-Item $cnIslPath).Length -lt 1024) {
+            throw "Failed to obtain valid ChineseSimplified.isl for Inno Setup"
+          }
+
+          # Stage .iss copy in temp directory so we never mutate tracked workspace files when adding UTF-8 BOM
+          $stagedIssPath = Join-Path $stage "VRCX-Desktop.iss"
+          Copy-Item (Resolve-Path "VRCX-Desktop\Installer\VRCX-Desktop.iss").Path $stagedIssPath -Force
+          $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+          foreach ($f in @($cnIslPath, $stagedIssPath)) {
+            $b = [System.IO.File]::ReadAllBytes($f)
+            if ($b.Length -lt 3 -or $b[0] -ne 0xEF -or $b[1] -ne 0xBB -or $b[2] -ne 0xBF) {
+              [System.IO.File]::WriteAllText($f, [System.Text.Encoding]::UTF8.GetString($b), $utf8Bom)
+            }
+          }
+
+          $setupBase = "VRCX.Desktop-$tag-Setup-win-x64"
+          & $iscc `
+            "/DAppVersion=$ver" `
+            "/DSourceDir=$stage\bundle" `
+            "/DOutputDir=$stage\installer" `
+            "/DOutputBaseFilename=$setupBase" `
+            "/DIconPath=$((Resolve-Path 'images\VRCX.ico').Path)" `
+            "/DChineseIslPath=$cnIslPath" `
+            $stagedIssPath
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC failed with exit code $LASTEXITCODE"
+          }
+
+          $setupExe = Join-Path "$stage\installer" "$setupBase.exe"
+          if (-not (Test-Path $setupExe)) {
+            throw "Installer output not found: $setupExe"
+          }
+          $portableZip = Join-Path $stage "VRCX.Desktop-$tag-win-x64-standalone.zip"
+          Compress-Archive -Path "$stage\bundle\*" -DestinationPath $portableZip -Force
+          if (-not (Test-Path $portableZip)) {
+            throw "Standalone ZIP output not found: $portableZip"
+          }
+
+          $shaSetup = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLower()
+          $shaPortable = (Get-FileHash $portableZip -Algorithm SHA256).Hash.ToLower()
+
+          $bt = [char]96
+          $notesLines = @(
+            "## VRCX Cloud Desktop $tag (Windows 轻量桌面版 + 内置极低占用后台同步插件)",
+            "",
+            "- 基于 100% 纯原生 .NET 10 + Avalonia Direct2D/Skia（零 WebView2、零浏览器内核），1:1 复刻 VRCX-Worker 全部三套主题壳体与 15 个功能页面，所有主数据存放在云端。",
+            "- 通过云端连接地址 + 同步密钥（与 VRCX.Agent 通用）直通全部功能，无需重复过网页门禁。",
+            "- 双同步模式一键切换：模式 1「开启软件后同步（关闭即停）」；模式 2「内置轻量同步插件 ${bt}VRCX.SyncPlugin.exe${bt} 注册 Windows 开机自启，关闭桌面仍持续后台同步」。",
+            "- 云端数据以严格 ${bt}<10ms${bt} CPU 的 RSS ${bt}.js${bt} 分片文件方式拉取（数据少 1 次拉完、数据多自动分多次），写通道上传与读通道拉取完全分离并发执行。",
+            "",
+            "### 下载 / Downloads",
+            "- **${bt}VRCX.Desktop-$tag-Setup-win-x64.exe${bt}（推荐标准安装版 / Recommended Installer）**：内置 .NET 10 运行时，无需管理员权限，支持覆盖升级与干净卸载。",
+            "- **${bt}VRCX.Desktop-$tag-win-x64-standalone.zip${bt}（免安装独立绿色版 / Standalone ZIP）**：内置 .NET 10 运行时，解压后直接运行 ${bt}VRCX.Desktop.exe${bt}。",
+            "",
+            "### SHA-256 Checksums",
+            "- ${bt}VRCX.Desktop-$tag-Setup-win-x64.exe${bt}: ${bt}$shaSetup${bt}",
+            "- ${bt}VRCX.Desktop-$tag-win-x64-standalone.zip${bt}: ${bt}$shaPortable${bt}"
+          )
+          $notesFile = Join-Path $stage "desktop-notes.md"
+          $notesLines -join "`n" | Set-Content -Path $notesFile -Encoding UTF8
+
+          echo "setup_exe=$setupExe" >> $env:GITHUB_OUTPUT
+          echo "portable_zip=$portableZip" >> $env:GITHUB_OUTPUT
+          echo "notes_file=$notesFile" >> $env:GITHUB_OUTPUT
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $setupExe = "${{ steps.publish.outputs.setup_exe }}"
+          $portableZip = "${{ steps.publish.outputs.portable_zip }}"
+          $notesFile = "${{ steps.publish.outputs.notes_file }}"
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $setupExe $portableZip --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
+            gh release edit $tag --latest=false --title "VRCX Cloud Desktop $tag (Windows x64)" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with exit code $LASTEXITCODE" }
+          } else {
+            gh release create $tag $setupExe $portableZip `
+              --latest=false `
+              --title "VRCX Cloud Desktop $tag (Windows x64)" `
+              --notes-file $notesFile `
+              --target "${{ github.sha }}"
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+          }

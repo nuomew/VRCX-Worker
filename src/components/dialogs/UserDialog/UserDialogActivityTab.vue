@@ -270,7 +270,7 @@
     import { toast } from 'vue-sonner';
     import { useI18n } from 'vue-i18n';
 
-    import * as echarts from 'echarts';
+    import { loadEcharts } from '../../../shared/utils/chart';
 
     import configRepository from '../../../services/config';
     import { worldRequest } from '../../../api';
@@ -716,33 +716,52 @@
     let overlapChart = null;
     let activityResizeObserver = null;
     let overlapResizeObserver = null;
+    let activityChartGen = 0;
+    let overlapChartGen = 0;
+    let isTabUnmounted = false;
     let easterEggTimer = null;
 
-    function ensureActivityChart() {
-        if (!activityChart && activityChartRef.value) {
-            activityChart = echarts.init(activityChartRef.value, isDarkMode.value ? 'dark' : null, { height: 240 });
-            activityResizeObserver = new ResizeObserver((entries) => {
-                for (const entry of entries) {
-                    activityChart?.resize({ width: entry.contentRect.width });
-                }
-            });
-            activityResizeObserver.observe(activityChartRef.value);
+    async function ensureActivityChart() {
+        if (activityChart || !activityChartRef.value || isTabUnmounted) {
+            return;
         }
+        const gen = ++activityChartGen;
+        const chartDom = activityChartRef.value;
+        const echarts = await loadEcharts();
+        if (isTabUnmounted || gen !== activityChartGen || activityChart || activityChartRef.value !== chartDom) {
+            return;
+        }
+        activityChart = echarts.init(chartDom, isDarkMode.value ? 'dark' : null, { height: 240 });
+        activityResizeObserver = new ResizeObserver((entries) => {
+            for (const entry of entries) {
+                activityChart?.resize({ width: entry.contentRect.width });
+            }
+        });
+        activityResizeObserver.observe(chartDom);
     }
 
-    function ensureOverlapChart() {
-        if (!overlapChart && overlapChartRef.value) {
-            overlapChart = echarts.init(overlapChartRef.value, isDarkMode.value ? 'dark' : null, { height: 240 });
-            overlapResizeObserver = new ResizeObserver((entries) => {
-                for (const entry of entries) {
-                    overlapChart?.resize({ width: entry.contentRect.width });
-                }
-            });
-            overlapResizeObserver.observe(overlapChartRef.value);
+    async function ensureOverlapChart() {
+        if (overlapChart || !overlapChartRef.value || isTabUnmounted) {
+            return;
         }
+        const gen = ++overlapChartGen;
+        const chartDom = overlapChartRef.value;
+        const echarts = await loadEcharts();
+        if (isTabUnmounted || gen !== overlapChartGen || overlapChart || overlapChartRef.value !== chartDom) {
+            return;
+        }
+        overlapChart = echarts.init(chartDom, isDarkMode.value ? 'dark' : null, { height: 240 });
+        overlapResizeObserver = new ResizeObserver((entries) => {
+            for (const entry of entries) {
+                overlapChart?.resize({ width: entry.contentRect.width });
+            }
+        });
+        overlapResizeObserver.observe(chartDom);
     }
 
     function disposeCharts() {
+        activityChartGen++;
+        overlapChartGen++;
         activityResizeObserver?.disconnect();
         overlapResizeObserver?.disconnect();
         activityResizeObserver = null;
@@ -753,13 +772,21 @@
         overlapChart = null;
     }
 
-    function renderActivityChart() {
+    async function renderActivityChart() {
         if (mainHeatmapView.value.normalizedBuckets.length === 0 || filteredEventCount.value === 0) {
+            activityChartGen++;
             activityChart?.clear();
             return;
         }
-        ensureActivityChart();
-        if (!activityChart) return;
+        await ensureActivityChart();
+        if (
+            !activityChart ||
+            isTabUnmounted ||
+            mainHeatmapView.value.normalizedBuckets.length === 0 ||
+            filteredEventCount.value === 0
+        ) {
+            return;
+        }
 
         activityChart.setOption(
             buildHeatmapOption({
@@ -791,15 +818,23 @@
         );
     }
 
-    function renderOverlapChart() {
+    async function renderOverlapChart() {
         if (!hasOverlapData.value || overlapHeatmapView.value.normalizedBuckets.length === 0) {
+            overlapChartGen++;
             if (!isOverlapLoading.value) {
                 overlapChart?.clear();
             }
             return;
         }
-        ensureOverlapChart();
-        if (!overlapChart) return;
+        await ensureOverlapChart();
+        if (
+            !overlapChart ||
+            isTabUnmounted ||
+            !hasOverlapData.value ||
+            overlapHeatmapView.value.normalizedBuckets.length === 0
+        ) {
+            return;
+        }
 
         overlapChart.setOption(
             buildHeatmapOption({
@@ -919,6 +954,7 @@
     );
 
     onBeforeUnmount(() => {
+        isTabUnmounted = true;
         clearTimeout(easterEggTimer);
         clearTimeout(topWorldsLoadingTimer);
         clearOverlapLoadingTimer();

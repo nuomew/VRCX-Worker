@@ -1,6 +1,7 @@
 import { toast } from 'vue-sonner';
 
 import { useAuthStore, useModalStore, useNotificationStore, useUpdateLoopStore } from '../stores';
+import { getAuthSessionEpoch, isSwrSessionRevalidating } from '../ipc-web/cloudState';
 import { getCurrentUser } from '../coordinators/userCoordinator';
 import { AppDebug, isApiLogSuppressed, logWebRequest } from './appConfig.js';
 import { i18n } from '../plugins/i18n';
@@ -84,8 +85,11 @@ export function request(endpoint, options) {
     if (!watchState.isLoggedIn && endpoint.startsWith('/auth') && endpoint !== 'config') {
         throw `API request blocked while logged out: ${endpoint}`;
     }
+    const startAuthEpoch = getAuthSessionEpoch();
+    const hadExplicitAuthHeader = Boolean(options?.headers && (options.headers.Authorization || options.headers.authorization));
     let req;
     const init = buildRequestInit(endpoint, options);
+    const pendingGetKey = `${startAuthEpoch}|${init.url}`;
     if (init.method === 'GET') {
         // don't retry recent 404/403
         if (failedGetRequests.has(endpoint)) {
@@ -96,14 +100,16 @@ export function request(endpoint, options) {
             }
             failedGetRequests.delete(endpoint);
         }
-        // merge requests
-        req = pendingGetRequests.get(init.url);
-        if (typeof req !== 'undefined') {
-            if (req.time >= Date.now() - 10000) {
-                // 10s
-                return req.req;
+        // merge anonymous in-flight GET requests only within the same session epoch
+        if (!hadExplicitAuthHeader) {
+            req = pendingGetRequests.get(pendingGetKey);
+            if (typeof req !== 'undefined') {
+                if (req.time >= Date.now() - 10000) {
+                    // 10s
+                    return req.req;
+                }
+                pendingGetRequests.delete(pendingGetKey);
             }
-            pendingGetRequests.delete(init.url);
         }
     }
     req = webApiService
@@ -114,6 +120,9 @@ export function request(endpoint, options) {
         .then((response) => {
             if (!watchState.isLoggedIn && endpoint.startsWith('/auth') && endpoint !== 'config') {
                 throw `API request blocked while logged out: ${endpoint}`;
+            }
+            if (!hadExplicitAuthHeader && startAuthEpoch !== getAuthSessionEpoch()) {
+                throw `API request discarded after session reset: ${endpoint}`;
             }
             const parsed = parseResponse(response);
             if (!isApiLogSuppressed()) {
@@ -137,7 +146,9 @@ export function request(endpoint, options) {
             if (parsed.hasApiError) {
                 if (parsed.status === 401) {
                     if (parsed.data.error.message === '"Missing Credentials"') {
-                        authStore.handleAutoLogin();
+                        if (!isSwrSessionRevalidating()) {
+                            authStore.handleAutoLogin();
+                        }
                         $throw(401, t('api.error.message.missing_credentials'), endpoint);
                     } else if (parsed.data.error.message === '"Unauthorized"' && endpoint !== 'auth/user') {
                         // trigger 2FA dialog                }
@@ -215,11 +226,11 @@ export function request(endpoint, options) {
             }
             $throw(status, data, endpoint);
         });
-    if (init.method === 'GET') {
+    if (init.method === 'GET' && !hadExplicitAuthHeader) {
         req.finally(() => {
-            pendingGetRequests.delete(init.url);
-        });
-        pendingGetRequests.set(init.url, {
+            pendingGetRequests.delete(pendingGetKey);
+        }).catch(() => {});
+        pendingGetRequests.set(pendingGetKey, {
             req,
             time: Date.now()
         });

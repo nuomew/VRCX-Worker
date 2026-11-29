@@ -19,10 +19,10 @@
     import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
     import { storeToRefs } from 'pinia';
     import { useI18n } from 'vue-i18n';
-    import * as echarts from 'echarts';
 
     import { useAppearanceSettingsStore } from '@/stores';
     import { formatTimestampKey } from '@/shared/utils/activityEngine';
+    import { loadEcharts } from '@/shared/utils/chart';
 
     const props = defineProps({
         sessions: {
@@ -57,12 +57,15 @@
 
     let echartsInstance = null;
     let resizeObserver = null;
+    let chartInitGen = 0;
+    let isUnmounted = false;
 
     onMounted(() => {
         buildSummary();
     });
 
     onBeforeUnmount(() => {
+        isUnmounted = true;
         disposeChart();
     });
 
@@ -76,11 +79,12 @@
     watch(isDarkMode, () => {
         disposeChart();
         if (dailySummary.value.length > 0) {
-            initChart();
+            void initChart();
         }
     });
 
     function disposeChart() {
+        chartInitGen++;
         if (resizeObserver) {
             resizeObserver.disconnect();
             resizeObserver = null;
@@ -139,13 +143,19 @@
         dailySummary.value = result;
 
         if (result.length > 0) {
-            requestAnimationFrame(() => initChart());
+            requestAnimationFrame(() => void initChart());
         }
     }
 
-    function initChart() {
+    async function initChart() {
         const chartDom = chartRef.value;
-        if (!chartDom) return;
+        if (!chartDom || isUnmounted) return;
+        const gen = ++chartInitGen;
+
+        const echarts = await loadEcharts();
+        if (isUnmounted || gen !== chartInitGen || chartRef.value !== chartDom || dailySummary.value.length === 0) {
+            return;
+        }
 
         let hasAnimated = false;
 

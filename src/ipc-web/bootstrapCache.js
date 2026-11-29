@@ -5,6 +5,7 @@ import {
     clampWebSyncIntervalSeconds,
     cloudState
 } from './cloudState.js';
+import { clearWebSwrCache, readCachedBootstrapSnapshot, writeCachedBootstrapSnapshot } from './webSwrCache.js';
 
 /**
  * Pure in-memory session cache hydrated by a single GET /api/bootstrap request.
@@ -92,6 +93,10 @@ export function clearCloudFriendPresenceTime(userId) {
 let pendingConfigPatch = {};
 /** @type {Record<string, string | null>} */
 let pendingStoragePatch = {};
+/** @type {Record<string, string | null>} */
+let inFlightConfigPatch = {};
+/** @type {Record<string, string | null>} */
+let inFlightStoragePatch = {};
 /** @type {ReturnType<typeof setTimeout> | null} */
 let flushConfigTimer = null;
 let flushConfigDueAt = 0;
@@ -103,6 +108,219 @@ let storageRetryCount = 0;
 
 const BOOTSTRAP_MAX_LEGACY_CONFIG_PAGES = 50;
 const BOOTSTRAP_PART_RETRY_DELAY_MS = 300;
+const BOOTSTRAP_PART_CONCURRENCY = 3;
+
+/** @type {Promise<boolean> | null} */
+let backgroundBootstrapPromise = null;
+let swrPreviewActive = false;
+let backgroundRefreshVersion = 0;
+/** @type {Set<() => void>} */
+const bootstrapRefreshListeners = new Set();
+/** @type {Record<string, Map<string, number>>} */
+const dirtyBootstrapDomainKeys = {
+    memos: new Map(),
+    worldMemos: new Map(),
+    avatarMemos: new Map(),
+    notes: new Map(),
+    moderations: new Map(),
+    userProfiles: new Map()
+};
+
+/**
+ * Returns true while `bootstrapCache` was hydrated from browser SWR cache and the authoritative
+ * background server sync has not finished yet.
+ *
+ * @returns {boolean}
+ */
+export function isBootstrapSwrPreview() {
+    return swrPreviewActive;
+}
+
+/**
+ * Marks a non-config domain entry as locally mutated while an async sync/batch write is pending,
+ * using reference counting so concurrent writes for the same key never drop dirty protection early.
+ *
+ * @param {'memos' | 'worldMemos' | 'avatarMemos' | 'notes' | 'moderations' | 'userProfiles'} domain
+ * @param {string} key
+ */
+export function markBootstrapDomainDirty(domain, key) {
+    const cleanKey = String(key || '').trim();
+    const map = dirtyBootstrapDomainKeys[domain];
+    if (!cleanKey || !map) return;
+    map.set(cleanKey, (map.get(cleanKey) || 0) + 1);
+}
+
+/**
+ * Decrements the dirty marker reference count once a pending server write for that key settles.
+ *
+ * @param {'memos' | 'worldMemos' | 'avatarMemos' | 'notes' | 'moderations' | 'userProfiles'} domain
+ * @param {string} key
+ */
+export function clearBootstrapDomainDirty(domain, key) {
+    const cleanKey = String(key || '').trim();
+    const map = dirtyBootstrapDomainKeys[domain];
+    if (!cleanKey || !map) return;
+    const cur = map.get(cleanKey) || 0;
+    if (cur <= 1) {
+        map.delete(cleanKey);
+    } else {
+        map.set(cleanKey, cur - 1);
+    }
+}
+
+/**
+ * Registers a listener invoked after a background bootstrap refresh finishes merging updated data.
+ * When `replayLatest` is true and a refresh already settled before mount, schedules one replay tick.
+ *
+ * @param {() => void} listener
+ * @param {{ replayLatest?: boolean }} [options]
+ * @returns {() => void}
+ */
+export function onBootstrapBackgroundRefreshed(listener, options = {}) {
+    bootstrapRefreshListeners.add(listener);
+    if (options?.replayLatest && backgroundRefreshVersion > 0) {
+        queueMicrotask(() => {
+            if (bootstrapRefreshListeners.has(listener)) {
+                try {
+                    listener();
+                } catch {
+                    // Ignore listener errors
+                }
+            }
+        });
+    }
+    return () => {
+        bootstrapRefreshListeners.delete(listener);
+    };
+}
+
+/**
+ * Serializes current in-memory `bootstrapCache` and presence metadata into a plain snapshot
+ * suitable for browser SWR IndexedDB storage.
+ *
+ * @returns {Record<string, any>}
+ */
+export function exportBootstrapCacheSnapshot() {
+    const memos = [];
+    for (const m of bootstrapCache.memos.values()) {
+        memos.push({ user_id: m.userId, edited_at: m.editedAt, memo: m.memo });
+    }
+    const worldMemos = [];
+    for (const m of bootstrapCache.worldMemos.values()) {
+        worldMemos.push({ world_id: m.worldId, edited_at: m.editedAt, memo: m.memo });
+    }
+    const avatarMemos = [];
+    for (const m of bootstrapCache.avatarMemos.values()) {
+        avatarMemos.push({ avatar_id: m.avatarId, edited_at: m.editedAt, memo: m.memo });
+    }
+    const notes = [];
+    for (const n of bootstrapCache.notes.values()) {
+        notes.push({
+            user_id: n.userId,
+            display_name: n.displayName,
+            note: n.note,
+            created_at: n.createdAt
+        });
+    }
+    const moderations = [];
+    for (const mod of bootstrapCache.moderations.values()) {
+        moderations.push({
+            user_id: mod.userId,
+            updated_at: mod.updatedAt,
+            display_name: mod.displayName,
+            block: mod.block ? 1 : 0,
+            mute: mod.mute ? 1 : 0
+        });
+    }
+    const userProfiles = [];
+    for (const p of bootstrapCache.userProfiles.values()) {
+        userProfiles.push({
+            user_id: p.userId,
+            bio: p.bio,
+            bio_links: JSON.stringify(p.bioLinks || []),
+            updated_at: p.updatedAt
+        });
+    }
+    /** @type {Record<string, { onlineAt: number; locationAt: number }>} */
+    const friendPresenceTimes = {};
+    for (const [uid, entry] of bootstrapCache.friendPresenceTimes.entries()) {
+        friendPresenceTimes[uid] = entry;
+    }
+
+    return {
+        configs: { ...bootstrapCache.configs },
+        storage: { ...bootstrapCache.storage },
+        memos,
+        worldMemos,
+        avatarMemos,
+        notes,
+        favoriteFriends: [...bootstrapCache.favoriteFriends],
+        favoriteWorlds: [...bootstrapCache.favoriteWorlds],
+        favoriteAvatars: [...bootstrapCache.favoriteAvatars],
+        favoritePrints: [...bootstrapCache.favoritePrints],
+        avatarTags: [...bootstrapCache.avatarTags],
+        moderations,
+        userProfiles,
+        friendPresenceTimes,
+        statsCounters: { ...bootstrapCache.statsCounters },
+        r2Enabled: cloudState.r2Enabled,
+        b2Enabled: cloudState.b2Enabled,
+        syncIntervalSeconds: cloudState.syncIntervalSeconds,
+        webSyncIntervalSeconds: cloudState.webSyncIntervalSeconds,
+        agentStatus: {
+            agentsOnline: [...cloudState.agentsOnline],
+            wsAgentsOnline: [...cloudState.wsAgentsOnline],
+            deviceLastSeen: { ...cloudState.deviceLastSeen },
+            deviceStates: { ...cloudState.deviceStates }
+        }
+    };
+}
+
+/**
+ * Persists the current in-memory bootstrap state into the browser SWR cache (non-blocking).
+ *
+ * @param {string} [subject]
+ */
+export async function persistBootstrapSwrSnapshot(subject = cloudState.subject) {
+    if (!bootstrapCache.loaded || !cloudState.authenticated || !subject) {
+        return;
+    }
+    await writeCachedBootstrapSnapshot(subject, exportBootstrapCacheSnapshot());
+}
+
+/**
+ * Attempts instant hydration from browser IndexedDB SWR cache for the verified cloud `subject`.
+ *
+ * @param {string} subject
+ * @returns {Promise<boolean>}
+ */
+export async function hydrateBootstrapFromSwrCache(subject = cloudState.subject) {
+    const snapshot = await readCachedBootstrapSnapshot(subject);
+    if (!snapshot) return false;
+    resetInMemoryBootstrapCollections();
+    applyBootstrapChunk(snapshot);
+    swrPreviewActive = true;
+    bootstrapCache.loaded = true;
+    return true;
+}
+
+function resetInMemoryBootstrapCollections() {
+    bootstrapCache.configs = {};
+    bootstrapCache.storage = {};
+    bootstrapCache.memos.clear();
+    bootstrapCache.worldMemos.clear();
+    bootstrapCache.avatarMemos.clear();
+    bootstrapCache.notes.clear();
+    bootstrapCache.favoriteFriends = [];
+    bootstrapCache.favoriteWorlds = [];
+    bootstrapCache.favoriteAvatars = [];
+    bootstrapCache.favoritePrints = [];
+    bootstrapCache.avatarTags = [];
+    bootstrapCache.moderations.clear();
+    bootstrapCache.userProfiles.clear();
+    bootstrapCache.friendPresenceTimes.clear();
+    bootstrapCache.statsCounters = {};
+}
 
 /**
  * Fetches one lightweight `/api/bootstrap` chunk with 1 automatic short retry on transient
@@ -140,51 +358,74 @@ async function fetchBootstrapPartWithRetry(path) {
 }
 
 /**
- * Applies any subset of bootstrap payload fields into `bootstrapCache` and `cloudState`.
+ * @typedef {object} BootstrapStagingCache
+ * @property {boolean} loaded
+ * @property {Record<string, string>} configs
+ * @property {Record<string, string>} storage
+ * @property {Map<string, { userId: string; editedAt: string; memo: string }>} memos
+ * @property {Map<string, { worldId: string; editedAt: string; memo: string }>} worldMemos
+ * @property {Map<string, { avatarId: string; editedAt: string; memo: string }>} avatarMemos
+ * @property {Map<string, { userId: string; displayName: string; note: string; createdAt: string }>} notes
+ * @property {{ id: number; created_at: string; user_id: string; group_name: string }[]} favoriteFriends
+ * @property {{ id: number; created_at: string; world_id: string; group_name: string }[]} favoriteWorlds
+ * @property {{ id: number; created_at: string; avatar_id: string; group_name: string }[]} favoriteAvatars
+ * @property {{ id: number; print_id: string; created_at: string }[]} favoritePrints
+ * @property {{ avatar_id: string; tag: string; color: string | null }[]} avatarTags
+ * @property {Map<string, { userId: string; updatedAt: string; displayName: string; block: boolean; mute: boolean }>} moderations
+ * @property {Map<string, { userId: string; bio: string; bioLinks: any[]; updatedAt: string }>} userProfiles
+ * @property {Map<string, { onlineAt: number; locationAt: number }>} friendPresenceTimes
+ * @property {Record<string, number>} statsCounters
+ */
+
+/**
+ * Applies any subset of bootstrap payload fields into a target cache container.
  * Works identically for both legacy single-shot responses and chunked `?part=` responses.
  *
+ * @param {BootstrapStagingCache} target
  * @param {Record<string, any>} data
+ * @param {{ syncPresenceState?: boolean }} [options]
  */
-function applyBootstrapChunk(data) {
+function applyBootstrapChunkToTarget(target, data, options = {}) {
     if (!data || typeof data !== 'object') return;
+    const syncPresenceState = options.syncPresenceState !== false;
 
     if (data.configs && typeof data.configs === 'object') {
-        bootstrapCache.configs = { ...data.configs };
+        target.configs = { ...data.configs };
     }
     if (data.legacyConfigs && typeof data.legacyConfigs === 'object') {
         // Active cloud config keys always take precedence over migrated desktop legacy_configs.
         for (const [k, v] of Object.entries(data.legacyConfigs)) {
-            if (!Object.prototype.hasOwnProperty.call(bootstrapCache.configs, k)) {
-                bootstrapCache.configs[k] = String(v ?? '');
+            if (!Object.prototype.hasOwnProperty.call(target.configs, k)) {
+                target.configs[k] = String(v ?? '');
             }
         }
     }
     if (data.storage && typeof data.storage === 'object') {
-        bootstrapCache.storage = { ...data.storage };
+        target.storage = { ...data.storage };
     }
 
     if (Array.isArray(data.memos)) {
-        bootstrapCache.memos.clear();
+        target.memos.clear();
         for (const r of data.memos) {
-            bootstrapCache.memos.set(r.user_id, { userId: r.user_id, editedAt: r.edited_at, memo: r.memo });
+            target.memos.set(r.user_id, { userId: r.user_id, editedAt: r.edited_at, memo: r.memo });
         }
     }
     if (Array.isArray(data.worldMemos)) {
-        bootstrapCache.worldMemos.clear();
+        target.worldMemos.clear();
         for (const r of data.worldMemos) {
-            bootstrapCache.worldMemos.set(r.world_id, { worldId: r.world_id, editedAt: r.edited_at, memo: r.memo });
+            target.worldMemos.set(r.world_id, { worldId: r.world_id, editedAt: r.edited_at, memo: r.memo });
         }
     }
     if (Array.isArray(data.avatarMemos)) {
-        bootstrapCache.avatarMemos.clear();
+        target.avatarMemos.clear();
         for (const r of data.avatarMemos) {
-            bootstrapCache.avatarMemos.set(r.avatar_id, { avatarId: r.avatar_id, editedAt: r.edited_at, memo: r.memo });
+            target.avatarMemos.set(r.avatar_id, { avatarId: r.avatar_id, editedAt: r.edited_at, memo: r.memo });
         }
     }
     if (Array.isArray(data.notes)) {
-        bootstrapCache.notes.clear();
+        target.notes.clear();
         for (const r of data.notes) {
-            bootstrapCache.notes.set(r.user_id, {
+            target.notes.set(r.user_id, {
                 userId: r.user_id,
                 displayName: r.display_name || '',
                 note: r.note || '',
@@ -193,16 +434,16 @@ function applyBootstrapChunk(data) {
         }
     }
 
-    if (Array.isArray(data.favoriteFriends)) bootstrapCache.favoriteFriends = data.favoriteFriends;
-    if (Array.isArray(data.favoriteWorlds)) bootstrapCache.favoriteWorlds = data.favoriteWorlds;
-    if (Array.isArray(data.favoriteAvatars)) bootstrapCache.favoriteAvatars = data.favoriteAvatars;
-    if (Array.isArray(data.favoritePrints)) bootstrapCache.favoritePrints = data.favoritePrints;
-    if (Array.isArray(data.avatarTags)) bootstrapCache.avatarTags = data.avatarTags;
+    if (Array.isArray(data.favoriteFriends)) target.favoriteFriends = data.favoriteFriends;
+    if (Array.isArray(data.favoriteWorlds)) target.favoriteWorlds = data.favoriteWorlds;
+    if (Array.isArray(data.favoriteAvatars)) target.favoriteAvatars = data.favoriteAvatars;
+    if (Array.isArray(data.favoritePrints)) target.favoritePrints = data.favoritePrints;
+    if (Array.isArray(data.avatarTags)) target.avatarTags = data.avatarTags;
 
     if (Array.isArray(data.moderations)) {
-        bootstrapCache.moderations.clear();
+        target.moderations.clear();
         for (const r of data.moderations) {
-            bootstrapCache.moderations.set(r.user_id, {
+            target.moderations.set(r.user_id, {
                 userId: r.user_id,
                 updatedAt: r.updated_at || '',
                 displayName: r.display_name || '',
@@ -213,7 +454,7 @@ function applyBootstrapChunk(data) {
     }
 
     if (Array.isArray(data.userProfiles)) {
-        bootstrapCache.userProfiles.clear();
+        target.userProfiles.clear();
         for (const r of data.userProfiles) {
             let links = [];
             try {
@@ -221,7 +462,7 @@ function applyBootstrapChunk(data) {
             } catch {
                 links = [];
             }
-            bootstrapCache.userProfiles.set(r.user_id, {
+            target.userProfiles.set(r.user_id, {
                 userId: r.user_id,
                 bio: r.bio || '',
                 bioLinks: links,
@@ -231,15 +472,25 @@ function applyBootstrapChunk(data) {
     }
 
     if (data.friendPresenceTimes && typeof data.friendPresenceTimes === 'object') {
-        bootstrapCache.friendPresenceTimes.clear();
+        target.friendPresenceTimes.clear();
         for (const [uid, entry] of Object.entries(data.friendPresenceTimes)) {
             if (!uid || !entry || typeof entry !== 'object') continue;
-            setCloudFriendPresenceTime(uid, /** @type {any} */ (entry));
+            const prev = target.friendPresenceTimes.get(uid);
+            const rawOnline = Number(/** @type {any} */ (entry).onlineAt);
+            const rawLocation = Number(/** @type {any} */ (entry).locationAt);
+            const onlineAt = Number.isFinite(rawOnline) && rawOnline > 0 ? rawOnline : prev?.onlineAt || 0;
+            const locationAt = Number.isFinite(rawLocation) && rawLocation > 0 ? rawLocation : prev?.locationAt || 0;
+            if (onlineAt > 0 || locationAt > 0) {
+                target.friendPresenceTimes.set(uid, { onlineAt, locationAt });
+            }
         }
     }
 
     if (data.statsCounters && typeof data.statsCounters === 'object') {
-        bootstrapCache.statsCounters = { ...data.statsCounters };
+        target.statsCounters = { ...data.statsCounters };
+    }
+    if (!syncPresenceState) {
+        return;
     }
     if (data.r2Enabled !== undefined) {
         cloudState.r2Enabled = Boolean(data.r2Enabled);
@@ -249,12 +500,12 @@ function applyBootstrapChunk(data) {
     }
     if (data.syncIntervalSeconds !== undefined || data.configs) {
         cloudState.syncIntervalSeconds = clampSyncIntervalSeconds(
-            data.syncIntervalSeconds ?? bootstrapCache.configs['cloud:syncIntervalSeconds']
+            data.syncIntervalSeconds ?? target.configs['cloud:syncIntervalSeconds']
         );
     }
     if (data.webSyncIntervalSeconds !== undefined || data.configs) {
         cloudState.webSyncIntervalSeconds = clampWebSyncIntervalSeconds(
-            data.webSyncIntervalSeconds ?? bootstrapCache.configs['cloud:webSyncIntervalSeconds']
+            data.webSyncIntervalSeconds ?? target.configs['cloud:webSyncIntervalSeconds']
         );
     }
 
@@ -273,7 +524,7 @@ function applyBootstrapChunk(data) {
                 : {};
         const mergedAgentsOnline = Array.isArray(data.agentStatus.agentsOnline) ? data.agentStatus.agentsOnline : [];
         const totalUptimeSeconds = Number(
-            data.totalUptimeSeconds ?? bootstrapCache.statsCounters.cloud_total_uptime_seconds ?? 0
+            data.totalUptimeSeconds ?? target.statsCounters.cloud_total_uptime_seconds ?? 0
         );
         applyCloudPresenceUpdate({
             deviceLastSeen,
@@ -284,61 +535,190 @@ function applyBootstrapChunk(data) {
         });
     } else if (data.totalUptimeSeconds !== undefined || data.statsCounters) {
         const totalUptimeSeconds = Number(
-            data.totalUptimeSeconds ?? bootstrapCache.statsCounters.cloud_total_uptime_seconds ?? 0
+            data.totalUptimeSeconds ?? target.statsCounters.cloud_total_uptime_seconds ?? 0
         );
         applyCloudPresenceUpdate({ totalUptimeSeconds });
     }
 }
 
+function applyBootstrapChunk(data) {
+    applyBootstrapChunkToTarget(bootstrapCache, data, { syncPresenceState: true });
+}
+
+function createEmptyBootstrapStaging() {
+    return {
+        loaded: false,
+        configs: {},
+        storage: {},
+        memos: new Map(),
+        worldMemos: new Map(),
+        avatarMemos: new Map(),
+        notes: new Map(),
+        favoriteFriends: [],
+        favoriteWorlds: [],
+        favoriteAvatars: [],
+        favoritePrints: [],
+        avatarTags: [],
+        moderations: new Map(),
+        userProfiles: new Map(),
+        friendPresenceTimes: new Map(),
+        statsCounters: {}
+    };
+}
+
+/**
+ * Fetches `/api/bootstrap?part=core` and fans out independent `nextParts` with bounded
+ * concurrency so every Worker request stays well under the 10ms CPU limit while cutting RTTs.
+ *
+ * @param {{ syncLiveState?: boolean }} [options]
+ * @returns {Promise<{ target: BootstrapStagingCache; chunks: Record<string, any>[] }>}
+ */
+async function fetchAllBootstrapChunks(options = {}) {
+    const syncLiveState = options.syncLiveState !== false;
+    const staging = createEmptyBootstrapStaging();
+    /** @type {Record<string, any>[]} */
+    const chunks = [];
+
+    const first = await fetchBootstrapPartWithRetry('/api/bootstrap?part=core');
+    chunks.push(first);
+    applyBootstrapChunkToTarget(staging, first, { syncPresenceState: syncLiveState });
+
+    const resolvedSyncInterval = clampSyncIntervalSeconds(
+        first?.syncIntervalSeconds ?? staging.configs['cloud:syncIntervalSeconds']
+    );
+    const nextParts = Array.isArray(first?.nextParts) ? first.nextParts.filter((p) => typeof p === 'string' && p) : [];
+
+    let cursorIdx = 0;
+    const workerCount = Math.min(BOOTSTRAP_PART_CONCURRENCY, nextParts.length);
+
+    async function runWorker() {
+        while (cursorIdx < nextParts.length) {
+            const idx = cursorIdx++;
+            const partName = nextParts[idx];
+            if (!partName) continue;
+
+            if (partName === 'legacy_configs') {
+                let cursor = '';
+                for (let page = 0; page < BOOTSTRAP_MAX_LEGACY_CONFIG_PAGES; page++) {
+                    const qs = cursor
+                        ? `/api/bootstrap?part=legacy_configs&cursor=${encodeURIComponent(cursor)}`
+                        : '/api/bootstrap?part=legacy_configs';
+                    const pageData = await fetchBootstrapPartWithRetry(qs);
+                    chunks.push(pageData);
+                    applyBootstrapChunkToTarget(staging, pageData, { syncPresenceState: syncLiveState });
+                    if (!pageData?.hasMore || !pageData?.nextCursor || pageData.nextCursor === cursor) {
+                        break;
+                    }
+                    cursor = String(pageData.nextCursor);
+                }
+                continue;
+            }
+
+            const path =
+                partName === 'presence'
+                    ? `/api/bootstrap?part=presence&syncInterval=${encodeURIComponent(String(resolvedSyncInterval))}`
+                    : `/api/bootstrap?part=${encodeURIComponent(partName)}`;
+            const partData = await fetchBootstrapPartWithRetry(path);
+            chunks.push(partData);
+            applyBootstrapChunkToTarget(staging, partData, { syncPresenceState: syncLiveState });
+        }
+    }
+
+    if (workerCount > 0) {
+        await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    }
+
+    return { target: staging, chunks };
+}
+
+function applyPendingAndDirtyOverlays(target, preservePending) {
+    if (!preservePending) return;
+
+    // Apply in-flight patches first, then newer pending local edits on top.
+    for (const patchSource of [inFlightConfigPatch, pendingConfigPatch]) {
+        for (const [k, v] of Object.entries(patchSource)) {
+            if (v === null) {
+                delete target.configs[k];
+            } else {
+                target.configs[k] = v;
+            }
+        }
+    }
+    for (const patchSource of [inFlightStoragePatch, pendingStoragePatch]) {
+        for (const [k, v] of Object.entries(patchSource)) {
+            if (v === null) {
+                delete target.storage[k];
+            } else {
+                target.storage[k] = v;
+            }
+        }
+    }
+
+    /** @type {Array<keyof typeof dirtyBootstrapDomainKeys>} */
+    const mapDomains = ['memos', 'worldMemos', 'avatarMemos', 'notes', 'moderations', 'userProfiles'];
+    for (const domain of mapDomains) {
+        const dirtyMap = dirtyBootstrapDomainKeys[domain];
+        if (!dirtyMap || dirtyMap.size === 0) continue;
+        const liveMap = /** @type {Map<string, any>} */ (bootstrapCache[domain]);
+        const targetMap = /** @type {Map<string, any>} */ (target[domain]);
+        for (const key of dirtyMap.keys()) {
+            if (liveMap.has(key)) {
+                targetMap.set(key, liveMap.get(key));
+            } else {
+                targetMap.delete(key);
+            }
+        }
+    }
+}
+
+/**
+ * Commits a completely fetched staging bootstrap bundle + chunk presence telemetry atomically
+ * so partial failures never corrupt `cloudState` or `bootstrapCache`.
+ *
+ * @param {BootstrapStagingCache} target
+ * @param {Record<string, any>[]} chunks
+ * @param {{ preservePending: boolean }} opts
+ */
+function commitStagingBootstrapResult(target, chunks, { preservePending }) {
+    applyPendingAndDirtyOverlays(target, preservePending);
+
+    bootstrapCache.configs = target.configs;
+    bootstrapCache.storage = target.storage;
+    bootstrapCache.memos = target.memos;
+    bootstrapCache.worldMemos = target.worldMemos;
+    bootstrapCache.avatarMemos = target.avatarMemos;
+    bootstrapCache.notes = target.notes;
+    bootstrapCache.favoriteFriends = target.favoriteFriends;
+    bootstrapCache.favoriteWorlds = target.favoriteWorlds;
+    bootstrapCache.favoriteAvatars = target.favoriteAvatars;
+    bootstrapCache.favoritePrints = target.favoritePrints;
+    bootstrapCache.avatarTags = target.avatarTags;
+    bootstrapCache.moderations = target.moderations;
+    bootstrapCache.userProfiles = target.userProfiles;
+    bootstrapCache.friendPresenceTimes = target.friendPresenceTimes;
+    bootstrapCache.statsCounters = target.statsCounters;
+
+    for (const chunk of chunks) {
+        applyBootstrapChunkToTarget(bootstrapCache, {
+            r2Enabled: chunk?.r2Enabled,
+            b2Enabled: chunk?.b2Enabled,
+            syncIntervalSeconds: chunk?.syncIntervalSeconds,
+            webSyncIntervalSeconds: chunk?.webSyncIntervalSeconds,
+            agentStatus: chunk?.agentStatus,
+            totalUptimeSeconds: chunk?.totalUptimeSeconds,
+            statsCounters: chunk?.statsCounters
+        });
+    }
+
+    swrPreviewActive = false;
+    bootstrapCache.loaded = true;
+}
+
 export async function loadBootstrap() {
     // Request lightweight chunked `/api/bootstrap?part=core` first so every single Worker invocation
-    // stays safely under Cloudflare Workers Free's 10ms CPU limit; seamlessly falls back to single-shot
-    // hydration if an older server or test mock returns a full payload without `nextParts`.
-    const first = await fetchBootstrapPartWithRetry('/api/bootstrap?part=core');
-
-    bootstrapCache.configs = {};
-    bootstrapCache.storage = {};
-    bootstrapCache.memos.clear();
-    bootstrapCache.worldMemos.clear();
-    bootstrapCache.avatarMemos.clear();
-    bootstrapCache.notes.clear();
-    bootstrapCache.favoriteFriends = [];
-    bootstrapCache.favoriteWorlds = [];
-    bootstrapCache.favoriteAvatars = [];
-    bootstrapCache.favoritePrints = [];
-    bootstrapCache.avatarTags = [];
-    bootstrapCache.moderations.clear();
-    bootstrapCache.userProfiles.clear();
-    bootstrapCache.friendPresenceTimes.clear();
-    bootstrapCache.statsCounters = {};
-
-    applyBootstrapChunk(first);
-
-    const nextParts = Array.isArray(first?.nextParts) ? first.nextParts : [];
-    for (const partName of nextParts) {
-        if (typeof partName !== 'string' || !partName) continue;
-        if (partName === 'legacy_configs') {
-            let cursor = '';
-            for (let page = 0; page < BOOTSTRAP_MAX_LEGACY_CONFIG_PAGES; page++) {
-                const qs = cursor
-                    ? `/api/bootstrap?part=legacy_configs&cursor=${encodeURIComponent(cursor)}`
-                    : '/api/bootstrap?part=legacy_configs';
-                const pageData = await fetchBootstrapPartWithRetry(qs);
-                applyBootstrapChunk(pageData);
-                if (!pageData?.hasMore || !pageData?.nextCursor || pageData.nextCursor === cursor) {
-                    break;
-                }
-                cursor = String(pageData.nextCursor);
-            }
-            continue;
-        }
-        const path =
-            partName === 'presence'
-                ? `/api/bootstrap?part=presence&syncInterval=${encodeURIComponent(String(cloudState.syncIntervalSeconds))}`
-                : `/api/bootstrap?part=${encodeURIComponent(partName)}`;
-        const partData = await fetchBootstrapPartWithRetry(path);
-        applyBootstrapChunk(partData);
-    }
+    // stays safely under Cloudflare Workers Free's 10ms CPU limit, then pull remaining independent
+    // parts concurrently (bounded to 3 in flight); seamlessly falls back to single-shot payloads.
+    const { target, chunks } = await fetchAllBootstrapChunks({ syncLiveState: false });
 
     if (flushConfigTimer) {
         clearTimeout(flushConfigTimer);
@@ -354,8 +734,56 @@ export async function loadBootstrap() {
     storageRetryCount = 0;
     pendingConfigPatch = {};
     pendingStoragePatch = {};
+    inFlightConfigPatch = {};
+    inFlightStoragePatch = {};
+    for (const s of Object.values(dirtyBootstrapDomainKeys)) {
+        s.clear();
+    }
 
-    bootstrapCache.loaded = true;
+    commitStagingBootstrapResult(target, chunks, { preservePending: false });
+    void persistBootstrapSwrSnapshot();
+}
+
+/**
+ * Refreshes bootstrap data silently in the background after an instant SWR cache mount,
+ * applying all chunks atomically and preserving any unsynced or in-flight local mutations.
+ *
+ * @param {{ subject?: string; onComplete?: () => void }} [options]
+ * @returns {Promise<boolean>}
+ */
+export async function refreshBootstrapInBackground(options = {}) {
+    if (backgroundBootstrapPromise) {
+        return backgroundBootstrapPromise;
+    }
+    const startSubject = String(options.subject ?? cloudState.subject ?? '').trim();
+    const task = (async () => {
+        try {
+            const { target, chunks } = await fetchAllBootstrapChunks({ syncLiveState: false });
+            if (!cloudState.authenticated || (startSubject && cloudState.subject !== startSubject)) {
+                return false;
+            }
+
+            commitStagingBootstrapResult(target, chunks, { preservePending: true });
+            backgroundRefreshVersion++;
+            void persistBootstrapSwrSnapshot(startSubject || cloudState.subject);
+            options.onComplete?.();
+            for (const fn of bootstrapRefreshListeners) {
+                try {
+                    fn();
+                } catch {
+                    // Ignore listener errors
+                }
+            }
+            return true;
+        } catch (err) {
+            console.warn('[cloud] Background bootstrap refresh failed:', err);
+            return false;
+        } finally {
+            backgroundBootstrapPromise = null;
+        }
+    })();
+    backgroundBootstrapPromise = task;
+    return task;
 }
 
 const BUNDLE_FLUSH_DELAY_MS = 8000;
@@ -407,25 +835,21 @@ export function resetBootstrapCache() {
     storageRetryCount = 0;
     pendingConfigPatch = {};
     pendingStoragePatch = {};
+    inFlightConfigPatch = {};
+    inFlightStoragePatch = {};
+    swrPreviewActive = false;
+    backgroundRefreshVersion = 0;
+    for (const s of Object.values(dirtyBootstrapDomainKeys)) {
+        s.clear();
+    }
     bootstrapCache.loaded = false;
-    bootstrapCache.configs = {};
-    bootstrapCache.storage = {};
-    bootstrapCache.memos.clear();
-    bootstrapCache.worldMemos.clear();
-    bootstrapCache.avatarMemos.clear();
-    bootstrapCache.notes.clear();
-    bootstrapCache.favoriteFriends = [];
-    bootstrapCache.favoriteWorlds = [];
-    bootstrapCache.favoriteAvatars = [];
-    bootstrapCache.favoritePrints = [];
-    bootstrapCache.avatarTags = [];
-    bootstrapCache.moderations.clear();
-    bootstrapCache.userProfiles.clear();
-    bootstrapCache.friendPresenceTimes.clear();
-    bootstrapCache.statsCounters = {};
+    resetInMemoryBootstrapCollections();
 }
 
-onCloudUnauthorized(resetBootstrapCache);
+onCloudUnauthorized(() => {
+    resetBootstrapCache();
+    void clearWebSwrCache();
+});
 
 function scheduleConfigFlush(delayMs) {
     const targetDueAt = Date.now() + delayMs;
@@ -441,14 +865,28 @@ function scheduleConfigFlush(delayMs) {
         flushConfigTimer = null;
         flushConfigDueAt = 0;
         if (!cloudState.authenticated || !bootstrapCache.loaded || Object.keys(patch).length === 0) return;
+        for (const [k, v] of Object.entries(patch)) {
+            inFlightConfigPatch[k] = v;
+        }
         cloudFetch('/api/config/bundle', {
             method: 'PUT',
             json: { bundleKey: 'vrcx_config', patch }
         })
             .then(() => {
+                for (const [k, v] of Object.entries(patch)) {
+                    if (inFlightConfigPatch[k] === v) {
+                        delete inFlightConfigPatch[k];
+                    }
+                }
                 configRetryCount = 0;
+                void persistBootstrapSwrSnapshot();
             })
             .catch((err) => {
+                for (const [k, v] of Object.entries(patch)) {
+                    if (inFlightConfigPatch[k] === v) {
+                        delete inFlightConfigPatch[k];
+                    }
+                }
                 console.error('[cloud] Failed to flush config bundle:', err);
                 if (!cloudState.authenticated || !bootstrapCache.loaded) return;
                 // Re-queue failed keys without overwriting newer edits made while the request was in flight.
@@ -486,14 +924,28 @@ function scheduleStorageFlush(delayMs) {
         flushStorageTimer = null;
         flushStorageDueAt = 0;
         if (!cloudState.authenticated || !bootstrapCache.loaded || Object.keys(patch).length === 0) return;
+        for (const [k, v] of Object.entries(patch)) {
+            inFlightStoragePatch[k] = v;
+        }
         cloudFetch('/api/config/bundle', {
             method: 'PUT',
             json: { bundleKey: 'vrcx_storage', patch }
         })
             .then(() => {
+                for (const [k, v] of Object.entries(patch)) {
+                    if (inFlightStoragePatch[k] === v) {
+                        delete inFlightStoragePatch[k];
+                    }
+                }
                 storageRetryCount = 0;
+                void persistBootstrapSwrSnapshot();
             })
             .catch((err) => {
+                for (const [k, v] of Object.entries(patch)) {
+                    if (inFlightStoragePatch[k] === v) {
+                        delete inFlightStoragePatch[k];
+                    }
+                }
                 console.error('[cloud] Failed to flush storage bundle:', err);
                 if (!cloudState.authenticated || !bootstrapCache.loaded) return;
                 for (const [k, v] of Object.entries(patch)) {
@@ -728,13 +1180,27 @@ export async function flushStorageNow() {
     const patch = pendingStoragePatch;
     pendingStoragePatch = {};
     if (!cloudState.authenticated || !bootstrapCache.loaded || Object.keys(patch).length === 0) return;
+    for (const [k, v] of Object.entries(patch)) {
+        inFlightStoragePatch[k] = v;
+    }
     try {
         await cloudFetch('/api/config/bundle', {
             method: 'PUT',
             json: { bundleKey: 'vrcx_storage', patch }
         });
+        for (const [k, v] of Object.entries(patch)) {
+            if (inFlightStoragePatch[k] === v) {
+                delete inFlightStoragePatch[k];
+            }
+        }
         storageRetryCount = 0;
+        void persistBootstrapSwrSnapshot();
     } catch (err) {
+        for (const [k, v] of Object.entries(patch)) {
+            if (inFlightStoragePatch[k] === v) {
+                delete inFlightStoragePatch[k];
+            }
+        }
         if (cloudState.authenticated && bootstrapCache.loaded) {
             for (const [k, v] of Object.entries(patch)) {
                 if (!Object.prototype.hasOwnProperty.call(pendingStoragePatch, k)) {

@@ -1,0 +1,1310 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        xmlns:pages="using:VRCX.Desktop.Views.Pages"
+        xmlns:conv="using:VRCX.Desktop.Views.Converters"
+        x:Class="VRCX.Desktop.Views.MainWindow"
+        x:Name="RootWindow"
+        Width="1380"
+        Height="860"
+        MinWidth="960"
+        MinHeight="640"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="32"
+        WindowStartupLocation="CenterScreen"
+        Title="{Binding L[app.title]}">
+  <Window.Resources>
+    <!-- Reusable 1:1 Web Theme & Accent + Brightness Dropdown Template (ONLY used in Lookbook / Archive topbar Palette button) -->
+    <DataTemplate x:Key="WebThemeMenuTemplate">
+      <StackPanel Width="232" Spacing="8" Margin="4">
+        <TextBlock FontSize="12" FontWeight="SemiBold" Text="{Binding L[theme.mode_label]}" />
+        <StackPanel Spacing="2">
+          <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnThemeModeClick" Tag="system">
+            <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[theme.system]}" /><TextBlock Grid.Column="1" Text="✓" FontSize="11" IsVisible="{Binding IsThemeSystem}" /></Grid>
+          </Button>
+          <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnThemeModeClick" Tag="light">
+            <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[theme.light]}" /><TextBlock Grid.Column="1" Text="✓" FontSize="11" IsVisible="{Binding IsThemeLight}" /></Grid>
+          </Button>
+          <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnThemeModeClick" Tag="dark">
+            <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[theme.dark]}" /><TextBlock Grid.Column="1" Text="✓" IsVisible="{Binding IsThemeDark}" /></Grid>
+          </Button>
+          <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnThemeModeClick" Tag="midnight">
+            <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[theme.midnight]}" /><TextBlock Grid.Column="1" Text="✓" IsVisible="{Binding IsThemeMidnight}" /></Grid>
+          </Button>
+          <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnThemeModeClick" Tag="lookbook">
+            <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[theme.lookbook]}" /><TextBlock Grid.Column="1" Text="✓" IsVisible="{Binding IsThemeLookbook}" /></Grid>
+          </Button>
+          <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnThemeModeClick" Tag="archive">
+            <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[theme.archive]}" /><TextBlock Grid.Column="1" Text="✓" IsVisible="{Binding IsThemeArchive}" /></Grid>
+          </Button>
+        </StackPanel>
+        <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+        <TextBlock FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="点缀配色" />
+        <WrapPanel Orientation="Horizontal">
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorDefault}" Width="20" Height="20" CornerRadius="10" Margin="0,0,7,2" Padding="0" Background="#71717A" Click="OnThemeColorClick" Tag="default" ToolTip.Tip="默认" />
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorBlue}" Width="20" Height="20" CornerRadius="10" Margin="0,0,7,2" Padding="0" Background="#3B82F6" Click="OnThemeColorClick" Tag="blue" ToolTip.Tip="胖次蓝" />
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorGreen}" Width="20" Height="20" CornerRadius="10" Margin="0,0,7,2" Padding="0" Background="#16A34A" Click="OnThemeColorClick" Tag="green" ToolTip.Tip="早苗绿" />
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorOrange}" Width="20" Height="20" CornerRadius="10" Margin="0,0,7,2" Padding="0" Background="#EA580C" Click="OnThemeColorClick" Tag="orange" ToolTip.Tip="地狱火橙" />
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorRed}" Width="20" Height="20" CornerRadius="10" Margin="0,0,7,2" Padding="0" Background="#DC2626" Click="OnThemeColorClick" Tag="red" ToolTip.Tip="飞鹰红" />
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorRose}" Width="20" Height="20" CornerRadius="10" Margin="0,0,7,2" Padding="0" Background="#E11D48" Click="OnThemeColorClick" Tag="rose" ToolTip.Tip="玫瑰红" />
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorViolet}" Width="20" Height="20" CornerRadius="10" Margin="0,0,7,2" Padding="0" Background="#7C3AED" Click="OnThemeColorClick" Tag="violet" ToolTip.Tip="罗兰紫" />
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorYellow}" Width="20" Height="20" CornerRadius="10" Margin="0,0,7,2" Padding="0" Background="#EAB308" Click="OnThemeColorClick" Tag="yellow" ToolTip.Tip="咸蛋黄" />
+        </WrapPanel>
+        <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+        <StackPanel Spacing="6">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="软件亮度" />
+            <Button Grid.Column="1" Classes="ghost-btn" Padding="5,1" MinHeight="20" FontSize="11"
+                    Command="{Binding ResetSoftwareBrightnessCommand}" ToolTip.Tip="点击恢复 100% 亮度"
+                    Content="{Binding ThemeBrightness, StringFormat='{}{0}%'}" />
+          </Grid>
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <Button Classes="ghost-btn" Padding="5,2" MinHeight="24" FontSize="11" Content="-"
+                    Command="{Binding StepSoftwareBrightnessCommand}" CommandParameter="-10" ToolTip.Tip="调暗 10%" />
+            <Slider Grid.Column="1" Margin="6,0" Minimum="50" Maximum="100" Value="{Binding ThemeBrightness}" />
+            <Button Grid.Column="2" Classes="ghost-btn" Padding="5,2" MinHeight="24" FontSize="11" Content="+"
+                    Command="{Binding StepSoftwareBrightnessCommand}" CommandParameter="10" ToolTip.Tip="调亮 10%" />
+          </Grid>
+        </StackPanel>
+      </StackPanel>
+    </DataTemplate>
+
+    <!-- 1:1 Web NavMenuFooter Theme Submenu (NO software brightness slider) -->
+    <DataTemplate x:Key="WebThemeSubmenuTemplate">
+      <StackPanel Width="212" Spacing="2" Margin="3">
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnThemeModeClick" Tag="system">
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[theme.system]}" FontSize="12.5" /><TextBlock Grid.Column="1" Text="✓" FontSize="11.5" IsVisible="{Binding IsThemeSystem}" /></Grid>
+        </Button>
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnThemeModeClick" Tag="light">
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[theme.light]}" FontSize="12.5" /><TextBlock Grid.Column="1" Text="✓" FontSize="11.5" IsVisible="{Binding IsThemeLight}" /></Grid>
+        </Button>
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnThemeModeClick" Tag="dark">
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[theme.dark]}" FontSize="12.5" /><TextBlock Grid.Column="1" Text="✓" FontSize="11.5" IsVisible="{Binding IsThemeDark}" /></Grid>
+        </Button>
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnThemeModeClick" Tag="midnight">
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[theme.midnight]}" FontSize="12.5" /><TextBlock Grid.Column="1" Text="✓" FontSize="11.5" IsVisible="{Binding IsThemeMidnight}" /></Grid>
+        </Button>
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnThemeModeClick" Tag="lookbook">
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[theme.lookbook]}" FontSize="12.5" /><TextBlock Grid.Column="1" Text="✓" FontSize="11.5" IsVisible="{Binding IsThemeLookbook}" /></Grid>
+        </Button>
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnThemeModeClick" Tag="archive">
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[theme.archive]}" FontSize="12.5" /><TextBlock Grid.Column="1" Text="✓" FontSize="11.5" IsVisible="{Binding IsThemeArchive}" /></Grid>
+        </Button>
+        <Border Height="1" Background="{DynamicResource AppBorderBrush}" Margin="0,4" />
+        <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="2,3,2,4">
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorDefault}" Width="16" Height="16" CornerRadius="3" Margin="3" Padding="0" Background="#71717A" Click="OnThemeColorClick" Tag="default" ToolTip.Tip="默认" />
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorBlue}" Width="16" Height="16" CornerRadius="3" Margin="3" Padding="0" Background="#3B82F6" Click="OnThemeColorClick" Tag="blue" ToolTip.Tip="胖次蓝" />
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorGreen}" Width="16" Height="16" CornerRadius="3" Margin="3" Padding="0" Background="#16A34A" Click="OnThemeColorClick" Tag="green" ToolTip.Tip="早苗绿" />
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorOrange}" Width="16" Height="16" CornerRadius="3" Margin="3" Padding="0" Background="#EA580C" Click="OnThemeColorClick" Tag="orange" ToolTip.Tip="地狱火橙" />
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorRed}" Width="16" Height="16" CornerRadius="3" Margin="3" Padding="0" Background="#DC2626" Click="OnThemeColorClick" Tag="red" ToolTip.Tip="飞鹰红" />
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorRose}" Width="16" Height="16" CornerRadius="3" Margin="3" Padding="0" Background="#E11D48" Click="OnThemeColorClick" Tag="rose" ToolTip.Tip="玫瑰红" />
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorViolet}" Width="16" Height="16" CornerRadius="3" Margin="3" Padding="0" Background="#7C3AED" Click="OnThemeColorClick" Tag="violet" ToolTip.Tip="罗兰紫" />
+          <Button Classes="color-swatch" Classes.selected="{Binding IsColorYellow}" Width="16" Height="16" CornerRadius="3" Margin="3" Padding="0" Background="#EAB308" Click="OnThemeColorClick" Tag="yellow" ToolTip.Tip="咸蛋黄" />
+        </WrapPanel>
+      </StackPanel>
+    </DataTemplate>
+
+    <!-- 1:1 Web Table Density Submenu (standard=舒适, comfortable=标准, compact=紧凑) -->
+    <DataTemplate x:Key="WebTableDensitySubmenuTemplate">
+      <StackPanel Width="168" Spacing="2" Margin="3">
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnTableDensityClick" Tag="standard">
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[density.comfortable]}" FontSize="12.5" /><TextBlock Grid.Column="1" Text="✓" FontSize="11.5" IsVisible="{Binding IsTableDensityStandard}" /></Grid>
+        </Button>
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnTableDensityClick" Tag="comfortable">
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[density.standard]}" FontSize="12.5" /><TextBlock Grid.Column="1" Text="✓" FontSize="11.5" IsVisible="{Binding IsTableDensityComfortable}" /></Grid>
+        </Button>
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch" Click="OnTableDensityClick" Tag="compact">
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding L[density.compact]}" FontSize="12.5" /><TextBlock Grid.Column="1" Text="✓" FontSize="11.5" IsVisible="{Binding IsTableDensityCompact}" /></Grid>
+        </Button>
+      </StackPanel>
+    </DataTemplate>
+
+    <!-- 1:1 Web NavMenuFooter.vue Classic Manage Menu (Brand -> Settings -> Theme > -> Density > -> CustomNav -> Logout) -->
+    <DataTemplate x:Key="ClassicManageMenuTemplate">
+      <StackPanel Width="216" Spacing="2" Margin="4">
+        <Button Classes="nav-sub-btn" Padding="6,6" HorizontalContentAlignment="Left" Click="OnOpenSupportUrlClick" Tag="github">
+          <StackPanel Orientation="Horizontal" Spacing="9">
+            <Border Width="24" Height="24" CornerRadius="6" Background="{DynamicResource AccentBrush}">
+              <TextBlock Text="V" FontSize="12" FontWeight="Black" Foreground="{DynamicResource AccentFgBrush}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <StackPanel VerticalAlignment="Center" Spacing="1">
+              <TextBlock Text="VRCX" FontSize="13" FontWeight="Bold" />
+              <TextBlock Text="{Binding AppVersionDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+            </StackPanel>
+          </StackPanel>
+        </Button>
+        <Border Height="1" Background="{DynamicResource AppBorderBrush}" Margin="0,3" />
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Left" Click="OnManageSettingsClick">
+          <TextBlock Text="{Binding L[nav.settings]}" FontSize="12.5" />
+        </Button>
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch"
+                PointerEntered="OnSubmenuTriggerPointerEntered" Tag="classic_sub">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="{Binding L[theme.mode_label]}" FontSize="12.5" VerticalAlignment="Center" />
+            <PathIcon Grid.Column="1" Width="11" Height="11" Opacity="0.65" Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+          </Grid>
+          <Button.Flyout>
+            <Flyout Placement="RightEdgeAlignedTop">
+              <ContentControl Content="{Binding}" ContentTemplate="{StaticResource WebThemeSubmenuTemplate}" />
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch"
+                PointerEntered="OnSubmenuTriggerPointerEntered" Tag="classic_sub">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="{Binding L[density.label]}" FontSize="12.5" VerticalAlignment="Center" />
+            <PathIcon Grid.Column="1" Width="11" Height="11" Opacity="0.65" Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+          </Grid>
+          <Button.Flyout>
+            <Flyout Placement="RightEdgeAlignedTop">
+              <ContentControl Content="{Binding}" ContentTemplate="{StaticResource WebTableDensitySubmenuTemplate}" />
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Left" Click="OnManageCustomNavClick">
+          <TextBlock Text="{Binding L[nav.custom_nav]}" FontSize="12.5" />
+        </Button>
+        <Border Height="1" Background="{DynamicResource AppBorderBrush}" Margin="0,3" />
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Left" Click="OnManageLogoutClick">
+          <TextBlock Text="{Binding L[nav.logout]}" FontSize="12.5" Foreground="{DynamicResource DangerBrush}" />
+        </Button>
+      </StackPanel>
+    </DataTemplate>
+
+    <!-- 1:1 Web Lookbook / Archive Topbar Manage Dropdown (!isWeb: Brand -> Settings -> Density > -> CustomNav -> Help & Support > -> Logout) -->
+    <DataTemplate x:Key="EditorialManageMenuTemplate">
+      <StackPanel Width="216" Spacing="2" Margin="4">
+        <Button Classes="nav-sub-btn" Padding="6,6" HorizontalContentAlignment="Left" Click="OnOpenSupportUrlClick" Tag="github">
+          <StackPanel Orientation="Horizontal" Spacing="9">
+            <Border Width="24" Height="24" CornerRadius="6" Background="{DynamicResource AccentBrush}">
+              <TextBlock Text="V" FontSize="12" FontWeight="Black" Foreground="{DynamicResource AccentFgBrush}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <StackPanel VerticalAlignment="Center" Spacing="1">
+              <TextBlock Text="VRCX" FontSize="13" FontWeight="Bold" />
+              <TextBlock Text="{Binding AppVersionDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+            </StackPanel>
+          </StackPanel>
+        </Button>
+        <Border Height="1" Background="{DynamicResource AppBorderBrush}" Margin="0,3" />
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Left" Click="OnManageSettingsClick">
+          <TextBlock Text="{Binding L[nav.settings]}" FontSize="12.5" />
+        </Button>
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch"
+                PointerEntered="OnSubmenuTriggerPointerEntered" Tag="editorial_sub">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="{Binding L[density.label]}" FontSize="12.5" VerticalAlignment="Center" />
+            <PathIcon Grid.Column="1" Width="11" Height="11" Opacity="0.65" Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+          </Grid>
+          <Button.Flyout>
+            <Flyout Placement="LeftEdgeAlignedTop">
+              <ContentControl Content="{Binding}" ContentTemplate="{StaticResource WebTableDensitySubmenuTemplate}" />
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Left" Click="OnManageCustomNavClick">
+          <TextBlock Text="{Binding L[nav.custom_nav]}" FontSize="12.5" />
+        </Button>
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Stretch"
+                PointerEntered="OnSubmenuTriggerPointerEntered" Tag="editorial_sub">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="{Binding L[nav.help_support]}" FontSize="12.5" VerticalAlignment="Center" />
+            <PathIcon Grid.Column="1" Width="11" Height="11" Opacity="0.65" Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+          </Grid>
+          <Button.Flyout>
+            <Flyout Placement="LeftEdgeAlignedTop">
+              <StackPanel Width="168" Spacing="2" Margin="3">
+                <Button Classes="nav-sub-btn" HorizontalContentAlignment="Left" Content="Wiki" Click="OnOpenSupportUrlClick" Tag="wiki" />
+                <Button Classes="nav-sub-btn" HorizontalContentAlignment="Left" Content="GitHub 仓库" Click="OnOpenSupportUrlClick" Tag="github" />
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+        <Border Height="1" Background="{DynamicResource AppBorderBrush}" Margin="0,3" />
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Left" Click="OnManageLogoutClick">
+          <TextBlock Text="{Binding L[nav.logout]}" FontSize="12.5" Foreground="{DynamicResource DangerBrush}" />
+        </Button>
+      </StackPanel>
+    </DataTemplate>
+
+    <!-- 1:1 Web NavMenuFooter Help & Support Dropdown (Resources -> Wiki, Get Help -> GitHub) -->
+    <DataTemplate x:Key="WebHelpMenuTemplate">
+      <StackPanel Width="192" Spacing="3" Margin="4">
+        <TextBlock Text="资源" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="6,2,6,2" />
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Left" Content="Wiki" Click="OnOpenSupportUrlClick" Tag="wiki" />
+        <Border Height="1" Background="{DynamicResource AppBorderBrush}" Margin="0,3" />
+        <TextBlock Text="获取帮助" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="6,2,6,2" />
+        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Left" Content="GitHub" Click="OnOpenSupportUrlClick" Tag="github" />
+      </StackPanel>
+    </DataTemplate>
+  </Window.Resources>
+
+  <Grid>
+    <DockPanel>
+      <!-- =========================================================================
+           ULTRA-CLEAN FRAMELESS WINDOW CAPTION BAR (32px, zero extra clutter buttons)
+           ========================================================================= -->
+      <Border DockPanel.Dock="Top" Height="32"
+              Background="{DynamicResource TitleBarBgBrush}"
+              BorderBrush="{DynamicResource AppBorderBrush}"
+              BorderThickness="0,0,0,1"
+              PointerPressed="OnTitleBarPointerPressed"
+              DoubleTapped="OnTitleBarDoubleTapped">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <!-- Minimal App Brand -->
+          <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center" Margin="11,0,0,0">
+            <Border Width="16" Height="16" CornerRadius="4" Background="{DynamicResource AccentBrush}">
+              <TextBlock Text="V" FontSize="10" FontWeight="Black" Foreground="{DynamicResource AccentFgBrush}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <TextBlock Text="{Binding L[app.title]}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+          </StackPanel>
+
+          <!-- Center Drag Strip (matches native browser chrome cleanly) -->
+          <Border Grid.Column="1" Background="Transparent" />
+
+          <!-- Right Native Window Controls Only -->
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="0" VerticalAlignment="Center">
+            <Button Classes="win-caption" Height="32" Click="OnMinimizeClick" ToolTip.Tip="最小化">
+              <PathIcon Width="10" Height="10" Data="M4 11h16v2H4z" />
+            </Button>
+            <Button Classes="win-caption" Height="32" Click="OnMaximizeRestoreClick" ToolTip.Tip="最大化 / 还原">
+              <PathIcon Width="10" Height="10" Data="M5 5h14v14H5V5zm2 2v10h10V7H7z" />
+            </Button>
+            <Button Classes="win-close" Height="32" Click="OnCloseWindowClick" ToolTip.Tip="关闭">
+              <PathIcon Width="10" Height="10" Data="M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 1 0 5.7 7.11L10.59 12 5.7 16.89a1 1 0 1 0 1.41 1.41L12 13.41l4.89 4.89a1 1 0 0 0 1.41-1.41L13.41 12l4.89-4.89a1 1 0 0 0 0-1.4z" />
+            </Button>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- =========================================================================
+           BOTTOM STATUS BAR (22px · 1:1 Web StatusBar.vue · ONLY after Login)
+           ========================================================================= -->
+      <Border DockPanel.Dock="Bottom" Height="22"
+              IsVisible="{Binding IsMainWorkspaceReady}"
+              Background="{DynamicResource StatusBarBgBrush}"
+              BorderBrush="{DynamicResource AppBorderBrush}"
+              BorderThickness="0,1,0,0"
+              Padding="4,0">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Orientation="Horizontal" Spacing="0" VerticalAlignment="Center">
+            <Button Classes="status-btn" Padding="6,0" MinHeight="22" Command="{Binding OpenConnectionDialogCommand}">
+              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                <Ellipse Width="7" Height="7" Fill="{Binding IsCloudConnected, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
+                <TextBlock FontSize="11" Text="{Binding L[status.direct]}" IsVisible="{Binding LocalDirectVrcApi}" VerticalAlignment="Center" />
+                <TextBlock FontSize="11" Text="{Binding L[status.cloud]}" IsVisible="{Binding !LocalDirectVrcApi}" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+
+            <Border Width="1" Height="14" Background="{DynamicResource AppBorderBrush}" />
+
+            <Button Classes="status-btn" Padding="6,0" MinHeight="22" Command="{Binding OpenConnectionDialogCommand}">
+              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                <Ellipse Width="7" Height="7" Fill="{Binding ProxyEnabled, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
+                <TextBlock FontSize="11" Text="{Binding ProxyStatusLabel}" MaxWidth="140" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+
+            <Border Width="1" Height="14" Background="{DynamicResource AppBorderBrush}" />
+
+            <StackPanel Orientation="Horizontal" Spacing="5" Margin="7,0" VerticalAlignment="Center">
+              <Ellipse Width="7" Height="7" Fill="{Binding SteamVrRunning, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
+              <TextBlock FontSize="11" Text="SteamVR" VerticalAlignment="Center" />
+            </StackPanel>
+
+            <Border Width="1" Height="14" Background="{DynamicResource AppBorderBrush}" />
+
+            <StackPanel Orientation="Horizontal" Spacing="5" Margin="7,0" VerticalAlignment="Center">
+              <Ellipse Width="7" Height="7" Fill="{Binding VrcRunning, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
+              <TextBlock FontSize="11" Text="VRChat" VerticalAlignment="Center" />
+            </StackPanel>
+
+            <Border Width="1" Height="14" Background="{DynamicResource AppBorderBrush}" />
+
+            <StackPanel Orientation="Horizontal" Spacing="5" Margin="7,0" VerticalAlignment="Center">
+              <Ellipse Width="7" Height="7" Fill="{Binding VrcServerStatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+              <TextBlock FontSize="11" Text="{Binding VrcServerStatusText}" VerticalAlignment="Center" />
+            </StackPanel>
+          </StackPanel>
+
+          <!-- Exact Web StatusBar.vue Right Order: Local/UTC Clocks (Left) | Total & Session Uptime (Right) -->
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,6,0" VerticalAlignment="Center">
+            <TextBlock FontSize="11" FontFamily="{StaticResource AppMonoFontFamily}" Text="{Binding ClockLocalText}" VerticalAlignment="Center" />
+            <TextBlock FontSize="11" FontFamily="{StaticResource AppMonoFontFamily}" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding ClockUtcText}" VerticalAlignment="Center" />
+            <Border Width="1" Height="14" Background="{DynamicResource AppBorderBrush}" />
+            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding TotalUptimeText, StringFormat='总计 {0}'}" VerticalAlignment="Center" />
+            <TextBlock FontSize="11" Text="{Binding SessionUptimeText, StringFormat='本次 {0}'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- =========================================================================
+           MAIN STAGE SWITCHER: Gate (Cloud / Login) vs Authenticated 3 Shells
+           ========================================================================= -->
+      <Grid>
+        <!-- Stage 1 & 2 Full-Screen Auth Gate (blocks workspace, sidebars & settings until verified) -->
+        <ctrl:CloudAndLoginGateView IsVisible="{Binding !IsMainWorkspaceReady}" />
+
+        <!-- =====================================================================
+             SHELL 1: CLASSIC 3-COLUMN SHADCN LAYOUT (1:1 Web MainLayout + NavMenu)
+             ===================================================================== -->
+        <Grid ColumnDefinitions="Auto,*,Auto" IsVisible="{Binding IsClassicActive}">
+          <!-- Left Sidebar: Real 212px Expanded / 54px Collapsed Icon Rail -->
+          <Border Background="{DynamicResource SidebarBgBrush}"
+                  BorderBrush="{DynamicResource AppBorderBrush}"
+                  BorderThickness="0,0,1,0"
+                  Width="{Binding ClassicSidebarWidth}">
+            <Grid>
+              <!-- EXPANDED MODE (212px · 1:1 Web NavMenu + Collapsible Folders + 3-Row NavMenuFooter) -->
+              <DockPanel Margin="8,8,8,8" IsVisible="{Binding !IsSidebarCollapsed}">
+                <!-- 1:1 Web NavMenuFooter (3 stacked rows: Help & Support, Manage, Collapse) -->
+                <Border DockPanel.Dock="Bottom" Margin="0,6,0,0" Padding="0,6,0,0"
+                        BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0">
+                  <StackPanel Spacing="2">
+                    <Button Classes="nav-btn">
+                      <Grid ColumnDefinitions="Auto,*">
+                        <PathIcon Width="15" Height="15" Margin="2,0,10,0"
+                                  Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75l-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z" />
+                        <TextBlock Grid.Column="1" Text="{Binding L[nav.help_support]}" FontSize="12.5" VerticalAlignment="Center" />
+                      </Grid>
+                      <Button.Flyout>
+                        <Flyout Placement="RightEdgeAlignedBottom">
+                          <ContentControl Content="{Binding}" ContentTemplate="{StaticResource WebHelpMenuTemplate}" />
+                        </Flyout>
+                      </Button.Flyout>
+                    </Button>
+
+                    <Button x:Name="ClassicManageBtn" Classes="nav-btn" Classes.active="{Binding IsSettingsRoute}">
+                      <Grid ColumnDefinitions="Auto,*">
+                        <PathIcon Width="15" Height="15" Margin="2,0,10,0"
+                                  Data="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.49.49 0 0 0 .12.61l2.03 1.58c-.05.31-.07.63-.07.94s.02.63.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z" />
+                        <TextBlock Grid.Column="1" Text="{Binding L[nav.manage]}" FontSize="12.5" VerticalAlignment="Center" />
+                      </Grid>
+                      <Button.Flyout>
+                        <Flyout Placement="RightEdgeAlignedBottom">
+                          <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ClassicManageMenuTemplate}" />
+                        </Flyout>
+                      </Button.Flyout>
+                    </Button>
+
+                    <Button Classes="nav-btn" Command="{Binding ToggleSidebarCollapsedCommand}">
+                      <Grid ColumnDefinitions="Auto,*">
+                        <PathIcon Width="15" Height="15" Margin="2,0,10,0"
+                                  Data="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zM9 19H5V5h4v14zm10 0h-8V5h8v14z" />
+                        <TextBlock Grid.Column="1" Text="{Binding L[nav.collapse_menu]}" FontSize="12.5" VerticalAlignment="Center" />
+                      </Grid>
+                    </Button>
+                  </StackPanel>
+                </Border>
+
+                <!-- 1:1 Web Collapsible Folder Tree Navigation -->
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                  <ItemsControl ItemsSource="{Binding NavItems}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <StackPanel Margin="0,1">
+                          <Button Classes="nav-btn"
+                                  Classes.active="{Binding IsActive}"
+                                  Classes.folder-active="{Binding HasActiveChild}"
+                                  Click="OnNavModelClick"
+                                  Tag="{Binding}">
+                            <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+                              <Border Width="3" Height="16" CornerRadius="1.5" Margin="-2,0,8,0"
+                                      Background="{DynamicResource AccentBrush}"
+                                      IsVisible="{Binding IsActive}" />
+                              <PathIcon Grid.Column="1" Width="15" Height="15" Margin="1,0,10,0" Data="{Binding IconGeometry}" />
+                              <TextBlock Grid.Column="2" Text="{Binding Label}" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+
+                              <!-- Folder Chevron (rotates via two clean crisp glyphs) -->
+                              <Grid Grid.Column="3" IsVisible="{Binding IsFolder}" VerticalAlignment="Center" Margin="4,0,0,0">
+                                <PathIcon Width="12" Height="12" Opacity="0.65" IsVisible="{Binding !IsExpanded}"
+                                          Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+                                <PathIcon Width="12" Height="12" Opacity="0.85" IsVisible="{Binding IsExpanded}"
+                                          Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                              </Grid>
+
+                              <!-- Direct Access Kbd Shortcut (Ctrl + D, 1:1 Web NavMenu) -->
+                              <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2"
+                                          IsVisible="{Binding HasShortcut}" VerticalAlignment="Center">
+                                <Border Classes="kbd-chip">
+                                  <TextBlock Text="{Binding ShortcutKey1}" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                </Border>
+                                <Border Classes="kbd-chip">
+                                  <TextBlock Text="{Binding ShortcutKey2}" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                </Border>
+                              </StackPanel>
+                            </Grid>
+                          </Button>
+
+                          <!-- Indented Sub-Menu Items (1:1 Web SidebarMenuSub with left hairline rail) -->
+                          <Border IsVisible="{Binding ShowExpandedChildren}"
+                                  Margin="17,2,0,4" Padding="8,1,0,1"
+                                  BorderBrush="{DynamicResource AppBorderBrush}"
+                                  BorderThickness="1,0,0,0">
+                            <ItemsControl ItemsSource="{Binding Children}">
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                  <Button Classes="nav-sub-btn" Classes.active="{Binding IsActive}" Margin="0,1"
+                                          Click="OnNavModelClick" Tag="{Binding}">
+                                    <Grid ColumnDefinitions="Auto,*">
+                                      <PathIcon Width="13" Height="13" Margin="0,0,9,0" Data="{Binding IconGeometry}" />
+                                      <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                  </Button>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                          </Border>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </DockPanel>
+
+              <!-- COLLAPSED ICON RAIL MODE (54px · 1:1 Web NavMenu collapsed with Folder Right Flyouts) -->
+              <DockPanel Margin="0,8" IsVisible="{Binding IsSidebarCollapsed}">
+                <Border DockPanel.Dock="Bottom" Margin="6,6,6,0" Padding="0,6,0,0"
+                        BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0">
+                  <StackPanel Spacing="3" HorizontalAlignment="Center">
+                    <Button Classes="nav-icon-btn" ToolTip.Tip="{Binding L[nav.help_support]}">
+                      <PathIcon Width="16" Height="16"
+                                Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75l-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z" />
+                      <Button.Flyout>
+                        <Flyout Placement="RightEdgeAlignedBottom">
+                          <ContentControl Content="{Binding}" ContentTemplate="{StaticResource WebHelpMenuTemplate}" />
+                        </Flyout>
+                      </Button.Flyout>
+                    </Button>
+                    <Button x:Name="ClassicCollapsedManageBtn" Classes="nav-icon-btn" Classes.active="{Binding IsSettingsRoute}" ToolTip.Tip="{Binding L[nav.manage]}">
+                      <PathIcon Width="16" Height="16"
+                                Data="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.49.49 0 0 0 .12.61l2.03 1.58c-.05.31-.07.63-.07.94s.02.63.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z" />
+                      <Button.Flyout>
+                        <Flyout Placement="RightEdgeAlignedBottom">
+                          <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ClassicManageMenuTemplate}" />
+                        </Flyout>
+                      </Button.Flyout>
+                    </Button>
+                    <Button Classes="nav-icon-btn" Command="{Binding ToggleSidebarCollapsedCommand}" ToolTip.Tip="{Binding L[nav.expand_menu]}">
+                      <PathIcon Width="16" Height="16"
+                                Data="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zM9 19H5V5h4v14zm10 0h-8V5h8v14z" />
+                    </Button>
+                  </StackPanel>
+                </Border>
+
+                <ScrollViewer VerticalScrollBarVisibility="Hidden">
+                  <ItemsControl ItemsSource="{Binding NavItems}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Grid Margin="0,2" HorizontalAlignment="Center">
+                          <!-- Leaf Icon -->
+                          <Button Classes="nav-icon-btn" Classes.active="{Binding IsActive}"
+                                  IsVisible="{Binding !IsFolder}"
+                                  Click="OnNavModelClick" Tag="{Binding}"
+                                  ToolTip.Tip="{Binding Label}">
+                            <PathIcon Width="16" Height="16" Data="{Binding IconGeometry}" />
+                          </Button>
+
+                          <!-- Folder Icon -> Right Flyout Submenu -->
+                          <Button Classes="nav-icon-btn" Classes.active="{Binding HasActiveChild}"
+                                  IsVisible="{Binding IsFolder}"
+                                  ToolTip.Tip="{Binding Label}">
+                            <PathIcon Width="16" Height="16" Data="{Binding IconGeometry}" />
+                            <Button.Flyout>
+                              <Flyout Placement="RightEdgeAlignedTop">
+                                <StackPanel Width="180" Spacing="2" Margin="2">
+                                  <TextBlock Text="{Binding Label}" FontSize="11.5" FontWeight="SemiBold"
+                                             Foreground="{DynamicResource TextMutedBrush}" Margin="8,3,8,4" />
+                                  <ItemsControl ItemsSource="{Binding Children}">
+                                    <ItemsControl.ItemTemplate>
+                                      <DataTemplate>
+                                        <Button Classes="nav-sub-btn" Classes.active="{Binding IsActive}"
+                                                Click="OnNavFlyoutChildClick" Tag="{Binding}">
+                                          <Grid ColumnDefinitions="Auto,*">
+                                            <PathIcon Width="13" Height="13" Margin="0,0,8,0" Data="{Binding IconGeometry}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="12.5" VerticalAlignment="Center" />
+                                          </Grid>
+                                        </Button>
+                                      </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                                </StackPanel>
+                              </Flyout>
+                            </Button.Flyout>
+                          </Button>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </DockPanel>
+            </Grid>
+          </Border>
+
+          <!-- Center Main Stage (Single-instance host slot prevents 3x hidden tree re-layout flicker) -->
+          <Border Grid.Column="1" Background="{DynamicResource SurfaceBgBrush}" Padding="18,16">
+            <ContentControl x:Name="ClassicWorkspaceSlot" />
+          </Border>
+
+          <!-- Right Live Friends Sidebar (Single-instance slot) -->
+          <Border Grid.Column="2" Width="274"
+                  IsVisible="{Binding IsFriendsSidebarOpen}"
+                  BorderBrush="{DynamicResource AppBorderBrush}"
+                  BorderThickness="1,0,0,0">
+            <ContentControl x:Name="ClassicFriendsSlot" />
+          </Border>
+        </Grid>
+
+        <!-- =====================================================================
+             SHELL 2: LOOKBOOK EDITORIAL (1:1 Web LookbookLayout.vue)
+             ===================================================================== -->
+        <Grid IsVisible="{Binding IsLookbookActive}" Background="{DynamicResource AppBgBrush}">
+          <DockPanel>
+            <Border DockPanel.Dock="Top" Height="54"
+                    Background="{DynamicResource SidebarBgBrush}"
+                    BorderBrush="{DynamicResource GoldAccentBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="18,0">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <!-- Left Editorial Brand (1:1 Web LookbookLayout: toggles left cover panel) -->
+                <Button Background="Transparent" BorderThickness="0" Padding="4,2"
+                        Command="{Binding ToggleEditorialAuxiliaryCommand}" ToolTip.Tip="展开 / 收起左侧封面">
+                  <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                    <TextBlock Text="VRCX" FontFamily="Songti SC, STSong, Georgia, Times New Roman, serif" FontSize="21" FontWeight="Bold" />
+                    <TextBlock Text="高定画册版" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource GoldAccentBrush}" VerticalAlignment="Bottom" Margin="0,0,0,3" />
+                  </StackPanel>
+                </Button>
+
+                <!-- Center 1:1 Web Priority+ Grouped Top Navigation (Zero-Clipping + More Dropdown) -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="1" Margin="8,0">
+                  <ItemsControl ItemsSource="{Binding PrimaryTopNavItems}" VerticalAlignment="Center">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="1" VerticalAlignment="Center" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Grid>
+                          <!-- Direct Leaf Link -->
+                          <Button IsVisible="{Binding !IsFolder}" Background="Transparent" BorderThickness="0"
+                                  Padding="7,5" CornerRadius="14" Click="OnNavModelClick" Tag="{Binding}">
+                            <StackPanel Spacing="3">
+                              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <PathIcon Width="12" Height="12" Data="{Binding IconGeometry}" />
+                                <TextBlock Text="{Binding Label}" FontSize="11.5" FontWeight="Medium" />
+                              </StackPanel>
+                              <Border Height="2" CornerRadius="1" Background="{DynamicResource AccentBrush}" IsVisible="{Binding IsActive}" />
+                            </StackPanel>
+                          </Button>
+
+                          <!-- Folder Dropdown Trigger -->
+                          <Button IsVisible="{Binding IsFolder}" Background="Transparent" BorderThickness="0"
+                                  Padding="7,5" CornerRadius="14">
+                            <StackPanel Spacing="3">
+                              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <PathIcon Width="12" Height="12" Data="{Binding IconGeometry}" />
+                                <TextBlock Text="{Binding Label}" FontSize="11.5" FontWeight="Medium" />
+                                <PathIcon Width="9" Height="9" Opacity="0.7" Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                              </StackPanel>
+                              <Border Height="2" CornerRadius="1" Background="{DynamicResource AccentBrush}" IsVisible="{Binding HasActiveChild}" />
+                            </StackPanel>
+                            <Button.Flyout>
+                              <Flyout Placement="BottomEdgeAlignedLeft">
+                                <StackPanel Width="176" Spacing="2" Margin="2">
+                                  <ItemsControl ItemsSource="{Binding Children}">
+                                    <ItemsControl.ItemTemplate>
+                                      <DataTemplate>
+                                        <Button Classes="nav-sub-btn" Classes.active="{Binding IsActive}"
+                                                Click="OnNavFlyoutChildClick" Tag="{Binding}">
+                                          <Grid ColumnDefinitions="Auto,*">
+                                            <PathIcon Width="13" Height="13" Margin="0,0,8,0" Data="{Binding IconGeometry}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="12" VerticalAlignment="Center" />
+                                          </Grid>
+                                        </Button>
+                                      </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                                </StackPanel>
+                              </Flyout>
+                            </Button.Flyout>
+                          </Button>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+
+                  <!-- Priority+ Overflow "更多 ▾" Trigger -->
+                  <Button IsVisible="{Binding HasOverflowTopNavItems}" Background="Transparent" BorderThickness="0"
+                          Padding="7,5" CornerRadius="14">
+                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                      <TextBlock Text="更多" FontSize="11.5" FontWeight="Medium" />
+                      <PathIcon Width="9" Height="9" Opacity="0.7" Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                    </StackPanel>
+                    <Button.Flyout>
+                      <Flyout Placement="BottomEdgeAlignedRight">
+                        <ItemsControl ItemsSource="{Binding OverflowTopNavItems}" Width="184">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <StackPanel Margin="0,1">
+                                <Button IsVisible="{Binding !IsFolder}" Classes="nav-sub-btn" Classes.active="{Binding IsActive}"
+                                        Click="OnNavFlyoutChildClick" Tag="{Binding}">
+                                  <Grid ColumnDefinitions="Auto,*">
+                                    <PathIcon Width="13" Height="13" Margin="0,0,8,0" Data="{Binding IconGeometry}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="12" VerticalAlignment="Center" />
+                                  </Grid>
+                                </Button>
+                                <StackPanel IsVisible="{Binding IsFolder}" Margin="0,2">
+                                  <TextBlock Text="{Binding Label}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="8,2" />
+                                  <ItemsControl ItemsSource="{Binding Children}">
+                                    <ItemsControl.ItemTemplate>
+                                      <DataTemplate>
+                                        <Button Classes="nav-sub-btn" Classes.active="{Binding IsActive}" Click="OnNavFlyoutChildClick" Tag="{Binding}">
+                                          <Grid ColumnDefinitions="Auto,*">
+                                            <PathIcon Width="12" Height="12" Margin="6,0,8,0" Data="{Binding IconGeometry}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="11.5" VerticalAlignment="Center" />
+                                          </Grid>
+                                        </Button>
+                                      </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                                </StackPanel>
+                              </StackPanel>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
+                </StackPanel>
+
+                <!-- Right 1:1 Web Editorial Action Cluster (Search + Salon Pill + Theme + Manage; v-if="isWeb" Cloud removed) -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Button Classes="lb-icon-btn" Click="OnQuickSearchTitleClick" ToolTip.Tip="{Binding L[top.search_placeholder]}">
+                    <PathIcon Width="14" Height="14" Data="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
+                  </Button>
+
+                  <Button Classes="primary-btn" CornerRadius="16" Height="32" Padding="11,0"
+                          Command="{Binding ToggleLookbookSalonCommand}" ToolTip.Tip="展开 / 收起好友沙龙">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                      <PathIcon Width="12" Height="12" Data="M12 2l1.8 5.2L19 9l-5.2 1.8L12 16l-1.8-5.2L5 9l5.2-1.8L12 2z" />
+                      <TextBlock Text="好友沙龙" FontSize="11.5" FontWeight="SemiBold" />
+                      <TextBlock Text="{Binding OnlineCompactCountText}" FontSize="11.5" FontWeight="Bold" />
+                    </StackPanel>
+                  </Button>
+
+                  <Button x:Name="LookbookThemeBtn" Classes="lb-icon-btn" ToolTip.Tip="主题与配色">
+                    <PathIcon Width="14" Height="14" Data="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z" />
+                    <Button.Flyout>
+                      <Flyout Placement="BottomEdgeAlignedRight">
+                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource WebThemeMenuTemplate}" />
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
+
+                  <Button x:Name="LookbookManageBtn" Classes="lb-icon-btn" Classes.active="{Binding IsSettingsRoute}"
+                          ToolTip.Tip="{Binding L[nav.manage]}">
+                    <PathIcon Width="14" Height="14" Data="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.49.49 0 0 0 .12.61l2.03 1.58c-.05.31-.07.63-.07.94s.02.63.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z" />
+                    <Button.Flyout>
+                      <Flyout Placement="BottomEdgeAlignedRight">
+                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource EditorialManageMenuTemplate}" />
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
+                </StackPanel>
+              </Grid>
+            </Border>
+
+            <!-- Centered Editorial Magazine Two-Column Layout (1:1 Web LookbookLayout.vue Cover Folio + Double Gold Stage) -->
+            <Grid Margin="20,14" ColumnDefinitions="Auto,*">
+              <!-- Left Lookbook Cover & Profile Folio (296px, NO search box — exact Web LookbookLayout.vue L460-579) -->
+              <Border Width="296" Margin="0,0,16,0" CornerRadius="14" Padding="14"
+                      IsVisible="{Binding IsEditorialAuxiliaryOpen}"
+                      Background="{DynamicResource CardBgBrush}"
+                      BorderBrush="{DynamicResource GoldAccentBrush}" BorderThickness="1.2">
+                <DockPanel>
+                  <!-- Top Issue Meta Strip -->
+                  <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                    <TextBlock Text="{Binding LookbookIssueLabel}" FontSize="10" FontWeight="SemiBold"
+                               Foreground="{DynamicResource GoldAccentBrush}" LetterSpacing="2" />
+                    <TextBlock Grid.Column="1" Text="✦ ONLINE" FontSize="10" FontWeight="SemiBold"
+                               Foreground="{DynamicResource GoldAccentBrush}" LetterSpacing="1.6" />
+                  </Grid>
+
+                  <!-- Cover Profile Card -->
+                  <Button DockPanel.Dock="Top" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          Padding="14,13" Margin="0,0,0,10" CornerRadius="12"
+                          Background="{DynamicResource SecondaryBgBrush}"
+                          BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1"
+                          Click="OnOpenCurrentUserProfileClick">
+                    <StackPanel Spacing="9">
+                      <Grid ColumnDefinitions="44,*">
+                        <Border Width="42" Height="42" CornerRadius="21" ClipToBounds="True"
+                                Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource GoldAccentBrush}" BorderThickness="1.5">
+                          <Grid>
+                            <PathIcon Width="18" Height="18" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.6"
+                                      Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                            <Image Source="{Binding CurrentUserAvatarBitmap}" Stretch="UniformToFill" />
+                          </Grid>
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                          <TextBlock Text="WELCOME BACK" FontSize="9.5" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource GoldAccentBrush}" LetterSpacing="1.5" />
+                          <TextBlock Text="{Binding CurrentUserDisplayName}" FontFamily="Songti SC, STSong, Georgia, serif"
+                                     FontSize="16" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                      </Grid>
+                      <TextBlock Text="{Binding CurrentUserStatusText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                 TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </Button>
+
+                  <!-- 3-Column Editorial Metrics Strip -->
+                  <Border DockPanel.Dock="Top" Margin="0,0,0,10" Padding="0,8"
+                          BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,1">
+                    <Grid ColumnDefinitions="*,*,*">
+                      <Button Classes="ghost-btn" Padding="2" HorizontalAlignment="Stretch" Command="{Binding ToggleLookbookSalonCommand}">
+                        <StackPanel HorizontalAlignment="Center" Spacing="2">
+                          <TextBlock HorizontalAlignment="Center" FontFamily="Songti SC, STSong, Georgia, serif" FontSize="17" FontWeight="Bold"
+                                     Foreground="{DynamicResource AccentBrush}" Text="{Binding OnlineFriendsCount}" />
+                          <TextBlock HorizontalAlignment="Center" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Text="在线好友" />
+                        </StackPanel>
+                      </Button>
+                      <StackPanel Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock HorizontalAlignment="Center" FontFamily="Songti SC, STSong, Georgia, serif" FontSize="13" FontWeight="Bold"
+                                   Text="{Binding GameRunningStatusText}" />
+                        <TextBlock HorizontalAlignment="Center" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Text="游戏状态" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock HorizontalAlignment="Center" FontFamily="Songti SC, STSong, Georgia, serif" FontSize="13" FontWeight="Bold"
+                                   Foreground="{Binding VrcServerStatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}"
+                                   Text="{Binding VrcServerShortText}" />
+                        <TextBlock HorizontalAlignment="Center" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Text="服务器" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+
+                  <!-- Complete Categorized Friends Roster inside Cover Folio (Favorites / Online / Active / Offline matching 5/8) -->
+                  <Border DockPanel.Dock="Top" Padding="0,0,0,6" Margin="0,0,0,4"
+                          BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                      <TextBlock Text="好友" FontSize="12" FontWeight="SemiBold" />
+                      <TextBlock Text="{Binding OnlineCompactCountText, StringFormat='({0})'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+                  </Border>
+
+                  <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="2">
+                      <!-- 收藏好友 -->
+                      <Expander Classes="clean-group" IsExpanded="True" IsVisible="{Binding FavoriteOnlineFriends.Count}">
+                        <Expander.Header>
+                          <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="收藏好友" />
+                            <TextBlock FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding FavoriteOnlineFriends.Count, StringFormat='— {0}'}" />
+                          </StackPanel>
+                        </Expander.Header>
+                        <ItemsControl ItemsSource="{Binding FavoriteOnlineFriends}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <Button Classes="ghost-btn" Padding="5,4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                      CornerRadius="7" Click="OnStripFriendClick" Tag="{Binding}">
+                                <Grid ColumnDefinitions="28,*">
+                                  <Grid Width="26" Height="26">
+                                    <Border CornerRadius="13" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}">
+                                      <Grid>
+                                        <PathIcon Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
+                                                  Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                                        <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+                                      </Grid>
+                                    </Border>
+                                    <Ellipse Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                             Stroke="{DynamicResource CardBgBrush}" StrokeThickness="1.5"
+                                             Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                                  </Grid>
+                                  <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding LocationDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                  </StackPanel>
+                                </Grid>
+                              </Button>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </Expander>
+
+                      <!-- 在线 -->
+                      <Expander Classes="clean-group" IsExpanded="True" IsVisible="{Binding OnlineFriends.Count}">
+                        <Expander.Header>
+                          <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="在线" />
+                            <TextBlock FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding OnlineFriends.Count, StringFormat='— {0}'}" />
+                          </StackPanel>
+                        </Expander.Header>
+                        <ItemsControl ItemsSource="{Binding OnlineFriends}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <Button Classes="ghost-btn" Padding="5,4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                      CornerRadius="7" Click="OnStripFriendClick" Tag="{Binding}">
+                                <Grid ColumnDefinitions="28,*">
+                                  <Grid Width="26" Height="26">
+                                    <Border CornerRadius="13" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}">
+                                      <Grid>
+                                        <PathIcon Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
+                                                  Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                                        <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+                                      </Grid>
+                                    </Border>
+                                    <Ellipse Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                             Stroke="{DynamicResource CardBgBrush}" StrokeThickness="1.5"
+                                             Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                                  </Grid>
+                                  <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding LocationDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                  </StackPanel>
+                                </Grid>
+                              </Button>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </Expander>
+
+                      <!-- 活跃 -->
+                      <Expander Classes="clean-group" IsExpanded="True" IsVisible="{Binding ActiveWebFriends.Count}">
+                        <Expander.Header>
+                          <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="活跃" />
+                            <TextBlock FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding ActiveWebFriends.Count, StringFormat='— {0}'}" />
+                          </StackPanel>
+                        </Expander.Header>
+                        <ItemsControl ItemsSource="{Binding ActiveWebFriends}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <Button Classes="ghost-btn" Padding="5,4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                      CornerRadius="7" Click="OnStripFriendClick" Tag="{Binding}">
+                                <Grid ColumnDefinitions="28,*">
+                                  <Grid Width="26" Height="26">
+                                    <Border CornerRadius="13" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}">
+                                      <Grid>
+                                        <PathIcon Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
+                                                  Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                                        <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+                                      </Grid>
+                                    </Border>
+                                    <Ellipse Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                             Stroke="{DynamicResource CardBgBrush}" StrokeThickness="1.5"
+                                             Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                                  </Grid>
+                                  <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding LocationDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                  </StackPanel>
+                                </Grid>
+                              </Button>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </Expander>
+
+                      <!-- 离线 -->
+                      <Expander Classes="clean-group" IsExpanded="True" IsVisible="{Binding OfflineFriends.Count}">
+                        <Expander.Header>
+                          <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="离线" />
+                            <TextBlock FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding OfflineFriends.Count, StringFormat='— {0}'}" />
+                          </StackPanel>
+                        </Expander.Header>
+                        <ItemsControl ItemsSource="{Binding OfflineFriends}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <Button Classes="ghost-btn" Padding="5,4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                      CornerRadius="7" Click="OnStripFriendClick" Tag="{Binding}">
+                                <Grid ColumnDefinitions="28,*">
+                                  <Grid Width="26" Height="26">
+                                    <Border CornerRadius="13" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}">
+                                      <Grid>
+                                        <PathIcon Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
+                                                  Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                                        <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+                                      </Grid>
+                                    </Border>
+                                    <Ellipse Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                             Stroke="{DynamicResource CardBgBrush}" StrokeThickness="1.5"
+                                             Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                                  </Grid>
+                                  <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding LocationDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                  </StackPanel>
+                                </Grid>
+                              </Button>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </Expander>
+                    </StackPanel>
+                  </ScrollViewer>
+                </DockPanel>
+              </Border>
+
+              <Border Grid.Column="1" CornerRadius="14"
+                      Background="{DynamicResource SurfaceBgBrush}"
+                      BorderBrush="{DynamicResource GoldAccentBrush}" BorderThickness="1.2"
+                      Padding="4">
+                <Border CornerRadius="11" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" Padding="14">
+                  <Grid>
+                    <!-- Subtle Champagne-Gold Starlight Watermark inside stage top-right (visible, hit-test transparent) -->
+                    <Canvas IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top" Width="280" Height="260" Opacity="0.16">
+                      <Ellipse Canvas.Left="78" Canvas.Top="8" Width="190" Height="190" Stroke="#C4A066" StrokeThickness="1.0" StrokeDashArray="4,6" />
+                      <Ellipse Canvas.Left="102" Canvas.Top="32" Width="142" Height="142" Stroke="#AD4468" StrokeThickness="0.8" />
+                      <Path Data="M173,34 L178,96 L240,104 L178,112 L173,174 L168,112 L106,104 L168,96 Z"
+                            Fill="#25C4A066" Stroke="#C4A066" StrokeThickness="0.9" />
+                    </Canvas>
+                    <ContentControl x:Name="LookbookWorkspaceSlot" />
+                  </Grid>
+                </Border>
+              </Border>
+            </Grid>
+          </DockPanel>
+
+          <!-- Slide-Over Right Friends Salon Drawer (1:1 Web LookbookLayout.vue L624-654) -->
+          <Grid IsVisible="{Binding IsLookbookSalonOpen}">
+            <Border Background="#402D2228" PointerPressed="OnLookbookSalonBackdropPressed" />
+            <Border HorizontalAlignment="Right" Width="348"
+                    Background="{DynamicResource SidebarBgBrush}"
+                    BorderBrush="{DynamicResource GoldAccentBrush}" BorderThickness="1.2,0,0,0">
+              <DockPanel>
+                <Border DockPanel.Dock="Top" Padding="14,10"
+                        BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="1">
+                      <TextBlock Text="FRIENDS SALON" FontSize="9.5" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource GoldAccentBrush}" LetterSpacing="1.8" />
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{Binding L[nav.salon]}" FontFamily="Songti SC, STSong, Georgia, serif" FontSize="15" FontWeight="Bold" />
+                        <TextBlock Text="{Binding OnlineCompactCountText, StringFormat='({0})'}" FontSize="11.5"
+                                   Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </StackPanel>
+                    <Button Grid.Column="1" Classes="lb-icon-btn" Command="{Binding CloseLookbookSalonCommand}" ToolTip.Tip="关闭">
+                      <PathIcon Width="11" Height="11" Data="M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 1 0 5.7 7.11L10.59 12 5.7 16.89a1 1 0 1 0 1.41 1.41L12 13.41l4.89 4.89a1 1 0 0 0 1.41-1.41L13.41 12l4.89-4.89a1 1 0 0 0 0-1.4z" />
+                    </Button>
+                  </Grid>
+                </Border>
+                <ContentControl x:Name="LookbookSalonSlot" />
+              </DockPanel>
+            </Border>
+          </Grid>
+        </Grid>
+
+        <!-- =====================================================================
+             SHELL 3: AZURE ARCHIVE (1:1 Web ArchiveLayout.vue)
+             ===================================================================== -->
+        <Grid IsVisible="{Binding IsArchiveActive}" Background="{DynamicResource AppBgBrush}">
+          <!-- Real 28px Architectural Blueprint Grid Overlay -->
+          <Border IsHitTestVisible="False">
+            <Border.Background>
+              <DrawingBrush TileMode="Tile" SourceRect="0,0,28,28" DestinationRect="0,0,28,28" Stretch="None">
+                <DrawingBrush.Drawing>
+                  <GeometryDrawing>
+                    <GeometryDrawing.Pen>
+                      <Pen Brush="#1C009FE8" Thickness="1" />
+                    </GeometryDrawing.Pen>
+                    <GeometryDrawing.Geometry>
+                      <GeometryGroup>
+                        <LineGeometry StartPoint="0,28" EndPoint="28,28" />
+                        <LineGeometry StartPoint="28,0" EndPoint="28,28" />
+                      </GeometryGroup>
+                    </GeometryDrawing.Geometry>
+                  </GeometryDrawing>
+                </DrawingBrush.Drawing>
+              </DrawingBrush>
+            </Border.Background>
+          </Border>
+
+          <!-- Background Geometric Halo Ring Watermark (top-right behind stage, 1:1 Web ArchiveLayout.vue) -->
+          <Canvas IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top" Width="340" Height="300" Margin="0,56,24,0" Opacity="0.28">
+            <Ellipse Canvas.Left="110" Canvas.Top="24" Width="184" Height="184" Stroke="#0088CC" StrokeThickness="1.8" />
+            <Ellipse Canvas.Left="128" Canvas.Top="42" Width="148" Height="148" Stroke="#009FE8" StrokeThickness="1.0" StrokeDashArray="10,6" />
+            <Line StartPoint="86,116" EndPoint="318,116" Stroke="#0088CC" StrokeThickness="1" Opacity="0.55" />
+            <Line StartPoint="202,4" EndPoint="202,226" Stroke="#0088CC" StrokeThickness="1" Opacity="0.55" />
+            <Polygon Points="258,20 292,20 276,44 242,44" Fill="#FFC42E" Opacity="0.65" />
+          </Canvas>
+
+          <DockPanel>
+            <Border DockPanel.Dock="Top" Height="52"
+                    Background="{DynamicResource SidebarBgBrush}"
+                    BorderBrush="{DynamicResource AppBorderBrush}"
+                    BorderThickness="0,0,0,2"
+                    Padding="16,0">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <!-- Left Slanted Archive Brand (1:1 Web ArchiveLayout: toggles online friends halo strip) -->
+                <Button Background="{DynamicResource AccentBrush}" Foreground="White" CornerRadius="4" Padding="13,6"
+                        Command="{Binding ToggleEditorialAuxiliaryCommand}" ToolTip.Tip="展开 / 收起顶部在线好友条">
+                  <Button.RenderTransform>
+                    <SkewTransform AngleX="-12" />
+                  </Button.RenderTransform>
+                  <TextBlock Text="VRCX // ARCHIVE" FontSize="12" FontWeight="Black">
+                    <TextBlock.RenderTransform>
+                      <SkewTransform AngleX="12" />
+                    </TextBlock.RenderTransform>
+                  </TextBlock>
+                </Button>
+
+                <!-- Center 1:1 Web Priority+ Grouped Slanted Navigation (Zero-Clipping + More Dropdown) -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="4" Margin="8,0">
+                  <ItemsControl ItemsSource="{Binding PrimaryTopNavItems}" VerticalAlignment="Center">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Grid>
+                          <Button IsVisible="{Binding !IsFolder}" Classes="archive-tab" Classes.active="{Binding IsActive}"
+                                  CornerRadius="4" Padding="8,5" Click="OnNavModelClick" Tag="{Binding}">
+                            <Button.RenderTransform>
+                              <SkewTransform AngleX="-12" />
+                            </Button.RenderTransform>
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                              <StackPanel.RenderTransform>
+                                <SkewTransform AngleX="12" />
+                              </StackPanel.RenderTransform>
+                              <PathIcon Width="11.5" Height="11.5" Data="{Binding IconGeometry}" />
+                              <TextBlock Text="{Binding Label}" FontSize="11.5" FontWeight="SemiBold" />
+                            </StackPanel>
+                          </Button>
+
+                          <Button IsVisible="{Binding IsFolder}" Classes="archive-tab" Classes.active="{Binding HasActiveChild}"
+                                  CornerRadius="4" Padding="8,5">
+                            <Button.RenderTransform>
+                              <SkewTransform AngleX="-12" />
+                            </Button.RenderTransform>
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                              <StackPanel.RenderTransform>
+                                <SkewTransform AngleX="12" />
+                              </StackPanel.RenderTransform>
+                              <PathIcon Width="11.5" Height="11.5" Data="{Binding IconGeometry}" />
+                              <TextBlock Text="{Binding Label}" FontSize="11.5" FontWeight="SemiBold" />
+                              <PathIcon Width="9" Height="9" Opacity="0.75" Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                            </StackPanel>
+                            <Button.Flyout>
+                              <Flyout Placement="BottomEdgeAlignedLeft">
+                                <StackPanel Width="176" Spacing="2" Margin="2">
+                                  <ItemsControl ItemsSource="{Binding Children}">
+                                    <ItemsControl.ItemTemplate>
+                                      <DataTemplate>
+                                        <Button Classes="nav-sub-btn" Classes.active="{Binding IsActive}"
+                                                Click="OnNavFlyoutChildClick" Tag="{Binding}">
+                                          <Grid ColumnDefinitions="Auto,*">
+                                            <PathIcon Width="13" Height="13" Margin="0,0,8,0" Data="{Binding IconGeometry}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="12" VerticalAlignment="Center" />
+                                          </Grid>
+                                        </Button>
+                                      </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                                </StackPanel>
+                              </Flyout>
+                            </Button.Flyout>
+                          </Button>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+
+                  <!-- Priority+ Overflow "更多 ▾" Slanted Trigger -->
+                  <Button IsVisible="{Binding HasOverflowTopNavItems}" Classes="archive-tab" CornerRadius="4" Padding="8,5">
+                    <Button.RenderTransform>
+                      <SkewTransform AngleX="-12" />
+                    </Button.RenderTransform>
+                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                      <StackPanel.RenderTransform>
+                        <SkewTransform AngleX="12" />
+                      </StackPanel.RenderTransform>
+                      <TextBlock Text="更多" FontSize="11.5" FontWeight="SemiBold" />
+                      <PathIcon Width="9" Height="9" Opacity="0.75" Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                    </StackPanel>
+                    <Button.Flyout>
+                      <Flyout Placement="BottomEdgeAlignedRight">
+                        <ItemsControl ItemsSource="{Binding OverflowTopNavItems}" Width="184">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <StackPanel Margin="0,1">
+                                <Button IsVisible="{Binding !IsFolder}" Classes="nav-sub-btn" Classes.active="{Binding IsActive}"
+                                        Click="OnNavFlyoutChildClick" Tag="{Binding}">
+                                  <Grid ColumnDefinitions="Auto,*">
+                                    <PathIcon Width="13" Height="13" Margin="0,0,8,0" Data="{Binding IconGeometry}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="12" VerticalAlignment="Center" />
+                                  </Grid>
+                                </Button>
+                                <StackPanel IsVisible="{Binding IsFolder}" Margin="0,2">
+                                  <TextBlock Text="{Binding Label}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="8,2" />
+                                  <ItemsControl ItemsSource="{Binding Children}">
+                                    <ItemsControl.ItemTemplate>
+                                      <DataTemplate>
+                                        <Button Classes="nav-sub-btn" Classes.active="{Binding IsActive}" Click="OnNavFlyoutChildClick" Tag="{Binding}">
+                                          <Grid ColumnDefinitions="Auto,*">
+                                            <PathIcon Width="12" Height="12" Margin="6,0,8,0" Data="{Binding IconGeometry}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="11.5" VerticalAlignment="Center" />
+                                          </Grid>
+                                        </Button>
+                                      </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                                </StackPanel>
+                              </StackPanel>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
+                </StackPanel>
+
+                <!-- Right 1:1 Web Archive Tactical Quick Controls (Search + Sunny-Gold Slanted Pill + Theme + Cloud + Manage) -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Button Classes="arc-icon-btn" Click="OnQuickSearchTitleClick" ToolTip.Tip="{Binding L[top.search_placeholder]}">
+                    <PathIcon Width="14" Height="14" Data="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
+                  </Button>
+
+                  <Button Background="{DynamicResource GoldAccentBrush}" Foreground="#142238" BorderThickness="0"
+                          CornerRadius="4" Height="32" Padding="11,0"
+                          Command="{Binding ToggleFriendsSidebarCommand}" ToolTip.Tip="展开 / 收起好友面板">
+                    <Button.RenderTransform>
+                      <SkewTransform AngleX="-12" />
+                    </Button.RenderTransform>
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                      <StackPanel.RenderTransform>
+                        <SkewTransform AngleX="12" />
+                      </StackPanel.RenderTransform>
+                      <PathIcon Width="12" Height="12" Foreground="#142238"
+                                Data="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5z" />
+                      <TextBlock Text="{Binding OnlineCompactCountText}" FontSize="11.5" FontWeight="Black" Foreground="#142238" />
+                    </StackPanel>
+                  </Button>
+
+                  <Button x:Name="ArchiveThemeBtn" Classes="arc-icon-btn" ToolTip.Tip="主题与配色">
+                    <PathIcon Width="14" Height="14" Data="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z" />
+                    <Button.Flyout>
+                      <Flyout Placement="BottomEdgeAlignedRight">
+                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource WebThemeMenuTemplate}" />
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
+
+                  <Button x:Name="ArchiveManageBtn" Classes="arc-icon-btn" Classes.active="{Binding IsSettingsRoute}"
+                          ToolTip.Tip="{Binding L[nav.manage]}">
+                    <PathIcon Width="14" Height="14" Data="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.49.49 0 0 0 .12.61l2.03 1.58c-.05.31-.07.63-.07.94s.02.63.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z" />
+                    <Button.Flyout>
+                      <Flyout Placement="BottomEdgeAlignedRight">
+                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource EditorialManageMenuTemplate}" />
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
+                </StackPanel>
+              </Grid>
+            </Border>
+
+            <!-- Collapsible Horizontal Online Friends Halo Strip (1:1 Web ArchiveLayout.vue L469-551) -->
+            <Border DockPanel.Dock="Top" Margin="16,10,16,0" Padding="12,7" CornerRadius="8"
+                    IsVisible="{Binding IsEditorialAuxiliaryOpen}"
+                    Background="{DynamicResource CardBgBrush}"
+                    BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <!-- Left Current User Anchor (SCHALE ONLINE + DisplayName) -->
+                <Button Classes="ghost-btn" Padding="4,2" Margin="0,0,12,0" Click="OnOpenCurrentUserProfileClick">
+                  <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Border Width="30" Height="30" CornerRadius="15" ClipToBounds="True"
+                            Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1.5">
+                      <Grid>
+                        <PathIcon Width="13" Height="13" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.65"
+                                  Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                        <Image Source="{Binding CurrentUserAvatarBitmap}" Stretch="UniformToFill" />
+                      </Grid>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center" Spacing="0">
+                      <TextBlock Text="SCHALE ONLINE" FontSize="9.5" FontWeight="Black" Foreground="{DynamicResource AccentBrush}" LetterSpacing="1.2" />
+                      <TextBlock Text="{Binding CurrentUserDisplayName}" FontSize="12" FontWeight="Bold" MaxWidth="116" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <Border Width="1" Height="22" Margin="8,0,0,0" Background="{DynamicResource AppBorderBrush}" />
+                  </StackPanel>
+                </Button>
+
+                <!-- Center Online Friends Halo Pills -->
+                <Grid Grid.Column="1" VerticalAlignment="Center">
+                  <ScrollViewer IsVisible="{Binding AllOnlineFriends.Count}" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding AllOnlineFriends}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Orientation="Horizontal" Spacing="8" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Button Classes="ghost-btn" Padding="4,2,10,2" MinHeight="30" CornerRadius="15" Click="OnStripFriendClick" Tag="{Binding}">
+                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                              <Border Width="26" Height="26" CornerRadius="13" ClipToBounds="True"
+                                      Background="{DynamicResource ControlBgBrush}"
+                                      BorderBrush="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" BorderThickness="2">
+                                <Grid>
+                                  <PathIcon Width="12" Height="12" Foreground="{DynamicResource AccentBrush}" Opacity="0.6"
+                                            Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                                  <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+                                </Grid>
+                              </Border>
+                              <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                  <TextBlock IsVisible="{Binding !AllOnlineFriends.Count}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                             Text="{Binding OnlineCompactCountText, StringFormat='在线好友 · {0}'}" VerticalAlignment="Center" />
+                </Grid>
+
+                <!-- Right Live Status Chips -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" Margin="10,0,0,0" VerticalAlignment="Center">
+                  <Border Width="1" Height="20" Margin="0,0,4,0" Background="{DynamicResource AppBorderBrush}" />
+                  <Border CornerRadius="12" Padding="8,3" Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                      <Ellipse Width="6" Height="6" Fill="{Binding VrcRunning, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
+                      <TextBlock Text="{Binding GameRunningStatusText}" FontSize="11" FontWeight="Bold" />
+                    </StackPanel>
+                  </Border>
+                  <Border CornerRadius="12" Padding="8,3" Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                      <Ellipse Width="6" Height="6" Fill="{Binding VrcServerStatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                      <TextBlock Text="{Binding VrcServerShortText}" FontSize="11" FontWeight="Bold" />
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Grid>
+            </Border>
+
+            <!-- Asymmetric White Main Stage + Right Azure Friends Panel -->
+            <Grid Margin="16,12,16,14" ColumnDefinitions="*,Auto">
+              <Border CornerRadius="8" Background="{DynamicResource SurfaceBgBrush}"
+                      BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" Padding="16">
+                <ContentControl x:Name="ArchiveWorkspaceSlot" />
+              </Border>
+
+              <Border Grid.Column="1" Width="274" Margin="12,0,0,0" CornerRadius="8"
+                      IsVisible="{Binding IsFriendsSidebarOpen}"
+                      Background="{DynamicResource CardBgBrush}"
+                      BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1"
+                      ClipToBounds="True">
+                <ContentControl x:Name="ArchiveFriendsSlot" />
+              </Border>
+            </Grid>
+          </DockPanel>
+        </Grid>
+      </Grid>
+    </DockPanel>
+  </Grid>
+</Window>

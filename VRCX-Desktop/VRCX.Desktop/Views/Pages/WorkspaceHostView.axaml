@@ -1,0 +1,34 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="using:VRCX.Desktop.Views.Pages"
+             xmlns:conv="using:VRCX.Desktop.Views.Converters"
+             x:Class="VRCX.Desktop.Views.Pages.WorkspaceHostView">
+  <DockPanel>
+    <!-- Global Error / Status Banner (UI Error & Loading States) -->
+    <Border DockPanel.Dock="Top" Margin="0,0,0,8" Padding="10,7" CornerRadius="6"
+            Background="{DynamicResource DangerBannerBgBrush}" BorderBrush="{DynamicResource DangerBannerBorderBrush}" BorderThickness="1"
+            IsVisible="{Binding GlobalErrorMessage, Converter={x:Static conv:NotEmptyStringToBoolConverter.Instance}}">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Text="{Binding GlobalErrorMessage}" Foreground="{DynamicResource DangerBannerFgBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Classes="pill-btn" Padding="8,3" Content="{Binding L[common.retry]}" Command="{Binding RefreshActivePageCommand}" />
+      </Grid>
+    </Border>
+
+    <!-- Inline Confirmation Bar (Only visible when user triggers a destructive / high-impact action) -->
+    <Border DockPanel.Dock="Top" Margin="0,0,0,8" Padding="10,7" CornerRadius="6"
+            Background="{DynamicResource SecondaryBgBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
+            IsVisible="{Binding HasPendingConfirmAction}">
+      <Grid ColumnDefinitions="*,Auto,Auto">
+        <TextBlock Text="{Binding PendingConfirmMessage}" FontSize="12" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Classes="ghost-btn" Padding="10,3" Margin="8,0,4,0" Content="取消" Command="{Binding CancelPendingActionCommand}" />
+        <Button Grid.Column="2" Classes="primary-btn" Padding="12,3" Content="确认执行" Command="{Binding ConfirmPendingActionCommand}" />
+      </Grid>
+    </Border>
+
+    <Grid>
+      <pages:CoreSocialPagesView />
+      <pages:ExploreManagePagesView />
+      <pages:AnalyticsToolsSettingsView />
+    </Grid>
+  </DockPanel>
+</UserControl>

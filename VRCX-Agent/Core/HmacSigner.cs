@@ -23,6 +23,78 @@ public static class HmacSigner
     }
 
     /// <summary>
+    /// Validates and normalizes a Cloud Worker base URL, stripping any `#fragment`, `?query`,
+    /// or trailing `/index.html` copied from a Web browser address bar before endpoint concatenation.
+    /// </summary>
+    public static bool TryNormalizeCloudUrl(string? rawUrl, out string normalizedUrl)
+    {
+        normalizedUrl = string.Empty;
+        string trimmed = (rawUrl ?? string.Empty).Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
+            string.IsNullOrWhiteSpace(uri.Host) ||
+            !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return false;
+        }
+        try
+        {
+            var builder = new UriBuilder(uri)
+            {
+                Query = string.Empty,
+                Fragment = string.Empty
+            };
+            string cleanPath = builder.Path.TrimEnd('/');
+            if (cleanPath.EndsWith("/index.html", StringComparison.OrdinalIgnoreCase))
+            {
+                cleanPath = cleanPath[..^"/index.html".Length];
+                builder.Path = string.IsNullOrEmpty(cleanPath) ? "/" : cleanPath;
+            }
+            if ((builder.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) && builder.Port == 443) ||
+                (builder.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && builder.Port == 80))
+            {
+                builder.Port = -1;
+            }
+            normalizedUrl = builder.Uri.AbsoluteUri.TrimEnd('/');
+            return !string.IsNullOrEmpty(normalizedUrl);
+        }
+        catch (UriFormatException)
+        {
+            normalizedUrl = string.Empty;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Compares two Cloud Worker URLs by normalized origin (scheme + case-insensitive host + port).
+    /// </summary>
+    public static bool IsSameCloudOrigin(string? urlA, string? urlB)
+    {
+        if (!TryNormalizeCloudUrl(urlA, out string normA) ||
+            !TryNormalizeCloudUrl(urlB, out string normB) ||
+            !Uri.TryCreate(normA, UriKind.Absolute, out Uri? uriA) ||
+            !Uri.TryCreate(normB, UriKind.Absolute, out Uri? uriB))
+        {
+            return false;
+        }
+        return string.Equals(uriA.Scheme, uriB.Scheme, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(uriA.Host, uriB.Host, StringComparison.OrdinalIgnoreCase) &&
+               uriA.Port == uriB.Port;
+    }
+
+    public static bool IsHexString(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            bool isHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!isHex) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// Validates that a trimmed Sync Secret is either empty (open server) or strictly printable non-whitespace ASCII
     /// so outgoing HTTP Authorization headers never fail late with raw socket/header encoding exceptions.
     /// </summary>

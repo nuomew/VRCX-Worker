@@ -53,7 +53,7 @@ public static class AgentStrings
 
     public static string SyncSecretLabel => IsChinese
         ? "同步密钥："
-        : "Sync Secret:";
+        : "Sync Key:";
 
     public static string ShowSecretCheckbox => IsChinese ? "显示" : "Show";
 
@@ -127,7 +127,7 @@ public static class AgentStrings
 
     public static string InvalidSyncSecretMessage => IsChinese
         ? "同步密钥只能包含英文数字或可见 ASCII 符号，不能包含中文、空格或换行。"
-        : "Sync Secret must contain only printable ASCII characters without spaces or line breaks.";
+        : "Sync Key must contain only printable ASCII characters without spaces or line breaks.";
 
     public static string BalloonAutoStartFailed => IsChinese
         ? "无法更新 Windows 开机自启注册表项，请检查系统权限。"
@@ -412,7 +412,7 @@ public static class AgentStrings
 
     public static string ExportNotConfiguredMessage => IsChinese
         ? "请先配置并保存云端连接地址和同步密钥，然后再导出数据。"
-        : "Please configure and save your Cloud URL and Sync Secret before exporting data.";
+        : "Please configure and save your Cloud URL and Sync Key before exporting data.";
 
     public static string ExportSaveDialogTitle => IsChinese
         ? "选择 VRCX.sqlite3 保存位置（原版桌面 VRCX 直接可用）"

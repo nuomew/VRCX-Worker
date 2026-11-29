@@ -27,7 +27,7 @@ function remixiconWoff2Only() {
         name: 'remixicon-woff2-only',
         generateBundle(_, bundle) {
             for (const key of Object.keys(bundle)) {
-                if (/remixicon\.(eot|ttf|svg|woff)$/.test(key)) {
+                if (/remixicon(?:-[^./]+)?\.(eot|ttf|svg|woff)$/.test(key)) {
                     delete bundle[key];
                 }
             }
@@ -40,9 +40,10 @@ function remixiconWoff2Only() {
  */
 function getAssetLanguage(assetId) {
     if (!assetId) return null;
+    const cleanId = assetId.split('?')[0];
 
-    if (assetId.endsWith('.json')) {
-        const language = assetId.split('.json')[0];
+    if (cleanId.endsWith('.json')) {
+        const language = cleanId.split('.json')[0];
 
         if (languageCodes.includes(language)) return language;
     }
@@ -54,7 +55,7 @@ function getAssetLanguage(assetId) {
             sc: 'zh-CN',
             tc: 'zh-TW',
             kr: 'ko'
-        })[assetId.split('noto-sans-')[1]?.split('-')[0]];
+        })[cleanId.split('noto-sans-')[1]?.split('-')[0]];
 
     return language || null;
 }
@@ -63,11 +64,33 @@ function getAssetLanguage(assetId) {
  * @param {string} moduleId
  */
 function getManualChunk(moduleId) {
-    const basename = moduleId.split('/').pop();
+    const normalizedId = moduleId.replace(/\\/g, '/');
+    const basename = normalizedId.split('/').pop();
     const language = getAssetLanguage(basename);
-    if (!language) return;
+    if (language) {
+        return `i18n/${language}`;
+    }
 
-    return `i18n/${language}`;
+    if (normalizedId.includes('/node_modules/')) {
+        if (/\/node_modules\/(echarts|zrender)\//.test(normalizedId)) {
+            return 'vendor-echarts';
+        }
+        if (/\/node_modules\/(sigma|graphology|@sigma)\//.test(normalizedId)) {
+            return 'vendor-graph';
+        }
+        if (/\/node_modules\/(highlight\.js|showdown|vue-showdown)\//.test(normalizedId)) {
+            return 'vendor-markdown';
+        }
+        if (/\/node_modules\/lucide-vue-next\//.test(normalizedId)) {
+            return 'vendor-icons';
+        }
+        if (/\/node_modules\/(reka-ui|@tanstack|@internationalized|@vueuse|vue-sonner|dayjs)\//.test(normalizedId)) {
+            return 'vendor-ui';
+        }
+        if (/\/node_modules\/(vue|@vue|pinia|vue-router|vue-i18n)\//.test(normalizedId)) {
+            return 'vendor-core';
+        }
+    }
 }
 
 const defaultAssetName = '[name][extname]';
@@ -80,8 +103,9 @@ function isFont(name) {
 }
 
 /**
- * Generates asset filenames; Web builds append content hashes to non-font assets
- * (such as theme CSS and i18n JSON) so Cloudflare/browser caches immediately pick up updates.
+ * Generates asset filenames; Web builds append content hashes to all assets
+ * (including JS, CSS, i18n JSON, and all woff2 fonts) so Cloudflare/browser immutable
+ * caching never serves stale resources across upgrades.
  *
  * @param {boolean} isWeb
  */
@@ -93,12 +117,37 @@ function createAssetFilenameResolver(isWeb) {
     return function getAssetFilename({ name }) {
         const language = getAssetLanguage(name);
         if (!name || !language) {
-            if (name && isFont(name)) return `assets/${defaultAssetName}`;
+            if (name && isFont(name)) {
+                return `assets/[name]${hashedSuffix}[extname]`;
+            }
             return `assets/[name]${hashedSuffix}[extname]`;
         }
 
-        if (isFont(name)) return 'assets/fonts/[name][extname]';
+        if (isFont(name)) return `assets/fonts/[name]${hashedSuffix}[extname]`;
         return `assets/i18n/[name]${hashedSuffix}[extname]`;
+    };
+}
+
+/**
+ * Strips Cloudflare Static Assets `_headers` from desktop Electron builds (`mode !== 'web'`).
+ *
+ * @param {boolean} isWeb
+ * @returns {import('vite').Plugin | false}
+ */
+function excludeWebHeadersFromDesktop(isWeb) {
+    if (isWeb) return false;
+    return {
+        name: 'exclude-web-headers-from-desktop',
+        closeBundle() {
+            const headersOut = resolve(import.meta.dirname, '../build/html/_headers');
+            try {
+                if (fs.existsSync(headersOut)) {
+                    fs.rmSync(headersOut, { force: true });
+                }
+            } catch {
+                // Ignore cleanup failure
+            }
+        }
     };
 }
 
@@ -179,6 +228,7 @@ export default defineConfig(({ mode }) => {
         base: isWeb ? '/' : '',
         plugins: [
             remixiconWoff2Only(),
+            excludeWebHeadersFromDesktop(isWeb),
             vue(),
             vueJsx({
                 tsTransform: 'built-in'

@@ -1,0 +1,2274 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Linq;
+using System.Net.Sockets;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using VRCX.Agent.Core;
+using VRCX.Desktop.Models;
+using VRCX.Desktop.Services;
+using VRCX.Desktop.Shared;
+using VRCX.Desktop.Views.Icons;
+
+namespace VRCX.Desktop.ViewModels;
+
+public sealed partial class MainViewModel : ObservableObject, IDisposable
+{
+    private readonly DesktopConfigStore _configStore;
+    private readonly PluginProcessManager _pluginManager;
+    private readonly CloudWorkerClient _cloud;
+    private readonly DesktopNativeEngine _nativeEngine;
+    private readonly ImageCacheService _imageCache;
+    private readonly DesktopLocaleService _locale;
+    private readonly DateTimeOffset _sessionStartUtc = DateTimeOffset.UtcNow;
+    private readonly CancellationTokenSource _lifeCts = new();
+    private readonly object _configSaveLock = new();
+    private readonly DispatcherTimer _clockTimer;
+    private readonly DispatcherTimer _probeTimer;
+    private readonly DispatcherTimer _rssTimer;
+    private readonly Action<string> _cloudUnauthorizedHandler;
+    private readonly EventHandler _clockTickHandler;
+    private readonly EventHandler _probeTickHandler;
+    private readonly EventHandler _rssTickHandler;
+
+    private DesktopConfig _config;
+    private bool _isHydratingConfig;
+    private int _probeInFlight;
+    private int _disposed;
+    private int _unauthorizedHandlingFlag;
+    private double _lastWindowWidth = 1380;
+    private CancellationTokenSource? _brightnessSaveCts;
+    private string _lastFriendsDigest = string.Empty;
+    private string _lastRssSyncedAt = string.Empty;
+    private long _totalUptimeBaseSeconds;
+    private DateTimeOffset _totalUptimeSyncedAt = DateTimeOffset.MinValue;
+    private Dictionary<string, string> _userMemos = new(StringComparer.OrdinalIgnoreCase);
+
+    public DesktopLocaleService L => _locale;
+    public DesktopConfigStore ConfigStore => _configStore;
+    public PluginProcessManager PluginManager => _pluginManager;
+    public CloudWorkerClient Cloud => _cloud;
+    public DesktopNativeEngine NativeEngine => _nativeEngine;
+    public ImageCacheService ImageCache => _imageCache;
+    public DesktopConfig CurrentConfig => _config;
+
+    public event Action? RequestOpenConnectionDialog;
+    public event Action? RequestOpenVrcLoginDialog;
+    public event Action<FriendItem>? RequestOpenUserDetail;
+    public event Action<bool>? ThemeDarkModeChanged;
+    public event Action? ShellModeChanged;
+
+    // --- Shell & Navigation (1:1 Web navLayoutDefaults.js folder hierarchy) ---
+    public ObservableCollection<NavItemModel> NavItems { get; } = new();
+    public ObservableCollection<NavItemModel> TopBarNavItems { get; } = new();
+    public ObservableCollection<NavItemModel> PrimaryTopNavItems { get; } = new();
+    public ObservableCollection<NavItemModel> OverflowTopNavItems { get; } = new();
+    public bool HasOverflowTopNavItems => OverflowTopNavItems.Count > 0;
+    public ObservableCollection<ActiveGroupInstanceItem> ActiveGroupInstances { get; } = new();
+    public int ActiveGroupInstancesCount => ActiveGroupInstances.Count;
+    public bool HasActiveGroupInstances => ActiveGroupInstances.Count > 0;
+
+    [ObservableProperty] private string _activeNavKey = "feed";
+    [ObservableProperty] private string _activeNavEntryKey = "feed";
+    [ObservableProperty] private bool _isSidebarCollapsed;
+    [ObservableProperty] private bool _isFriendsSidebarOpen = true;
+    [ObservableProperty] private bool _isEditorialAuxiliaryOpen = true;
+    [ObservableProperty] private bool _isLookbookSalonOpen;
+    [ObservableProperty] private bool _sidebarSplitFavoriteFriends = true;
+    [ObservableProperty] private bool _sidebarGroupByInstance = true;
+    [ObservableProperty] private bool _sidebarShowOfflineFriends = true;
+    [ObservableProperty] private bool _notifyDesktopEnabled = true;
+    [ObservableProperty] private bool _notifyFriendOnline = true;
+    [ObservableProperty] private bool _notifyFriendRequests = true;
+    [ObservableProperty] private bool _notifySoundEnabled = true;
+    [ObservableProperty] private string _oscDisplayFormat = "both";
+    [ObservableProperty] private bool _oscPlaySfx = true;
+    [ObservableProperty] private string _oscTranslationProvider = "workers-ai";
+    [ObservableProperty] private bool _use24HourClock = true;
+    [ObservableProperty] private bool _discordHidePrivateWorld;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VrcServerStatusColorHex))]
+    [NotifyPropertyChangedFor(nameof(VrcServerShortText))]
+    private bool _vrcServerHealthy = true;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VrcServerShortText))]
+    private string _vrcServerStatusText = "服务器正常";
+    public string VrcServerStatusColorHex => VrcServerHealthy ? "#22C55E" : "#F59E0B";
+    public string VrcServerShortText => VrcServerHealthy ? "畅通" : "波动";
+    public string AppVersionDisplay { get; } = ResolveAssemblyVersion();
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSidebarFriendsTab))]
+    [NotifyPropertyChangedFor(nameof(IsSidebarGroupsTab))]
+    private string _sidebarActiveTab = "friends";
+    public bool IsSidebarFriendsTab => string.Equals(SidebarActiveTab, "friends", StringComparison.OrdinalIgnoreCase);
+    public bool IsSidebarGroupsTab => string.Equals(SidebarActiveTab, "groups", StringComparison.OrdinalIgnoreCase);
+    public string LookbookIssueLabel => $"VOL.{DateTime.Now:MM} · ISSUE {DateTime.Now:dd}";
+    public string CurrentUserDisplayName => CurrentUser?.DisplayName ?? "VRChat";
+    public string CurrentUserStatusColorHex => CurrentUser != null
+        ? FriendItem.ResolveStatusColor(CurrentUser.Status, isOnline: true, isActiveWeb: false)
+        : "#2ED319";
+    public string CurrentUserStatusText => string.IsNullOrWhiteSpace(CurrentUser?.StatusDescription)
+        ? "在清风与星光间，记录每一次世界相遇"
+        : CurrentUser!.StatusDescription;
+    [ObservableProperty] private string _themeMode = "dark";
+    [ObservableProperty] private string _themeColor = "default";
+    [ObservableProperty] private int _themeBrightness = 100;
+    [ObservableProperty] private string _selectedLanguage = "zh-CN";
+
+    public double ClassicSidebarWidth => IsSidebarCollapsed ? 54.0 : 212.0;
+    public bool IsSettingsRoute => string.Equals(ActiveNavKey, "settings", StringComparison.OrdinalIgnoreCase);
+    public bool IsLookbookShell => string.Equals(ThemeMode, "lookbook", StringComparison.OrdinalIgnoreCase);
+    public bool IsArchiveShell => string.Equals(ThemeMode, "archive", StringComparison.OrdinalIgnoreCase);
+    public bool IsClassicShell => !IsLookbookShell && !IsArchiveShell;
+    public string OnlineCompactCountText => $"{OnlineFriendsCount}/{TotalFriendsCount}";
+    public string CollapseMenuLabel => IsSidebarCollapsed ? _locale["nav.expand_menu"] : _locale["nav.collapse_menu"];
+
+    private static string ResolveAssemblyVersion()
+    {
+        var ver = typeof(MainViewModel).Assembly.GetName().Version;
+        return ver != null ? $"VRCX v{ver.Major}.{ver.Minor}.{ver.Build}" : "VRCX v1.0.0";
+    }
+
+    public static string FormatFriendlyError(Exception ex)
+    {
+        if (ex is TaskCanceledException or OperationCanceledException) return "请求已取消或超时，请稍后重试。";
+        string msg = ex.Message ?? string.Empty;
+        if (msg.Contains("SSL", StringComparison.OrdinalIgnoreCase) || msg.Contains("TLS", StringComparison.OrdinalIgnoreCase))
+            return "安全连接建立失败，请检查云端地址、代理设置或系统时间。";
+        if (msg.Contains("No such host", StringComparison.OrdinalIgnoreCase) || msg.Contains("Name or service", StringComparison.OrdinalIgnoreCase))
+            return "无法解析服务器域名，请检查网络连接或云端地址。";
+        if (msg.Contains("Connection refused", StringComparison.OrdinalIgnoreCase))
+            return "连接被拒绝，请检查代理端口或远端服务状态。";
+        return string.IsNullOrWhiteSpace(msg) ? "请求失败，请稍后重试。" : msg;
+    }
+
+    // --- Connection & Sync State ---
+    [ObservableProperty] private bool _isCloudConfigured;
+    [ObservableProperty] private bool _isCloudConnected;
+    [ObservableProperty] private bool _isLoading;
+    [ObservableProperty] private string _globalStatusMessage = string.Empty;
+    [ObservableProperty] private string _globalErrorMessage = string.Empty;
+    [ObservableProperty] private string _cloudUrlDisplay = "未配置";
+    [ObservableProperty] private string _deviceNameDisplay = string.Empty;
+    [ObservableProperty] private bool _localDirectVrcApi = true;
+    [ObservableProperty] private bool _isBackgroundSyncMode;
+    public bool IsOnOpenSyncMode => !IsBackgroundSyncMode;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PluginStatusText))]
+    private bool _pluginRunning;
+    public string PluginStatusText => PluginRunning ? "运行中" : "未运行";
+    [ObservableProperty] private bool _pluginAutoStartRegistered;
+    [ObservableProperty] private bool _minimizeToTrayOnClose;
+    [ObservableProperty] private bool _writePngMetadata = true;
+    [ObservableProperty] private bool _discordRpcEnabled = true;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ProxyStatusLabel))]
+    private bool _proxyEnabled;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ProxyStatusLabel))]
+    private string _proxyAddress = string.Empty;
+    public string ProxyStatusLabel => ProxyEnabled
+        ? (string.IsNullOrWhiteSpace(ProxyAddress) ? "系统代理" : ProxyAddress)
+        : "代理";
+    [ObservableProperty] private string _lastUploadAtText = "—";
+    [ObservableProperty] private string _lastRssSyncedText = "—";
+    [ObservableProperty] private int _rssCachedChunksCount;
+
+    // --- Hardware & Live Telemetry (Bottom StatusBar) ---
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GameRunningStatusText))]
+    [NotifyPropertyChangedFor(nameof(OscStatusBadgeText))]
+    private bool _vrcRunning;
+    public string GameRunningStatusText => VrcRunning ? "游玩中" : "待机中";
+    [ObservableProperty] private bool _steamVrRunning;
+    [ObservableProperty] private string _localCacheSizeText = "0 B";
+    [ObservableProperty] private string _localCacheLocation = string.Empty;
+    [ObservableProperty] private string _clockLocalText = "";
+    [ObservableProperty] private string _clockUtcText = "";
+    [ObservableProperty] private string _totalUptimeText = "00:00:00";
+    [ObservableProperty] private string _sessionUptimeText = "00:00:00";
+
+    // --- Current User & Friends Roster ---
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurrentUserDisplayName))]
+    [NotifyPropertyChangedFor(nameof(CurrentUserStatusText))]
+    [NotifyPropertyChangedFor(nameof(CurrentUserStatusColorHex))]
+    private CurrentUserProfile? _currentUser;
+    [ObservableProperty] private Bitmap? _currentUserAvatarBitmap;
+    [ObservableProperty] private string _ownStatusSelection = "active";
+    [ObservableProperty] private string _ownStatusDescInput = string.Empty;
+    [ObservableProperty] private string _friendFilterText = string.Empty;
+    [ObservableProperty] private string _globalQuickSearch = string.Empty;
+
+    public ObservableCollection<FriendItem> AllFriends { get; } = new();
+    public ObservableCollection<FriendItem> AllOnlineFriends { get; } = new();
+    public ObservableCollection<FriendItem> FavoriteOnlineFriends { get; } = new();
+    public ObservableCollection<FriendItem> OnlineFriends { get; } = new();
+    public ObservableCollection<FriendItem> ActiveWebFriends { get; } = new();
+    public ObservableCollection<FriendItem> OfflineFriends { get; } = new();
+    public ObservableCollection<FriendItem> FilteredFriendTable { get; } = new();
+    public ObservableCollection<WorldLocationGroup> WorldGroups { get; } = new();
+
+    public int OnlineFriendsCount => OnlineFriends.Count + FavoriteOnlineFriends.Count;
+    public int TotalFriendsCount => AllFriends.Count;
+    public string OnlineRatioBadge => $"ONLINE {OnlineFriendsCount} / {TotalFriendsCount}";
+
+    // --- Page Data Collections ---
+    public ObservableCollection<FeedEntryItem> FeedEntries { get; } = new();
+    [ObservableProperty] private string _feedSearchQuery = string.Empty;
+    [ObservableProperty] private string _feedTypeFilter = "All";
+
+    public ObservableCollection<GameLogRowItem> GameLogEntries { get; } = new();
+    [ObservableProperty] private string _gameLogSearchQuery = string.Empty;
+    [ObservableProperty] private string _gameLogTypeFilter = "All";
+
+    public ObservableCollection<InstancePlayerItem> InstancePlayers { get; } = new();
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCurrentInstanceWorld))]
+    private string _currentInstanceWorldName = "—";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCurrentInstanceWorld))]
+    private string _currentInstanceLocation = string.Empty;
+    [ObservableProperty] private string _currentInstanceAuthorName = string.Empty;
+    [ObservableProperty] private string _currentInstanceWorldTags = "公开 · PC / Android";
+    [ObservableProperty] private string _currentInstanceCapacityText = "—";
+    [ObservableProperty] private string _currentInstanceUpdatedText = "—";
+    [ObservableProperty] private string _currentInstanceCreatedText = "—";
+    [ObservableProperty] private Bitmap? _currentInstanceWorldThumbBitmap;
+
+    [ObservableProperty] private string _friendTableSearch = string.Empty;
+    [ObservableProperty] private string _friendTableStatusFilter = "All";
+
+    public ObservableCollection<SearchResultCard> SearchResults { get; } = new();
+    [ObservableProperty] private string _searchKind = "user";
+    [ObservableProperty] private string _searchQuery = string.Empty;
+
+    public ObservableCollection<FavoriteCardItem> FavoriteItems { get; } = new();
+    [ObservableProperty] private string _favoriteCategoryFilter = "friend";
+
+    public ObservableCollection<AvatarCardItem> MyAvatars { get; } = new();
+    [ObservableProperty] private string _avatarSearchFilter = string.Empty;
+
+    public ObservableCollection<FriendLogRowItem> FriendLogEntries { get; } = new();
+    public ObservableCollection<ModerationRowItem> ModerationEntries { get; } = new();
+    public ObservableCollection<NotificationRowItem> Notifications { get; } = new();
+
+    public ObservableCollection<HotWorldStatItem> HotWorlds { get; } = new();
+    public ObservableCollection<ActivitySliceItem> TodayActivitySlices { get; } = new();
+    [ObservableProperty] private int _hotWorldsDays = 30;
+
+    public ObservableCollection<CloudScreenshotItem> CloudScreenshots { get; } = new();
+
+    public ObservableCollection<OscChatMessageItem> OscMessages { get; } = new();
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OscCounterText))]
+    private string _oscInputText = string.Empty;
+    [ObservableProperty] private string _oscTargetLang = "en";
+    [ObservableProperty] private bool _oscAutoTranslate = true;
+    [ObservableProperty] private int _oscSendPort = 9000;
+
+    public ObservableCollection<CloudDeviceItem> CloudDevices { get; } = new();
+    public ObservableCollection<CloudDbQuotaItem> CloudDbQuotas { get; } = new();
+
+    public MainViewModel(
+        DesktopConfigStore configStore,
+        PluginProcessManager pluginManager,
+        CloudWorkerClient cloud,
+        DesktopNativeEngine nativeEngine,
+        ImageCacheService imageCache,
+        DesktopLocaleService locale)
+    {
+        _configStore = configStore;
+        _pluginManager = pluginManager;
+        _cloud = cloud;
+        _nativeEngine = nativeEngine;
+        _imageCache = imageCache;
+        _locale = locale;
+        _config = configStore.LoadConfig();
+        _cloudUnauthorizedHandler = reason => HandleCloudUnauthorized(reason);
+        _cloud.UnauthorizedResponseDetected += _cloudUnauthorizedHandler;
+
+        HydrateFromConfig(_config);
+        BuildNavItems();
+
+        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _clockTickHandler = (_, _) => UpdateClocksAndUptime();
+        _clockTimer.Tick += _clockTickHandler;
+        _clockTimer.Start();
+
+        _probeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _probeTickHandler = (_, _) => ProbeLocalHardwareAndPlugin();
+        _probeTimer.Tick += _probeTickHandler;
+        _probeTimer.Start();
+
+        _rssTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
+        _rssTickHandler = async (_, _) =>
+        {
+            try
+            {
+                if (IsMainWorkspaceReady && Volatile.Read(ref _disposed) == 0)
+                {
+                    await PullCloudRssIncrementallyAsync(forceSync: false);
+                }
+            }
+            catch (OperationCanceledException) { /* ignore cancellation */ }
+            catch (Exception ex)
+            {
+                HandleCloudOrGeneralError(ex);
+            }
+        };
+        _rssTimer.Tick += _rssTickHandler;
+        _rssTimer.Start();
+
+        UpdateClocksAndUptime();
+        ProbeLocalHardwareAndPlugin();
+    }
+
+    private void BuildNavItems()
+    {
+        var prevExpanded = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (NavItemModel existing in NavItems)
+        {
+            if (existing.IsFolder) prevExpanded[existing.Key] = existing.IsExpanded;
+        }
+
+        NavItems.Clear();
+        TopBarNavItems.Clear();
+        PrimaryTopNavItems.Clear();
+        OverflowTopNavItems.Clear();
+
+        NavItemModel MakeLeaf(string key, string targetPage, string labelKey, string iconKey, string subTab = "", bool isDirect = false, string k1 = "", string k2 = "")
+            => new()
+            {
+                Key = key,
+                TargetPageKey = targetPage,
+                SubTab = subTab,
+                IconGeometry = NavIcons.Get(iconKey),
+                LabelKey = labelKey,
+                Label = _locale[labelKey],
+                IsDirectAccess = isDirect,
+                ShortcutKey1 = k1,
+                ShortcutKey2 = k2
+            };
+
+        NavItemModel MakeFolder(string key, string labelKey, string iconKey, bool defaultExpanded, params NavItemModel[] children)
+        {
+            var folder = new NavItemModel
+            {
+                Key = key,
+                IconGeometry = NavIcons.Get(iconKey),
+                LabelKey = labelKey,
+                Label = _locale[labelKey],
+                IsFolder = true,
+                IsExpanded = prevExpanded.TryGetValue(key, out bool wasExpanded) ? wasExpanded : defaultExpanded
+            };
+            foreach (NavItemModel c in children)
+            {
+                folder.Children.Add(c);
+            }
+            return folder;
+        }
+
+        // 1:1 Web navLayoutDefaults.js exact order & folder groupings
+        var entries = new[]
+        {
+            MakeLeaf("feed", "feed", "nav.feed", "feed"),
+            MakeLeaf("friends_locations", "friends_locations", "nav.friends_locations", "friends_locations"),
+            MakeLeaf("game_log", "game_log", "nav.game_log", "game_log"),
+            MakeLeaf("player_list", "player_list", "nav.player_list", "player_list"),
+            MakeLeaf("search", "search", "nav.search", "search"),
+            MakeFolder("folder_favorites", "nav.folder_favorites", "folder_favorites", defaultExpanded: false,
+                MakeLeaf("favorites_friend", "favorites", "nav.fav_friend", "fav_friend", subTab: "friend"),
+                MakeLeaf("favorites_world", "favorites", "nav.fav_world", "fav_world", subTab: "world"),
+                MakeLeaf("favorites_avatar", "favorites", "nav.fav_avatar", "fav_avatar", subTab: "avatar")),
+            MakeFolder("folder_social", "nav.folder_social", "folder_social", defaultExpanded: false,
+                MakeLeaf("friend_log", "friend_log", "nav.friend_log", "friend_log"),
+                MakeLeaf("friend_list", "friend_list", "nav.friend_list", "friend_list"),
+                MakeLeaf("moderation", "moderation", "nav.moderation", "moderation", subTab: "moderation"),
+                MakeLeaf("blacklist", "moderation", "nav.blacklist", "blacklist", subTab: "blacklist")),
+            MakeLeaf("notifications", "notifications", "nav.notifications", "notifications"),
+            MakeLeaf("my_avatars", "my_avatars", "nav.my_avatars", "my_avatars"),
+            MakeFolder("folder_charts", "nav.folder_charts", "folder_charts", defaultExpanded: false,
+                MakeLeaf("charts_instance", "charts", "nav.charts_instance", "chart_activity", subTab: "instance"),
+                MakeLeaf("charts_mutual", "charts", "nav.charts_mutual", "chart_mutual", subTab: "mutual"),
+                MakeLeaf("charts_hot_worlds", "charts", "nav.charts_hot_worlds", "chart_hot", subTab: "hot_worlds")),
+            MakeLeaf("gallery_tools", "gallery_tools", "nav.gallery_tools", "folder_tools", subTab: "hub"),
+            MakeLeaf("direct_access", "search", "nav.direct_access", "direct_access", isDirect: true, k1: "Ctrl", k2: "D")
+        };
+
+        foreach (NavItemModel entry in entries)
+        {
+            if (entry.IsFolder)
+            {
+                var visibleChildren = entry.Children.Where(c => !_hiddenNavKeys.Contains(c.Key)).ToList();
+                if (visibleChildren.Count == 0 || _hiddenNavKeys.Contains(entry.Key))
+                {
+                    continue;
+                }
+                entry.Children.Clear();
+                foreach (NavItemModel c in visibleChildren) entry.Children.Add(c);
+            }
+            else if (_hiddenNavKeys.Contains(entry.Key))
+            {
+                continue;
+            }
+            NavItems.Add(entry);
+            TopBarNavItems.Add(entry);
+        }
+
+        UpdateTopBarPriorityLayout(_lastWindowWidth);
+        SyncNavActiveStates();
+        OnPropertyChanged(nameof(CollapseMenuLabel));
+    }
+
+    public void UpdateTopBarPriorityLayout(double windowWidth)
+    {
+        if (windowWidth > 200)
+        {
+            _lastWindowWidth = windowWidth;
+        }
+        double effectiveWidth = _lastWindowWidth > 200 ? _lastWindowWidth : 1380;
+        int totalCount = TopBarNavItems.Count;
+        if (totalCount == 0)
+        {
+            PrimaryTopNavItems.Clear();
+            OverflowTopNavItems.Clear();
+            OnPropertyChanged(nameof(HasOverflowTopNavItems));
+            return;
+        }
+
+        // Real Priority+ dynamic width measurement using actual rendered glyph widths (handles CJK/EN/JA/KO & Lookbook/Archive chrome cleanly)
+        double chromeReserve = IsArchiveShell ? 470.0 : 420.0;
+        double availableWidth = Math.Max(140.0, effectiveWidth - chromeReserve);
+        double[] itemWidths = new double[totalCount];
+        double totalWidth = 0;
+        for (int i = 0; i < totalCount; i++)
+        {
+            itemWidths[i] = MeasureTopBarItemWidth(TopBarNavItems[i], IsArchiveShell);
+            totalWidth += itemWidths[i];
+        }
+
+        int maxVisible;
+        if (totalWidth <= availableWidth)
+        {
+            maxVisible = totalCount;
+        }
+        else
+        {
+            const double moreButtonReserve = 72.0;
+            double budgetWithMore = Math.Max(60.0, availableWidth - moreButtonReserve);
+            double acc = 0;
+            int fit = 0;
+            for (int i = 0; i < totalCount; i++)
+            {
+                if (fit > 0 && acc + itemWidths[i] > budgetWithMore)
+                {
+                    break;
+                }
+                acc += itemWidths[i];
+                fit++;
+            }
+            maxVisible = Math.Clamp(fit, 1, totalCount);
+        }
+
+        if (PrimaryTopNavItems.Count == maxVisible && OverflowTopNavItems.Count == totalCount - maxVisible)
+        {
+            return;
+        }
+
+        PrimaryTopNavItems.Clear();
+        OverflowTopNavItems.Clear();
+        for (int i = 0; i < totalCount; i++)
+        {
+            if (i < maxVisible) PrimaryTopNavItems.Add(TopBarNavItems[i]);
+            else OverflowTopNavItems.Add(TopBarNavItems[i]);
+        }
+        OnPropertyChanged(nameof(HasOverflowTopNavItems));
+    }
+
+    private static double MeasureTopBarItemWidth(NavItemModel item, bool isArchive)
+    {
+        double paddingAndChrome = isArchive ? 40.0 : 34.0;
+        if (item.IsFolder) paddingAndChrome += 14.0;
+        try
+        {
+            var typeface = new Typeface(new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter, avares://VRCX.Desktop/Assets/Fonts#Noto Sans SC, sans-serif"), FontStyle.Normal, FontWeight.Medium);
+            var ft = new FormattedText(
+                item.Label ?? string.Empty,
+                CultureInfo.CurrentUICulture,
+                FlowDirection.LeftToRight,
+                typeface,
+                isArchive ? 12.5 : 13.0,
+                Brushes.White);
+            return Math.Ceiling(ft.Width) + paddingAndChrome;
+        }
+        catch
+        {
+            return Math.Max(68.0, (item.Label?.Length ?? 4) * 12.0 + paddingAndChrome);
+        }
+    }
+
+    public void SyncNavActiveStates()
+    {
+        foreach (NavItemModel entry in NavItems)
+        {
+            if (entry.IsFolder)
+            {
+                bool anyActive = false;
+                foreach (NavItemModel child in entry.Children)
+                {
+                    bool match = MatchesNavLeaf(child);
+                    child.IsActive = match;
+                    if (match) anyActive = true;
+                }
+                entry.IsActive = false;
+                entry.HasActiveChild = anyActive;
+            }
+            else if (entry.IsDirectAccess)
+            {
+                entry.IsActive = false;
+                entry.HasActiveChild = false;
+            }
+            else
+            {
+                entry.IsActive = MatchesNavLeaf(entry);
+                entry.HasActiveChild = false;
+            }
+        }
+        OnPropertyChanged(nameof(IsSettingsRoute));
+    }
+
+    private bool MatchesNavLeaf(NavItemModel leaf)
+    {
+        if (string.Equals(leaf.TargetPageKey, "gallery_tools", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Equals(ActiveNavKey, "gallery_tools", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(ActiveNavKey, "osc_chat", StringComparison.OrdinalIgnoreCase);
+        }
+        if (!string.Equals(leaf.TargetPageKey, ActiveNavKey, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        if (string.IsNullOrEmpty(leaf.SubTab))
+        {
+            return true;
+        }
+        return ActiveNavKey switch
+        {
+            "favorites" => string.Equals(FavoriteCategoryFilter, leaf.SubTab, StringComparison.OrdinalIgnoreCase),
+            "moderation" => string.Equals(ModerationSubTab, leaf.SubTab, StringComparison.OrdinalIgnoreCase),
+            "charts" => string.Equals(ActiveChartsTab, leaf.SubTab, StringComparison.OrdinalIgnoreCase),
+            _ => true
+        };
+    }
+
+    partial void OnActiveNavKeyChanged(string value)
+    {
+        SyncNavActiveStates();
+    }
+
+    partial void OnIsSidebarCollapsedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ClassicSidebarWidth));
+        OnPropertyChanged(nameof(CollapseMenuLabel));
+    }
+
+    partial void OnSidebarSplitFavoriteFriendsChanged(bool value)
+    {
+        RebuildFriendSidebarGroups();
+        if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+    }
+    partial void OnSidebarGroupByInstanceChanged(bool value)
+    {
+        RebuildWorldGroups();
+        RebuildFriendSidebarGroups();
+        if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+    }
+    partial void OnSidebarShowOfflineFriendsChanged(bool value)
+    {
+        RebuildFriendSidebarGroups();
+        if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+    }
+    partial void OnNotifyDesktopEnabledChanged(bool value) { if (!_isHydratingConfig) SaveUiPreferencesQuietly(); }
+    partial void OnNotifyFriendOnlineChanged(bool value) { if (!_isHydratingConfig) SaveUiPreferencesQuietly(); }
+    partial void OnNotifyFriendRequestsChanged(bool value) { if (!_isHydratingConfig) SaveUiPreferencesQuietly(); }
+    partial void OnNotifySoundEnabledChanged(bool value) { if (!_isHydratingConfig) SaveUiPreferencesQuietly(); }
+    partial void OnOscDisplayFormatChanged(string value) { if (!_isHydratingConfig) SaveUiPreferencesQuietly(); }
+    partial void OnOscPlaySfxChanged(bool value) { if (!_isHydratingConfig) SaveUiPreferencesQuietly(); }
+    partial void OnOscTranslationProviderChanged(string value) { if (!_isHydratingConfig) SaveUiPreferencesQuietly(); }
+    partial void OnOscSendPortChanged(int value)
+    {
+        int clamped = Math.Clamp(value, 1024, 65535);
+        if (clamped != value) { OscSendPort = clamped; return; }
+        if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+    }
+    partial void OnUse24HourClockChanged(bool value)
+    {
+        UpdateClocksAndUptime();
+        if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+    }
+    partial void OnDiscordHidePrivateWorldChanged(bool value)
+    {
+        if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+        UpdateLocalDiscordFromState();
+    }
+
+    private readonly HashSet<string> _seenOnlineFriendIds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _seenNotificationIds = new(StringComparer.OrdinalIgnoreCase);
+    private bool _hasHydratedInitialOnlineSet;
+    private bool _hasHydratedInitialNotifSet;
+
+    /// <summary>Evaluates whether desktop notification preferences allow emitting an alert for the given category.</summary>
+    public static bool EvaluateNotificationGate(bool desktopEnabled, bool friendOnlineEnabled, bool friendRequestsEnabled, string category)
+    {
+        if (!desktopEnabled) return false;
+        return (category ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "online" => friendOnlineEnabled,
+            "request" => friendRequestsEnabled,
+            _ => true
+        };
+    }
+
+    private void EmitDesktopNotificationAlert(string category, string message)
+    {
+        if (!EvaluateNotificationGate(NotifyDesktopEnabled, NotifyFriendOnline, NotifyFriendRequests, category))
+        {
+            return;
+        }
+        GlobalStatusMessage = message;
+        if (NotifySoundEnabled && OperatingSystem.IsWindows())
+        {
+            _ = Task.Run(() =>
+            {
+                try { Console.Beep(880, 75); } catch { /* ignore headless / no audio device */ }
+            });
+        }
+    }
+
+    [RelayCommand]
+    public void SendTestNotification()
+    {
+        bool allowed = EvaluateNotificationGate(NotifyDesktopEnabled, NotifyFriendOnline, NotifyFriendRequests, "test");
+        string msg = allowed
+            ? $"测试通知：桌面提醒已触发（好友上线提醒：{(NotifyFriendOnline ? "开" : "关")} · 请求邀请提醒：{(NotifyFriendRequests ? "开" : "关")} · 提示音：{(NotifySoundEnabled ? "开" : "关")}）"
+            : "桌面通知总开关当前已关闭，本次测试仅记录至通知中心且未弹窗/发声。";
+        Notifications.Insert(0, new NotificationRowItem
+        {
+            Id = "local_test_" + Guid.NewGuid().ToString("N")[..8],
+            CreatedAt = DateTimeOffset.Now.ToString("O"),
+            Type = "announcement",
+            SenderUsername = "VRCX 桌面端",
+            Message = msg
+        });
+        RebuildFilteredNotifications();
+        if (allowed)
+        {
+            EmitDesktopNotificationAlert("test", msg);
+        }
+        else
+        {
+            GlobalStatusMessage = msg;
+        }
+    }
+
+    [RelayCommand]
+    public void ToggleSidebarCollapsed() => IsSidebarCollapsed = !IsSidebarCollapsed;
+
+    [RelayCommand]
+    public void ToggleFolderExpanded(NavItemModel? folder)
+    {
+        if (folder is { IsFolder: true })
+        {
+            folder.IsExpanded = !folder.IsExpanded;
+        }
+    }
+
+    public async Task SelectNavItemAsync(NavItemModel? item)
+    {
+        if (item == null) return;
+        if (item.IsFolder)
+        {
+            item.IsExpanded = !item.IsExpanded;
+            return;
+        }
+        if (item.IsDirectAccess)
+        {
+            await SelectNavAsync("search");
+            return;
+        }
+
+        string targetPage = string.IsNullOrWhiteSpace(item.TargetPageKey) ? item.Key : item.TargetPageKey;
+        if (!string.IsNullOrWhiteSpace(item.SubTab))
+        {
+            switch (targetPage)
+            {
+                case "favorites":
+                    FavoriteCategoryFilter = item.SubTab;
+                    break;
+                case "moderation":
+                    ModerationSubTab = item.SubTab;
+                    break;
+                case "charts":
+                    ActiveChartsTab = item.SubTab;
+                    break;
+                case "gallery_tools":
+                    ActiveToolsTab = item.SubTab;
+                    break;
+            }
+        }
+
+        ActiveNavEntryKey = item.Key;
+        await SelectNavAsync(targetPage);
+        SyncNavActiveStates();
+    }
+
+    public void HydrateFromConfig(DesktopConfig cfg)
+    {
+        _isHydratingConfig = true;
+        try
+        {
+            _config = cfg.Clone();
+            IsCloudConfigured = cfg.IsConfigured;
+            CloudUrlDisplay = cfg.CloudUrl;
+            DeviceNameDisplay = cfg.DeviceName;
+            LocalDirectVrcApi = cfg.LocalDirectVrcApi;
+            IsBackgroundSyncMode = cfg.EffectiveSyncMode == DesktopSyncModes.BackgroundAutoStart;
+            MinimizeToTrayOnClose = cfg.MinimizeToTrayOnClose;
+            WritePngMetadata = cfg.WritePngMetadata;
+            DiscordRpcEnabled = cfg.DiscordRpcEnabled;
+            ProxyEnabled = cfg.ProxyEnabled;
+            ProxyAddress = cfg.ProxyAddress;
+            ThemeMode = string.IsNullOrWhiteSpace(cfg.ThemeMode) ? "dark" : cfg.ThemeMode;
+            ThemeColor = string.IsNullOrWhiteSpace(cfg.ThemeColor) ? "default" : cfg.ThemeColor;
+            ThemeBrightness = Math.Clamp(cfg.ThemeBrightness <= 0 ? 100 : cfg.ThemeBrightness, 50, 100);
+            SelectedLanguage = cfg.ResolveEffectiveLanguage();
+            SidebarGroupByInstance = cfg.SidebarGroupByInstance;
+            SidebarSplitFavoriteFriends = cfg.SidebarSplitFavoriteFriends;
+            SidebarShowOfflineFriends = cfg.SidebarShowOfflineFriends;
+            FriendLogHideUnfriends = cfg.FriendLogHideUnfriends;
+            NotifyDesktopEnabled = cfg.NotifyDesktopEnabled;
+            NotifyFriendOnline = cfg.NotifyFriendOnline;
+            NotifyFriendRequests = cfg.NotifyFriendRequests;
+            NotifySoundEnabled = cfg.NotifySoundEnabled;
+            OscDisplayFormat = string.IsNullOrWhiteSpace(cfg.OscDisplayFormat) ? "both" : cfg.OscDisplayFormat;
+            OscPlaySfx = cfg.OscPlaySfx;
+            OscTranslationProvider = string.Equals(cfg.OscTranslationProvider, "none", StringComparison.OrdinalIgnoreCase) ? "none" : "workers-ai";
+            OscSendPort = Math.Clamp(cfg.OscSendPort <= 0 ? 9000 : cfg.OscSendPort, 1024, 65535);
+            Use24HourClock = cfg.Use24HourClock;
+            DiscordHidePrivateWorld = cfg.DiscordHidePrivateWorld;
+            HydrateLocalFavoritesFromConfig(cfg);
+            HydrateToolsConfig(cfg);
+            HydrateGateAndMenuState(cfg);
+            DesktopThemeManager.ApplyToApplication(Application.Current, ThemeMode, ThemeColor, ThemeBrightness);
+            NotifyShellProperties();
+            NotifyThemeSelectionProperties();
+            NotifyColorSelectionProperties();
+            OnPropertyChanged(nameof(IsOnOpenSyncMode));
+        }
+        finally
+        {
+            _isHydratingConfig = false;
+        }
+    }
+
+    private void NotifyShellProperties()
+    {
+        OnPropertyChanged(nameof(IsLookbookShell));
+        OnPropertyChanged(nameof(IsArchiveShell));
+        OnPropertyChanged(nameof(IsClassicShell));
+        OnPropertyChanged(nameof(IsClassicActive));
+        OnPropertyChanged(nameof(IsLookbookActive));
+        OnPropertyChanged(nameof(IsArchiveActive));
+        ShellModeChanged?.Invoke();
+    }
+
+    partial void OnThemeModeChanged(string value)
+    {
+        if (_isHydratingConfig) return;
+        var p = DesktopThemeManager.ApplyToApplication(Application.Current, value, ThemeColor, ThemeBrightness);
+        NotifyShellProperties();
+        NotifyThemeSelectionProperties();
+        UpdateTopBarPriorityLayout(_lastWindowWidth);
+        ThemeDarkModeChanged?.Invoke(p.IsDark);
+        SaveUiPreferencesQuietly();
+    }
+
+    partial void OnThemeColorChanged(string value)
+    {
+        if (_isHydratingConfig) return;
+        DesktopThemeManager.ApplyToApplication(Application.Current, ThemeMode, value, ThemeBrightness);
+        NotifyColorSelectionProperties();
+        SaveUiPreferencesQuietly();
+    }
+
+    partial void OnThemeBrightnessChanged(int value)
+    {
+        int clamped = Math.Clamp(value, 50, 100);
+        if (clamped != value)
+        {
+            ThemeBrightness = clamped;
+            return;
+        }
+        if (_isHydratingConfig) return;
+        // True software-level brightness scaling across all theme brushes (zero flickering full-window black overlay).
+        DesktopThemeManager.ApplyToApplication(Application.Current, ThemeMode, ThemeColor, clamped);
+        ScheduleDebouncedUiSave();
+    }
+
+    private void ScheduleDebouncedUiSave()
+    {
+        CancellationTokenSource? prev = Interlocked.Exchange(ref _brightnessSaveCts, new CancellationTokenSource());
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { /* ignore */ }
+            try { prev.Dispose(); } catch { /* ignore */ }
+        }
+        CancellationTokenSource? cts = _brightnessSaveCts;
+        if (cts == null) return;
+        CancellationToken token = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(250, token).ConfigureAwait(false);
+                if (!token.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
+                {
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!token.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
+                        {
+                            SaveUiPreferencesQuietly();
+                        }
+                    });
+                }
+            }
+            catch { /* ignore cancellation */ }
+        });
+    }
+
+    [RelayCommand]
+    public void StepSoftwareBrightness(object? deltaObj)
+    {
+        int delta = deltaObj switch
+        {
+            int i => i,
+            string s when int.TryParse(s, out int parsed) => parsed,
+            _ => 0
+        };
+        ThemeBrightness = Math.Clamp(ThemeBrightness + delta, 50, 100);
+    }
+
+    [RelayCommand]
+    public void ResetSoftwareBrightness() => ThemeBrightness = 100;
+
+    partial void OnSelectedLanguageChanged(string value)
+    {
+        _locale.SetLanguage(value);
+        if (_isHydratingConfig) return;
+        BuildNavItems();
+        SaveUiPreferencesQuietly();
+    }
+
+    partial void OnIsBackgroundSyncModeChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsOnOpenSyncMode));
+    }
+
+    partial void OnLocalDirectVrcApiChanged(bool value)
+    {
+        if (_isHydratingConfig) return;
+        SaveUiPreferencesQuietly();
+        GlobalStatusMessage = value ? "已开启本机直连 VRChat API" : "已切换为云端中转模式";
+    }
+
+    partial void OnDiscordRpcEnabledChanged(bool value)
+    {
+        if (_isHydratingConfig) return;
+        SaveUiPreferencesQuietly();
+        UpdateLocalDiscordFromState();
+        GlobalStatusMessage = value ? "已启用本机 Discord Rich Presence" : "已关闭本机 Discord Rich Presence";
+    }
+
+    partial void OnWritePngMetadataChanged(bool value)
+    {
+        if (_isHydratingConfig) return;
+        SaveUiPreferencesQuietly();
+        GlobalStatusMessage = value ? "已开启本地截图自动写入 VRCX PNG 元数据" : "已关闭本地截图 PNG 元数据写入";
+    }
+
+    partial void OnMinimizeToTrayOnCloseChanged(bool value)
+    {
+        if (_isHydratingConfig) return;
+        SaveUiPreferencesQuietly();
+        GlobalStatusMessage = value ? "关闭窗口时将最小化到系统托盘" : "关闭窗口时将彻底退出桌面程序";
+    }
+
+    partial void OnFriendFilterTextChanged(string value) => RebuildFriendSidebarGroups();
+    partial void OnFriendTableSearchChanged(string value) => RebuildFilteredFriendTable();
+    partial void OnFriendTableStatusFilterChanged(string value) => RebuildFilteredFriendTable();
+
+    private void SaveUiPreferencesQuietly()
+    {
+        try
+        {
+            lock (_configSaveLock)
+            {
+                DesktopConfig cfg = _configStore.LoadConfig();
+                cfg.ThemeMode = ThemeMode;
+                cfg.ThemeColor = ThemeColor;
+                cfg.ThemeBrightness = ThemeBrightness;
+                cfg.Language = SelectedLanguage;
+                cfg.LocalDirectVrcApi = LocalDirectVrcApi;
+                cfg.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
+                cfg.WritePngMetadata = WritePngMetadata;
+                cfg.DiscordRpcEnabled = DiscordRpcEnabled;
+                cfg.SidebarGroupByInstance = SidebarGroupByInstance;
+                cfg.SidebarSplitFavoriteFriends = SidebarSplitFavoriteFriends;
+                cfg.SidebarShowOfflineFriends = SidebarShowOfflineFriends;
+                cfg.FriendLogHideUnfriends = FriendLogHideUnfriends;
+                cfg.NotifyDesktopEnabled = NotifyDesktopEnabled;
+                cfg.NotifyFriendOnline = NotifyFriendOnline;
+                cfg.NotifyFriendRequests = NotifyFriendRequests;
+                cfg.NotifySoundEnabled = NotifySoundEnabled;
+                cfg.OscDisplayFormat = OscDisplayFormat;
+                cfg.OscPlaySfx = OscPlaySfx;
+                cfg.OscTranslationProvider = OscTranslationProvider;
+                cfg.OscSendPort = Math.Clamp(OscSendPort, 1024, 65535);
+                cfg.Use24HourClock = Use24HourClock;
+                cfg.DiscordHidePrivateWorld = DiscordHidePrivateWorld;
+                cfg.TableDensity = TableDensity;
+                cfg.HiddenNavKeysJson = _hiddenNavKeys.Count == 0
+                    ? string.Empty
+                    : JsonConvert.SerializeObject(_hiddenNavKeys.OrderBy(x => x, StringComparer.Ordinal).ToList());
+                cfg.AutoChangeStatusEnabled = AutoStatusEnabled;
+                cfg.LocalFavoriteGroupsJson = SerializeLocalFavoritesJson();
+                _configStore.SaveConfig(cfg);
+                _config = cfg;
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"SaveUiPreferencesQuietly error: {ex.Message}");
+        }
+    }
+
+    public void HandleCloudOrGeneralError(Exception ex)
+    {
+        if (ex is CloudUnauthorizedException uex)
+        {
+            HandleCloudUnauthorized(uex.Message);
+            return;
+        }
+        GlobalErrorMessage = FormatFriendlyError(ex);
+    }
+
+    /// <summary>
+    /// Startup hydration sequence adhering strictly to Web 2-step gate (`CloudGate -> Login.vue -> MainLayout`):
+    /// 1. Verify cloud connectivity & credentials first; stay on Cloud Gate if unconfigured or 401.
+    /// 2. Check existing VRChat session; enter MainWorkspace only when a signed-in VRChat user exists,
+    ///    otherwise stop at full-screen VRChat Login view.
+    /// </summary>
+    public async Task InitializeAsync()
+    {
+        if (!_config.IsConfigured)
+        {
+            IsCloudAuthenticated = false;
+            IsVrchatLoggedIn = false;
+            GlobalStatusMessage = _locale["status.disconnected"];
+            return;
+        }
+
+        GateBusy = true;
+        GateErrorMessage = string.Empty;
+        GateStatusMessage = "正在验证云端连接与会话状态…";
+        try
+        {
+            CloudProbeResult probe = await _cloud.ProbeAndAuthenticateCloudAsync(_config, ct: _lifeCts.Token);
+            if (!probe.Ok)
+            {
+                GateStatusMessage = string.Empty;
+                bool keepPendingPrimaryCookie = probe.Unauthorized &&
+                                                !probe.RequiresPasscode &&
+                                                (probe.RequiresStaticPasscode || probe.RequiresTotp) &&
+                                                !string.IsNullOrWhiteSpace(probe.SessionCookie);
+                GateNeedsPrimaryPasscode = probe.RequiresPasscode || (!probe.RequiresStaticPasscode && !probe.RequiresTotp);
+                GateNeedsTotp = probe.RequiresTotp;
+                GateNeedsStaticPasscode = probe.RequiresStaticPasscode;
+                if (probe.SuggestPasscodeFallback)
+                {
+                    GateAuthMode = DesktopCloudAuthModes.Passcode;
+                }
+                if (probe.Unauthorized)
+                {
+                    string targetUrl = !string.IsNullOrWhiteSpace(probe.NormalizedCloudUrl) ? probe.NormalizedCloudUrl : _config.CloudUrl;
+                    HandleCloudUnauthorized(
+                        probe.Message,
+                        preserveGatePrompts: true,
+                        pendingPrimaryCookie: keepPendingPrimaryCookie ? probe.SessionCookie : null,
+                        pendingPrimaryUrl: keepPendingPrimaryCookie ? targetUrl : null);
+                }
+                else
+                {
+                    // Transient network/timeout failure: keep stored session cookie intact and pause safely at Stage 1
+                    IsCloudConnected = false;
+                    IsCloudAuthenticated = false;
+                    IsVrchatLoggedIn = false;
+                    GateErrorMessage = string.IsNullOrWhiteSpace(probe.Message)
+                        ? "无法连接云端服务器，请检查网络或代理设置后重试。"
+                        : probe.Message;
+                }
+                return;
+            }
+
+            string normalizedOnOk = !string.IsNullOrWhiteSpace(probe.NormalizedCloudUrl)
+                ? probe.NormalizedCloudUrl
+                : HmacSigner.TryNormalizeCloudUrl(_config.CloudUrl, out string stripped)
+                    ? stripped
+                    : _config.CloudUrl;
+            bool needUrlSave = !string.IsNullOrWhiteSpace(normalizedOnOk) &&
+                               !string.Equals(normalizedOnOk, _config.CloudUrl, StringComparison.Ordinal);
+            bool needCookieSave = !string.IsNullOrWhiteSpace(probe.SessionCookie) &&
+                                  !string.Equals(probe.SessionCookie, _config.CloudSessionCookie, StringComparison.Ordinal);
+            if (needUrlSave || needCookieSave)
+            {
+                lock (_configSaveLock)
+                {
+                    DesktopConfig cfg = _configStore.LoadConfig();
+                    if (needUrlSave) cfg.CloudUrl = normalizedOnOk;
+                    if (needCookieSave) cfg.CloudSessionCookie = probe.SessionCookie;
+                    _configStore.SaveConfig(cfg);
+                    _config = cfg;
+                }
+                if (needUrlSave)
+                {
+                    SetGateCloudUrlSilently(normalizedOnOk);
+                    CloudUrlDisplay = normalizedOnOk;
+                }
+            }
+
+            IsCloudAuthenticated = true;
+            IsCloudConnected = true;
+            GateStatusMessage = string.Empty;
+        }
+        finally
+        {
+            GateBusy = false;
+        }
+
+        _ = Task.Run(() =>
+        {
+            try { _pluginManager.ApplySyncMode(_config, forceRestart: false); } catch { /* ignore */ }
+            ProbeLocalHardwareAndPlugin();
+        });
+
+        try
+        {
+            CurrentUserProfile? user = await _cloud.FetchCurrentVrchatUserAsync(_config, _lifeCts.Token);
+            if (user == null)
+            {
+                IsVrchatLoggedIn = false;
+                return;
+            }
+            ApplyCurrentUser(user);
+            IsVrchatLoggedIn = true;
+        }
+        catch (CloudUnauthorizedException uex)
+        {
+            HandleCloudUnauthorized(uex.Message);
+            return;
+        }
+
+        // Instant local RSS .js cache hydration before live background fetch
+        RssSnapshotBundle? cached = _cloud.TryLoadLocalCachedRssSnapshot();
+        if (cached != null)
+        {
+            ApplyRssSnapshot(cached);
+        }
+
+        await RefreshAllInitialDataAsync();
+    }
+
+    public async Task RefreshAllInitialDataAsync()
+    {
+        if (!_config.IsConfigured || !IsCloudAuthenticated) return;
+        IsLoading = true;
+        GlobalErrorMessage = string.Empty;
+        try
+        {
+            // Parallel: pull fresh <10ms RSS .js chunks + fetch user memos + direct VRChat current user
+            Task<RssSnapshotBundle> rssTask = _cloud.PullRssJsSnapshotAsync(_config, sinceSyncedAt: null, forceSync: false, _lifeCts.Token);
+            Task<Dictionary<string, string>> memoTask = _cloud.FetchUserMemosAsync(_config, _lifeCts.Token);
+            Task<CurrentUserProfile?> userTask = _cloud.FetchCurrentVrchatUserAsync(_config, _lifeCts.Token);
+
+            await Task.WhenAll(rssTask, memoTask, userTask);
+
+            IsCloudConnected = true;
+            _userMemos = memoTask.Result;
+            ApplyRssSnapshot(rssTask.Result);
+
+            if (userTask.Result != null)
+            {
+                ApplyCurrentUser(userTask.Result);
+                IsVrchatLoggedIn = true;
+                // Fetch full online + offline friends directly via residential IP when local direct is active
+                _ = LoadDirectVrchatFriendsAsync();
+            }
+
+            if (IsMainWorkspaceReady)
+            {
+                await RefreshActivePageAsync();
+                UpdateLocalDiscordFromState();
+            }
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (CloudUnauthorizedException uex)
+        {
+            HandleCloudUnauthorized(uex.Message);
+        }
+        catch (Exception ex)
+        {
+            IsCloudConnected = false;
+            HandleCloudOrGeneralError(ex);
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task LoadDirectVrchatFriendsAsync()
+    {
+        try
+        {
+            var onlineTask = _cloud.FetchVrchatFriendsDirectAsync(_config, offline: false, _lifeCts.Token);
+            var offlineTask = _cloud.FetchVrchatFriendsDirectAsync(_config, offline: true, _lifeCts.Token);
+            await Task.WhenAll(onlineTask, offlineTask);
+            var merged = new Dictionary<string, FriendItem>(StringComparer.OrdinalIgnoreCase);
+            foreach (FriendItem f in offlineTask.Result) merged[f.UserId] = f;
+            foreach (FriendItem f in onlineTask.Result) merged[f.UserId] = f;
+            Dispatcher.UIThread.Post(() => MergeFriendsList(merged.Values));
+        }
+        catch { /* non-fatal; RSS friends remain populated */ }
+    }
+
+    private void ApplyCurrentUser(CurrentUserProfile user)
+    {
+        CurrentUser = user;
+        OwnStatusSelection = user.Status;
+        OwnStatusDescInput = user.StatusDescription;
+        if (!string.IsNullOrWhiteSpace(user.AvatarThumbnailUrl))
+        {
+            _imageCache.LoadInto(user.AvatarThumbnailUrl, _config, bmp => CurrentUserAvatarBitmap = bmp);
+        }
+    }
+
+    private void ApplyRssSnapshot(RssSnapshotBundle bundle)
+    {
+        if (!string.IsNullOrWhiteSpace(bundle.SyncedAt))
+        {
+            _lastRssSyncedAt = bundle.SyncedAt;
+            LastRssSyncedText = FeedEntryItem.FormatShortTime(bundle.SyncedAt);
+        }
+        if (bundle.ChunksFetched > 0)
+        {
+            RssCachedChunksCount = bundle.ChunksFetched;
+        }
+        if (bundle.TotalUptimeSeconds > 0)
+        {
+            _totalUptimeBaseSeconds = bundle.TotalUptimeSeconds;
+            _totalUptimeSyncedAt = DateTimeOffset.UtcNow;
+        }
+        if (bundle.Friends.Count > 0)
+        {
+            MergeFriendsList(bundle.Friends);
+        }
+        if (bundle.Feed.Count > 0)
+        {
+            FeedEntries.Clear();
+            foreach (var f in bundle.Feed) FeedEntries.Add(f);
+            RebuildFilteredFeed();
+        }
+        if (bundle.Notifications.Count > 0)
+        {
+            Notifications.Clear();
+            foreach (var n in bundle.Notifications) Notifications.Add(n);
+            RebuildFilteredNotifications();
+        }
+        RebuildMutualFriendStats();
+    }
+
+    private void MergeFriendsList(IEnumerable<FriendItem> incoming)
+    {
+        var map = AllFriends.ToDictionary(f => f.UserId, StringComparer.OrdinalIgnoreCase);
+        foreach (FriendItem item in incoming)
+        {
+            if (string.IsNullOrWhiteSpace(item.UserId)) continue;
+            if (_userMemos.TryGetValue(item.UserId, out string? memo))
+            {
+                item.Memo = memo;
+            }
+            if (map.TryGetValue(item.UserId, out FriendItem? existing))
+            {
+                item.AvatarBitmap = existing.AvatarBitmap;
+                item.IsFavorite = existing.IsFavorite || item.IsFavorite;
+            }
+            map[item.UserId] = item;
+        }
+
+        var ordered = map.Values
+            .OrderByDescending(x => x.IsFavorite)
+            .ThenByDescending(x => x.IsOnline)
+            .ThenByDescending(x => x.IsActiveWeb)
+            .ThenBy(x => x.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // Anti-flicker digest check: skip clearing/rebuilding visual collections when nothing actually changed.
+        string digest = string.Join('|', ordered.Select(x =>
+            $"{x.UserId}:{x.DisplayName}:{x.Status}:{x.StatusDescription}:{x.Location}:{x.WorldName}:{x.IsFavorite}:{x.Memo}"));
+        if (string.Equals(digest, _lastFriendsDigest, StringComparison.Ordinal) && AllFriends.Count == ordered.Count)
+        {
+            return;
+        }
+        _lastFriendsDigest = digest;
+
+        AllFriends.Clear();
+        foreach (FriendItem f in ordered)
+        {
+            AllFriends.Add(f);
+            if (f.AvatarBitmap == null && !string.IsNullOrWhiteSpace(f.AvatarThumbnailUrl))
+            {
+                FriendItem captured = f;
+                _imageCache.LoadInto(captured.AvatarThumbnailUrl, _config, bmp => captured.AvatarBitmap = bmp);
+            }
+        }
+
+        RebuildFriendSidebarGroups();
+        RebuildFilteredFriendTable();
+        CheckOnlineFriendNotifications();
+        OnPropertyChanged(nameof(OnlineFriendsCount));
+        OnPropertyChanged(nameof(TotalFriendsCount));
+        OnPropertyChanged(nameof(OnlineRatioBadge));
+    }
+
+    private void CheckOnlineFriendNotifications()
+    {
+        var currentOnline = AllFriends.Where(f => f.IsOnline).ToList();
+        if (!_hasHydratedInitialOnlineSet)
+        {
+            foreach (var f in currentOnline) _seenOnlineFriendIds.Add(f.UserId);
+            _hasHydratedInitialOnlineSet = true;
+            return;
+        }
+        var newlyOnline = currentOnline.Where(f => !_seenOnlineFriendIds.Contains(f.UserId)).ToList();
+        _seenOnlineFriendIds.Clear();
+        foreach (var f in currentOnline) _seenOnlineFriendIds.Add(f.UserId);
+        if (newlyOnline.Count > 0)
+        {
+            string names = string.Join("、", newlyOnline.Take(3).Select(x => x.DisplayName));
+            EmitDesktopNotificationAlert("online", $"好友上线提醒：{names} 已进入 VRChat");
+        }
+    }
+
+    public void RebuildFriendSidebarGroups()
+    {
+        string q = (FriendFilterText ?? string.Empty).Trim();
+        AllOnlineFriends.Clear();
+        FavoriteOnlineFriends.Clear();
+        OnlineFriends.Clear();
+        ActiveWebFriends.Clear();
+        OfflineFriends.Clear();
+
+        foreach (FriendItem f in AllFriends)
+        {
+            if (f.IsOnline) AllOnlineFriends.Add(f);
+
+            if (!string.IsNullOrEmpty(q) &&
+                !f.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                !f.WorldName.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                !f.Memo.Contains(q, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (f.IsOnline && SidebarSplitFavoriteFriends && f.IsFavorite) FavoriteOnlineFriends.Add(f);
+            else if (f.IsOnline) OnlineFriends.Add(f);
+            else if (f.IsActiveWeb) ActiveWebFriends.Add(f);
+            else if (SidebarShowOfflineFriends) OfflineFriends.Add(f);
+        }
+
+        RebuildWorldGroups();
+        OnPropertyChanged(nameof(OnlineFriendsCount));
+        OnPropertyChanged(nameof(TotalFriendsCount));
+        OnPropertyChanged(nameof(OnlineRatioBadge));
+        OnPropertyChanged(nameof(OnlineCompactCountText));
+        RebuildLocationFriends();
+    }
+
+    public void RebuildWorldGroups()
+    {
+        WorldGroups.Clear();
+        var grouped = new Dictionary<string, WorldLocationGroup>(StringComparer.OrdinalIgnoreCase);
+
+        // Build sidebar online world groups strictly from filtered & deduplicated OnlineFriends
+        // so Favorite friends are never duplicated and sidebar search filtering always applies.
+        foreach (FriendItem f in OnlineFriends)
+        {
+            string key = string.IsNullOrWhiteSpace(f.Location) ? "private" : f.Location;
+            if (!grouped.TryGetValue(key, out WorldLocationGroup? grp))
+            {
+                string worldTitle = key.Equals("private", StringComparison.OrdinalIgnoreCase)
+                    ? "私有房间"
+                    : key.Equals("traveling", StringComparison.OrdinalIgnoreCase)
+                        ? "传送中…"
+                        : !string.IsNullOrWhiteSpace(f.WorldName) ? f.WorldName : f.WorldId;
+                grp = new WorldLocationGroup
+                {
+                    Location = key,
+                    WorldId = f.WorldId,
+                    WorldName = worldTitle,
+                    InstanceLabel = key.Contains(':') ? "#" + key.Split(':')[1].Split('~')[0] : key
+                };
+                grouped[key] = grp;
+            }
+            grp.Friends.Add(f);
+        }
+
+        foreach (var g in grouped.Values.OrderByDescending(x => x.CanLaunch).ThenByDescending(x => x.Friends.Count))
+        {
+            WorldGroups.Add(g);
+        }
+
+        // Active group instances reflect ALL online friends (including favorites) currently in group instances.
+        var groupBuckets = new Dictionary<string, (string WorldName, string Location, int Count)>(StringComparer.OrdinalIgnoreCase);
+        foreach (FriendItem f in AllOnlineFriends)
+        {
+            if (string.IsNullOrWhiteSpace(f.Location) || !f.Location.Contains("~group(", StringComparison.OrdinalIgnoreCase)) continue;
+            int start = f.Location.IndexOf("~group(", StringComparison.OrdinalIgnoreCase) + 7;
+            int end = f.Location.IndexOf(')', start);
+            string grpId = end > start ? f.Location[start..end] : f.WorldId;
+            if (groupBuckets.TryGetValue(grpId, out var existing))
+            {
+                groupBuckets[grpId] = (existing.WorldName, existing.Location, existing.Count + 1);
+            }
+            else
+            {
+                groupBuckets[grpId] = (!string.IsNullOrWhiteSpace(f.WorldName) ? f.WorldName : f.WorldId, f.Location, 1);
+            }
+        }
+        ActiveGroupInstances.Clear();
+        if (groupBuckets.Count > 0)
+        {
+            foreach (var kv in groupBuckets)
+            {
+                ActiveGroupInstances.Add(new ActiveGroupInstanceItem
+                {
+                    GroupId = kv.Key,
+                    GroupName = $"群组房间 · {kv.Key}",
+                    WorldName = kv.Value.WorldName,
+                    Location = kv.Value.Location,
+                    MemberCount = kv.Value.Count
+                });
+            }
+        }
+        OnPropertyChanged(nameof(ActiveGroupInstancesCount));
+        OnPropertyChanged(nameof(HasActiveGroupInstances));
+    }
+
+    private void RebuildFilteredFriendTable()
+    {
+        string q = (FriendTableSearch ?? string.Empty).Trim();
+        string field = (FriendSearchField ?? "all").ToLowerInvariant();
+        FilteredFriendTable.Clear();
+        int rowIdx = 1;
+        foreach (FriendItem f in AllFriends)
+        {
+            if (FriendListVipOnly && !f.IsFavorite) continue;
+            if (FriendTableStatusFilter == "Online" && !f.IsOnline) continue;
+            if (FriendTableStatusFilter == "Active" && !f.IsActiveWeb) continue;
+            if (FriendTableStatusFilter == "Offline" && (f.IsOnline || f.IsActiveWeb)) continue;
+            if (!string.IsNullOrEmpty(q))
+            {
+                bool matched = field switch
+                {
+                    "name" => f.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase),
+                    "memo" => f.Memo.Contains(q, StringComparison.OrdinalIgnoreCase),
+                    "userid" => f.UserId.Contains(q, StringComparison.OrdinalIgnoreCase),
+                    _ => f.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                         f.UserId.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                         f.StatusDescription.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                         f.Memo.Contains(q, StringComparison.OrdinalIgnoreCase)
+                };
+                if (!matched) continue;
+            }
+            f.RowNumber = rowIdx++;
+            FilteredFriendTable.Add(f);
+        }
+    }
+
+    // --- Navigation & Per-Page Refresh Commands ---
+    [RelayCommand]
+    public async Task SelectNavAsync(string key)
+    {
+        if (!IsMainWorkspaceReady || string.IsNullOrWhiteSpace(key)) return;
+        ActiveNavKey = key;
+        await RefreshActivePageAsync();
+    }
+
+    [RelayCommand]
+    public async Task RefreshActivePageAsync()
+    {
+        if (!_config.IsConfigured || !IsMainWorkspaceReady) return;
+        GlobalErrorMessage = string.Empty;
+        try
+        {
+            switch (ActiveNavKey)
+            {
+                case "feed":
+                    await LoadFeedAsync();
+                    break;
+                case "friends_locations":
+                    await PullCloudRssIncrementallyAsync(forceSync: false);
+                    RebuildWorldGroups();
+                    break;
+                case "game_log":
+                    await LoadGameLogAsync();
+                    break;
+                case "player_list":
+                    await LoadPlayerListAsync();
+                    break;
+                case "friend_list":
+                    await LoadMissingFriendDetailsAsync();
+                    break;
+                case "favorites":
+                    await LoadFavoritesAsync();
+                    break;
+                case "my_avatars":
+                    await LoadMyAvatarsAsync();
+                    break;
+                case "friend_log":
+                    await LoadFriendLogAsync();
+                    break;
+                case "moderation":
+                    await LoadModerationAsync();
+                    break;
+                case "notifications":
+                    await LoadNotificationsAsync();
+                    break;
+                case "charts":
+                    await LoadChartsAsync();
+                    break;
+                case "gallery_tools":
+                    await LoadGalleryAsync();
+                    ProbeLocalHardwareAndPlugin(forceCacheScan: true);
+                    break;
+                case "settings":
+                    await LoadCloudHubAsync();
+                    break;
+            }
+        }
+        catch (OperationCanceledException) { /* ignore cancellation */ }
+        catch (Exception ex)
+        {
+            HandleCloudOrGeneralError(ex);
+        }
+    }
+
+    [RelayCommand]
+    public async Task PullCloudRssIncrementallyAsync(bool forceSync)
+    {
+        if (!_config.IsConfigured || !IsCloudAuthenticated) return;
+        try
+        {
+            RssSnapshotBundle snap = await _cloud.PullRssJsSnapshotAsync(_config, forceSync ? null : _lastRssSyncedAt, forceSync, _lifeCts.Token);
+            IsCloudConnected = true;
+            if (snap.Changed)
+            {
+                ApplyRssSnapshot(snap);
+            }
+            var (healthy, statusText) = await _cloud.FetchVrchatServiceStatusAsync(_config, _lifeCts.Token);
+            VrcServerHealthy = healthy;
+            VrcServerStatusText = statusText;
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex)
+        {
+            HandleCloudOrGeneralError(ex);
+        }
+    }
+
+    [RelayCommand]
+    public async Task TriggerParallelSyncNowAsync()
+    {
+        try
+        {
+            _pluginManager.SignalSyncNow();
+            await PullCloudRssIncrementallyAsync(forceSync: true);
+            ProbeLocalHardwareAndPlugin();
+            GlobalStatusMessage = "数据同步已触发";
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+    }
+
+    [RelayCommand]
+    public async Task LoadFeedAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var rows = await _cloud.FetchCloudFeedAsync(_config, FeedSearchQuery, FeedTypeFilter, FeedLimit, _lifeCts.Token);
+            FeedEntries.Clear();
+            foreach (var r in rows) FeedEntries.Add(r);
+            RebuildFilteredFeed();
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally { IsLoading = false; }
+    }
+
+    [RelayCommand]
+    public async Task LoadGameLogAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var rows = await _cloud.FetchCloudGameLogAsync(_config, GameLogSearchQuery, GameLogTypeFilter, GameLogLimit, _lifeCts.Token);
+            GameLogEntries.Clear();
+            foreach (var r in rows) GameLogEntries.Add(r);
+            RebuildFilteredGameLog();
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally { IsLoading = false; }
+    }
+
+    [RelayCommand]
+    public async Task LoadPlayerListAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var (worldName, location, players) = await _cloud.FetchCurrentInstancePlayersAsync(_config, _lifeCts.Token);
+            CurrentInstanceWorldName = string.IsNullOrWhiteSpace(worldName) ? "未检测到进行中的世界实例" : worldName;
+            CurrentInstanceLocation = location;
+            var friendMap = AllFriends.ToDictionary(x => x.UserId, StringComparer.OrdinalIgnoreCase);
+            InstancePlayers.Clear();
+            foreach (var p in players)
+            {
+                if (!string.IsNullOrWhiteSpace(p.UserId) && friendMap.TryGetValue(p.UserId, out FriendItem? f))
+                {
+                    p.IsFriend = true;
+                    p.StatusColorHex = f.StatusColorHex;
+                    p.StatusDescription = f.StatusDescription;
+                    p.TrustRank = f.TrustRank;
+                    p.TrustColorHex = f.TrustColorHex;
+                    p.LanguagesLabel = f.LanguagesLabel;
+                    p.AvatarThumbnailUrl = f.AvatarThumbnailUrl;
+                    p.AvatarBitmap = f.AvatarBitmap;
+                    p.Memo = f.Memo;
+                }
+                if (p.AvatarBitmap == null && !string.IsNullOrWhiteSpace(p.AvatarThumbnailUrl))
+                {
+                    InstancePlayerItem cap = p;
+                    _imageCache.LoadInto(cap.AvatarThumbnailUrl, _config, bmp => cap.AvatarBitmap = bmp);
+                }
+                InstancePlayers.Add(p);
+            }
+            CurrentInstanceCapacityText = $"{InstancePlayers.Count} / 32";
+            OnPropertyChanged(nameof(CurrentInstancePlayerCount));
+            OnPropertyChanged(nameof(CurrentInstanceFriendCount));
+            UpdateLocalDiscordFromState();
+            await EvaluateAutoChangeStatusAsync();
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally { IsLoading = false; }
+    }
+
+    private async Task EvaluateAutoChangeStatusAsync()
+    {
+        // Never mutate VRChat status when not actually in a live instance (prevents 0-player false "alone" trigger).
+        if (!AutoStatusEnabled || CurrentUser == null || !_config.IsConfigured || !HasCurrentInstanceWorld || InstancePlayers.Count <= 0)
+            return;
+        int othersCount = Math.Max(0, InstancePlayers.Count - 1);
+        string desired = othersCount == 0
+            ? AutoStatusAloneTarget
+            : (InstancePlayers.Count >= AutoStatusPlayerThreshold ? AutoStatusBusyTarget : string.Empty);
+        if (string.IsNullOrWhiteSpace(desired) || string.Equals(CurrentUser.Status, desired, StringComparison.OrdinalIgnoreCase))
+            return;
+        try
+        {
+            bool ok = await _cloud.UpdateOwnVrchatStatusAsync(_config, CurrentUser.UserId, desired, CurrentUser.StatusDescription, _lifeCts.Token);
+            if (ok)
+            {
+                CurrentUser.Status = desired;
+                OwnStatusSelection = desired;
+                OnPropertyChanged(nameof(CurrentUser));
+                OnPropertyChanged(nameof(CurrentUserStatusColorHex));
+                GlobalStatusMessage = $"已根据自动状态规则切换为：{desired}";
+            }
+        }
+        catch { /* non-fatal auto status attempt */ }
+    }
+
+    [RelayCommand]
+    public async Task LoadMissingFriendDetailsAsync()
+    {
+        if (!_config.IsConfigured)
+        {
+            RebuildFilteredFriendTable();
+            return;
+        }
+        IsLoading = true;
+        try
+        {
+            var missing = AllFriends
+                .Where(f => !string.IsNullOrWhiteSpace(f.UserId) && (string.IsNullOrWhiteSpace(f.DateJoined) || string.IsNullOrWhiteSpace(f.LanguagesLabel)))
+                .Take(20)
+                .ToList();
+            int updated = 0;
+            foreach (FriendItem f in missing)
+            {
+                JObject? profile = await _cloud.FetchUserPublicProfileAsync(_config, f.UserId, _lifeCts.Token);
+                if (profile == null) continue;
+                f.DateJoined = profile.Value<string>("date_joined") ?? f.DateJoined;
+                f.Bio = profile.Value<string>("bio") ?? f.Bio;
+                string[] tags = profile["tags"]?.Values<string>().Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToArray() ?? Array.Empty<string>();
+                string langs = string.Join(", ", tags
+                    .Where(t => t.StartsWith("language_", StringComparison.OrdinalIgnoreCase))
+                    .Select(t => t["language_".Length..].ToUpperInvariant())
+                    .Take(3));
+                if (!string.IsNullOrWhiteSpace(langs)) f.LanguagesLabel = langs;
+                updated++;
+            }
+            RebuildFilteredFriendTable();
+            GlobalStatusMessage = updated > 0 ? $"已从 VRChat 补全 {updated} 位好友的缺失资料" : "好友资料已为最新";
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally { IsLoading = false; }
+    }
+
+    [RelayCommand]
+    public async Task ExecuteSearchAsync()
+    {
+        SearchPageIndex = 0;
+        await ExecuteSearchPageAsync();
+    }
+
+    [RelayCommand]
+    public async Task LoadFavoritesAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var rows = await _cloud.FetchCloudFavoritesAsync(_config, _lifeCts.Token);
+            FavoriteItems.Clear();
+            foreach (var r in rows)
+            {
+                FavoriteItems.Add(r);
+                if (!string.IsNullOrWhiteSpace(r.ThumbnailUrl))
+                {
+                    FavoriteCardItem cap = r;
+                    _imageCache.LoadInto(cap.ThumbnailUrl, _config, bmp => cap.ThumbnailBitmap = bmp);
+                }
+            }
+            RebuildFavoritesSplitView();
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally { IsLoading = false; }
+    }
+
+    [RelayCommand]
+    public async Task LoadMyAvatarsAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var rows = await _cloud.FetchOwnAvatarsAsync(_config, CurrentUser?.CurrentAvatarId ?? string.Empty, _lifeCts.Token);
+            MyAvatars.Clear();
+            foreach (var a in rows)
+            {
+                MyAvatars.Add(a);
+                if (!string.IsNullOrWhiteSpace(a.ThumbnailUrl))
+                {
+                    AvatarCardItem cap = a;
+                    _imageCache.LoadInto(cap.ThumbnailUrl, _config, bmp => cap.ThumbnailBitmap = bmp);
+                }
+            }
+            RebuildFilteredMyAvatars();
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally { IsLoading = false; }
+    }
+
+    [RelayCommand]
+    public async Task SelectAvatarAsync(AvatarCardItem? avatar)
+    {
+        if (avatar == null) return;
+        try
+        {
+            bool ok = await _cloud.SelectVrchatAvatarAsync(_config, avatar.Id, _lifeCts.Token);
+            if (ok)
+            {
+                foreach (var a in MyAvatars) a.IsCurrent = a.Id == avatar.Id;
+                if (CurrentUser != null) CurrentUser.CurrentAvatarId = avatar.Id;
+                GlobalStatusMessage = $"已切换模型：{avatar.Name}";
+            }
+            else
+            {
+                GlobalErrorMessage = "切换模型失败，请确认已登录 VRChat。";
+            }
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+    }
+
+    [RelayCommand]
+    public async Task LoadFriendLogAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var rows = await _cloud.FetchFriendLogHistoryAsync(_config, 150, _lifeCts.Token);
+            FriendLogEntries.Clear();
+            foreach (var r in rows) FriendLogEntries.Add(r);
+            RebuildFilteredFriendLog();
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally { IsLoading = false; }
+    }
+
+    [RelayCommand]
+    public async Task LoadModerationAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var rows = await _cloud.FetchModerationListAsync(_config, CurrentUser?.UserId, _lifeCts.Token);
+            ModerationEntries.Clear();
+            foreach (var r in rows) ModerationEntries.Add(r);
+            RebuildFilteredModeration();
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally { IsLoading = false; }
+    }
+
+    [RelayCommand]
+    public async Task LoadNotificationsAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var rows = await _cloud.FetchCloudNotificationsAsync(_config, 100, _lifeCts.Token);
+            Notifications.Clear();
+            foreach (var r in rows)
+            {
+                Notifications.Add(r);
+                if (!string.IsNullOrWhiteSpace(r.ImageUrl))
+                {
+                    NotificationRowItem cap = r;
+                    _imageCache.LoadInto(cap.ImageUrl, _config, bmp => cap.CoverBitmap = bmp);
+                }
+            }
+            RebuildFilteredNotifications();
+            CheckIncomingRequestNotifications(rows);
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally { IsLoading = false; }
+    }
+
+    private void CheckIncomingRequestNotifications(IEnumerable<NotificationRowItem> rows)
+    {
+        var list = rows.ToList();
+        if (!_hasHydratedInitialNotifSet)
+        {
+            foreach (var n in list) _seenNotificationIds.Add(n.Id);
+            _hasHydratedInitialNotifSet = true;
+            return;
+        }
+        var fresh = list.Where(n => !string.IsNullOrWhiteSpace(n.Id) && !_seenNotificationIds.Contains(n.Id)).ToList();
+        foreach (var n in fresh) _seenNotificationIds.Add(n.Id);
+        if (fresh.Count > 0)
+        {
+            NotificationRowItem first = fresh[0];
+            EmitDesktopNotificationAlert("request", $"新通知提醒：{first.SenderUsername}（{first.TypeLabelZh}）");
+        }
+    }
+
+    [RelayCommand]
+    public async Task AcceptFriendRequestAsync(NotificationRowItem? notif)
+    {
+        if (notif == null || !notif.CanAcceptFriend) return;
+        try
+        {
+            var (status, _, _) = await _cloud.ExecuteVrchatApiAsync(
+                _config,
+                $"https://api.vrchat.cloud/api/1/auth/user/notifications/{Uri.EscapeDataString(notif.Id)}/accept",
+                "PUT",
+                new { },
+                ct: _lifeCts.Token);
+            if (status >= 200 && status < 300)
+            {
+                Notifications.Remove(notif);
+                RebuildFilteredNotifications();
+                GlobalStatusMessage = $"已通过好友请求：{notif.SenderUsername}";
+            }
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+    }
+
+    [RelayCommand]
+    public async Task LoadChartsAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var hotTask = _cloud.FetchHotWorldsAsync(_config, HotWorldsDays, _lifeCts.Token);
+            var actTask = _cloud.FetchTodayInstanceActivityAsync(_config, SelectedActivityDate, _lifeCts.Token);
+            await Task.WhenAll(hotTask, actTask);
+            HotWorlds.Clear();
+            foreach (var h in hotTask.Result) HotWorlds.Add(h);
+            TodayActivitySlices.Clear();
+            foreach (var s in actTask.Result) TodayActivitySlices.Add(s);
+            RebuildChartsDerivedViews();
+            RebuildMutualFriendStats();
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally { IsLoading = false; }
+    }
+
+    [RelayCommand]
+    public async Task LoadGalleryAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            if (IsGalleryCloudSubTab)
+            {
+                var rows = await _cloud.FetchCloudScreenshotsAsync(_config, 60, _lifeCts.Token);
+                CloudScreenshots.Clear();
+                foreach (var s in rows)
+                {
+                    CloudScreenshots.Add(s);
+                    if (!string.IsNullOrWhiteSpace(s.ImageUrl))
+                    {
+                        CloudScreenshotItem cap = s;
+                        _imageCache.LoadInto(cap.ImageUrl, _config, bmp => cap.ImageBitmap = bmp);
+                    }
+                }
+                RebuildGalleryDateGroups();
+            }
+            else
+            {
+                await LoadGallerySubTabAsync();
+            }
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally { IsLoading = false; }
+    }
+
+    [RelayCommand]
+    public async Task SendOscChatAsync()
+    {
+        string text = (OscInputText ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(text)) return;
+        string translated = text;
+        bool useCloudTranslate = OscAutoTranslate
+            && !string.Equals(OscTranslationProvider, "none", StringComparison.OrdinalIgnoreCase)
+            && _config.IsConfigured;
+        if (useCloudTranslate)
+        {
+            try
+            {
+                translated = await _cloud.TranslateTextViaWorkersAiAsync(_config, text, OscTargetLang, OscSourceLang, _lifeCts.Token);
+            }
+            catch (CloudUnauthorizedException uex)
+            {
+                HandleCloudUnauthorized(uex.Message);
+                return;
+            }
+            catch (Exception ex)
+            {
+                GlobalErrorMessage = $"翻译失败（将发送原文）：{FormatFriendlyError(ex)}";
+            }
+        }
+
+        string outgoing = text;
+        if (useCloudTranslate && !string.Equals(translated, text, StringComparison.Ordinal))
+        {
+            outgoing = OscDisplayFormat switch
+            {
+                "translated_only" => translated,
+                "source_first" => $"{text} ({translated})",
+                _ => $"{translated} ({text})"
+            };
+        }
+
+        try
+        {
+            byte[] packet = OscProtocol.BuildChatboxInputPacket(outgoing, immediate: true, playSfx: OscPlaySfx);
+            using var udp = new UdpClient();
+            await udp.SendAsync(packet, packet.Length, "127.0.0.1", Math.Clamp(OscSendPort, 1024, 65535));
+            OscMessages.Insert(0, new OscChatMessageItem
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
+                Direction = "out",
+                SourceText = text,
+                TranslatedText = translated,
+                TargetLang = OscTargetLang
+            });
+            OscInputText = string.Empty;
+            GlobalStatusMessage = $"已通过本机 UDP {OscSendPort} 发送至 VRChat 聊天框";
+        }
+        catch (Exception ex)
+        {
+            HandleCloudOrGeneralError(ex);
+        }
+    }
+
+    [RelayCommand]
+    public async Task LoadCloudHubAsync()
+    {
+        if (!_config.IsConfigured) return;
+        try
+        {
+            var (devices, quotas) = await _cloud.FetchCloudHubStatusAsync(_config, _lifeCts.Token);
+            CloudDevices.Clear();
+            foreach (var d in devices) CloudDevices.Add(d);
+            CloudDbQuotas.Clear();
+            foreach (var q in quotas) CloudDbQuotas.Add(q);
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+    }
+
+    // --- Native Actions ---
+    [RelayCommand]
+    public void JoinLocationInVrchat(string? location)
+    {
+        if (string.IsNullOrWhiteSpace(location) || !location.StartsWith("wrld_", StringComparison.Ordinal)) return;
+        string uri = $"vrchat://launch?ref=vrcx.app&id={location}&attach=1";
+        var (ok, msg) = _nativeEngine.LaunchVrchat(uri, desktopMode: false, extraLaunchArgs: _config.VrchatLaunchOptions);
+        GlobalStatusMessage = ok ? msg : $"启动失败：{msg}";
+    }
+
+    [RelayCommand]
+    public void JoinLocationDesktopMode(string? location)
+    {
+        if (string.IsNullOrWhiteSpace(location) || !location.StartsWith("wrld_", StringComparison.Ordinal)) return;
+        string uri = $"vrchat://launch?ref=vrcx.app&id={location}";
+        var (ok, msg) = _nativeEngine.LaunchVrchat(uri, desktopMode: true, extraLaunchArgs: _config.VrchatLaunchOptions);
+        GlobalStatusMessage = ok ? msg : $"启动失败：{msg}";
+    }
+
+    [RelayCommand]
+    public void QuitVrchat()
+    {
+        var (_, closed) = _nativeEngine.QuitVrchat();
+        GlobalStatusMessage = closed > 0 ? $"已向 {closed} 个 VRChat 进程发送关闭信号" : "未检测到运行中的 VRChat";
+    }
+
+    [RelayCommand]
+    public void ClearAllLocalCache()
+    {
+        var (ok, msg, remaining) = _nativeEngine.ClearVrchatCache("all", null, null);
+        LocalCacheSizeText = CloudDbQuotaItem.FormatBytes(remaining);
+        GlobalStatusMessage = ok ? $"本机 VRChat 缓存已清理（剩余 {LocalCacheSizeText}）" : msg;
+    }
+
+    [RelayCommand]
+    public void OpenLocalFolder(string kind)
+    {
+        var (ok, path, msg) = _nativeEngine.OpenLocalFolder(kind);
+        GlobalStatusMessage = ok ? $"已打开：{path}" : msg;
+    }
+
+    [RelayCommand]
+    public async Task UpdateOwnStatusAsync()
+    {
+        if (CurrentUser == null) return;
+        try
+        {
+            bool ok = await _cloud.UpdateOwnVrchatStatusAsync(_config, CurrentUser.UserId, OwnStatusSelection, OwnStatusDescInput, _lifeCts.Token);
+            if (ok)
+            {
+                CurrentUser.Status = OwnStatusSelection;
+                CurrentUser.StatusDescription = OwnStatusDescInput;
+                OnPropertyChanged(nameof(CurrentUser));
+                OnPropertyChanged(nameof(CurrentUserStatusColorHex));
+                GlobalStatusMessage = "VRChat 在线状态已更新";
+            }
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+    }
+
+    [RelayCommand]
+    public void OpenConnectionDialog() => RequestOpenConnectionDialog?.Invoke();
+
+    [RelayCommand]
+    public void OpenVrcLoginDialog() => RequestOpenVrcLoginDialog?.Invoke();
+
+    [RelayCommand]
+    public void OpenUserDetail(FriendItem? friend)
+    {
+        if (friend != null) RequestOpenUserDetail?.Invoke(friend);
+    }
+
+    [RelayCommand]
+    public void ToggleFriendsSidebar() => IsFriendsSidebarOpen = !IsFriendsSidebarOpen;
+
+    [RelayCommand]
+    public void ToggleLeftSidebar() => IsSidebarCollapsed = !IsSidebarCollapsed;
+
+    [RelayCommand]
+    public void ToggleEditorialAuxiliary() => IsEditorialAuxiliaryOpen = !IsEditorialAuxiliaryOpen;
+
+    [RelayCommand]
+    public void ToggleLookbookSalon() => IsLookbookSalonOpen = !IsLookbookSalonOpen;
+
+    [RelayCommand]
+    public void CloseLookbookSalon() => IsLookbookSalonOpen = false;
+
+    [RelayCommand]
+    public void SetSidebarTab(string tab) => SidebarActiveTab = string.Equals(tab, "groups", StringComparison.OrdinalIgnoreCase) ? "groups" : "friends";
+
+    public void SetSyncMode(string mode)
+    {
+        DesktopConfig snapshot;
+        lock (_configSaveLock)
+        {
+            DesktopConfig cfg = _configStore.LoadConfig();
+            cfg.SyncMode = DesktopSyncModes.Normalize(mode);
+            _configStore.SaveConfig(cfg);
+            _config = cfg;
+            IsBackgroundSyncMode = cfg.EffectiveSyncMode == DesktopSyncModes.BackgroundAutoStart;
+            snapshot = cfg.Clone();
+        }
+        _ = Task.Run(() =>
+        {
+            try { _pluginManager.ApplySyncMode(snapshot, forceRestart: true); } catch { /* ignore */ }
+            ProbeLocalHardwareAndPlugin();
+        });
+        GlobalStatusMessage = IsBackgroundSyncMode
+            ? "已切换为模式 2：后台同步插件开机自启"
+            : "已切换为模式 1：仅开启软件后同步";
+    }
+
+    public async Task ApplySavedConnectionConfigAsync(DesktopConfig updated)
+    {
+        lock (_configSaveLock)
+        {
+            _configStore.SaveConfig(updated);
+            HydrateFromConfig(updated);
+        }
+        _cloud.RefreshProxy(updated);
+        _imageCache.RefreshProxy(updated);
+        IsCloudAuthenticated = true;
+        IsCloudConnected = true;
+        DesktopConfig snapshot = updated.Clone();
+        await Task.Run(() =>
+        {
+            try
+            {
+                _pluginManager.ApplySyncMode(snapshot, forceRestart: true);
+                _pluginManager.SignalConfigReload();
+            }
+            catch { /* ignore */ }
+        });
+        ProbeLocalHardwareAndPlugin();
+
+        CurrentUserProfile? user;
+        try
+        {
+            user = await _cloud.FetchCurrentVrchatUserAsync(_config, _lifeCts.Token);
+        }
+        catch (Exception ex)
+        {
+            HandleCloudOrGeneralError(ex);
+            return;
+        }
+        if (user == null)
+        {
+            IsVrchatLoggedIn = false;
+            return;
+        }
+        ApplyCurrentUser(user);
+        IsVrchatLoggedIn = true;
+        RssSnapshotBundle? cached = _cloud.TryLoadLocalCachedRssSnapshot();
+        if (cached != null) ApplyRssSnapshot(cached);
+        await RefreshAllInitialDataAsync();
+    }
+
+    public async Task SaveFriendMemoAsync(FriendItem friend, string newMemo)
+    {
+        await _cloud.SaveUserMemoAsync(_config, friend.UserId, newMemo, _lifeCts.Token);
+        friend.Memo = newMemo;
+        _userMemos[friend.UserId] = newMemo;
+        GlobalStatusMessage = $"已保存 {friend.DisplayName} 的云端备注";
+    }
+
+    private void ProbeLocalHardwareAndPlugin(bool forceCacheScan = false)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+        // Single-flight background probe: never scan Cache-WindowsPlayer or enumerate processes on the UI thread.
+        if (Interlocked.CompareExchange(ref _probeInFlight, 1, 0) != 0)
+        {
+            return;
+        }
+
+        CancellationToken ct = _lifeCts.Token;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (ct.IsCancellationRequested || Volatile.Read(ref _disposed) != 0) return;
+                JObject st = _nativeEngine.ProbeLocalGameState(forceCacheScan, ct);
+                if (ct.IsCancellationRequested || Volatile.Read(ref _disposed) != 0) return;
+
+                bool vrcRunning = st.Value<bool?>("vrcRunning") == true;
+                bool steamRunning = st.Value<bool?>("steamVrRunning") == true;
+                long cacheBytes = st.Value<long?>("cacheSizeBytes") ?? 0;
+                string cacheSizeText = CloudDbQuotaItem.FormatBytes(cacheBytes);
+                string cacheLocation = st.Value<string>("cacheLocation") ?? string.Empty;
+
+                bool pluginRunning = _pluginManager.IsPluginRunning();
+                bool pluginAutoStart = _pluginManager.IsAutoStartRegistered();
+                SyncPluginRuntimeStatus pStatus = _configStore.LoadPluginStatus();
+
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (Volatile.Read(ref _disposed) != 0) return;
+                    VrcRunning = vrcRunning;
+                    SteamVrRunning = steamRunning;
+                    LocalCacheSizeText = cacheSizeText;
+                    LocalCacheLocation = cacheLocation;
+                    PluginRunning = pluginRunning;
+                    PluginAutoStartRegistered = pluginAutoStart;
+
+                    if (!string.IsNullOrWhiteSpace(pStatus.LastUploadAt))
+                    {
+                        LastUploadAtText = FeedEntryItem.FormatShortTime(pStatus.LastUploadAt);
+                    }
+                    if (!string.IsNullOrWhiteSpace(pStatus.DeviceName))
+                    {
+                        DeviceNameDisplay = pStatus.DeviceName;
+                    }
+                    if (pStatus.RssCachedChunks > 0)
+                    {
+                        RssCachedChunksCount = pStatus.RssCachedChunks;
+                    }
+                    UpdateLocalDiscordFromState();
+                });
+            }
+            catch { /* ignore transient probe errors */ }
+            finally
+            {
+                Interlocked.Exchange(ref _probeInFlight, 0);
+            }
+        });
+    }
+
+    private void UpdateLocalDiscordFromState()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+        bool active = DiscordRpcEnabled && VrcRunning;
+        bool isPrivate = string.Equals(CurrentInstanceLocation, "private", StringComparison.OrdinalIgnoreCase);
+        string details = (DiscordHidePrivateWorld && isPrivate)
+            ? "Private World"
+            : (string.IsNullOrWhiteSpace(CurrentInstanceWorldName) ? "VRChat" : CurrentInstanceWorldName);
+        int playerCount = InstancePlayers.Count;
+        var payload = new JObject
+        {
+            ["active"] = active,
+            ["details"] = details,
+            ["stateText"] = playerCount > 0 ? $"In Room ({playerCount} players)" : "Playing VRChat",
+            ["largeImage"] = "vrcx",
+            ["largeText"] = "VRCX Cloud Desktop",
+            ["partySize"] = playerCount,
+            ["partyMax"] = Math.Max(playerCount, 16)
+        };
+        _ = Task.Run(() =>
+        {
+            if (Volatile.Read(ref _disposed) != 0) return;
+            try
+            {
+                _nativeEngine.UpdateLocalDiscordPresence(payload);
+            }
+            catch { /* ignore */ }
+        });
+    }
+
+    private void UpdateClocksAndUptime()
+    {
+        DateTimeOffset now = DateTimeOffset.Now;
+        ClockLocalText = Use24HourClock ? now.ToString("HH:mm:ss") : now.ToString("hh:mm:ss tt");
+        ClockUtcText = "UTC " + now.UtcDateTime.ToString("HH:mm");
+
+        TimeSpan session = DateTimeOffset.UtcNow - _sessionStartUtc;
+        SessionUptimeText = FormatSpan(session);
+
+        long totalSecs = _totalUptimeBaseSeconds;
+        if (_totalUptimeSyncedAt > DateTimeOffset.MinValue)
+        {
+            totalSecs += (long)(DateTimeOffset.UtcNow - _totalUptimeSyncedAt).TotalSeconds;
+        }
+        else
+        {
+            totalSecs = (long)session.TotalSeconds;
+        }
+        TotalUptimeText = FormatSpan(TimeSpan.FromSeconds(Math.Max(0, totalSecs)));
+    }
+
+    private static string FormatSpan(TimeSpan ts)
+    {
+        int totalHours = (int)ts.TotalHours;
+        return $"{totalHours:00}:{ts.Minutes:00}:{ts.Seconds:00}";
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+        try { _cloud.UnauthorizedResponseDetected -= _cloudUnauthorizedHandler; } catch { /* ignore */ }
+        try { _clockTimer.Stop(); _clockTimer.Tick -= _clockTickHandler; } catch { /* ignore */ }
+        try { _probeTimer.Stop(); _probeTimer.Tick -= _probeTickHandler; } catch { /* ignore */ }
+        try { _rssTimer.Stop(); _rssTimer.Tick -= _rssTickHandler; } catch { /* ignore */ }
+        CancellationTokenSource? pendingSave = Interlocked.Exchange(ref _brightnessSaveCts, null);
+        if (pendingSave != null)
+        {
+            try { pendingSave.Cancel(); } catch { /* ignore */ }
+            try { pendingSave.Dispose(); } catch { /* ignore */ }
+        }
+        try { _lifeCts.Cancel(); } catch { /* ignore */ }
+        try { _lifeCts.Dispose(); } catch { /* ignore */ }
+    }
+}

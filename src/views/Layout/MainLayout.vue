@@ -159,7 +159,7 @@
 </template>
 
 <script setup>
-    import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+    import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
     import { storeToRefs } from 'pinia';
     import { useRouter } from 'vue-router';
     import { useI18n } from 'vue-i18n';
@@ -182,10 +182,8 @@
     import GlobalToolsDialogs from '../Tools/components/GlobalToolsDialogs.vue';
     import GroupEditDialog from '../../components/dialogs/GroupDialog/GroupEditDialog.vue';
     import GroupEventEditDialog from '../../components/dialogs/GroupDialog/GroupEventEditDialog.vue';
-    import ArchiveLayout from './ArchiveLayout.vue';
     import InventoryBundleDialog from '../../components/dialogs/InventoryBundleDialog.vue';
     import InviteGroupDialog from '../../components/dialogs/InviteGroupDialog.vue';
-    import LookbookLayout from './LookbookLayout.vue';
     import LaunchDialog from '../../components/dialogs/LaunchDialog.vue';
     import LaunchOptionsDialog from '../Settings/dialogs/LaunchOptionsDialog.vue';
     import MainDialogContainer from '../../components/dialogs/MainDialogContainer.vue';
@@ -199,6 +197,23 @@
     import WorldImportDialog from '../Favorites/dialogs/WorldImportDialog.vue';
     import WhatsNewDialog from '../../components/onboarding/WhatsNewDialog.vue';
     import SpotlightDialog from '../../components/onboarding/SpotlightDialog.vue';
+
+    import { isChunkLoadError, recoverFromChunkLoadError } from '../../plugins/router';
+
+    function createThemeLayoutAsync(loader) {
+        return defineAsyncComponent({
+            loader,
+            onError(error, _retry, fail) {
+                if (isChunkLoadError(error)) {
+                    recoverFromChunkLoadError();
+                }
+                fail();
+            }
+        });
+    }
+
+    const ArchiveLayout = createThemeLayoutAsync(() => import('./ArchiveLayout.vue'));
+    const LookbookLayout = createThemeLayoutAsync(() => import('./LookbookLayout.vue'));
 
     const router = useRouter();
     const { t } = useI18n();

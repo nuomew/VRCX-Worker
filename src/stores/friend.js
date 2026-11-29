@@ -18,7 +18,9 @@ import { updateFriendship, runUpdateFriendshipsFlow } from '../coordinators/frie
 import { applyUser } from '../coordinators/userCoordinator';
 import { AppDebug } from '../services/appConfig';
 import { createHistoryDateController, resolveHistoryPageBatchSize } from '../composables/useHistoryDateNavigation';
-import { database } from '../services/database';
+import { database, dbVars } from '../services/database';
+import { cloudState, isTwoFactorFallbackActive } from '../ipc-web/cloudState';
+import { hydrateHistoryTableFromSwr, writeCachedTablePage } from '../ipc-web/webSwrCache';
 import { useAppearanceSettingsStore } from './settings/appearance';
 import { useFavoriteStore } from './favorite';
 import { useGeneralSettingsStore } from './settings/general';
@@ -718,7 +720,9 @@ export const useFriendStore = defineStore('Friend', () => {
             ctx.name = ref.name;
         }
         friends.set(id, ctx);
-        watchState.isLoggedIn = true;
+        if (!isTwoFactorFallbackActive() && userStore.currentUser?.id) {
+            watchState.isLoggedIn = true;
+        }
         // Startup fill flow:
         //
         // login
@@ -1197,6 +1201,9 @@ export const useFriendStore = defineStore('Friend', () => {
         friendLogTable.value.loading = true;
         friendLogTable.value.loadingMore = false;
         friendLogTable.value.historyExpanded = false;
+        const isWebMode = typeof WEB !== 'undefined' && WEB;
+        let swrEligible = false;
+        let swrSignature = '';
         try {
             await friendFiltersReady;
             if (epoch !== friendLogLoadEpoch) return;
@@ -1204,6 +1211,33 @@ export const useFriendStore = defineStore('Friend', () => {
             const pageSize = getFriendLogCloudPageSize();
             const supportsCursor = Boolean(database.supportsHistoryCursorPagination);
             const supportsDateNav = Boolean(friendLogDateNav.enabled.value);
+            const defaultNavMode = friendLogDateNav.allowAllMode ? 'all' : 'day';
+            swrEligible = Boolean(
+                isWebMode &&
+                    cloudState.authenticated &&
+                    watchState.isLoggedIn &&
+                    dbVars.userId &&
+                    !friendLogTable.value.dateFrom &&
+                    !friendLogTable.value.dateTo &&
+                    (!supportsDateNav ||
+                        (!friendLogDateNav.initialized.value && friendLogDateNav.mode.value === defaultNavMode))
+            );
+            if (swrEligible) {
+                swrSignature = `${dbVars.userId}|${friendLogDateNav.mode.value}|${pageSize}|${JSON.stringify(filterParams)}`;
+                await hydrateHistoryTableFromSwr({
+                    subject: cloudState.subject,
+                    tableName: 'friendlog',
+                    signature: swrSignature,
+                    isStaleEpoch: () => epoch !== friendLogLoadEpoch,
+                    onHit: (cached) => {
+                        friendLogTable.value.data = cached.rows;
+                        friendLogTable.value.hasMore = cached.hasMore;
+                        friendLogTable.value.historyExpanded = cached.historyExpanded;
+                        friendLogTable.value.loading = false;
+                    }
+                });
+                if (epoch !== friendLogLoadEpoch) return;
+            }
             if (supportsDateNav) {
                 const bounds = await friendLogDateNav.ensureInitialized();
                 if (epoch !== friendLogLoadEpoch) return;
@@ -1213,6 +1247,13 @@ export const useFriendStore = defineStore('Friend', () => {
                     friendLogTable.value.data = [];
                     friendLogTable.value.hasMore = false;
                     friendLogTable.value.historyExpanded = false;
+                    if (swrEligible && watchState.isLoggedIn && cloudState.authenticated && dbVars.userId) {
+                        void writeCachedTablePage(cloudState.subject, 'friendlog', swrSignature, {
+                            rows: [],
+                            hasMore: false,
+                            historyExpanded: false
+                        });
+                    }
                     return;
                 }
             }
@@ -1254,6 +1295,19 @@ export const useFriendStore = defineStore('Friend', () => {
             friendLogTable.value.data = list;
             friendLogTable.value.historyExpanded = Boolean(supportsDateNav && (dateFrom || dateTo));
             friendLogTable.value.hasMore = hasMore;
+            if (
+                swrEligible &&
+                (list.length > 0 || !hasMore) &&
+                watchState.isLoggedIn &&
+                cloudState.authenticated &&
+                dbVars.userId
+            ) {
+                void writeCachedTablePage(cloudState.subject, 'friendlog', swrSignature, {
+                    rows: list,
+                    hasMore,
+                    historyExpanded: friendLogTable.value.historyExpanded
+                });
+            }
         } catch (err) {
             console.warn('[friend] Failed to init friend log history table:', err);
         } finally {

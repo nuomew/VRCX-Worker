@@ -25,7 +25,14 @@ import { watchState } from '../services/watchState';
 
 import configRepository from '../services/config';
 import { bootstrapCache } from '../ipc-web/bootstrapCache.js';
-import { cloudState } from '../ipc-web/cloudState.js';
+import {
+    bumpAuthSessionEpoch,
+    cloudState,
+    setSwrSessionRevalidating,
+    setTwoFactorFallbackActive
+} from '../ipc-web/cloudState.js';
+import { clearUserScopedSwrCache, readCachedSessionUser } from '../ipc-web/webSwrCache.js';
+import { resetCloudDatabaseState } from '../services/database/cloud/index.js';
 import security from '../services/security';
 import webApiService from '../services/webapi';
 
@@ -90,6 +97,7 @@ export const useAuthStore = defineStore('Auth', () => {
         Boolean(isWebRuntime && cloudState.authenticated && initialWebLastUser && initialWebLastUser !== 'undefined')
     );
     let restoringSessionGuardTimer = null;
+    let lastLoginGreetingUserId = '';
 
     function clearRestoringSessionGuard() {
         if (restoringSessionGuardTimer) {
@@ -116,17 +124,24 @@ export const useAuthStore = defineStore('Auth', () => {
         [() => watchState.isLoggedIn, () => userStore.currentUser],
         ([isLoggedIn, currentUser]) => {
             twoFactorAuthDialogVisible.value = false;
-            if (isLoggedIn) {
-                setRestoringSession(false);
-                resetLoginNetworkIssueHintState();
-                updateStoredUser(currentUser);
-                new Noty({
-                    type: 'success',
-                    text: t('message.auth.login_greeting', {
-                        name: `<strong>${escapeTag(currentUser.displayName)}</strong>`
-                    })
-                }).show();
+            if (!isLoggedIn) {
+                lastLoginGreetingUserId = '';
+                return;
             }
+            setRestoringSession(false);
+            resetLoginNetworkIssueHintState();
+            updateStoredUser(currentUser);
+            const uid = currentUser?.id || '';
+            if (uid && lastLoginGreetingUserId === uid) {
+                return;
+            }
+            lastLoginGreetingUserId = uid;
+            new Noty({
+                type: 'success',
+                text: t('message.auth.login_greeting', {
+                    name: `<strong>${escapeTag(currentUser.displayName)}</strong>`
+                })
+            }).show();
         },
         { flush: 'sync' }
     );
@@ -220,6 +235,39 @@ export const useAuthStore = defineStore('Auth', () => {
                 AppDebug.endpointDomain = user.loginParams.endpoint;
                 AppDebug.websocketDomain = user.loginParams.websocket;
             }
+            if (isWeb && cloudState.authenticated && !generalSettingsStore.autoLoginDelayEnabled) {
+                const cachedUser = await readCachedSessionUser(cloudState.subject, lastUser);
+                if (cachedUser?.id) {
+                    setTwoFactorFallbackActive(false);
+                    setSwrSessionRevalidating(true);
+                    setRestoringSession(false);
+                    runLoginSuccessFlow(cachedUser, { fromSwrCache: true });
+                    // Revalidate real VRChat session & config asynchronously without blocking UI mount.
+                    void (async () => {
+                        try {
+                            const [, userRes] = await Promise.allSettled([authRequest.getConfig(), getCurrentUser()]);
+                            if (userRes.status === 'rejected') {
+                                throw userRes.reason;
+                            }
+                            if (watchState.isLoggedIn && userStore.currentUser?.id) {
+                                await updateStoredUser(userStore.currentUser);
+                            }
+                        } catch (err) {
+                            const status = Number(err?.status ?? 0);
+                            if (status === 401) {
+                                await runLogoutFlow({ silent: true, clearCookies: false });
+                                setRestoringSession(false);
+                                return;
+                            }
+                            updateLoopStore.setNextCurrentUserRefresh(60); // 1min
+                            console.error(err);
+                        } finally {
+                            setSwrSessionRevalidating(false);
+                        }
+                    })();
+                    return;
+                }
+            }
             if (isWeb) {
                 setRestoringSession(true);
             }
@@ -227,12 +275,20 @@ export const useAuthStore = defineStore('Auth', () => {
             // login at startup
             loginForm.value.loading = true;
             try {
-                await authRequest.getConfig();
-                try {
-                    await getCurrentUser();
-                } catch (err) {
-                    updateLoopStore.setNextCurrentUserRefresh(60); // 1min
-                    console.error(err);
+                if (isWeb) {
+                    const [, userResult] = await Promise.allSettled([authRequest.getConfig(), getCurrentUser()]);
+                    if (userResult.status === 'rejected') {
+                        updateLoopStore.setNextCurrentUserRefresh(60); // 1min
+                        console.error(userResult.reason);
+                    }
+                } else {
+                    await authRequest.getConfig();
+                    try {
+                        await getCurrentUser();
+                    } catch (err) {
+                        updateLoopStore.setNextCurrentUserRefresh(60); // 1min
+                        console.error(err);
+                    }
                 }
             } finally {
                 loginForm.value.loading = false;
@@ -969,14 +1025,35 @@ export const useAuthStore = defineStore('Auth', () => {
     /**
      * @param json
      */
-    function handleCurrentUserUpdate(json) {
-        if (json.requiresTwoFactorAuth && json.requiresTwoFactorAuth.includes('emailOtp')) {
-            promptEmailOTP();
-        } else if (json.requiresTwoFactorAuth) {
-            promptTOTP();
-        } else {
-            runLoginSuccessFlow(json);
+    async function handleCurrentUserUpdate(json) {
+        if (json.requiresTwoFactorAuth) {
+            setTwoFactorFallbackActive(true);
+            bumpAuthSessionEpoch();
+            if (watchState.isLoggedIn) {
+                watchState.isLoggedIn = false;
+                watchState.isFriendsLoaded = false;
+                watchState.isFavoritesLoaded = false;
+                if (typeof WEB !== 'undefined' && WEB) {
+                    resetCloudDatabaseState({ clearUserVars: true });
+                    await clearUserScopedSwrCache();
+                }
+            }
+            if (json.requiresTwoFactorAuth.includes('emailOtp')) {
+                promptEmailOTP();
+            } else {
+                promptTOTP();
+            }
+            return;
         }
+        setTwoFactorFallbackActive(false);
+        const currentLoggedInId = userStore.currentUser?.id || '';
+        if (watchState.isLoggedIn && currentLoggedInId && json?.id && json.id !== currentLoggedInId) {
+            // Backend cookie switched to a different VRChat account than the browser SWR cache:
+            // wipe local memory & SWR state (preserving the active server cookie & keeping account switch clean),
+            // then run the full first-login initialization for the new user ID.
+            await runLogoutFlow({ silent: true, clearCookies: false, clearLastUser: false });
+        }
+        runLoginSuccessFlow(json);
     }
 
     async function handleAutoLogin() {

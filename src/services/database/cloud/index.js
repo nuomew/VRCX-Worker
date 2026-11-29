@@ -1,5 +1,10 @@
 import { cloudFetch, onCloudUnauthorized } from '../../../ipc-web/apiClient.js';
-import { bootstrapCache, scheduleStoragePatch } from '../../../ipc-web/bootstrapCache.js';
+import {
+    bootstrapCache,
+    clearBootstrapDomainDirty,
+    markBootstrapDomainDirty,
+    scheduleStoragePatch
+} from '../../../ipc-web/bootstrapCache.js';
 import { AppDebug } from '../../appConfig.js';
 import { applyBoopLegacyHandling } from '../../../shared/utils/notificationTransforms.js';
 
@@ -7,6 +12,8 @@ import { applyBoopLegacyHandling } from '../../../shared/utils/notificationTrans
  * Pure stateless cloud implementation of VRCX's `database` repository contract.
  * Active ONLY when `WEB === true`; desktop CEF/Electron builds continue using local SQLite untouched.
  */
+/** @type {Record<string, any> | null} */
+let activeDbVarsRef = null;
 const sessionWorldCache = new Map();
 const sessionAvatarCache = new Map();
 const WORLD_META_CACHE_STORAGE_KEY = 'cloud:worldMetaCache';
@@ -253,8 +260,14 @@ function resolveSuppressedGameLogRowId(entry, expectedType = '') {
 /**
  * Resets all module-scoped caches and pending batch queues on VRChat logout/account switch
  * so a newly logged-in account never sees or flushes stale state from the previous session.
+ *
+ * @param {{ clearUserVars?: boolean }} [options]
  */
-export function resetCloudDatabaseState() {
+export function resetCloudDatabaseState(options = {}) {
+    if (options?.clearUserVars && activeDbVarsRef) {
+        activeDbVarsRef.userId = '';
+        activeDbVarsRef.userPrefix = '';
+    }
     sessionWorldCache.clear();
     sessionAvatarCache.clear();
     worldMetaHydrated = false;
@@ -300,7 +313,7 @@ export function resetCloudDatabaseState() {
     tableSizesInflight = null;
 }
 
-onCloudUnauthorized(resetCloudDatabaseState);
+onCloudUnauthorized(() => resetCloudDatabaseState({ clearUserVars: true }));
 
 const TABLE_SIZES_REFRESH_COOLDOWN_MS = 3_000;
 let lastTableSizesFetchedAt = 0;
@@ -507,11 +520,20 @@ function flushUserProfileBatch(keepalive = false) {
     const entries = Array.from(pendingUserProfiles.values());
     pendingUserProfiles.clear();
     for (let i = 0; i < entries.length; i += 50) {
+        const chunk = entries.slice(i, i + 50);
         cloudFetch('/api/user-profiles', {
             method: 'PUT',
             keepalive,
-            json: { entries: entries.slice(i, i + 50) }
-        }).catch(() => {});
+            json: { entries: chunk }
+        })
+            .catch(() => {})
+            .finally(() => {
+                for (const item of chunk) {
+                    if (item?.userId) {
+                        clearBootstrapDomainDirty('userProfiles', item.userId);
+                    }
+                }
+            });
     }
 }
 
@@ -590,6 +612,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 }
 
 export function createCloudDatabase(dbVars) {
+    activeDbVarsRef = dbVars || null;
     return {
         supportsHistoryCursorPagination: true,
         supportsHistoryDateNavigation: true,
@@ -744,14 +767,24 @@ export function createCloudDatabase(dbVars) {
                 memo: entry.memo || ''
             };
             bootstrapCache.memos.set(next.userId, next);
-            await cloudFetch('/api/memos', {
-                method: 'PUT',
-                json: { kind: 'user', id: next.userId, editedAt: next.editedAt, memo: next.memo }
-            });
+            markBootstrapDomainDirty('memos', next.userId);
+            try {
+                await cloudFetch('/api/memos', {
+                    method: 'PUT',
+                    json: { kind: 'user', id: next.userId, editedAt: next.editedAt, memo: next.memo }
+                });
+            } finally {
+                clearBootstrapDomainDirty('memos', next.userId);
+            }
         },
         async deleteUserMemo(userId) {
             bootstrapCache.memos.delete(userId);
-            await cloudFetch(`/api/memos?kind=user&id=${encodeURIComponent(userId)}`, { method: 'DELETE' });
+            markBootstrapDomainDirty('memos', userId);
+            try {
+                await cloudFetch(`/api/memos?kind=user&id=${encodeURIComponent(userId)}`, { method: 'DELETE' });
+            } finally {
+                clearBootstrapDomainDirty('memos', userId);
+            }
         },
         async getWorldMemo(worldId) {
             return bootstrapCache.worldMemos.get(worldId) || { worldId: '', editedAt: '', memo: '' };
@@ -763,14 +796,24 @@ export function createCloudDatabase(dbVars) {
                 memo: entry.memo || ''
             };
             bootstrapCache.worldMemos.set(next.worldId, next);
-            await cloudFetch('/api/memos', {
-                method: 'PUT',
-                json: { kind: 'world', id: next.worldId, editedAt: next.editedAt, memo: next.memo }
-            });
+            markBootstrapDomainDirty('worldMemos', next.worldId);
+            try {
+                await cloudFetch('/api/memos', {
+                    method: 'PUT',
+                    json: { kind: 'world', id: next.worldId, editedAt: next.editedAt, memo: next.memo }
+                });
+            } finally {
+                clearBootstrapDomainDirty('worldMemos', next.worldId);
+            }
         },
         async deleteWorldMemo(worldId) {
             bootstrapCache.worldMemos.delete(worldId);
-            await cloudFetch(`/api/memos?kind=world&id=${encodeURIComponent(worldId)}`, { method: 'DELETE' });
+            markBootstrapDomainDirty('worldMemos', worldId);
+            try {
+                await cloudFetch(`/api/memos?kind=world&id=${encodeURIComponent(worldId)}`, { method: 'DELETE' });
+            } finally {
+                clearBootstrapDomainDirty('worldMemos', worldId);
+            }
         },
         async getAvatarMemoDB(avatarId) {
             return bootstrapCache.avatarMemos.get(avatarId) || { avatarId: '', editedAt: '', memo: '' };
@@ -782,14 +825,24 @@ export function createCloudDatabase(dbVars) {
                 memo: entry.memo || ''
             };
             bootstrapCache.avatarMemos.set(next.avatarId, next);
-            await cloudFetch('/api/memos', {
-                method: 'PUT',
-                json: { kind: 'avatar', id: next.avatarId, editedAt: next.editedAt, memo: next.memo }
-            });
+            markBootstrapDomainDirty('avatarMemos', next.avatarId);
+            try {
+                await cloudFetch('/api/memos', {
+                    method: 'PUT',
+                    json: { kind: 'avatar', id: next.avatarId, editedAt: next.editedAt, memo: next.memo }
+                });
+            } finally {
+                clearBootstrapDomainDirty('avatarMemos', next.avatarId);
+            }
         },
         async deleteAvatarMemo(avatarId) {
             bootstrapCache.avatarMemos.delete(avatarId);
-            await cloudFetch(`/api/memos?kind=avatar&id=${encodeURIComponent(avatarId)}`, { method: 'DELETE' });
+            markBootstrapDomainDirty('avatarMemos', avatarId);
+            try {
+                await cloudFetch(`/api/memos?kind=avatar&id=${encodeURIComponent(avatarId)}`, { method: 'DELETE' });
+            } finally {
+                clearBootstrapDomainDirty('avatarMemos', avatarId);
+            }
         },
         async addUserNote(noteOrUserId, displayName, note) {
             const isObj = Boolean(noteOrUserId && typeof noteOrUserId === 'object');
@@ -802,14 +855,24 @@ export function createCloudDatabase(dbVars) {
                 createdAt: String((isObj && noteOrUserId.createdAt) || new Date().toISOString())
             };
             bootstrapCache.notes.set(userId, next);
-            await cloudFetch('/api/notes', { method: 'PUT', json: next });
+            markBootstrapDomainDirty('notes', userId);
+            try {
+                await cloudFetch('/api/notes', { method: 'PUT', json: next });
+            } finally {
+                clearBootstrapDomainDirty('notes', userId);
+            }
         },
         async getAllUserNotes() {
             return Array.from(bootstrapCache.notes.values());
         },
         async deleteUserNote(userId) {
             bootstrapCache.notes.delete(userId);
-            await cloudFetch(`/api/notes?userId=${encodeURIComponent(userId)}`, { method: 'DELETE' });
+            markBootstrapDomainDirty('notes', userId);
+            try {
+                await cloudFetch(`/api/notes?userId=${encodeURIComponent(userId)}`, { method: 'DELETE' });
+            } finally {
+                clearBootstrapDomainDirty('notes', userId);
+            }
         },
 
         // ===== friendFavorites =====
@@ -1157,11 +1220,21 @@ export function createCloudDatabase(dbVars) {
                 mute: Boolean(entry.mute)
             };
             bootstrapCache.moderations.set(next.userId, next);
-            await cloudFetch('/api/moderation', { method: 'PUT', json: next });
+            markBootstrapDomainDirty('moderations', next.userId);
+            try {
+                await cloudFetch('/api/moderation', { method: 'PUT', json: next });
+            } finally {
+                clearBootstrapDomainDirty('moderations', next.userId);
+            }
         },
         async deleteModeration(userId) {
             bootstrapCache.moderations.delete(userId);
-            await cloudFetch(`/api/moderation?userId=${encodeURIComponent(userId)}`, { method: 'DELETE' });
+            markBootstrapDomainDirty('moderations', userId);
+            try {
+                await cloudFetch(`/api/moderation?userId=${encodeURIComponent(userId)}`, { method: 'DELETE' });
+            } finally {
+                clearBootstrapDomainDirty('moderations', userId);
+            }
         },
 
         // ===== userProfile =====
@@ -1188,13 +1261,22 @@ export function createCloudDatabase(dbVars) {
             ) {
                 return;
             }
+            const wasPending = pendingUserProfiles.has(next.userId);
             bootstrapCache.userProfiles.set(next.userId, next);
+            if (!wasPending) {
+                markBootstrapDomainDirty('userProfiles', next.userId);
+            }
             queueUserProfileWrite(next);
         },
         async deleteUserProfile(userId) {
             pendingUserProfiles.delete(userId);
             bootstrapCache.userProfiles.delete(userId);
-            await cloudFetch(`/api/user-profiles?userId=${encodeURIComponent(userId)}`, { method: 'DELETE' });
+            markBootstrapDomainDirty('userProfiles', userId);
+            try {
+                await cloudFetch(`/api/user-profiles?userId=${encodeURIComponent(userId)}`, { method: 'DELETE' });
+            } finally {
+                clearBootstrapDomainDirty('userProfiles', userId);
+            }
         },
 
         // ===== friendLogCurrent & friendLogHistory =====

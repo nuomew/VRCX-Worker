@@ -1,0 +1,255 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:VRCX.Desktop.ViewModels"
+             xmlns:models="using:VRCX.Desktop.Models"
+             x:Class="VRCX.Desktop.Views.Controls.CloudAndLoginGateView">
+  <Grid Background="{DynamicResource AppBgBrush}">
+    <!-- =======================================================================
+         STAGE 1: FULL-SCREEN CLOUD GATE (1:1 Web CloudGateAndHub Unlock View)
+         Shown when not authenticated to Cloud Worker (including 401 fallback).
+         No sidebar, no theme palette, no brightness slider, no main settings.
+         ======================================================================= -->
+    <Grid IsVisible="{Binding IsCloudGateView}">
+      <!-- Minimal Top-Right Language Picker -->
+      <ComboBox HorizontalAlignment="Right" VerticalAlignment="Top" Margin="20,16" Width="120"
+                SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding SelectedLanguage}">
+        <ComboBoxItem Tag="zh-CN" Content="简体中文" />
+        <ComboBoxItem Tag="zh-TW" Content="繁體中文" />
+        <ComboBoxItem Tag="en" Content="English" />
+        <ComboBoxItem Tag="ja" Content="日本語" />
+        <ComboBoxItem Tag="ko" Content="한국어" />
+      </ComboBox>
+
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <Border MaxWidth="460" Margin="24,48" Padding="26,24" CornerRadius="12"
+                VerticalAlignment="Center" HorizontalAlignment="Center"
+                Background="{DynamicResource CardBgBrush}"
+                BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+          <StackPanel Spacing="14">
+            <StackPanel Spacing="5">
+              <StackPanel Orientation="Horizontal" Spacing="9">
+                <Border Width="28" Height="28" CornerRadius="7" Background="{DynamicResource AccentBrush}">
+                  <TextBlock Text="V" FontSize="14" FontWeight="Black" Foreground="{DynamicResource AccentFgBrush}"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Text="{Binding L[gate.title]}" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" />
+              </StackPanel>
+              <TextBlock Text="{Binding L[gate.subtitle]}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <!-- Auth Mode Switcher: Sync Key vs Cloud Passcode -->
+            <Border Padding="3" CornerRadius="8" Background="{DynamicResource ControlBgBrush}"
+                    BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+              <Grid ColumnDefinitions="*,*">
+                <Button Classes="seg-btn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        Classes.active="{Binding IsGateSyncKeyMode}"
+                        Command="{Binding SelectGateAuthModeCommand}" CommandParameter="sync_key"
+                        Content="{Binding L[gate.mode_sync_key]}" />
+                <Button Grid.Column="1" Classes="seg-btn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        Classes.active="{Binding IsGatePasscodeMode}"
+                        Command="{Binding SelectGateAuthModeCommand}" CommandParameter="passcode"
+                        Content="{Binding L[gate.mode_passcode]}" />
+              </Grid>
+            </Border>
+
+            <StackPanel Spacing="4">
+              <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding L[conn.url]}" />
+              <TextBox Text="{Binding GateCloudUrl}" Watermark="https://your-vrcx-worker.workers.dev" />
+            </StackPanel>
+
+            <!-- Mode A: Sync Key -->
+            <StackPanel Spacing="4" IsVisible="{Binding IsGateSyncKeyMode}">
+              <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding L[conn.secret]}" />
+              <TextBox Text="{Binding GateSyncSecret}" PasswordChar="•" Watermark="{Binding L[gate.secret_watermark]}" />
+            </StackPanel>
+
+            <!-- Mode B: Cloud Passcode (+ Optional TOTP / Static Passcode) -->
+            <StackPanel Spacing="10" IsVisible="{Binding IsGatePasscodeMode}">
+              <StackPanel Spacing="4" IsVisible="{Binding GateNeedsPrimaryPasscode}">
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding L[gate.passcode_label]}" />
+                <TextBox Text="{Binding GatePasscode}" PasswordChar="•" Watermark="{Binding L[gate.passcode_watermark]}" />
+              </StackPanel>
+              <StackPanel Spacing="4" IsVisible="{Binding GateNeedsStaticPasscode}">
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding L[gate.static_passcode_label]}" />
+                <TextBox Text="{Binding GateStaticPasscode}" PasswordChar="•" Watermark="{Binding L[gate.static_passcode_watermark]}" />
+              </StackPanel>
+              <StackPanel Spacing="4" IsVisible="{Binding GateNeedsTotp}">
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding L[gate.totp_label]}" />
+                <TextBox Text="{Binding GateTotpCode}" Watermark="{Binding L[gate.totp_watermark]}" />
+              </StackPanel>
+            </StackPanel>
+
+            <!-- Proxy Toggle -->
+            <StackPanel Spacing="6">
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                  <TextBlock FontSize="12.5" FontWeight="Medium" Text="{Binding L[gate.proxy_title]}" />
+                  <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
+                             Text="{Binding L[gate.proxy_desc]}" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding GateProxyEnabled}" />
+              </Grid>
+              <TextBox IsVisible="{Binding GateProxyEnabled}" Text="{Binding GateProxyAddress}"
+                       Watermark="{Binding L[gate.proxy_watermark]}" />
+            </StackPanel>
+
+            <!-- Error / Status (WCAG AA adaptive contrast across all dark/light/editorial themes) -->
+            <Border IsVisible="{Binding HasGateError}" Padding="10,8" CornerRadius="7"
+                    Background="{DynamicResource DangerBannerBgBrush}" BorderBrush="{DynamicResource DangerBannerBorderBrush}" BorderThickness="1">
+              <TextBlock Text="{Binding GateErrorMessage}" FontSize="12" Foreground="{DynamicResource DangerBannerFgBrush}" TextWrapping="Wrap" />
+            </Border>
+            <TextBlock IsVisible="{Binding !HasGateError}" Text="{Binding GateStatusMessage}"
+                       FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+
+            <!-- Primary Actions (No bypass / skip into workspace) -->
+            <Grid ColumnDefinitions="*,*" Margin="0,2,0,0">
+              <Button Classes="pill-btn" HorizontalAlignment="Stretch" Margin="0,0,6,0"
+                      IsEnabled="{Binding !GateBusy}"
+                      Command="{Binding TestCloudGateCommand}" Content="{Binding L[conn.test_btn]}" />
+              <Button Grid.Column="1" Classes="primary-btn" HorizontalAlignment="Stretch" Margin="6,0,0,0"
+                      IsEnabled="{Binding !GateBusy}"
+                      Command="{Binding ConnectCloudGateCommand}" Content="{Binding L[gate.connect_btn]}" />
+            </Grid>
+          </StackPanel>
+        </Border>
+      </ScrollViewer>
+    </Grid>
+
+    <!-- =======================================================================
+         STAGE 2: FULL-SCREEN VRCHAT LOGIN (1:1 Web src/views/Login/Login.vue)
+         Shown when Cloud is verified, until user signs in to VRChat.
+         ======================================================================= -->
+    <Grid IsVisible="{Binding IsVrcLoginView}">
+      <!-- 1:1 Web Login.vue Top-Left Minimal Controls: Cloud Connection Settings + Language -->
+      <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,12">
+        <Button Classes="ghost-btn" Padding="8,6" Click="OnOpenGateConnectionSettingsClick" ToolTip.Tip="{Binding L[login.cloud_tooltip]}">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <PathIcon Width="14" Height="14" Data="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14a6 6 0 0 0 6 6h13a5 5 0 0 0 .35-9.96z" />
+            <TextBlock Text="{Binding L[login.cloud_btn]}" FontSize="12" />
+          </StackPanel>
+        </Button>
+        <ComboBox Width="110" Height="30" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding SelectedLanguage}">
+          <ComboBoxItem Tag="zh-CN" Content="简体中文" />
+          <ComboBoxItem Tag="zh-TW" Content="繁體中文" />
+          <ComboBoxItem Tag="en" Content="English" />
+          <ComboBoxItem Tag="ja" Content="日本語" />
+          <ComboBoxItem Tag="ko" Content="한국어" />
+        </ComboBox>
+      </StackPanel>
+
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="24,56,24,28" Spacing="34" VerticalAlignment="Center" HorizontalAlignment="Center">
+          <Border Padding="24" CornerRadius="12"
+                  Background="{DynamicResource CardBgBrush}"
+                  BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+            <StackPanel Orientation="Horizontal" Spacing="24">
+              <!-- Left Login Form (1:1 Web Login.vue) -->
+              <StackPanel Width="320" Spacing="13">
+                <TextBlock Text="{Binding L[vrc.login_title]}" FontSize="18" FontWeight="SemiBold"
+                           HorizontalAlignment="Center" Margin="0,0,0,4" />
+
+                <StackPanel Spacing="10" IsVisible="{Binding !LoginAwaitingTwoFactor}">
+                  <StackPanel Spacing="4">
+                    <TextBlock FontSize="12" FontWeight="Medium" Text="{Binding L[vrc.username]}" />
+                    <TextBox Text="{Binding LoginUsername}" Watermark="{Binding L[vrc.username]}" />
+                  </StackPanel>
+                  <StackPanel Spacing="4">
+                    <TextBlock FontSize="12" FontWeight="Medium" Text="{Binding L[vrc.password]}" />
+                    <TextBox Text="{Binding LoginPassword}" PasswordChar="•" Watermark="{Binding L[vrc.password]}" />
+                  </StackPanel>
+                  <Grid ColumnDefinitions="*,Auto">
+                    <CheckBox IsChecked="{Binding LoginSaveCredentials}" Content="{Binding L[login.save_credentials]}" FontSize="12" />
+                    <Button Grid.Column="1" Classes="ghost-btn" Padding="4,2" FontSize="11.5"
+                            Content="{Binding L[login.forgot_password]}" Click="OnResetPasswordLinkClick" />
+                  </Grid>
+                </StackPanel>
+
+                <!-- 2FA Panel -->
+                <StackPanel Spacing="10" IsVisible="{Binding LoginAwaitingTwoFactor}">
+                  <TextBlock Text="{Binding LoginStatusMessage}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                  <StackPanel Spacing="4">
+                    <TextBlock FontSize="12" FontWeight="Medium" Text="{Binding L[vrc.twofa]}" />
+                    <TextBox Text="{Binding LoginTwoFactorCode}" Watermark="{Binding L[login.twofa_watermark]}" />
+                  </StackPanel>
+                  <Button Classes="ghost-btn" HorizontalAlignment="Left" Content="{Binding L[login.back_to_password]}"
+                          Command="{Binding CancelVrchatTwoFactorCommand}" />
+                </StackPanel>
+
+                <Border IsVisible="{Binding HasLoginError}" Padding="9,7" CornerRadius="7"
+                        Background="{DynamicResource DangerBannerBgBrush}" BorderBrush="{DynamicResource DangerBannerBorderBrush}" BorderThickness="1">
+                  <TextBlock Text="{Binding LoginErrorMessage}" FontSize="12" Foreground="{DynamicResource DangerBannerFgBrush}" TextWrapping="Wrap" />
+                </Border>
+                <TextBlock IsVisible="{Binding !HasLoginError}" Text="{Binding LoginStatusMessage}"
+                           FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+
+                <StackPanel Spacing="8" Margin="0,4,0,0">
+                  <Button Classes="primary-btn" Height="36" HorizontalAlignment="Stretch"
+                          IsEnabled="{Binding !LoginBusy}"
+                          Command="{Binding SubmitVrchatLoginCommand}" Content="{Binding L[vrc.login_btn]}" />
+                  <Button Classes="pill-btn" Height="36" HorizontalAlignment="Stretch"
+                          Content="{Binding L[login.register]}" Click="OnRegisterVrchatClick" />
+                </StackPanel>
+              </StackPanel>
+
+              <!-- Vertical Divider + Saved Accounts Column (1:1 Web Login.vue) -->
+              <Border Width="1" Background="{DynamicResource AppBorderBrush}" IsVisible="{Binding HasSavedVrchatAccounts}" />
+
+              <StackPanel Width="260" Spacing="10" IsVisible="{Binding HasSavedVrchatAccounts}">
+                <TextBlock Text="{Binding L[login.saved_accounts]}" FontSize="17" FontWeight="SemiBold"
+                           HorizontalAlignment="Center" Margin="0,0,0,4" />
+                <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto">
+                  <ItemsControl ItemsSource="{Binding SavedVrchatAccounts}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="models:SavedVrchatCredentialRecord">
+                        <Border Padding="8" CornerRadius="8" Margin="0,0,0,6"
+                                Background="{DynamicResource ControlBgBrush}">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <Button Classes="ghost-btn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                    Padding="4,2"
+                                    Command="{Binding DataContext.LoginWithSavedAccountCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    CommandParameter="{Binding}">
+                              <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Background="{DynamicResource SecondaryBgBrush}">
+                                  <Grid>
+                                    <Image Source="{Binding AvatarBitmap}" Width="34" Height="34" Stretch="UniformToFill" IsVisible="{Binding HasAvatarBitmap}" />
+                                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource TextMutedBrush}"
+                                              IsVisible="{Binding !HasAvatarBitmap}"
+                                              Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                                  </Grid>
+                                </Border>
+                                <StackPanel VerticalAlignment="Center" Spacing="1">
+                                  <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="150" />
+                                  <TextBlock Text="{Binding Username}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" MaxWidth="150" />
+                                </StackPanel>
+                              </StackPanel>
+                            </Button>
+                            <Button Grid.Column="1" Classes="ghost-btn" Width="28" Height="28" Padding="0" VerticalAlignment="Center"
+                                    ToolTip.Tip="{Binding DataContext.L[login.delete_saved_tooltip], RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    Command="{Binding DataContext.DeleteSavedAccountCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    CommandParameter="{Binding}">
+                              <PathIcon Width="13" Height="13" Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+                            </Button>
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <!-- 1:1 Web Login.vue Legal / Credits Footer -->
+          <StackPanel Spacing="3" HorizontalAlignment="Center" MaxWidth="600">
+            <TextBlock Text="© 2019-2026 pypy &amp; Natsumi &amp; Map1en" FontSize="11.5"
+                       Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+            <TextBlock Text="{Binding L[login.credits_summary]}" FontSize="11"
+                       Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding L[login.credits_affiliation]}" FontSize="11"
+                       Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" TextWrapping="Wrap" />
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+  </Grid>
+</UserControl>

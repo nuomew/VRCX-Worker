@@ -2,33 +2,33 @@ import { createRouter, createWebHashHistory } from 'vue-router';
 
 import { watchState } from '../services/watchState';
 
-import AvatarSearch from './../views/Tools/AvatarSearch.vue';
-import ChatTranslator from './../views/Tools/ChatTranslator.vue';
-import FavoritesAvatar from './../views/Favorites/FavoritesAvatar.vue';
-import FavoritesFriend from './../views/Favorites/FavoritesFriend.vue';
-import FavoritesWorld from './../views/Favorites/FavoritesWorld.vue';
-import Feed from './../views/Feed/Feed.vue';
-import FriendList from './../views/FriendList/FriendList.vue';
-import FriendLog from './../views/FriendLog/FriendLog.vue';
-import FriendsLocations from './../views/FriendsLocations/FriendsLocations.vue';
-import Dashboard from './../views/Dashboard/Dashboard.vue';
-import Gallery from './../views/Tools/Gallery.vue';
-import GameLog from './../views/GameLog/GameLog.vue';
-import HotWorlds from './../views/Charts/components/HotWorlds.vue';
-import InstanceActivity from './../views/Charts/components/InstanceActivity.vue';
-import Login from './../views/Login/Login.vue';
-import MainLayout from '../views/Layout/MainLayout.vue';
-import Blacklist from './../views/Moderation/Blacklist.vue';
-import Moderation from './../views/Moderation/Moderation.vue';
-import MutualFriends from './../views/Charts/components/MutualFriends.vue';
-import MyAvatars from './../views/MyAvatars/MyAvatars.vue';
-import Notification from './../views/Notifications/Notification.vue';
-import PlayerList from './../views/PlayerList/PlayerList.vue';
-import ScreenshotMetadata from './../views/Tools/ScreenshotMetadata.vue';
-import Search from './../views/Search/Search.vue';
-import Settings from './../views/Settings/Settings.vue';
-import Tools from './../views/Tools/Tools.vue';
-import VRChatStore from './../views/Tools/VRChatStore.vue';
+const AvatarSearch = () => import('./../views/Tools/AvatarSearch.vue');
+const Blacklist = () => import('./../views/Moderation/Blacklist.vue');
+const ChatTranslator = () => import('./../views/Tools/ChatTranslator.vue');
+const Dashboard = () => import('./../views/Dashboard/Dashboard.vue');
+const FavoritesAvatar = () => import('./../views/Favorites/FavoritesAvatar.vue');
+const FavoritesFriend = () => import('./../views/Favorites/FavoritesFriend.vue');
+const FavoritesWorld = () => import('./../views/Favorites/FavoritesWorld.vue');
+const Feed = () => import('./../views/Feed/Feed.vue');
+const FriendList = () => import('./../views/FriendList/FriendList.vue');
+const FriendLog = () => import('./../views/FriendLog/FriendLog.vue');
+const FriendsLocations = () => import('./../views/FriendsLocations/FriendsLocations.vue');
+const Gallery = () => import('./../views/Tools/Gallery.vue');
+const GameLog = () => import('./../views/GameLog/GameLog.vue');
+const HotWorlds = () => import('./../views/Charts/components/HotWorlds.vue');
+const InstanceActivity = () => import('./../views/Charts/components/InstanceActivity.vue');
+const Login = () => import('./../views/Login/Login.vue');
+const MainLayout = () => import('../views/Layout/MainLayout.vue');
+const Moderation = () => import('./../views/Moderation/Moderation.vue');
+const MutualFriends = () => import('./../views/Charts/components/MutualFriends.vue');
+const MyAvatars = () => import('./../views/MyAvatars/MyAvatars.vue');
+const Notification = () => import('./../views/Notifications/Notification.vue');
+const PlayerList = () => import('./../views/PlayerList/PlayerList.vue');
+const ScreenshotMetadata = () => import('./../views/Tools/ScreenshotMetadata.vue');
+const Search = () => import('./../views/Search/Search.vue');
+const Settings = () => import('./../views/Settings/Settings.vue');
+const Tools = () => import('./../views/Tools/Tools.vue');
+const VRChatStore = () => import('./../views/Tools/VRChatStore.vue');
 
 const routes = [
     {
@@ -181,7 +181,8 @@ const CHUNK_RELOAD_COOLDOWN_MS = 15000;
  * @returns {boolean}
  */
 export function isChunkLoadError(error) {
-    const message = String(error?.message || error || '');
+    const rawMsg = error && typeof error === 'object' && 'message' in error ? error.message : error;
+    const message = String(rawMsg || '');
     return (
         message.includes('Failed to fetch dynamically imported module') ||
         message.includes('Importing a module script failed') ||
@@ -225,13 +226,14 @@ export function recoverFromChunkLoadError(targetFullPath = '') {
 }
 
 let preloadErrorListenerAttached = false;
+let pendingNavigationPath = '';
 
 export function initRouter(app) {
     app.use(router);
     if (!preloadErrorListenerAttached && typeof window !== 'undefined') {
         preloadErrorListenerAttached = true;
         window.addEventListener('vite:preloadError', (event) => {
-            if (recoverFromChunkLoadError()) {
+            if (recoverFromChunkLoadError(pendingNavigationPath)) {
                 event.preventDefault();
             }
         });
@@ -239,13 +241,20 @@ export function initRouter(app) {
 }
 
 router.onError((error, to) => {
+    pendingNavigationPath = '';
     if (isChunkLoadError(error)) {
         recoverFromChunkLoadError(to?.fullPath || '');
     }
 });
 
+router.afterEach(() => {
+    pendingNavigationPath = '';
+});
+
 router.beforeEach((to) => {
+    pendingNavigationPath = to?.fullPath || '';
     if (to.path === '/social') {
+        pendingNavigationPath = '';
         return false;
     }
 

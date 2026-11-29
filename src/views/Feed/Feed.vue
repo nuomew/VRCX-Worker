@@ -155,6 +155,7 @@
         feedTable.value.customDateRange = false;
         feedTable.value.dateFrom = '';
         feedTable.value.dateTo = '';
+        feedDateNav?.reset?.();
         popoverOpen.value = false;
         feedTableLookup();
     }

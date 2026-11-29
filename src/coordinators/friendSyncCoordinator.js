@@ -10,6 +10,7 @@ import { useUpdateLoopStore } from '../stores/updateLoop';
 import { useUserStore } from '../stores/user';
 import { getCurrentUser } from './userCoordinator';
 import { watchState } from '../services/watchState';
+import { getAuthSessionEpoch, isTwoFactorFallbackActive } from '../ipc-web/cloudState';
 
 import configRepository from '../services/config';
 import { pollCloudRssFeed } from '../ipc-web/cloudRssSync';
@@ -49,6 +50,7 @@ export async function runInitFriendsListFlow(t) {
     const friendStore = useFriendStore();
     const authStore = useAuthStore();
 
+    const startAuthEpoch = getAuthSessionEpoch();
     const userId = userStore.currentUser.id;
     friendStore.setIsRefreshFriendsLoading(true);
     watchState.isFriendsLoaded = false;
@@ -62,11 +64,16 @@ export async function runInitFriendsListFlow(t) {
             await friendStore.initFriendLog(currentUser);
         }
     } catch (err) {
-        if (!AppDebug.dontLogMeOut) {
+        const staleOrTwoFactor =
+            startAuthEpoch !== getAuthSessionEpoch() ||
+            isTwoFactorFallbackActive() ||
+            authStore.twoFactorAuthDialogVisible;
+        if (!staleOrTwoFactor && !AppDebug.dontLogMeOut) {
             toast.error(t('message.friend.load_failed'));
             authStore.handleLogoutEvent();
             throw err;
         }
+        return;
     }
 
     // bulk sync friends to search index after initial load

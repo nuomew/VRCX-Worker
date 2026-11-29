@@ -14,6 +14,7 @@ import { handleAgentPublicRoutes, handleAgentWebRoutes } from './routes/agentRou
 import { handleChatOscAgentRoutes, handleChatOscWebRoutes } from './routes/chatOscRoutes';
 import { handleCoreDataRoutes } from './routes/coreData';
 import { handleDbCleanupRoutes } from './routes/dbCleanup';
+import { handleDesktopRssRoutes } from './routes/desktopRssRoutes';
 import { handleEventsDataRoutes } from './routes/eventsData';
 import { handleExternalMysqlRoutes } from './routes/externalMysqlRoutes';
 import { handleHistoryDatesRoutes } from './routes/historyDates';
@@ -162,16 +163,21 @@ export default {
                 return hub.fetch(new Request(targetUrl.toString(), request));
             }
 
-            // 5. All remaining /api/*, /poc/*, /ws/web routes require Web user authentication
-            const webAuth = await authenticateWeb(request, env);
+            // 5. All remaining /api/*, /poc/*, /ws/web routes require Web or Desktop Device Key authentication
+            const webAuth = await authenticateWeb(request, env, { skipGateMetaOnOverride: true });
             if (!webAuth.authenticated) {
                 return unauthorizedResponse();
             }
 
             // Block cross-origin WebSocket upgrades (CSWSH) and cross-site state-changing requests (CSRF)
+            // for cookie-authenticated browser sessions. Explicit Bearer/device_key auth is immune to browser CSRF.
             const isWebSocketUpgrade = (request.headers.get('Upgrade') ?? '').toLowerCase() === 'websocket';
             const isStateChangingMethod = !['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase());
-            if ((isWebSocketUpgrade || isStateChangingMethod) && !isSameOriginRequest(request, url)) {
+            if (
+                webAuth.authMode !== 'device_key' &&
+                (isWebSocketUpgrade || isStateChangingMethod) &&
+                !isSameOriginRequest(request, url)
+            ) {
                 return Response.json(
                     { ok: false, error: { code: 'FORBIDDEN_ORIGIN', message: 'Cross-origin request blocked' } },
                     { status: 403 }
@@ -246,6 +252,9 @@ export default {
                         data.syncResult?.degradedReason
                     );
                 }
+
+                const desktopRssResp = await handleDesktopRssRoutes(request, activeEnv, url);
+                if (desktopRssResp) return desktopRssResp;
 
                 const vrcResp = await handleVrcProxyRoutes(request, activeEnv, url);
                 if (vrcResp) return vrcResp;

@@ -26,8 +26,9 @@ import {
 } from '../../shared/utils/base/ui';
 import { computeTrustLevel, getNameColour } from '../../shared/utils';
 import { database } from '../../services/database';
+import { isBootstrapSwrPreview } from '../../ipc-web/bootstrapCache';
 
-import { loadLocalizedStrings } from '../../plugins';
+import { loadLocalizedStrings, resolveSystemLocale } from '../../plugins';
 import { useFeedStore } from '../feed';
 import { useGameLogStore } from '../gameLog';
 import { useUiStore } from '../ui';
@@ -133,6 +134,7 @@ export const useAppearanceSettingsStore = defineStore(
         };
 
         async function initAppearanceSettings() {
+            const skipMigrationsForSwrPreview = typeof WEB !== 'undefined' && WEB && isBootstrapSwrPreview();
             const { initThemeMode, isDarkMode: initDarkMode } = await getThemeMode(configRepository);
             const fallbackDarkTheme = THEME_CONFIG[initThemeMode]?.isDark === true ? initThemeMode : 'dark';
             const [
@@ -227,12 +229,13 @@ export const useAppearanceSettingsStore = defineStore(
             if (appLanguageConfig) {
                 await changeAppLanguage(appLanguageConfig);
             } else {
-                // First launch: load en in-memory only, do NOT persist.
-                // Login.vue detectAndPromptLanguage() will handle first-time language selection.
-                await loadLocalizedStrings('en');
-                appLanguage.value = 'en';
-                locale.value = 'en';
-                changeHtmlLangAttribute('en');
+                // First launch / pre-connect: auto-follow OS & browser system locale in-memory without persisting
+                // so connecting to cloud still hydrates any saved cloud `VRCX_appLanguage` preference cleanly.
+                const systemLocale = resolveSystemLocale();
+                await loadLocalizedStrings(systemLocale);
+                appLanguage.value = systemLocale;
+                locale.value = systemLocale;
+                changeHtmlLangAttribute(systemLocale);
             }
 
             themeMode.value = initThemeMode;
@@ -244,7 +247,7 @@ export const useAppearanceSettingsStore = defineStore(
             appCjkFontPack.value = normalizeAppCjkFontPack(appCjkFontPackConfig);
             applyAppFontFamily(appFontFamily.value, customFontFamily.value);
             applyAppCjkFontPack(appCjkFontPack.value);
-            if (normalizedAppFontFamily !== appFontFamilyConfig) {
+            if (!skipMigrationsForSwrPreview && normalizedAppFontFamily !== appFontFamilyConfig) {
                 configRepository.setString('VRCX_fontFamily', normalizedAppFontFamily);
             }
 
@@ -278,7 +281,7 @@ export const useAppearanceSettingsStore = defineStore(
                 sidebarSortMethod3.value = sidebarSortMethods.value[2];
             }
 
-            if (trustColorConfig !== JSON.stringify(TRUST_COLOR_DEFAULTS)) {
+            if (!skipMigrationsForSwrPreview && trustColorConfig !== JSON.stringify(TRUST_COLOR_DEFAULTS)) {
                 await configRepository.setString('VRCX_trustColor', JSON.stringify(TRUST_COLOR_DEFAULTS));
             }
             trustColor.value = { ...TRUST_COLOR_DEFAULTS };
@@ -300,7 +303,7 @@ export const useAppearanceSettingsStore = defineStore(
             );
             tableDensity.value = resolvedTableDensity;
             applyTableDensity(tableDensity.value);
-            if (!tableDensityConfig) {
+            if (!skipMigrationsForSwrPreview && !tableDensityConfig) {
                 configRepository.setString('VRCX_tableDensity', tableDensity.value);
             }
             isNavCollapsed.value = navIsCollapsedConfig;
@@ -310,11 +313,13 @@ export const useAppearanceSettingsStore = defineStore(
 
             applyAccessibleStatusClass();
 
-            await configRepository.remove('VRCX_navWidth');
+            if (!skipMigrationsForSwrPreview) {
+                await configRepository.remove('VRCX_navWidth');
 
-            // Migrate old settings
-            // Assume all exist if one does
-            await mergeOldSortMethodsSettings();
+                // Migrate old settings
+                // Assume all exist if one does
+                await mergeOldSortMethodsSettings();
+            }
 
             updateTrustColorClasses(trustColor.value);
 
@@ -1016,7 +1021,8 @@ export const useAppearanceSettingsStore = defineStore(
             setCustomFontFamily,
             setAppCjkFontPack,
             setThemeMode,
-            toggleThemeMode
+            toggleThemeMode,
+            initAppearanceSettings
         };
     }
 );

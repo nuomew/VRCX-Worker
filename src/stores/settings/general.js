@@ -8,6 +8,7 @@ import { useVRCXUpdaterStore } from '../vrcxUpdater';
 import { useVrcxStore } from '../vrcx';
 
 import configRepository from '../../services/config';
+import { isBootstrapSwrPreview } from '../../ipc-web/bootstrapCache';
 
 import * as workerTimers from 'worker-timers';
 
@@ -47,6 +48,7 @@ export const useGeneralSettingsStore = defineStore('GeneralSettings', () => {
     const autoDeclineFriendRequests = ref(false);
 
     async function initGeneralSettings() {
+        const skipMigrationsForSwrPreview = typeof WEB !== 'undefined' && WEB && isBootstrapSwrPreview();
         const [
             isStartAtWindowsStartupConfig,
             isStartAsMinimizedStateConfig,
@@ -111,8 +113,10 @@ export const useGeneralSettingsStore = defineStore('GeneralSettings', () => {
         if (isCloseToTrayConfigBoolConfig) {
             isCloseToTray.value = isCloseToTrayConfigBoolConfig;
 
-            await VRCXStorage.Set('VRCX_CloseToTray', isCloseToTray.value.toString());
-            await configRepository.remove('VRCX_CloseToTray');
+            if (!skipMigrationsForSwrPreview) {
+                await VRCXStorage.Set('VRCX_CloseToTray', isCloseToTray.value.toString());
+                await configRepository.remove('VRCX_CloseToTray');
+            }
         } else {
             isCloseToTray.value = isCloseToTrayConfig === 'true';
         }
@@ -401,6 +405,7 @@ export const useGeneralSettingsStore = defineStore('GeneralSettings', () => {
         promptProxySettings,
         setRecentActionCooldownEnabled,
         setRecentActionCooldownMinutes,
-        setAutoDeclineFriendRequests
+        setAutoDeclineFriendRequests,
+        initGeneralSettings
     };
 });

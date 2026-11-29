@@ -23,9 +23,14 @@
 </template>
 
 <script setup>
-    import { computed, onBeforeMount, onMounted } from 'vue';
+    import { computed, defineAsyncComponent, onBeforeMount, onMounted, onUnmounted } from 'vue';
 
     import { addGameLogEvent, getGameLogTable, tryLoadPlayerList } from './coordinators/gameLogCoordinator';
+    import {
+        getLocalAvatarFavorites,
+        getLocalFriendFavorites,
+        getLocalWorldFavorites
+    } from './coordinators/favoriteCoordinator';
     import {
         runCheckVRChatDebugLoggingFlow,
         runUpdateCloudGameStartTimesFlow,
@@ -33,7 +38,9 @@
         runUpdateIsHmdAfkFlow
     } from './coordinators/gameCoordinator';
     import { watchState } from './services/watchState';
+    import { onBootstrapBackgroundRefreshed } from './ipc-web/bootstrapCache';
     import { cloudState } from './ipc-web/cloudState';
+    import { syncUiFromBootstrap } from './plugins/ui';
     import { Toaster } from './components/ui/sonner';
     import { TooltipProvider } from './components/ui/tooltip';
     import { createGlobalStores } from './stores';
@@ -41,12 +48,15 @@
 
     import AlertDialogModal from './components/ui/alert-dialog/AlertDialogModal.vue';
     import CloudGateAndHub from './components/cloud/CloudGateAndHub.vue';
-    import DatabaseUpgradeDialog from './components/dialogs/DatabaseUpgradeDialog.vue';
     import MacOSTitleBar from './components/MacOSTitleBar.vue';
     import OpenExternalLinkDialog from './components/dialogs/OpenExternalLinkDialog.vue';
     import OtpDialogModal from './components/ui/dialog/OtpDialogModal.vue';
     import PromptDialogModal from './components/ui/dialog/PromptDialogModal.vue';
-    import VRCXUpdateDialog from './components/dialogs/VRCXUpdateDialog.vue';
+
+    const DatabaseUpgradeDialog = defineAsyncComponent(
+        () => import('./components/dialogs/DatabaseUpgradeDialog.vue')
+    );
+    const VRCXUpdateDialog = defineAsyncComponent(() => import('./components/dialogs/VRCXUpdateDialog.vue'));
 
     import '@/styles/globals.css';
 
@@ -94,7 +104,32 @@
         store.updateLoop.updateLoop();
     });
 
+    /** @type {(() => void) | null} */
+    let unsubBootstrapRefresh = null;
+
     onMounted(async () => {
+        if (isWeb) {
+            unsubBootstrapRefresh = onBootstrapBackgroundRefreshed(
+                () => {
+                    void (async () => {
+                        await syncUiFromBootstrap();
+                        await Promise.all([
+                            store.appearanceSettings.initAppearanceSettings(),
+                            store.generalSettings.initGeneralSettings(),
+                            store.notificationsSettings.initNotificationsSettings()
+                        ]);
+                        if (watchState.isLoggedIn) {
+                            getLocalWorldFavorites();
+                            getLocalAvatarFavorites();
+                            getLocalFriendFavorites();
+                            await store.user.getAllUserMemos();
+                            await store.user.initUserNotes();
+                        }
+                    })();
+                },
+                { replayLatest: true }
+            );
+        }
         if (isWeb && !cloudState.authenticated) {
             store.auth.setRestoringSession(false);
             return;
@@ -118,5 +153,10 @@
         if (!isWeb) {
             runCheckVRChatDebugLoggingFlow();
         }
+    });
+
+    onUnmounted(() => {
+        unsubBootstrapRefresh?.();
+        unsubBootstrapRefresh = null;
     });
 </script>

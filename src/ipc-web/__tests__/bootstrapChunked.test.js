@@ -152,17 +152,24 @@ describe('Chunked /api/bootstrap hydration (10ms Workers Free CPU safety)', () =
             locationAt: 1795800100000
         });
         expect(memosAttempts).toBe(2);
-        expect(seenPaths).toEqual([
-            '/api/bootstrap?part=core',
-            '/api/bootstrap?part=storage',
-            '/api/bootstrap?part=legacy_configs',
-            '/api/bootstrap?part=legacy_configs&cursor=VRCX_legacyOpt1',
-            '/api/bootstrap?part=presence&syncInterval=90',
-            '/api/bootstrap?part=memos',
-            '/api/bootstrap?part=memos',
-            '/api/bootstrap?part=favorites',
-            '/api/bootstrap?part=profiles'
-        ]);
+        expect(seenPaths[0]).toBe('/api/bootstrap?part=core');
+        const firstLegacyIdx = seenPaths.indexOf('/api/bootstrap?part=legacy_configs');
+        const secondLegacyIdx = seenPaths.indexOf('/api/bootstrap?part=legacy_configs&cursor=VRCX_legacyOpt1');
+        expect(firstLegacyIdx).toBeGreaterThan(0);
+        expect(secondLegacyIdx).toBeGreaterThan(firstLegacyIdx);
+        expect([...seenPaths].sort()).toEqual(
+            [
+                '/api/bootstrap?part=core',
+                '/api/bootstrap?part=storage',
+                '/api/bootstrap?part=legacy_configs',
+                '/api/bootstrap?part=legacy_configs&cursor=VRCX_legacyOpt1',
+                '/api/bootstrap?part=presence&syncInterval=90',
+                '/api/bootstrap?part=memos',
+                '/api/bootstrap?part=memos',
+                '/api/bootstrap?part=favorites',
+                '/api/bootstrap?part=profiles'
+            ].sort()
+        );
     });
 
     it('remains backward-compatible with legacy single-shot /api/bootstrap responses (no nextParts)', async () => {

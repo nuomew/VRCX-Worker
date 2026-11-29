@@ -27,13 +27,17 @@ import {
     resolveActiveB2Credentials,
     storeObjectWithOverflow
 } from '../storage/objectStorage';
+import { readRssSnapshotMeta } from '../cache/vrcCache';
 import {
     accrueCloudUptime,
     clampQueryLimit,
     getAgentOnlineWindowMs,
     getCloudSyncIntervalSeconds,
+    parseCloudSyncIntervalSeconds,
+    parseWebSyncIntervalSeconds,
     resolveRecentHttpAgents
 } from './coreData';
+import { DESKTOP_RSS_CHUNK_MAX_BYTES } from './desktopRssRoutes';
 import {
     isChatWebSessionActive,
     parseOscPort,
@@ -75,7 +79,12 @@ const VRC_INSTANCE_ID_RE = /^wrld_[0-9a-f-]{36}:[A-Za-z0-9_~()\-]+$/;
 const VRC_SHORT_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const VRC_REF_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const MAX_SCREENSHOT_BYTES = 25 * 1024 * 1024; // 25 MiB ceiling (supports both WebP thumbnails and original PNGs)
-const MAX_AGENT_JSON_BYTES = 262_144; // 256 KiB ceiling for gamelog/sync JSON
+const MAX_AGENT_JSON_BYTES = 262_144; // 256 KiB ceiling for legacy gamelog/sync JSON
+const MAX_SPLIT_UPLOAD_BYTES = 32 * 1024; // 32 KiB strict ceiling for <10ms CPU split upload channel
+const MAX_SPLIT_UPLOAD_EVENTS = 25; // Hard ceiling per upload request (client defaults to <=20 events / <=24 KiB)
+const RECOMMENDED_SPLIT_UPLOAD_EVENTS = 20;
+const RECOMMENDED_SPLIT_UPLOAD_BYTES = 24 * 1024;
+const MAX_SPLIT_PULL_COMMANDS = 5; // Bounded per pull request for <10ms CPU
 const MAX_CMD_RESULT_BYTES = 65_536; // 64 KiB ceiling for command result reports
 const MAX_CMD_RESULT_JSON_CHARS = 32_768;
 
@@ -928,6 +937,402 @@ export async function handleAgentPublicRoutes(request: Request, env: Env, url: U
                 overflowed
             }
         });
+    }
+
+    // 4a. Split Write-Only Upload Channel (`POST /api/agent/sync/upload`, strict <10ms CPU budget).
+    // Decoupled from pull/command/RSS reads so the Sync Plugin can upload small chunks in parallel with pull requests.
+    if (url.pathname === '/api/agent/sync/upload' && request.method === 'POST') {
+        const preAuth = await preAuthenticateAgent(request, env);
+        if (!preAuth.authenticated || !preAuth.deviceId) {
+            await request.body?.cancel().catch(() => {});
+            return Response.json(
+                { ok: false, error: { code: 'UNAUTHORIZED_AGENT', message: preAuth.reason ?? 'Invalid sync key' } },
+                { status: 401 }
+            );
+        }
+        let rawText: string;
+        try {
+            rawText = await readRequestTextBounded(
+                request,
+                MAX_SPLIT_UPLOAD_BYTES,
+                `Split upload batch exceeds ${MAX_SPLIT_UPLOAD_BYTES} bytes (<10ms CPU guardrail)`
+            );
+        } catch (err) {
+            if (err instanceof PayloadTooLargeError) {
+                return Response.json(
+                    {
+                        ok: false,
+                        error: {
+                            code: 'PAYLOAD_TOO_LARGE',
+                            message: err.message,
+                            recommendedMaxEvents: RECOMMENDED_SPLIT_UPLOAD_EVENTS,
+                            recommendedMaxBytes: RECOMMENDED_SPLIT_UPLOAD_BYTES
+                        }
+                    },
+                    { status: 413 }
+                );
+            }
+            throw err;
+        }
+        const auth = await verifyAgentBodyHmac(request, env, preAuth, rawText);
+        if (!auth.authenticated || !auth.deviceId) {
+            return Response.json(
+                { ok: false, error: { code: 'UNAUTHORIZED_AGENT', message: auth.reason ?? 'Invalid sync key' } },
+                { status: 401 }
+            );
+        }
+
+        let body: {
+            deviceName?: string;
+            agentVersion?: string;
+            probeOnly?: boolean;
+            batchIndex?: number;
+            events?: GameLogIngestItem[];
+            cursor?: { fileName?: string; byteOffset?: number; lastEventDt?: string };
+            state?: Record<string, unknown>;
+        };
+        try {
+            const parsed = rawText ? (JSON.parse(rawText) as unknown) : {};
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                return Response.json(
+                    { ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid JSON body' } },
+                    { status: 400 }
+                );
+            }
+            body = parsed as typeof body;
+        } catch {
+            return Response.json(
+                { ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid JSON body' } },
+                { status: 400 }
+            );
+        }
+
+        const isProbeOnly = body.probeOnly === true;
+        const rawEvents = !isProbeOnly && Array.isArray(body.events) ? body.events : [];
+        if (rawEvents.length > MAX_SPLIT_UPLOAD_EVENTS) {
+            return Response.json(
+                {
+                    ok: false,
+                    error: {
+                        code: 'PAYLOAD_TOO_LARGE',
+                        message: `Split upload batch exceeds ${MAX_SPLIT_UPLOAD_EVENTS} events (<10ms CPU guardrail)`,
+                        recommendedMaxEvents: RECOMMENDED_SPLIT_UPLOAD_EVENTS,
+                        recommendedMaxBytes: RECOMMENDED_SPLIT_UPLOAD_BYTES
+                    }
+                },
+                { status: 413 }
+            );
+        }
+
+        let syncDegraded: StorageDegradedReason | null = null;
+        let ingest = { inserted: 0, skipped: 0 };
+        if (rawEvents.length > 0) {
+            try {
+                const res = await ingestGameLogItems(env, rawEvents);
+                ingest = { inserted: res.inserted, skipped: res.skipped };
+            } catch (err) {
+                const r = classifyStorageWriteDegradation(err);
+                if (!r) throw err;
+                syncDegraded = mergeStorageDegradedReason(syncDegraded, r);
+                ingest = { inserted: 0, skipped: rawEvents.length };
+            }
+        }
+
+        const nowIso = new Date().toISOString();
+        const rawDeviceName = typeof body.deviceName === 'string' ? body.deviceName : '';
+        const rawAgentVersion = typeof body.agentVersion === 'string' ? body.agentVersion : '';
+        const deviceName = (auth.deviceName || rawDeviceName || 'Windows Desktop').slice(0, 64);
+        const agentVersion = (rawAgentVersion || '1.0.0').slice(0, 32);
+        const isRegisteredDevice = Boolean(auth.fromDeviceTable);
+
+        const coreWrites: D1PreparedStatement[] = [
+            isRegisteredDevice
+                ? env.DB_CORE.prepare(
+                      `UPDATE cloud_devices
+                       SET device_name = ?, agent_version = ?, last_seen_at = ?
+                       WHERE device_id = ?`
+                  ).bind(deviceName, agentVersion, nowIso, auth.deviceId)
+                : env.DB_CORE.prepare(
+                      `INSERT INTO cloud_devices
+                       (device_id, device_name, token_hash, hmac_secret_enc, agent_version, capabilities_json, last_seen_at, created_at)
+                       VALUES (?, ?, ?, '', ?, '["http_sync","split_sync","gamelog","rss_pull","commands"]', ?, ?)
+                       ON CONFLICT(device_id) DO UPDATE SET
+                          device_name = excluded.device_name,
+                          agent_version = excluded.agent_version,
+                          last_seen_at = excluded.last_seen_at`
+                  ).bind(auth.deviceId, deviceName, `sync:${auth.deviceId}`, agentVersion, nowIso, nowIso)
+        ];
+
+        if (!isProbeOnly && body.state && typeof body.state === 'object' && !Array.isArray(body.state)) {
+            const normalizeIso = (raw: unknown): string => {
+                if (typeof raw !== 'string' || !raw.trim()) return '';
+                const ms = Date.parse(raw);
+                return Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : '';
+            };
+            const vrcNow = body.state.vrcRunning === true || body.state.isGameRunning === true;
+            const steamNow = body.state.steamVrRunning === true || body.state.isVrRunning === true;
+            const vrcStartedAt = vrcNow ? normalizeIso(body.state.vrcStartedAt) || nowIso : '';
+            const steamVrStartedAt = steamNow ? normalizeIso(body.state.steamVrStartedAt) || nowIso : '';
+            const { vrcStartedAt: _dropVrc, steamVrStartedAt: _dropSteam, ...restState } = body.state;
+            const persistedState: Record<string, unknown> = {
+                syncMode: 'split_http',
+                ...restState,
+                vrcRunning: vrcNow,
+                steamVrRunning: steamNow,
+                stateSyncedAt: nowIso,
+                ...(vrcStartedAt ? { vrcStartedAt } : {}),
+                ...(steamVrStartedAt ? { steamVrStartedAt } : {})
+            };
+            coreWrites.push(
+                isRegisteredDevice
+                    ? env.DB_CORE.prepare(
+                          `INSERT INTO cloud_device_states (device_id, state_json, updated_at)
+                           SELECT ?, ?, ?
+                           WHERE EXISTS (SELECT 1 FROM cloud_devices WHERE device_id = ?)
+                           ON CONFLICT(device_id) DO UPDATE SET
+                              state_json = excluded.state_json,
+                              updated_at = excluded.updated_at`
+                      ).bind(auth.deviceId, JSON.stringify(persistedState), nowIso, auth.deviceId)
+                    : env.DB_CORE.prepare(
+                          `INSERT INTO cloud_device_states (device_id, state_json, updated_at)
+                           VALUES (?, ?, ?)
+                           ON CONFLICT(device_id) DO UPDATE SET
+                              state_json = excluded.state_json,
+                              updated_at = excluded.updated_at`
+                      ).bind(auth.deviceId, JSON.stringify(persistedState), nowIso)
+            );
+        }
+
+        if (!isProbeOnly && body.cursor && typeof body.cursor === 'object' && !Array.isArray(body.cursor)) {
+            const cursorFileName = typeof body.cursor.fileName === 'string' ? body.cursor.fileName : '';
+            const cursorByteOffset =
+                typeof body.cursor.byteOffset === 'number' && Number.isFinite(body.cursor.byteOffset)
+                    ? body.cursor.byteOffset
+                    : 0;
+            const cursorLastEventDt = typeof body.cursor.lastEventDt === 'string' ? body.cursor.lastEventDt : '';
+            coreWrites.push(
+                isRegisteredDevice
+                    ? env.DB_CORE.prepare(
+                          `INSERT INTO cloud_sync_cursors (device_id, stream_name, file_name, byte_offset, last_event_dt, updated_at)
+                           SELECT ?, 'gamelog', ?, ?, ?, ?
+                           WHERE EXISTS (SELECT 1 FROM cloud_devices WHERE device_id = ?)
+                           ON CONFLICT(device_id, stream_name) DO UPDATE SET
+                              file_name = excluded.file_name,
+                              byte_offset = excluded.byte_offset,
+                              last_event_dt = excluded.last_event_dt,
+                              updated_at = excluded.updated_at`
+                      ).bind(auth.deviceId, cursorFileName, cursorByteOffset, cursorLastEventDt, nowIso, auth.deviceId)
+                    : env.DB_CORE.prepare(
+                          `INSERT INTO cloud_sync_cursors (device_id, stream_name, file_name, byte_offset, last_event_dt, updated_at)
+                           VALUES (?, 'gamelog', ?, ?, ?, ?)
+                           ON CONFLICT(device_id, stream_name) DO UPDATE SET
+                              file_name = excluded.file_name,
+                              byte_offset = excluded.byte_offset,
+                              last_event_dt = excluded.last_event_dt,
+                              updated_at = excluded.updated_at`
+                      ).bind(auth.deviceId, cursorFileName, cursorByteOffset, cursorLastEventDt, nowIso)
+            );
+        }
+
+        let coreWriteExecuted = false;
+        let writeResults: D1Result[] = [];
+        try {
+            writeResults = await env.DB_CORE.batch(coreWrites);
+            coreWriteExecuted = true;
+        } catch (err) {
+            const r = classifyStorageWriteDegradation(err);
+            if (!r) throw err;
+            syncDegraded = mergeStorageDegradedReason(syncDegraded, r);
+        }
+        if (coreWriteExecuted && isRegisteredDevice && (writeResults[0]?.meta?.changes ?? 0) === 0) {
+            return Response.json(
+                { ok: false, error: { code: 'DEVICE_REVOKED', message: 'Device has been revoked' } },
+                { status: 401 }
+            );
+        }
+
+        return withStorageDegradedHeader(
+            Response.json({
+                ok: true,
+                data: {
+                    channel: 'upload',
+                    deviceId: auth.deviceId,
+                    deviceName,
+                    syncedAt: nowIso,
+                    batchIndex: typeof body.batchIndex === 'number' && Number.isFinite(body.batchIndex) ? body.batchIndex : 0,
+                    accepted: rawEvents.length,
+                    ingest,
+                    recommendedMaxEvents: RECOMMENDED_SPLIT_UPLOAD_EVENTS,
+                    recommendedMaxBytes: RECOMMENDED_SPLIT_UPLOAD_BYTES,
+                    ...(syncDegraded ? { degraded: syncDegraded } : {})
+                }
+            }),
+            syncDegraded
+        );
+    }
+
+    // 4b. Split Read/Control Pull Channel (`GET /api/agent/sync/pull`, strict <10ms CPU budget).
+    // Runs concurrently alongside `POST /api/agent/sync/upload`: returns schedule, bounded commands (<=5),
+    // and the latest RSS JS manifest watermark without decompressing snapshots or ingesting logs.
+    if (url.pathname === '/api/agent/sync/pull' && request.method === 'GET') {
+        const auth = await authenticateAgent(request, env, '');
+        if (!auth.authenticated || !auth.deviceId) {
+            return Response.json(
+                { ok: false, error: { code: 'UNAUTHORIZED_AGENT', message: auth.reason ?? 'Invalid sync key' } },
+                { status: 401 }
+            );
+        }
+
+        const nowIso = new Date().toISOString();
+        const isRegisteredDevice = Boolean(auth.fromDeviceTable);
+        const claimCommands = url.searchParams.get('claimCommands') !== '0';
+
+        const [coreReads, rssMeta, chatSession] = await Promise.all([
+            env.DB_CORE.batch([
+                env.DB_CORE.prepare("SELECT payload_json FROM config_bundles WHERE bundle_key = 'vrcx_config' LIMIT 1"),
+                env.DB_CORE.prepare(
+                    `SELECT cmd_id, action, payload_json, expires_at
+                     FROM cloud_commands
+                     WHERE status = 'pending' AND expires_at > ? AND (target_device_id = '' OR target_device_id = ?)
+                     ORDER BY created_at ASC LIMIT ?`
+                ).bind(nowIso, auth.deviceId, MAX_SPLIT_PULL_COMMANDS + 1),
+                env.DB_CORE.prepare('SELECT device_id, device_name FROM cloud_devices WHERE device_id = ? LIMIT 1').bind(
+                    auth.deviceId
+                )
+            ]),
+            readRssSnapshotMeta(env).catch(() => null),
+            isChatWebSessionActive(env).catch(() => ({ active: false }))
+        ]);
+
+        const cfgRow = ((coreReads[0] as D1Result<{ payload_json?: string }>).results?.[0]) ?? null;
+        let cfgObj: Record<string, unknown> = {};
+        if (cfgRow?.payload_json) {
+            try {
+                const parsed = JSON.parse(cfgRow.payload_json) as unknown;
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                    cfgObj = parsed as Record<string, unknown>;
+                }
+            } catch {
+                cfgObj = {};
+            }
+        }
+        const syncIntervalSeconds = parseCloudSyncIntervalSeconds(cfgObj['cloud:syncIntervalSeconds']);
+        const webSyncIntervalSeconds = parseWebSyncIntervalSeconds(cfgObj['cloud:webSyncIntervalSeconds']);
+
+        const devRow = ((coreReads[2] as D1Result<{ device_id: string; device_name: string }>).results?.[0]) ?? null;
+        if (isRegisteredDevice && !devRow) {
+            return Response.json(
+                { ok: false, error: { code: 'DEVICE_REVOKED', message: 'Device has been revoked' } },
+                { status: 401 }
+            );
+        }
+        const deviceName = (devRow?.device_name || auth.deviceName || 'Windows Desktop').slice(0, 64);
+
+        const rawCmdRows = ((coreReads[1] as D1Result<{
+            cmd_id: string;
+            action: string;
+            payload_json: string;
+            expires_at: string;
+        }>).results ?? []);
+        const hasMoreCommands = rawCmdRows.length > MAX_SPLIT_PULL_COMMANDS;
+        const candidateRows = hasMoreCommands ? rawCmdRows.slice(0, MAX_SPLIT_PULL_COMMANDS) : rawCmdRows;
+
+        const pendingCommands: Array<{
+            cmdId: string;
+            action: string;
+            params: Record<string, unknown>;
+            expiresAt: string;
+        }> = [];
+        let pullDegraded: StorageDegradedReason | null = null;
+
+        const pullWrites: D1PreparedStatement[] = [];
+        if (isRegisteredDevice) {
+            pullWrites.push(
+                env.DB_CORE.prepare('UPDATE cloud_devices SET last_seen_at = ? WHERE device_id = ?').bind(
+                    nowIso,
+                    auth.deviceId
+                )
+            );
+        }
+        const claimStartIndex = pullWrites.length;
+        if (claimCommands) {
+            for (const row of candidateRows) {
+                pullWrites.push(
+                    isRegisteredDevice
+                        ? env.DB_CORE.prepare(
+                              "UPDATE cloud_commands SET status = 'dispatched', target_device_id = ? WHERE cmd_id = ? AND status = 'pending' AND (target_device_id = '' OR target_device_id = ?) AND EXISTS (SELECT 1 FROM cloud_devices WHERE device_id = ?)"
+                          ).bind(auth.deviceId, row.cmd_id, auth.deviceId, auth.deviceId)
+                        : env.DB_CORE.prepare(
+                              "UPDATE cloud_commands SET status = 'dispatched', target_device_id = ? WHERE cmd_id = ? AND status = 'pending' AND (target_device_id = '' OR target_device_id = ?)"
+                          ).bind(auth.deviceId, row.cmd_id, auth.deviceId)
+                );
+            }
+        }
+        if (pullWrites.length > 0) {
+            try {
+                const res = await env.DB_CORE.batch(pullWrites);
+                if (claimCommands) {
+                    for (let i = 0; i < candidateRows.length; i++) {
+                        if ((res[claimStartIndex + i]?.meta?.changes ?? 0) !== 1) continue;
+                        const row = candidateRows[i]!;
+                        let params: Record<string, unknown> = {};
+                        try {
+                            params = JSON.parse(row.payload_json || '{}') as Record<string, unknown>;
+                        } catch {
+                            params = {};
+                        }
+                        pendingCommands.push({
+                            cmdId: row.cmd_id,
+                            action: row.action,
+                            params,
+                            expiresAt: row.expires_at
+                        });
+                    }
+                }
+            } catch (err) {
+                const r = classifyStorageWriteDegradation(err);
+                if (!r) throw err;
+                pullDegraded = mergeStorageDegradedReason(pullDegraded, r);
+            }
+        }
+
+        try {
+            await accrueCloudUptime(env.DB_CORE, nowIso, Math.max(syncIntervalSeconds * 3, 360));
+        } catch (err) {
+            const r = classifyStorageWriteDegradation(err);
+            if (!r) throw err;
+            pullDegraded = mergeStorageDegradedReason(pullDegraded, r);
+        }
+
+        const nextSyncAt = new Date(Date.parse(nowIso) + syncIntervalSeconds * 1000).toISOString();
+        return withStorageDegradedHeader(
+            Response.json(
+                {
+                    ok: true,
+                    data: {
+                        channel: 'pull',
+                        deviceId: auth.deviceId,
+                        deviceName,
+                        serverTime: nowIso,
+                        syncIntervalSeconds,
+                        webSyncIntervalSeconds,
+                        nextSyncAt,
+                        chatSessionActive: chatSession.active,
+                        rss: {
+                            syncedAt: rssMeta?.syncedAt ?? '',
+                            payloadBytes: rssMeta?.payloadBytes ?? 0,
+                            manifestUrl: '/api/desktop/rss/manifest.js',
+                            chunkMaxBytes: DESKTOP_RSS_CHUNK_MAX_BYTES
+                        },
+                        pendingCommands,
+                        hasMoreCommands,
+                        ...(pullDegraded ? { degraded: pullDegraded } : {})
+                    }
+                },
+                { headers: { 'Cache-Control': 'no-store' } }
+            ),
+            pullDegraded
+        );
     }
 
     // 4. Unified periodic HTTP sync endpoint (URL + Sync Secret; no WebSocket required)

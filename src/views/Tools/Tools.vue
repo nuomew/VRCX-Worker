@@ -80,7 +80,7 @@
 </template>
 
 <script setup>
-    import { onMounted, ref } from 'vue';
+    import { computed, onMounted, ref } from 'vue';
     import { useI18n } from 'vue-i18n';
 
     import { Button } from '@/components/ui/button';
@@ -90,6 +90,7 @@
     import { useToolNavPinning } from '../../composables/useToolNavPinning';
     import { getToolsByCategory, toolCategories } from '../../shared/constants';
     import configRepository from '../../services/config.js';
+    import { cloudState } from '@/ipc-web/cloudState';
 
     const { t } = useI18n();
     const { triggerTool } = useToolActions();
@@ -97,7 +98,7 @@
     const toolsCategoryCollapsedConfigKey = 'VRCX_toolsCategoryCollapsed';
 
     const isWeb = typeof WEB !== 'undefined' && WEB;
-    const desktopOnlyToolKeys = new Set([
+    const pureWebHiddenToolKeys = new Set([
         'screenshot-metadata',
         'vrc-photos',
         'steam-screenshots',
@@ -108,13 +109,20 @@
         'launch-options',
         'registry-backup'
     ]);
+    const desktopUnlockedToolKeys = new Set(['vrc-photos', 'steam-screenshots', 'vrcx-data', 'vrchat-data']);
 
-    const categories = toolCategories
-        .map((category) => ({
-            ...category,
-            tools: getToolsByCategory(category.key).filter((tool) => !isWeb || !desktopOnlyToolKeys.has(tool.key))
-        }))
-        .filter((category) => category.tools.length > 0);
+    const categories = computed(() =>
+        toolCategories
+            .map((category) => ({
+                ...category,
+                tools: getToolsByCategory(category.key).filter((tool) => {
+                    if (!isWeb) return true;
+                    if (cloudState.desktop.active && desktopUnlockedToolKeys.has(tool.key)) return true;
+                    return !pureWebHiddenToolKeys.has(tool.key);
+                })
+            }))
+            .filter((category) => category.tools.length > 0)
+    );
 
     const categoryCollapsed = ref({
         avatar: false,

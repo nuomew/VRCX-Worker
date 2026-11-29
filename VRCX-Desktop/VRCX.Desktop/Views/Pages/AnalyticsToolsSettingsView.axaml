@@ -1,0 +1,599 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="using:VRCX.Desktop.Views.Converters"
+             xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+             xmlns:pages="using:VRCX.Desktop.Views.Pages"
+             x:Class="VRCX.Desktop.Views.Pages.AnalyticsToolsSettingsView">
+  <Grid>
+    <!-- =========================================================================
+         12. CHARTS (3 Independent Web Routes: InstanceActivity / HotWorlds / MutualFriends)
+         ========================================================================= -->
+    <Grid IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=charts}">
+      <!-- 12A. INSTANCE ACTIVITY (1:1 Web InstanceActivity.vue) -->
+      <DockPanel IsVisible="{Binding IsChartsInstanceTab}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+          <TextBlock Text="{Binding L[charts.instance_title]}" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <Button Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
+                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                    Command="{Binding LoadActivityForSelectedDateCommand}" ToolTip.Tip="刷新">
+              <PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+            </Button>
+            <Button Classes="pill-btn" Padding="8,4" MinHeight="28" Content="←" Command="{Binding PrevActivityDateCommand}" ToolTip.Tip="前一天" />
+            <Border CornerRadius="6" Padding="10,4" Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+              <TextBlock Text="{Binding SelectedActivityDateText}" FontFamily="Consolas, monospace" FontSize="12" VerticalAlignment="Center" />
+            </Border>
+            <Button Classes="pill-btn" Padding="8,4" MinHeight="28" Content="→" Command="{Binding NextActivityDateCommand}" ToolTip.Tip="后一天" />
+          </StackPanel>
+        </Grid>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="14">
+            <StackPanel HorizontalAlignment="Center" Margin="0,6,0,4" Spacing="2">
+              <TextBlock HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="当日在线总时长" />
+              <TextBlock HorizontalAlignment="Center" FontSize="24" FontWeight="Bold" Text="{Binding TotalActivityOnlineText}" />
+            </StackPanel>
+
+            <ctrl:ActivityTimelineChart Slices="{Binding TodayActivitySlices}" Height="230" />
+
+            <StackPanel Spacing="6" IsVisible="{Binding TodayActivitySlices.Count}">
+              <ItemsControl ItemsSource="{Binding TodayActivitySlices}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1" Padding="6,7">
+                      <Grid ColumnDefinitions="155,*,Auto">
+                        <TextBlock Text="{Binding TimeRangeText}" FontSize="12" FontFamily="Consolas, monospace" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding WorldName}" FontWeight="Medium" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="2" Text="{Binding DurationMinutes, StringFormat='{}{0} 分钟'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+
+      <!-- 12B. HOT WORLDS (1:1 Web HotWorlds.vue: Title + 7/30/90d, Adaptive ProgressBar + Trend Arrow, Overlay Sheet) -->
+      <DockPanel IsVisible="{Binding IsChartsHotWorldsTab}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+          <TextBlock Text="{Binding L[charts.hot_worlds_title]}" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+            <Button Classes="seg-btn" Content="7 天" Click="OnHotWorldsDaysClick" Tag="7"
+                    Classes.active="{Binding HotWorldsDays, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=7}" />
+            <Button Classes="seg-btn" Content="30 天" Click="OnHotWorldsDaysClick" Tag="30"
+                    Classes.active="{Binding HotWorldsDays, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=30}" />
+            <Button Classes="seg-btn" Content="90 天" Click="OnHotWorldsDaysClick" Tag="90"
+                    Classes.active="{Binding HotWorldsDays, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=90}" />
+          </StackPanel>
+        </Grid>
+
+        <Grid>
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="12">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Border CornerRadius="6" Padding="10,5" Background="{DynamicResource SecondaryBgBrush}">
+                  <TextBlock Text="{Binding HotWorldsTotalVisits, StringFormat='总访问 {0} 次'}" FontSize="12" FontWeight="Medium" />
+                </Border>
+                <Border IsVisible="{Binding HasHotWorldsRising}" CornerRadius="6" Padding="10,5" Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                  <TextBlock Text="{Binding HotWorldsRisingCount, StringFormat='↗ 上升 {0}'}" FontSize="12" Foreground="#22C55E" />
+                </Border>
+                <Border IsVisible="{Binding HasHotWorldsCooling}" CornerRadius="6" Padding="10,5" Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                  <TextBlock Text="{Binding HotWorldsCoolingCount, StringFormat='↘ 降温 {0}'}" FontSize="12" Foreground="#38BDF8" />
+                </Border>
+              </StackPanel>
+
+              <TextBlock IsVisible="{Binding !HotWorlds.Count}" Margin="0,48" HorizontalAlignment="Center"
+                         FontSize="13" Foreground="{DynamicResource TextMutedBrush}" Text="暂无热门世界数据" />
+
+              <Grid ColumnDefinitions="*,*" IsVisible="{Binding HotWorlds.Count}">
+                <ItemsControl ItemsSource="{Binding HotWorldsLeftCol}" Margin="0,0,10,0">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Button Classes="ghost-btn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                              Margin="0,0,0,6" Padding="8,7" Click="OnHotWorldItemClick" Tag="{Binding}">
+                        <Grid ColumnDefinitions="30,*">
+                          <TextBlock Text="{Binding RankText}" FontFamily="Consolas, monospace" FontWeight="Bold" FontSize="13"
+                                     Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Top" />
+                          <StackPanel Grid.Column="1" Spacing="4">
+                            <Grid ColumnDefinitions="*,Auto,Auto">
+                              <TextBlock Text="{Binding WorldName}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Grid.Column="1" Margin="6,0,0,0" Text="{Binding TrendArrow}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" />
+                              <TextBlock Grid.Column="2" Margin="6,0,0,0" Text="{Binding StatsSummary}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                            </Grid>
+                            <ProgressBar Minimum="0" Maximum="100" Value="{Binding PercentValue}" Height="6"
+                                         Background="{DynamicResource ControlBgBrush}" Foreground="{DynamicResource AccentBrush}" />
+                          </StackPanel>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <ItemsControl Grid.Column="1" ItemsSource="{Binding HotWorldsRightCol}" Margin="10,0,0,0">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Button Classes="ghost-btn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                              Margin="0,0,0,6" Padding="8,7" Click="OnHotWorldItemClick" Tag="{Binding}">
+                        <Grid ColumnDefinitions="30,*">
+                          <TextBlock Text="{Binding RankText}" FontFamily="Consolas, monospace" FontWeight="Bold" FontSize="13"
+                                     Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Top" />
+                          <StackPanel Grid.Column="1" Spacing="4">
+                            <Grid ColumnDefinitions="*,Auto,Auto">
+                              <TextBlock Text="{Binding WorldName}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Grid.Column="1" Margin="6,0,0,0" Text="{Binding TrendArrow}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" />
+                              <TextBlock Grid.Column="2" Margin="6,0,0,0" Text="{Binding StatsSummary}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                            </Grid>
+                            <ProgressBar Minimum="0" Maximum="100" Value="{Binding PercentValue}" Height="6"
+                                         Background="{DynamicResource ControlBgBrush}" Foreground="{DynamicResource AccentBrush}" />
+                          </StackPanel>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </Grid>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- Overlay Visitor Sheet (Does NOT squeeze main columns!) -->
+          <Border HorizontalAlignment="Right" Width="310" Classes="card" IsVisible="{Binding HasSelectedHotWorld}">
+            <DockPanel>
+              <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="{Binding SelectedHotWorld.WorldName}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding SelectedHotWorld.StatsSummary}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                </StackPanel>
+                <Button Grid.Column="1" Classes="ghost-btn" Padding="6,4" Content="✕" Command="{Binding CloseHotWorldDetailCommand}" />
+              </Grid>
+              <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding SelectedHotWorldVisitors}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1" Padding="4,7">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <StackPanel>
+                            <TextBlock Text="{Binding DisplayName}" FontWeight="Medium" FontSize="12.5" />
+                            <TextBlock Text="{Binding LastVisitedText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                          </StackPanel>
+                          <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="11.5"
+                                     Text="{Binding VisitCount, StringFormat='{}{0} 次'}" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </DockPanel>
+          </Border>
+        </Grid>
+      </DockPanel>
+
+      <!-- 12C. MUTUAL FRIENDS GRAPH (1:1 Web MutualFriends.vue: Real /mutuals/friends Fetch + Locate + High-Contrast Skia Edges) -->
+      <DockPanel IsVisible="{Binding IsChartsMutualTab}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,*" Margin="0,0,0,10">
+          <Button Classes="primary-btn" Margin="0,0,8,0" Content="开始获取" Command="{Binding LoadMutualFriendsGraphCommand}" />
+          <TextBox Grid.Column="1" Width="210" MinHeight="30" FontSize="12" Watermark="定位好友…" Text="{Binding MutualSearchQuery}" />
+          <TextBlock Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="11.5"
+                     Foreground="{DynamicResource TextMutedBrush}" Text="{Binding MutualGraphStatusText}"
+                     TextTrimming="CharacterEllipsis" />
+        </Grid>
+
+        <Border CornerRadius="8" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+          <ctrl:MutualFriendsGraphChart Items="{Binding MutualFriendStats}"
+                                        Edges="{Binding MutualFriendEdges}"
+                                        HighlightQuery="{Binding MutualSearchQuery}" />
+        </Border>
+      </DockPanel>
+    </Grid>
+
+    <!-- =========================================================================
+         13. FULL 8-CATEGORY 25-TOOL WORKSPACE (incl. ChatTranslator sub-view with `← 工具`)
+         ========================================================================= -->
+    <pages:ToolsWorkspaceView IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=gallery_tools}" />
+
+    <!-- =========================================================================
+         15. SETTINGS (1:1 Web Settings.vue: Responsive max-w-2xl, Clean Header, Official 8 Tabs)
+         ========================================================================= -->
+    <ScrollViewer IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=settings}"
+                  VerticalScrollBarVisibility="Auto">
+      <Border Padding="8,2,8,28" HorizontalAlignment="Stretch">
+        <StackPanel MaxWidth="720" HorizontalAlignment="Stretch" Spacing="14">
+          <TextBlock Text="{Binding L[nav.settings]}" FontSize="18" FontWeight="SemiBold" />
+
+          <!-- Official 8 Web Settings Underline Tabs (Localized) -->
+          <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+              <StackPanel Orientation="Horizontal" Spacing="2">
+                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsSystemTab}" Content="{Binding L[settings.tab_system]}" Click="OnSettingsTabClick" Tag="system" />
+                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsInterfaceTab}" Content="{Binding L[settings.tab_interface]}" Click="OnSettingsTabClick" Tag="interface" />
+                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsStorageTab}" Content="{Binding L[settings.tab_storage]}" Click="OnSettingsTabClick" Tag="storage" />
+                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsSocialTab}" Content="{Binding L[settings.tab_social]}" Click="OnSettingsTabClick" Tag="social" />
+                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsNotificationsTab}" Content="{Binding L[settings.tab_notifications]}" Click="OnSettingsTabClick" Tag="notifications" />
+                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsIntegrationsTab}" Content="{Binding L[settings.tab_integrations]}" Click="OnSettingsTabClick" Tag="integrations" />
+                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsMediaTab}" Content="{Binding L[settings.tab_media]}" Click="OnSettingsTabClick" Tag="media" />
+                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsAdvancedTab}" Content="{Binding L[settings.tab_advanced]}" Click="OnSettingsTabClick" Tag="advanced" />
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+
+          <!-- TAB 1: 系统 (SystemTab.vue + User-Requested Dual Sync Mode) -->
+          <StackPanel Spacing="18" IsVisible="{Binding IsSettingsSystemTab}">
+            <StackPanel Spacing="10">
+              <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="常规" />
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="1" VerticalAlignment="Center">
+                  <TextBlock FontSize="12.5" Text="应用版本" />
+                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding AppVersionDisplay}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Button Classes="ghost-btn" Content="开源仓库" Command="{Binding OpenProjectRepositoryCommand}" />
+                  <Button Classes="pill-btn" Content="云端与代理设置" Command="{Binding OpenConnectionDialogCommand}" />
+                </StackPanel>
+              </Grid>
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="1" VerticalAlignment="Center">
+                  <TextBlock FontSize="12.5" Text="代理网络状态" />
+                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding ProxyStatusLabel}" />
+                </StackPanel>
+                <Button Grid.Column="1" Classes="pill-btn" Content="配置代理" Command="{Binding OpenConnectionDialogCommand}" />
+              </Grid>
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="1" VerticalAlignment="Center">
+                  <TextBlock FontSize="12.5" Text="关闭窗口时最小化到系统托盘" />
+                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="开启后点击关闭按钮将隐藏到系统托盘，否则直接退出程序" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding MinimizeToTrayOnClose}" />
+              </Grid>
+            </StackPanel>
+
+            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+
+            <!-- Dual Sync Mode Section (Explicitly Requested in Settings) -->
+            <StackPanel Spacing="10">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Text="同步模式" />
+                <Button Grid.Column="1" Classes="pill-btn" Content="立即同步" Command="{Binding TriggerParallelSyncNowCommand}" />
+              </Grid>
+
+              <RadioButton x:Name="ModeOnOpenRadio" HorizontalAlignment="Stretch" VerticalContentAlignment="Top"
+                           IsChecked="{Binding IsOnOpenSyncMode, Mode=OneWay}" Click="OnSetModeOpenClick">
+                <StackPanel Spacing="2" Margin="4,-1,0,0">
+                  <TextBlock FontSize="12.5" FontWeight="Medium" Text="模式 1：仅开启软件后同步" />
+                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                             Text="仅在运行桌面软件期间同步数据；关闭软件即停止同步。" />
+                </StackPanel>
+              </RadioButton>
+
+              <RadioButton x:Name="ModeBackgroundRadio" HorizontalAlignment="Stretch" VerticalContentAlignment="Top"
+                           IsChecked="{Binding IsBackgroundSyncMode, Mode=OneWay}" Click="OnSetModeBgClick">
+                <StackPanel Spacing="2" Margin="4,-1,0,0">
+                  <TextBlock FontSize="12.5" FontWeight="Medium" Text="模式 2：后台同步插件开机自启" />
+                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                             Text="后台同步插件随系统自启，关闭主窗口后继续在后台同步数据。" />
+                </StackPanel>
+              </RadioButton>
+
+              <Grid ColumnDefinitions="*,*,*" Margin="0,4,0,0">
+                <StackPanel Spacing="1" Margin="0,0,8,0">
+                  <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="云端地址" />
+                  <TextBlock Text="{Binding CloudUrlDisplay}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="1">
+                  <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="后台插件状态" />
+                  <TextBlock Text="{Binding PluginStatusText}" FontSize="12" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Spacing="1">
+                  <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="最近同步" />
+                  <TextBlock Text="{Binding LastUploadAtText}" FontSize="12" />
+                </StackPanel>
+              </Grid>
+            </StackPanel>
+          </StackPanel>
+
+          <!-- TAB 2: 界面 (1:1 Web InterfaceTab.vue: Language + Table Density + 24h Clock + Sidebar Options; NO unsolicited theme/color/brightness) -->
+          <StackPanel Spacing="18" IsVisible="{Binding IsSettingsInterfaceTab}">
+            <StackPanel Spacing="12">
+              <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="外观" />
+              <Grid ColumnDefinitions="115,*">
+                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="界面语言" />
+                <ComboBox Grid.Column="1" Width="180" HorizontalAlignment="Left"
+                          SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding SelectedLanguage}">
+                  <ComboBoxItem Tag="zh-CN" Content="简体中文" />
+                  <ComboBoxItem Tag="zh-TW" Content="繁體中文" />
+                  <ComboBoxItem Tag="en" Content="English" />
+                  <ComboBoxItem Tag="ja" Content="日本語" />
+                  <ComboBoxItem Tag="ko" Content="한국어" />
+                </ComboBox>
+              </Grid>
+
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="1" VerticalAlignment="Center">
+                  <TextBlock FontSize="12.5" Text="使用 24 小时制时钟" />
+                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="关闭后底部状态栏时间将按 12 小时制（AM/PM）显示" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" IsChecked="{Binding Use24HourClock}" />
+              </Grid>
+            </StackPanel>
+
+            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+
+            <StackPanel Spacing="10">
+              <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="右侧好友栏" />
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="1" VerticalAlignment="Center">
+                  <TextBlock FontSize="12.5" Text="按房间实例分组" />
+                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="开启后在线好友将按所在世界房间自动归类展示" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" IsChecked="{Binding SidebarGroupByInstance}" />
+              </Grid>
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="1" VerticalAlignment="Center">
+                  <TextBlock FontSize="12.5" Text="收藏好友按分组拆分" />
+                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="将已星标的在线好友置顶归类至独立「星标好友」区" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" IsChecked="{Binding SidebarSplitFavoriteFriends}" />
+              </Grid>
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="1" VerticalAlignment="Center">
+                  <TextBlock FontSize="12.5" Text="显示离线好友" />
+                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="在右侧好友栏底部显示离线好友折叠列表" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" IsChecked="{Binding SidebarShowOfflineFriends}" />
+              </Grid>
+            </StackPanel>
+          </StackPanel>
+
+          <!-- TAB 3: 存储 (StorageTab.vue) -->
+          <StackPanel Spacing="16" IsVisible="{Binding IsSettingsStorageTab}">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="云端数据库与对象存储占用" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Classes="ghost-btn" Width="28" Height="28" Padding="0" CornerRadius="14"
+                      HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                      Command="{Binding LoadCloudHubCommand}" ToolTip.Tip="刷新">
+                <PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+              </Button>
+            </Grid>
+            <TextBlock IsVisible="{Binding !CloudDbQuotas.Count}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="点击右上角刷新查看云端存储占用" />
+            <ItemsControl ItemsSource="{Binding CloudDbQuotas}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Spacing="3" Margin="0,4">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="Medium" />
+                      <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                    </Grid>
+                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding UsagePercent}" Height="6" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+
+            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="已绑同步设备" />
+            <TextBlock IsVisible="{Binding !CloudDevices.Count}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="暂无同步设备记录" />
+            <ItemsControl ItemsSource="{Binding CloudDevices}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,4">
+                    <Ellipse Width="7" Height="7" Margin="0,0,8,0" Fill="{Binding IsOnline, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
+                    <TextBlock Grid.Column="1" Text="{Binding DeviceName}" FontSize="12.5" />
+                    <TextBlock Grid.Column="2" Text="{Binding LastSeenText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+
+            <StackPanel Spacing="8">
+              <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="数据导出" />
+              <WrapPanel Orientation="Horizontal">
+                <Button Classes="pill-btn" Margin="0,0,6,6" Content="导出好友列表" Command="{Binding OpenToolFromSettingsCommand}" CommandParameter="export:friends" />
+                <Button Classes="pill-btn" Margin="0,0,6,6" Content="导出好友备注" Command="{Binding OpenToolFromSettingsCommand}" CommandParameter="export:notes" />
+                <Button Classes="pill-btn" Margin="0,0,6,6" Content="导出 Discord 用户名" Command="{Binding OpenToolFromSettingsCommand}" CommandParameter="export:discord" />
+                <Button Classes="pill-btn" Margin="0,0,6,6" Content="导出我的模型" Command="{Binding OpenToolFromSettingsCommand}" CommandParameter="export:avatars" />
+              </WrapPanel>
+            </StackPanel>
+          </StackPanel>
+
+          <!-- TAB 4: 社交 (SocialTab.vue) -->
+          <StackPanel Spacing="14" IsVisible="{Binding IsSettingsSocialTab}">
+            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="好友日志与状态自动化" />
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="隐藏解除好友记录" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="在好友日志列表中隐藏删除好友条目" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding FriendLogHideUnfriends}" />
+            </Grid>
+
+            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="自动切换在线状态" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="房内玩家同步刷新时，按当前房间人数自动切换 VRChat 在线状态" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoStatusEnabled}" />
+            </Grid>
+
+            <Border Classes="card" Padding="12">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="140,*">
+                  <TextBlock VerticalAlignment="Center" FontSize="12" Text="独处房间目标状态" />
+                  <ComboBox Grid.Column="1" Width="180" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding AutoStatusAloneTarget}">
+                    <ComboBoxItem Tag="join me" Content="可加入（蓝）" />
+                    <ComboBoxItem Tag="active" Content="在线（绿）" />
+                    <ComboBoxItem Tag="ask me" Content="需询问（橙）" />
+                    <ComboBoxItem Tag="busy" Content="勿扰（红）" />
+                  </ComboBox>
+                </Grid>
+                <Grid ColumnDefinitions="140,*">
+                  <TextBlock VerticalAlignment="Center" FontSize="12" Text="拥挤触发人数阈值" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <NumericUpDown Width="110" Minimum="1" Maximum="80" Value="{Binding AutoStatusPlayerThreshold}" FormatString="0" />
+                    <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="人及以上切换为下方状态" />
+                  </StackPanel>
+                </Grid>
+                <Grid ColumnDefinitions="140,*">
+                  <TextBlock VerticalAlignment="Center" FontSize="12" Text="人数达标目标状态" />
+                  <ComboBox Grid.Column="1" Width="180" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding AutoStatusBusyTarget}">
+                    <ComboBoxItem Tag="ask me" Content="需询问（橙）" />
+                    <ComboBoxItem Tag="busy" Content="勿扰（红）" />
+                    <ComboBoxItem Tag="active" Content="在线（绿）" />
+                    <ComboBoxItem Tag="join me" Content="可加入（蓝）" />
+                  </ComboBox>
+                </Grid>
+                <Button Classes="primary-btn" HorizontalAlignment="Left" Content="保存自动状态规则" Command="{Binding SaveAutoStatusRulesCommand}" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <!-- TAB 5: 通知 (NotificationsTab.vue — Full Real Controls + Test Trigger) -->
+          <StackPanel Spacing="14" IsVisible="{Binding IsSettingsNotificationsTab}">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Text="通知提醒配置" />
+              <Button Grid.Column="1" Classes="pill-btn" Content="发送测试通知" Command="{Binding SendTestNotificationCommand}" />
+            </Grid>
+
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="启用桌面通知提醒" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="收到新动态或邀请时在软件状态栏与通知中心即时提醒" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding NotifyDesktopEnabled}" />
+            </Grid>
+
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="好友上线与进房提醒" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="星标好友或在线好友进入新世界时触发提醒" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding NotifyFriendOnline}" />
+            </Grid>
+
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="好友请求、世界邀请与群组公告提醒" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="实时推送好友申请、邀请、进房请求与群组消息" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding NotifyFriendRequests}" />
+            </Grid>
+
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="通知提示音" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="收到重要通知或世界邀请时播放提示音效" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding NotifySoundEnabled}" />
+            </Grid>
+          </StackPanel>
+
+          <!-- TAB 6: 集成 (IntegrationsTab.vue) -->
+          <StackPanel Spacing="14" IsVisible="{Binding IsSettingsIntegrationsTab}">
+            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="Discord 与 VRChat 集成" />
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="Discord Rich Presence" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="在 Discord 中实时显示当前 VRChat 世界与状态" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding DiscordRpcEnabled}" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="在私有房间中隐藏世界名称" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="处于私有世界时 Discord 仅展示 Private World 以保护隐私" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding DiscordHidePrivateWorld}" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="本机直连 VRChat API" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="由本机直接访问 VRChat API 并同步会话至云端" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding LocalDirectVrcApi}" />
+            </Grid>
+
+            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+
+            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="OSC 聊天框通信" />
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="本机 OSC 发送端口（UDP）" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="VRChat 默认监听 127.0.0.1:9000" />
+              </StackPanel>
+              <NumericUpDown Grid.Column="1" Width="115" Minimum="1024" Maximum="65535" Value="{Binding OscSendPort}" FormatString="0" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="发送聊天框消息时播放提示音" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="通过 OSC 向游戏聊天框发消息时触发 VRChat 气泡提示音" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding OscPlaySfx}" />
+            </Grid>
+          </StackPanel>
+
+          <!-- TAB 7: 媒体 (MediaTab.vue) -->
+          <StackPanel Spacing="14" IsVisible="{Binding IsSettingsMediaTab}">
+            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="截图与元数据" />
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="截图自动写入 VRCX 元数据" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="拍摄 VRChat 截图时自动写入所在世界与同房玩家信息" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding WritePngMetadata}" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="VRChat 本地截图目录" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="快速在文件资源管理器中打开游戏截图相册" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                <Button Classes="pill-btn" Content="打开截图目录" Command="{Binding OpenLocalFolderCommand}" CommandParameter="vrchat_photos" />
+                <Button Classes="pill-btn" Content="打开截图管理器" Command="{Binding OpenToolFromSettingsCommand}" CommandParameter="screenshot_meta" />
+              </StackPanel>
+            </Grid>
+          </StackPanel>
+
+          <!-- TAB 8: 高级 (AdvancedTab.vue) -->
+          <StackPanel Spacing="14" IsVisible="{Binding IsSettingsAdvancedTab}">
+            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="VRChat 启动参数" />
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBox MinHeight="32" Watermark="如 --enable-debug-gui --fps=90 --osc=9000:127.0.0.1:9001"
+                       Text="{Binding VrchatLaunchOptionsInput}" />
+              <Button Grid.Column="1" Margin="8,0,0,0" Classes="primary-btn" Content="保存参数" Command="{Binding SaveLaunchOptionsCommand}" />
+            </Grid>
+
+            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+
+            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="缓存与目录维护" />
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="VRChat 本地缓存" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                           Text="{Binding LocalCacheSizeText, StringFormat='当前占用：{0}'}" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                <Button Classes="pill-btn" Content="打开缓存目录" Command="{Binding OpenLocalFolderCommand}" CommandParameter="vrchat_cache" />
+                <Button Classes="pill-btn" Content="清理缓存" Command="{Binding ClearAllLocalCacheCommand}" />
+              </StackPanel>
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock FontSize="12.5" Text="本地数据与运行日志" />
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="打开 VRCX 配置目录或 VRChat 运行日志目录进行排障" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                <Button Classes="pill-btn" Content="VRCX 数据目录" Command="{Binding OpenLocalFolderCommand}" CommandParameter="vrcx_data" />
+                <Button Classes="pill-btn" Content="VRChat 日志目录" Command="{Binding OpenLocalFolderCommand}" CommandParameter="vrchat_logs" />
+              </StackPanel>
+            </Grid>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

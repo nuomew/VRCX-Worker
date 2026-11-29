@@ -1,8 +1,11 @@
 <template>
+    <!-- 0. Windows Cloud Desktop Connection & Built-in Sync Plugin Modal (inactive in normal browsers) -->
+    <DesktopConnectionDialog v-if="isWeb && cloudState.desktop.active"></DesktopConnectionDialog>
+
     <!-- 1. Cloud Access / Passcode / 2FA Unlock Overlay -->
     <Teleport to="body">
         <div
-            v-if="isWeb && cloudState.initialized && !cloudState.authenticated"
+            v-if="isWeb && !cloudState.desktop.active && cloudState.initialized && !cloudState.authenticated"
             class="fixed inset-0 z-[20000] flex items-center justify-center bg-background/95 backdrop-blur-sm p-4">
         <div class="w-full max-w-sm rounded-xl border border-border bg-card p-6 shadow-2xl space-y-4">
             <div class="space-y-1">
@@ -145,7 +148,7 @@
         </div>
     </Teleport>
 
-    <!-- 2. VRCX Cloud Hub Modal (HTTP Sync, Remote Commands, Free-Tier Quota & WAF Probe) -->
+    <!-- 2. VRCX Cloud Hub Modal (Universal Sync Key, Synced Devices, Remote Commands & Connectivity) -->
     <Teleport to="body">
         <div
             v-if="isWeb && cloudState.hubDialogOpen"
@@ -172,12 +175,21 @@
                         <template v-else>{{ t('cloud_hub.agent_idle') }}</template>
                     </span>
                 </div>
-                <button
-                    type="button"
-                    class="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-                    @click="cloudState.hubDialogOpen = false">
-                    {{ t('cloud_hub.close') }}
-                </button>
+                    <div class="flex items-center gap-1.5">
+                        <button
+                            v-if="cloudState.desktop.active"
+                            type="button"
+                            class="whitespace-nowrap shrink-0 rounded border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent"
+                            @click="cloudState.desktop.dialogOpen = true">
+                            {{ t('cloud_hub.desktop.open_settings_btn') }}
+                        </button>
+                        <button
+                            type="button"
+                            class="whitespace-nowrap shrink-0 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                            @click="cloudState.hubDialogOpen = false">
+                            {{ t('cloud_hub.close') }}
+                        </button>
+                    </div>
             </div>
 
             <!-- Tabs -->
@@ -198,7 +210,7 @@
             </div>
 
             <div class="flex-1 overflow-y-auto p-5 text-xs space-y-4">
-                <!-- Tab 1: Windows Agent Periodic HTTP Sync (URL + Sync Secret) -->
+                <!-- Tab 1: Universal Sync Key (URL + Sync Key shared by VRCX Desktop & Win Agent) -->
                 <div v-if="activeTab === 'devices'" class="space-y-4">
                     <div class="rounded-lg border border-border bg-background/50 p-4 space-y-3">
                         <div class="space-y-2">
@@ -387,7 +399,7 @@
                     </div>
                 </div>
 
-                <!-- Tab 2: Remote Commands -->
+                <!-- Tab 3: Remote Commands -->
                 <div v-if="activeTab === 'commands'" class="space-y-4">
                     <div class="rounded-lg border border-border bg-background/50 p-4 space-y-3">
                         <div class="font-medium text-foreground">{{ t('cloud_hub.commands.launch_heading') }}</div>
@@ -448,7 +460,7 @@
                     </div>
                 </div>
 
-                <!-- Tab 3: VRChat WAF Diagnostics -->
+                <!-- Tab 4: VRChat WAF Diagnostics -->
                 <div v-if="activeTab === 'quota'" class="space-y-4">
                     <div class="rounded-lg border border-border bg-background/50 p-4 space-y-2">
                         <div class="flex items-center justify-between">
@@ -499,10 +511,16 @@
     import { links } from '../../shared/constants/link';
     import { applyThemeColor, changeAppThemeStyle, changeHtmlLangAttribute } from '../../shared/utils/base/ui';
     import { loadLocalizedStrings } from '../../plugins/i18n';
+    import DesktopConnectionDialog from './DesktopConnectionDialog.vue';
 
     const { t, locale } = useI18n();
     const isWeb = typeof WEB !== 'undefined' && WEB;
-    const cloudOriginUrl = typeof window !== 'undefined' ? window.location.origin : '';
+    const cloudOriginUrl = computed(() => {
+        if (cloudState.desktop.active && cloudState.desktop.cloudUrl) {
+            return cloudState.desktop.cloudUrl;
+        }
+        return typeof window !== 'undefined' ? window.location.origin : '';
+    });
 
     // Keep the unlock/2FA gate synced to server-configured appearance both on first mount
     // (before async appearanceSettings hydration completes) and if `/api/auth/me` succeeds on retry.

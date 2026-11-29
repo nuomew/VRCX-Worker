@@ -2533,6 +2533,19 @@ public sealed class AgentCoreTests
         Assert.True(HttpSyncClient.TryNormalizeCloudUrl("https://example.com:443/vrcx/?tab=cloud#/settings", out string norm2));
         Assert.Equal("https://example.com/vrcx", norm2);
 
+        Assert.True(HttpSyncClient.TryNormalizeCloudUrl("https://example.com:443/index.html/#/settings?tab=1", out string normIdx));
+        Assert.Equal("https://example.com", normIdx);
+
+        Assert.True(HttpSyncClient.TryNormalizeCloudUrl("http://example.com:8080/sub/index.html/", out string normSubIdx));
+        Assert.Equal("http://example.com:8080/sub", normSubIdx);
+
+        Assert.True(HttpSyncClient.TryNormalizeCloudUrl("https://example.com/myindex.html", out string normNoSuffixMatch));
+        Assert.Equal("https://example.com/myindex.html", normNoSuffixMatch);
+
+        Assert.True(HmacSigner.IsSameCloudOrigin("https://example.com:443/a", "https://EXAMPLE.com/b"));
+        Assert.False(HmacSigner.IsSameCloudOrigin("https://example.com", "https://other.example.com"));
+        Assert.False(HmacSigner.IsSameCloudOrigin("https://example.com", "http://example.com"));
+
         Assert.False(HttpSyncClient.TryNormalizeCloudUrl("ftp://example.com", out _));
         Assert.False(HttpSyncClient.TryNormalizeCloudUrl("not-a-url", out _));
         // Reject embedded credentials including empty-user ':pass@' which would otherwise throw UriFormatException in UriBuilder

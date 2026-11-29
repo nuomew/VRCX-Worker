@@ -1,0 +1,818 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace VRCX.Desktop.Models;
+
+public sealed partial class NavItemModel : ObservableObject
+{
+    public string Key { get; init; } = string.Empty;
+    public string TargetPageKey { get; init; } = string.Empty;
+    public string SubTab { get; init; } = string.Empty;
+    public Geometry? IconGeometry { get; init; }
+    public string LabelKey { get; init; } = string.Empty;
+    public bool IsFolder { get; init; }
+    public bool IsDirectAccess { get; init; }
+    public string ShortcutKey1 { get; init; } = string.Empty;
+    public string ShortcutKey2 { get; init; } = string.Empty;
+    public bool HasShortcut => !string.IsNullOrEmpty(ShortcutKey1);
+    public ObservableCollection<NavItemModel> Children { get; } = new();
+
+    [ObservableProperty] private string _label = string.Empty;
+    [ObservableProperty] private bool _isActive;
+    [ObservableProperty] private bool _isExpanded;
+    [ObservableProperty] private bool _hasActiveChild;
+    [ObservableProperty] private int _badgeCount;
+
+    public bool IsHighlighted => IsActive || HasActiveChild;
+    public bool ShowExpandedChildren => IsFolder && IsExpanded;
+
+    partial void OnIsActiveChanged(bool value) => OnPropertyChanged(nameof(IsHighlighted));
+    partial void OnHasActiveChildChanged(bool value) => OnPropertyChanged(nameof(IsHighlighted));
+    partial void OnIsExpandedChanged(bool value) => OnPropertyChanged(nameof(ShowExpandedChildren));
+}
+
+public sealed partial class FriendItem : ObservableObject
+{
+    public string UserId { get; set; } = string.Empty;
+    [ObservableProperty] private string _displayName = string.Empty;
+    [ObservableProperty] private string _status = "offline"; // active | join me | ask me | busy | offline
+    [ObservableProperty] private string _statusDescription = string.Empty;
+    [ObservableProperty] private string _location = "offline";
+    [ObservableProperty] private string _worldId = string.Empty;
+    [ObservableProperty] private string _worldName = string.Empty;
+    [ObservableProperty] private string _platform = string.Empty;
+    [ObservableProperty] private string _bio = string.Empty;
+    [ObservableProperty] private string _memo = string.Empty;
+    [ObservableProperty] private string _trustRank = "Visitor";
+    [ObservableProperty] private string _trustColorHex = "#CCCCCC";
+    [ObservableProperty] private string _avatarThumbnailUrl = string.Empty;
+    [ObservableProperty] private string _lastLogin = string.Empty;
+    [ObservableProperty] private bool _isFavorite;
+    [ObservableProperty] private string _favoriteGroup = string.Empty;
+    [ObservableProperty] private Bitmap? _avatarBitmap;
+    [ObservableProperty] private bool _isSelectedForBulk;
+    [ObservableProperty] private int _rowNumber;
+    [ObservableProperty] private string _languagesLabel = string.Empty;
+    [ObservableProperty] private string _socialLinksLabel = string.Empty;
+    [ObservableProperty] private int _sharedFriendsCount;
+    [ObservableProperty] private string _timeSpentTogetherText = "—";
+    [ObservableProperty] private string _lastSeenText = "—";
+    [ObservableProperty] private string _dateJoined = string.Empty;
+    public string DateJoinedShort => string.IsNullOrWhiteSpace(DateJoined) ? "—" : (DateJoined.Length >= 10 ? DateJoined[..10] : DateJoined);
+    public string LastLoginShort => FeedEntryItem.FormatShortTime(LastLogin);
+    public string TrustRankZh => ResolveTrustRankZh(TrustRank);
+    public string StatusOrDescription => !string.IsNullOrWhiteSpace(StatusDescription) ? StatusDescription : StatusLabelZh;
+    public string StatusLabelZh
+    {
+        get
+        {
+            if (!IsOnline && IsActiveWeb) return "网页活跃";
+            if (!IsOnline) return "离线";
+            return (Status ?? string.Empty).Trim().ToLowerInvariant() switch
+            {
+                "join me" => "欢迎加入",
+                "ask me" => "请求加入",
+                "busy" => "忙碌",
+                "active" => "在线",
+                _ => "在线"
+            };
+        }
+    }
+
+    public bool IsOnline =>
+        !string.IsNullOrWhiteSpace(Location) &&
+        !Location.Equals("offline", StringComparison.OrdinalIgnoreCase) &&
+        !Location.Equals("active", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(Platform, "web", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsActiveWeb =>
+        !IsOnline &&
+        (Location.Equals("active", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(Platform, "web", StringComparison.OrdinalIgnoreCase) ||
+         !string.Equals(Status, "offline", StringComparison.OrdinalIgnoreCase));
+
+    public string StatusColorHex => ResolveStatusColor(Status, IsOnline, IsActiveWeb);
+
+    public string PlatformLabel => Platform.ToLowerInvariant() switch
+    {
+        "standalonewindows" => "PC",
+        "android" => "Android",
+        "ios" => "iOS",
+        "web" => "网页",
+        _ => string.IsNullOrWhiteSpace(Platform) ? "" : Platform
+    };
+
+    public string PlatformColorHex => Platform.ToLowerInvariant() switch
+    {
+        "standalonewindows" => "#0078D4",
+        "android" => "#3DDC84",
+        "ios" => "#8E8E93",
+        _ => "#64748B"
+    };
+
+    public string LocationDisplay
+    {
+        get
+        {
+            if (!IsOnline) return IsActiveWeb ? "网页活跃" : "离线";
+            if (Location.Equals("private", StringComparison.OrdinalIgnoreCase)) return "私有房间";
+            if (Location.Equals("traveling", StringComparison.OrdinalIgnoreCase)) return "传送中…";
+            return !string.IsNullOrWhiteSpace(WorldName) ? WorldName : Location;
+        }
+    }
+
+    public static string ResolveTrustRankZh(string? rank) => (rank ?? string.Empty).Trim() switch
+    {
+        "Moderator" => "管理员",
+        "Trusted" or "Trusted User" => "信任用户",
+        "Known" or "Known User" => "知名用户",
+        "User" => "普通用户",
+        "New User" => "新手用户",
+        "Visitor" => "访客",
+        _ => string.IsNullOrWhiteSpace(rank) ? "访客" : rank
+    };
+
+    public static string ResolveStatusColor(string? status, bool isOnline, bool isActiveWeb)
+    {
+        if (!isOnline && !isActiveWeb) return "#737F8D";
+        if (!isOnline && isActiveWeb) return "#F4E05E";
+        return (status ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "join me" => "#00B8FF",
+            "ask me" => "#E97C03",
+            "busy" => "#C80928",
+            "active" => "#2ED319",
+            _ => "#2ED319"
+        };
+    }
+
+    public static (string Rank, string ColorHex) ResolveTrustFromTags(IEnumerable<string?>? tags)
+    {
+        if (tags == null) return ("Visitor", "#9CA3AF");
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string? t in tags)
+        {
+            if (!string.IsNullOrWhiteSpace(t)) set.Add(t);
+        }
+        if (set.Contains("admin_moderator")) return ("Moderator", "#B52626");
+        if (set.Contains("system_trust_legend") || set.Contains("system_trust_veteran")) return ("Trusted", "#8143E6");
+        if (set.Contains("system_trust_trusted")) return ("Known", "#FF7B42");
+        if (set.Contains("system_trust_known")) return ("User", "#2BCF5C");
+        if (set.Contains("system_trust_basic")) return ("New User", "#1778FF");
+        return ("Visitor", "#9CA3AF");
+    }
+}
+
+public sealed partial class WorldLocationGroup : ObservableObject
+{
+    public string Location { get; set; } = string.Empty;
+    public string WorldId { get; set; } = string.Empty;
+    [ObservableProperty] private string _worldName = string.Empty;
+    [ObservableProperty] private string _instanceLabel = string.Empty;
+    [ObservableProperty] private string _thumbnailUrl = string.Empty;
+    [ObservableProperty] private Bitmap? _thumbnailBitmap;
+    public ObservableCollection<FriendItem> Friends { get; } = new();
+    public int FriendCount => Friends.Count;
+    public bool CanLaunch => !string.IsNullOrWhiteSpace(Location) && Location.StartsWith("wrld_", StringComparison.Ordinal);
+}
+
+public sealed class FeedEntryItem
+{
+    public long Id { get; set; }
+    public string CreatedAt { get; set; } = string.Empty;
+    public string LocalTimeText => FormatShortTime(CreatedAt);
+    public string Type { get; set; } = string.Empty; // Online | Offline | GPS | Status | Bio | Avatar
+    public string UserId { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string Detail { get; set; } = string.Empty;
+    public string Location { get; set; } = string.Empty;
+    public string WorldName { get; set; } = string.Empty;
+
+    public string TypeColorHex => Type switch
+    {
+        "Online" => "#2ED319",
+        "Offline" => "#737F8D",
+        "GPS" => "#009FE8",
+        "Status" => "#E97C03",
+        "Bio" => "#A855F7",
+        "Avatar" => "#EC4899",
+        _ => "#64748B"
+    };
+
+    public string TypeLabelZh => Type switch
+    {
+        "GPS" => "位置变动",
+        "Online" => "上线",
+        "Offline" => "下线",
+        "Status" => "状态变动",
+        "Avatar" => "模型变动",
+        "Bio" => "简介变更",
+        _ => Type
+    };
+
+    public static string FormatShortTime(string? iso)
+    {
+        if (string.IsNullOrWhiteSpace(iso)) return "";
+        if (DateTimeOffset.TryParse(iso, out DateTimeOffset dto))
+        {
+            return dto.ToLocalTime().ToString("MM-dd HH:mm:ss");
+        }
+        return iso;
+    }
+}
+
+public sealed class GameLogRowItem
+{
+    public long Id { get; set; }
+    public string CreatedAt { get; set; } = string.Empty;
+    public string LocalTimeText => FeedEntryItem.FormatShortTime(CreatedAt);
+    public string Type { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string UserId { get; set; } = string.Empty;
+    public string WorldName { get; set; } = string.Empty;
+    public string Location { get; set; } = string.Empty;
+    public string Detail { get; set; } = string.Empty;
+    public int DurationSeconds { get; set; }
+    public string DurationText => DurationSeconds > 0 ? TimeSpan.FromSeconds(DurationSeconds).ToString(@"hh\:mm\:ss") : "";
+
+    public string TypeColorHex => Type switch
+    {
+        "Location" => "#009FE8",
+        "OnPlayerJoined" => "#2ED319",
+        "OnPlayerLeft" => "#EF4444",
+        "PortalSpawn" => "#A855F7",
+        "VideoPlay" => "#E97C03",
+        _ => "#64748B"
+    };
+
+    public string TypeLabelZh => Type switch
+    {
+        "Location" => "位置变动",
+        "OnPlayerJoined" => "玩家加入",
+        "OnPlayerLeft" => "玩家离开",
+        "VideoPlay" => "视频播放",
+        "Event" => "事件",
+        "External" => "外部事件",
+        "StringLoad" => "字符串加载",
+        "ImageLoad" => "图片加载",
+        "PortalSpawn" => "传送门",
+        _ => Type
+    };
+    public bool CanDeleteRow =>
+        !string.Equals(Type, "OnPlayerJoined", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(Type, "OnPlayerLeft", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(Type, "Location", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(Type, "PortalSpawn", StringComparison.OrdinalIgnoreCase);
+    public bool IsLocationRow => string.Equals(Type, "Location", StringComparison.OrdinalIgnoreCase);
+}
+
+public sealed partial class InstancePlayerItem : ObservableObject
+{
+    public string UserId { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string JoinedAt { get; set; } = string.Empty;
+    public string JoinedTimeText => FeedEntryItem.FormatShortTime(JoinedAt);
+    public string DurationText
+    {
+        get
+        {
+            if (DateTimeOffset.TryParse(JoinedAt, out DateTimeOffset dto))
+            {
+                TimeSpan diff = DateTimeOffset.UtcNow - dto.ToUniversalTime();
+                if (diff < TimeSpan.Zero) diff = TimeSpan.Zero;
+                return diff.ToString(@"hh\:mm\:ss");
+            }
+            return "00:00:00";
+        }
+    }
+    public bool IsFriend { get; set; }
+    public string StatusColorHex { get; set; } = "#2ED319";
+    public string StatusDescription { get; set; } = string.Empty;
+    public string PlatformText { get; set; } = "PC";
+    public string TrustRank { get; set; } = string.Empty;
+    public string TrustRankZh => FriendItem.ResolveTrustRankZh(TrustRank);
+    public string TrustColorHex { get; set; } = "#9CA3AF";
+    public string LanguagesLabel { get; set; } = string.Empty;
+    public string SocialLinksLabel { get; set; } = string.Empty;
+    public string AvatarThumbnailUrl { get; set; } = string.Empty;
+    [ObservableProperty] private Bitmap? _avatarBitmap;
+    public string Note { get; set; } = string.Empty;
+    public string Memo { get; set; } = string.Empty;
+    public string RelationIconText => IsFriend ? "★" : "";
+}
+
+public sealed class FriendLogRowItem
+{
+    public long Id { get; set; }
+    public string CreatedAt { get; set; } = string.Empty;
+    public string LocalTimeText => FeedEntryItem.FormatShortTime(CreatedAt);
+    public string Type { get; set; } = string.Empty;
+    public string TypeLabelZh => Type switch
+    {
+        "Friend" => "新的好友",
+        "Unfriend" => "删除好友",
+        "FriendRequest" => "发送好友申请",
+        "CancelFriendRequest" => "取消好友申请",
+        "DisplayName" => "昵称变动",
+        "TrustLevel" => "等级变动",
+        _ => Type
+    };
+    public string UserId { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string PreviousValue { get; set; } = string.Empty;
+    public string NewValue { get; set; } = string.Empty;
+    public string Detail => string.IsNullOrWhiteSpace(PreviousValue)
+        ? NewValue
+        : $"{PreviousValue} → {NewValue}";
+    public string DisplayWithChange => string.IsNullOrWhiteSpace(Detail)
+        ? DisplayName
+        : $"{DisplayName} ({Detail})";
+}
+
+public sealed class ModerationRowItem
+{
+    public string TargetUserId { get; set; } = string.Empty;
+    public string TargetDisplayName { get; set; } = string.Empty;
+    public string SourceUserId { get; set; } = string.Empty;
+    public string SourceDisplayName { get; set; } = string.Empty;
+    public bool IsOwnedByMe { get; set; } = true;
+    public string Type { get; set; } = string.Empty;
+    public string TypeLabelZh => Type.ToLowerInvariant() switch
+    {
+        "block" => "屏蔽",
+        "unblock" => "解除屏蔽",
+        "mute" => "静音",
+        "unmute" => "取消静音",
+        "mutechat" => "静音聊天",
+        "unmutechat" => "取消静音聊天",
+        "hideavatar" => "隐藏模型",
+        "showavatar" => "显示模型",
+        "interactoff" => "关闭交互",
+        "interacton" => "开启交互",
+        _ => Type
+    };
+    public string CreatedAt { get; set; } = string.Empty;
+    public string LocalTimeText => FeedEntryItem.FormatShortTime(CreatedAt);
+}
+
+public sealed partial class NotificationRowItem : ObservableObject
+{
+    public string Id { get; set; } = string.Empty;
+    public int Version { get; set; } = 1;
+    public string CreatedAt { get; set; } = string.Empty;
+    public string LocalTimeText => FeedEntryItem.FormatShortTime(CreatedAt);
+    public string Type { get; set; } = string.Empty;
+    public string TypeLabelZh => Type switch
+    {
+        "friendRequest" => "好友请求",
+        "invite" => "邀请",
+        "requestInvite" => "请求邀请",
+        "inviteResponse" => "邀请回复",
+        "requestInviteResponse" => "请求回复",
+        "group.invite" or "group" => "群组邀请",
+        "group.announcement" or "announcement" => "公告",
+        "boop" => "戳一戳",
+        _ => Type
+    };
+    public string SenderUserId { get; set; } = string.Empty;
+    public string SenderUsername { get; set; } = string.Empty;
+    public string GroupName { get; set; } = string.Empty;
+    public string ImageUrl { get; set; } = string.Empty;
+    [ObservableProperty] private Bitmap? _coverBitmap;
+    public string Message { get; set; } = string.Empty;
+    public string Detail { get; set; } = string.Empty;
+    public string MessageOrDetail => !string.IsNullOrWhiteSpace(Message) ? Message : Detail;
+    public bool CanAcceptFriend => string.Equals(Type, "friendRequest", StringComparison.OrdinalIgnoreCase);
+    public bool CanRespondInvite =>
+        string.Equals(Type, "invite", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(Type, "requestInvite", StringComparison.OrdinalIgnoreCase);
+}
+
+public sealed class GameLogSessionGroup
+{
+    public string WorldName { get; set; } = string.Empty;
+    public string Location { get; set; } = string.Empty;
+    public string StartTimeText { get; set; } = string.Empty;
+    public string DurationText { get; set; } = string.Empty;
+    public int PlayerEventCount { get; set; }
+    public int JoinCount { get; set; }
+    public int LeaveCount { get; set; }
+    public int VideoCount { get; set; }
+    public ObservableCollection<GameLogRowItem> Events { get; } = new();
+    public bool CanLaunch => !string.IsNullOrWhiteSpace(Location) && Location.StartsWith("wrld_", StringComparison.Ordinal);
+}
+
+public sealed partial class FavoriteGroupSummary : ObservableObject
+{
+    public string Key { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string Category { get; set; } = "friend";
+    public bool IsLocal { get; set; }
+    public string VisibilityLabel { get; set; } = "仅自己可见";
+    public int Count { get; set; }
+    public int Capacity { get; set; } = 100;
+    public string CountRatioText => IsLocal ? $"{Count}" : $"{Count} / {Capacity}";
+    [ObservableProperty] private bool _isSelected;
+}
+
+public sealed partial class FavoriteCardItem : ObservableObject
+{
+    public string Id { get; set; } = string.Empty;
+    public string TargetId { get; set; } = string.Empty;
+    public string Category { get; set; } = "friend"; // friend | world | avatar
+    public string GroupName { get; set; } = string.Empty;
+    public bool IsLocal { get; set; }
+    public int OnlineCount { get; set; }
+    [ObservableProperty] private bool _isSelectedForEdit;
+    [ObservableProperty] private string _name = string.Empty;
+    [ObservableProperty] private string _subtitle = string.Empty;
+    [ObservableProperty] private string _thumbnailUrl = string.Empty;
+    [ObservableProperty] private Bitmap? _thumbnailBitmap;
+    public bool IsWorld => string.Equals(Category, "world", StringComparison.OrdinalIgnoreCase);
+    public bool IsAvatar => string.Equals(Category, "avatar", StringComparison.OrdinalIgnoreCase);
+    public bool IsFriend => string.Equals(Category, "friend", StringComparison.OrdinalIgnoreCase);
+}
+
+public sealed partial class AvatarCardItem : ObservableObject
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string AuthorName { get; set; } = string.Empty;
+    public string ReleaseStatus { get; set; } = string.Empty;
+    public string PlatformsLabel { get; set; } = "PC";
+    public string PerformanceLabel { get; set; } = "Good";
+    public string VersionLabel { get; set; } = "v1";
+    public string TagsLabel { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = string.Empty;
+    public string CreatedAtText => FeedEntryItem.FormatShortTime(CreatedAt);
+    public string UpdatedAt { get; set; } = string.Empty;
+    public string UpdatedAtText => FeedEntryItem.FormatShortTime(UpdatedAt);
+    public string Description { get; set; } = string.Empty;
+    public string ThumbnailUrl { get; set; } = string.Empty;
+    [ObservableProperty] private Bitmap? _thumbnailBitmap;
+    [ObservableProperty] private bool _isCurrent;
+    public bool IsPublic => string.Equals(ReleaseStatus, "public", StringComparison.OrdinalIgnoreCase);
+    public string ReleaseStatusZh => IsPublic ? "公开" : "私有";
+    public string ReleaseBadgeColorHex => IsPublic ? "#16A34A" : "#64748B";
+    public string CurrentBorderColorHex => IsCurrent ? "#22C55E" : "#00000000";
+    public bool SupportsPc => PlatformsLabel.Contains("PC", StringComparison.OrdinalIgnoreCase);
+    public bool SupportsAndroid => PlatformsLabel.Contains("Android", StringComparison.OrdinalIgnoreCase) || PlatformsLabel.Contains("Quest", StringComparison.OrdinalIgnoreCase);
+    public bool SupportsIos => PlatformsLabel.Contains("iOS", StringComparison.OrdinalIgnoreCase);
+}
+
+public sealed partial class SearchResultCard : ObservableObject
+{
+    public string Kind { get; set; } = "user"; // user | world | avatar | group | listing
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Subtitle { get; set; } = string.Empty;
+    public string Extra { get; set; } = string.Empty;
+    public string TrustColorHex { get; set; } = "#9CA3AF";
+    public string ThumbnailUrl { get; set; } = string.Empty;
+    [ObservableProperty] private Bitmap? _thumbnailBitmap;
+    public bool IsUser => string.Equals(Kind, "user", StringComparison.OrdinalIgnoreCase);
+    public bool IsWorld => string.Equals(Kind, "world", StringComparison.OrdinalIgnoreCase);
+    public bool IsAvatar => string.Equals(Kind, "avatar", StringComparison.OrdinalIgnoreCase);
+    public bool IsGroup => string.Equals(Kind, "group", StringComparison.OrdinalIgnoreCase);
+    public bool IsListing => string.Equals(Kind, "listing", StringComparison.OrdinalIgnoreCase);
+}
+
+public sealed class HotWorldStatItem
+{
+    public int Rank { get; set; }
+    public string RankText => $"#{Rank}";
+    public string WorldId { get; set; } = string.Empty;
+    public string WorldName { get; set; } = string.Empty;
+    public int VisitCount { get; set; }
+    public int UniqueFriends { get; set; }
+    public string Trend { get; set; } = "stable";
+    public double Ratio { get; set; }
+    public double PercentValue => Math.Clamp(Ratio * 100.0, 4.0, 100.0);
+    public double BarWidth => Math.Clamp(Ratio * 340.0, 14.0, 340.0);
+    public string TrendArrow => Trend switch
+    {
+        "rising" => "↗",
+        "cooling" => "↘",
+        _ => ""
+    };
+    public string TrendSymbol => Trend switch
+    {
+        "rising" => "↗ 上升",
+        "cooling" => "↘ 降温",
+        _ => "— 平稳"
+    };
+    public string TrendColorHex => Trend switch
+    {
+        "rising" => "#22C55E",
+        "cooling" => "#38BDF8",
+        _ => "#71717A"
+    };
+    public string StatsSummary => $"{UniqueFriends} 位好友 · {VisitCount} 次访问";
+}
+
+public sealed class HotWorldVisitorItem
+{
+    public string UserId { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public int VisitCount { get; set; }
+    public string LastVisitedText { get; set; } = string.Empty;
+}
+
+public sealed class GalleryDateGroup
+{
+    public string DateHeading { get; set; } = string.Empty;
+    public string SummaryText => $"{Items.Count} 张照片";
+    public ObservableCollection<CloudScreenshotItem> Items { get; } = new();
+}
+
+public sealed class MutualFriendStatItem
+{
+    public string UserId { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string TrustRank { get; set; } = string.Empty;
+    public string TrustColorHex { get; set; } = "#9CA3AF";
+    public string WorldName { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;
+    public string StatusColorHex { get; set; } = "#737F8D";
+    public int SharedRoomScore { get; set; }
+}
+
+public sealed class ActivitySliceItem
+{
+    public string WorldName { get; set; } = string.Empty;
+    public string Location { get; set; } = string.Empty;
+    public DateTimeOffset StartTime { get; set; }
+    public DateTimeOffset EndTime { get; set; }
+    public int DurationMinutes => Math.Max(1, (int)Math.Round((EndTime - StartTime).TotalMinutes));
+    public string TimeRangeText => $"{StartTime.ToLocalTime():HH:mm} - {EndTime.ToLocalTime():HH:mm} ({DurationMinutes}m)";
+}
+
+public sealed partial class CloudScreenshotItem : ObservableObject
+{
+    public string Id { get; set; } = string.Empty;
+    public string TakenAt { get; set; } = string.Empty;
+    public string DateGroup => DateTimeOffset.TryParse(TakenAt, out DateTimeOffset dto)
+        ? dto.ToLocalTime().ToString("yyyy-MM-dd")
+        : "Unknown";
+    public string DisplayTime => FeedEntryItem.FormatShortTime(TakenAt);
+    public string WorldName { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public string ImageUrl { get; set; } = string.Empty;
+    [ObservableProperty] private Bitmap? _imageBitmap;
+}
+
+public sealed class OscChatMessageItem
+{
+    public string Id { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = string.Empty;
+    public string LocalTimeText => FeedEntryItem.FormatShortTime(CreatedAt);
+    public string Direction { get; set; } = "out";
+    public string SourceText { get; set; } = string.Empty;
+    public string TranslatedText { get; set; } = string.Empty;
+    public string TargetLang { get; set; } = string.Empty;
+}
+
+public sealed class CloudDeviceItem
+{
+    public string DeviceId { get; set; } = string.Empty;
+    public string DeviceName { get; set; } = string.Empty;
+    public string LastSeenAt { get; set; } = string.Empty;
+    public string LastSeenText => FeedEntryItem.FormatShortTime(LastSeenAt);
+    public bool IsOnline { get; set; }
+    public bool VrcRunning { get; set; }
+    public bool SteamVrRunning { get; set; }
+}
+
+public sealed class CloudDbQuotaItem
+{
+    public string Name { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+    public double UsagePercent { get; set; }
+    public string SizeText => FormatBytes(SizeBytes);
+
+    public static string FormatBytes(long bytes)
+    {
+        if (bytes <= 0) return "0 B";
+        string[] units = { "B", "KB", "MB", "GB" };
+        double v = bytes;
+        int i = 0;
+        while (v >= 1024 && i < units.Length - 1)
+        {
+            v /= 1024;
+            i++;
+        }
+        return $"{v:0.##} {units[i]}";
+    }
+}
+
+public sealed class CurrentUserProfile
+{
+    public string UserId { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string Username { get; set; } = string.Empty;
+    public string Status { get; set; } = "active";
+    public string StatusDescription { get; set; } = string.Empty;
+    public string Bio { get; set; } = string.Empty;
+    public string CurrentAvatarId { get; set; } = string.Empty;
+    public string AvatarThumbnailUrl { get; set; } = string.Empty;
+    public string TrustRank { get; set; } = "User";
+    public string TrustColorHex { get; set; } = "#2BCF5C";
+}
+
+public sealed class RssSnapshotBundle
+{
+    public bool Changed { get; set; }
+    public string SyncedAt { get; set; } = string.Empty;
+    public int ChunksFetched { get; set; }
+    public CurrentUserProfile? CurrentUser { get; set; }
+    public List<FriendItem> Friends { get; } = new();
+    public List<FeedEntryItem> Feed { get; } = new();
+    public List<NotificationRowItem> Notifications { get; } = new();
+    public long TotalUptimeSeconds { get; set; }
+    public int SyncIntervalSeconds { get; set; } = 60;
+    public int WebSyncIntervalSeconds { get; set; } = 300;
+}
+
+// --- Full 25-Tool Web Parity Models (AvatarSearch, Groups, Store, Purchases, InviteMessages, Reports, InfoPush, Exports, Registry) ---
+
+public sealed partial class PublicAvatarSearchCard : ObservableObject
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string AuthorName { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string PlatformText { get; set; } = "PC";
+    public string ReleaseStatus { get; set; } = "public";
+    public string ThumbnailUrl { get; set; } = string.Empty;
+    [ObservableProperty] private Bitmap? _thumbnailBitmap;
+}
+
+public sealed class GroupCalendarEventItem
+{
+    public string EventId { get; set; } = string.Empty;
+    public string GroupId { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string Category { get; set; } = string.Empty;
+    public string StartsAt { get; set; } = string.Empty;
+    public string EndsAt { get; set; } = string.Empty;
+    public string AccessType { get; set; } = string.Empty;
+    public string TimeWindowText => $"{FeedEntryItem.FormatShortTime(StartsAt)} ~ {FeedEntryItem.FormatShortTime(EndsAt)}";
+}
+
+public sealed class GroupStatusRowItem
+{
+    public string GroupId { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string ShortCode { get; set; } = string.Empty;
+    public int MemberCount { get; set; }
+    public string Description { get; set; } = string.Empty;
+    public string MembershipStatus { get; set; } = string.Empty; // userblocked | invited
+}
+
+public sealed class StoreListingItem
+{
+    public string ListingId { get; set; } = string.Empty;
+    public string ShelfTitle { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string Subtitle { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public int PriceCredits { get; set; }
+    public bool IsOwned { get; set; }
+    public string PriceText => IsOwned ? "已拥有" : (PriceCredits > 0 ? $"{PriceCredits:N0} VRC+" : "免费 / 查看");
+}
+
+public sealed class PurchaseTransactionItem
+{
+    public string TransactionId { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = string.Empty;
+    public string LocalTimeText => FeedEntryItem.FormatShortTime(CreatedAt);
+    public string Status { get; set; } = string.Empty;
+    public string ItemName { get; set; } = string.Empty;
+    public string AmountText { get; set; } = string.Empty;
+}
+
+public sealed partial class InviteMessageSlotItem : ObservableObject
+{
+    public string MessageType { get; set; } = "message"; // message | request | requestResponse | response
+    public int Slot { get; set; }
+    [ObservableProperty] private string _message = string.Empty;
+    public bool CanEdit { get; set; } = true;
+    public int RemainingCooldownMinutes { get; set; }
+    public string SlotLabel => $"#{Slot}";
+    public string CooldownText => RemainingCooldownMinutes > 0 ? $"冷却中 {RemainingCooldownMinutes}m" : "可编辑";
+}
+
+public sealed class ModerationReportRowItem
+{
+    public string Id { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = string.Empty;
+    public string LocalTimeText => FeedEntryItem.FormatShortTime(CreatedAt);
+    public string Category { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;
+    public string TargetDisplayName { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+}
+
+public sealed class InfoPushRowItem
+{
+    public string Id { get; set; } = string.Empty;
+    public string Category { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string StartDate { get; set; } = string.Empty;
+    public string EndDate { get; set; } = string.Empty;
+    public string DateText => FeedEntryItem.FormatShortTime(StartDate);
+}
+
+public sealed class DiscordNameMatchItem
+{
+    public string UserId { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string DiscordHandle { get; set; } = string.Empty;
+    public string SourceField { get; set; } = string.Empty;
+}
+
+public sealed class RegistryBackupRecord
+{
+    public string FileName { get; set; } = string.Empty;
+    public string FilePath { get; set; } = string.Empty;
+    public string CreatedAtText { get; set; } = string.Empty;
+    public int ValueCount { get; set; }
+    public string SummaryText => $"{CreatedAtText} · {ValueCount} 项键值";
+}
+
+public sealed class MutualFriendEdge
+{
+    public string SourceUserId { get; set; } = string.Empty;
+    public string TargetUserId { get; set; } = string.Empty;
+    public int Weight { get; set; } = 1;
+}
+
+public sealed partial class VrchatGalleryFileItem : ObservableObject
+{
+    public string Id { get; set; } = string.Empty;
+    public string Category { get; set; } = "gallery"; // gallery | icons | emojis | stickers | prints | inventory
+    public string Name { get; set; } = string.Empty;
+    public string Subtitle { get; set; } = string.Empty;
+    public string ImageUrl { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = string.Empty;
+    public string CreatedAtText => FeedEntryItem.FormatShortTime(CreatedAt);
+    public bool CanDelete => !string.Equals(Category, "inventory", StringComparison.OrdinalIgnoreCase);
+    [ObservableProperty] private Bitmap? _imageBitmap;
+}
+
+public sealed class ActiveGroupInstanceItem
+{
+    public string GroupId { get; set; } = string.Empty;
+    public string GroupName { get; set; } = string.Empty;
+    public string WorldName { get; set; } = string.Empty;
+    public string Location { get; set; } = string.Empty;
+    public int MemberCount { get; set; }
+    public string SummaryText => $"{WorldName} · {MemberCount} 人";
+}
+
+public sealed partial class SavedVrchatCredentialRecord : ObservableObject
+{
+    public string UserId { get; set; } = string.Empty;
+    public string Username { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string Password { get; set; } = string.Empty;
+    public string AvatarUrl { get; set; } = string.Empty;
+    public string Endpoint { get; set; } = string.Empty;
+
+    [Newtonsoft.Json.JsonIgnore]
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAvatarBitmap))]
+    private Bitmap? _avatarBitmap;
+
+    [Newtonsoft.Json.JsonIgnore]
+    public bool HasAvatarBitmap => AvatarBitmap != null;
+}
+
+public sealed class CloudProbeResult
+{
+    public bool Ok { get; set; }
+    public bool Unauthorized { get; set; }
+    public bool RequiresPasscode { get; set; }
+    public bool RequiresTotp { get; set; }
+    public bool RequiresStaticPasscode { get; set; }
+    public bool SuggestPasscodeFallback { get; set; }
+    public bool IsLegacyWorker { get; set; }
+    public string NormalizedCloudUrl { get; set; } = string.Empty;
+    public string AuthMode { get; set; } = string.Empty;
+    public string SessionCookie { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+}
+
+public sealed partial class CustomNavEntryOption : ObservableObject
+{
+    public string Key { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public Geometry? IconGeometry { get; set; }
+    [ObservableProperty] private bool _isVisible = true;
+}
