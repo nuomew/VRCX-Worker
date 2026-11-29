@@ -196,6 +196,8 @@ describe('Official Anime-Site Dual Themes (Lookbook & Azure Archive) registratio
             expect(src).not.toMatch(/<TooltipWrapper[\s\S]{0,200}<DropdownMenuTrigger/);
             // Regression guard: top nav rail must never use horizontal overflow-x-auto that slices labels mid-character
             expect(src).not.toMatch(/<nav[\s\S]{0,220}overflow-x-auto/);
+            // Regression guard: official dual themes must keep friends sidebar/salon visible on Charts & Friend List pages
+            expect(src).not.toContain('isSideBarTabShow');
             // Both Lookbook & Archive place Theme Brightness directly below Accent Palette inside the Theme dropdown
             const accentIdx = src.indexOf('editorial_accent_colors');
             const brightnessIdx = src.indexOf('editorial_theme_brightness');

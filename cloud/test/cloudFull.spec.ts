@@ -1850,6 +1850,146 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
         expect(aliceRow?.time).toBe(15 * 60_000); // 10:05 -> 10:20 reconstructed from time=0 OnPlayerLeft
     });
 
+    it('reconstructs instance activity from DB_LEGACY chunks without join_leave LIMIT starvation, matches displayName, and filters malformed future dates', async () => {
+        const legacyDb = env.DB_LEGACY ?? env.DB_GAMELOG;
+        const legacyDayStart = '2026-10-12T00:00:00.000Z';
+        const legacyDayEnd = '2026-10-12T23:59:59.999Z';
+        const legacyRoom = 'wrld_legacy_act_room:9001~region(jp)';
+        const selfId = 'usr_legacy_self_act';
+        const selfName = 'SnowCatLegacy';
+
+        // Seed 1 legacy location chunk + 1 legacy event chunk + 20 newer join_leave chunks (> old LIMIT 16)
+        // plus a malformed future-dated chunk (2056-05-05) to verify future-timestamp filtering.
+        await legacyDb
+            .prepare(
+                `INSERT OR REPLACE INTO legacy_gamelog_chunks
+                 (chunk_key, gamelog_kind, min_created_at, max_created_at, row_count, payload_json)
+                 VALUES (?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+                'test_act_legacy_loc_1',
+                'location',
+                '2026-10-12T08:00:00.000Z',
+                '2026-10-12T08:00:00.000Z',
+                1,
+                JSON.stringify([['2026-10-12T08:00:00.000Z', legacyRoom, 'wrld_legacy_act_room', 'Legacy Salon', 0, '']])
+            )
+            .run();
+
+        await legacyDb
+            .prepare(
+                `INSERT OR REPLACE INTO legacy_gamelog_chunks
+                 (chunk_key, gamelog_kind, min_created_at, max_created_at, row_count, payload_json)
+                 VALUES (?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+                'test_act_legacy_ev_1',
+                'event',
+                '2026-10-12T08:45:00.000Z',
+                '2026-10-12T08:45:00.000Z',
+                1,
+                JSON.stringify([['2026-10-12T08:45:00.000Z', 'VRChat closed gracefully']])
+            )
+            .run();
+
+        // Missing user_id on self join row: must still resolve via displayName query parameter
+        await legacyDb
+            .prepare(
+                `INSERT OR REPLACE INTO legacy_gamelog_chunks
+                 (chunk_key, gamelog_kind, min_created_at, max_created_at, row_count, payload_json)
+                 VALUES (?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+                'test_act_legacy_jl_self',
+                'join_leave',
+                '2026-10-12T08:00:10.000Z',
+                '2026-10-12T08:25:00.000Z',
+                3,
+                JSON.stringify([
+                    ['2026-10-12T08:00:10.000Z', 'OnPlayerJoined', selfName, legacyRoom, '', 0],
+                    ['2026-10-12T08:05:00.000Z', 'OnPlayerJoined', 'LegacyFriend', legacyRoom, 'usr_leg_friend', 0],
+                    ['2026-10-12T08:25:00.000Z', 'OnPlayerLeft', 'LegacyFriend', legacyRoom, 'usr_leg_friend', 0]
+                ])
+            )
+            .run();
+
+        // Insert 20 newer join_leave chunks inside the same room session (all > 08:00:00 location chunk)
+        // so a mixed-kind LIMIT 16 query would evict the location chunk completely
+        for (let i = 1; i <= 20; i++) {
+            const minute = String(5 + i).padStart(2, '0');
+            const ts = `2026-10-12T08:${minute}:00.000Z`;
+            await legacyDb
+                .prepare(
+                    `INSERT OR REPLACE INTO legacy_gamelog_chunks
+                     (chunk_key, gamelog_kind, min_created_at, max_created_at, row_count, payload_json)
+                     VALUES (?, ?, ?, ?, ?, ?)`
+                )
+                .bind(
+                    `test_act_legacy_jl_flood_${i}`,
+                    'join_leave',
+                    ts,
+                    ts,
+                    1,
+                    JSON.stringify([[ts, 'OnPlayerJoined', `Guest${i}`, legacyRoom, `usr_guest_${i}`, 0]])
+                )
+                .run();
+        }
+
+        // Malformed far-future date chunk must never leak into activity dates
+        await legacyDb
+            .prepare(
+                `INSERT OR REPLACE INTO legacy_gamelog_chunks
+                 (chunk_key, gamelog_kind, min_created_at, max_created_at, row_count, payload_json)
+                 VALUES (?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+                'test_act_legacy_future_bad',
+                'location',
+                '2056-05-05T12:00:00.000Z',
+                '2056-05-05T12:00:00.000Z',
+                1,
+                JSON.stringify([['2056-05-05T12:00:00.000Z', legacyRoom, 'wrld_legacy_act_room', 'Future Bug', 0, '']])
+            )
+            .run();
+
+        try {
+            const datesRes = await exports.default.fetch(
+                `http://example.com/api/gamelog/instance-activity/dates?userId=${encodeURIComponent(selfId)}`
+            );
+            expect(datesRes.status).toBe(200);
+            const datesJson = (await datesRes.json()) as { ok: boolean; data: string[] };
+            expect(datesJson.data.some((d) => d.startsWith('2026-10-12'))).toBe(true);
+            expect(datesJson.data.some((d) => d.startsWith('2056-05-05'))).toBe(false);
+
+            const actRes = await exports.default.fetch(
+                `http://example.com/api/gamelog/instance-activity?startDate=${encodeURIComponent(legacyDayStart)}&endDate=${encodeURIComponent(legacyDayEnd)}&userId=${encodeURIComponent(selfId)}&displayName=${encodeURIComponent(selfName)}`
+            );
+            expect(actRes.status).toBe(200);
+            const actJson = (await actRes.json()) as {
+                ok: boolean;
+                data: {
+                    currentUserData: Array<{ location: string; user_id: string; time: number }>;
+                    detailEntries: Array<[string, Array<{ user_id: string; time: number }>]>;
+                };
+            };
+
+            // SelfUser joined at 08:00:10 and closed cleanly by the legacy VRChat closed event at 08:45:00 -> 44m50s
+            expect(actJson.data.currentUserData).toHaveLength(1);
+            expect(actJson.data.currentUserData[0]?.location).toBe(legacyRoom);
+            expect(actJson.data.currentUserData[0]?.user_id).toBe(selfId);
+            expect(actJson.data.currentUserData[0]?.time).toBe(44 * 60_000 + 50_000);
+
+            const detailMap = new Map(actJson.data.detailEntries);
+            const roomRows = detailMap.get(legacyRoom) ?? [];
+            const friendRow = roomRows.find((r) => r.user_id === 'usr_leg_friend');
+            expect(friendRow?.time).toBe(20 * 60_000);
+        } finally {
+            await legacyDb
+                .prepare("DELETE FROM legacy_gamelog_chunks WHERE chunk_key LIKE 'test_act_legacy_%'")
+                .run();
+        }
+    });
+
     it('tracks Friend, Unfriend, DisplayName, and TrustLevel into friend_log_history during cloud RSS sync', async () => {
         // Seed friend_log_current baseline via POST /api/friend-log/current
         await env.DB_CORE.prepare('DELETE FROM friend_log_current').run();

@@ -2044,7 +2044,7 @@ export function createCloudDatabase(dbVars) {
         async getUserIdFromDisplayName() {
             return '';
         },
-        async getInstanceActivity(startDate, endDate) {
+        async getInstanceActivity(startDate, endDate, options = {}) {
             if (!startDate || !endDate) {
                 return { currentUserData: [], detailData: new Map() };
             }
@@ -2052,8 +2052,13 @@ export function createCloudDatabase(dbVars) {
                 startDate: String(startDate),
                 endDate: String(endDate)
             });
-            if (dbVars.userId) {
-                params.set('userId', String(dbVars.userId));
+            const resolvedUserId = String(options?.userId || dbVars.userId || '').trim();
+            if (resolvedUserId) {
+                params.set('userId', resolvedUserId);
+            }
+            const resolvedDisplayName = String(options?.displayName || '').trim();
+            if (resolvedDisplayName) {
+                params.set('displayName', resolvedDisplayName);
             }
             const res = await cloudFetch(`/api/gamelog/instance-activity?${params.toString()}`).catch(() => null);
             const currentUserData = Array.isArray(res?.currentUserData) ? res.currentUserData : [];
@@ -2067,8 +2072,9 @@ export function createCloudDatabase(dbVars) {
             }
             return { currentUserData, detailData };
         },
-        async getDateOfInstanceActivity() {
-            const query = dbVars.userId ? `?userId=${encodeURIComponent(String(dbVars.userId))}` : '';
+        async getDateOfInstanceActivity(userIdOverride) {
+            const resolvedUserId = String(userIdOverride || dbVars.userId || '').trim();
+            const query = resolvedUserId ? `?userId=${encodeURIComponent(resolvedUserId)}` : '';
             const rows = await cloudFetch(`/api/gamelog/instance-activity/dates${query}`).catch(() => []);
             return Array.isArray(rows) ? rows : [];
         },

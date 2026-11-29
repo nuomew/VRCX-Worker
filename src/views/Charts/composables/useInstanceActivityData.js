@@ -11,8 +11,8 @@ export function useInstanceActivityData() {
     const allDateOfActivity = ref(new Set());
     const worldNameArray = ref([]);
 
-    async function getAllDateOfActivity() {
-        const utcDateStrings = (await database.getDateOfInstanceActivity()) || [];
+    async function getAllDateOfActivity(userId) {
+        const utcDateStrings = (await database.getDateOfInstanceActivity(userId)) || [];
         const uniqueDates = new Set();
 
         for (const utcString of utcDateStrings) {
@@ -34,7 +34,10 @@ export function useInstanceActivityData() {
     async function getActivityData(selectedDate, currentUser, friends, localFavoriteFriends, onActivityDetailReady) {
         const localStartDate = dayjs.tz(selectedDate.value).startOf('day').toISOString();
         const localEndDate = dayjs.tz(selectedDate.value).endOf('day').toISOString();
-        const dbData = await database.getInstanceActivity(localStartDate, localEndDate);
+        const dbData = await database.getInstanceActivity(localStartDate, localEndDate, {
+            userId: currentUser?.value?.id,
+            displayName: currentUser?.value?.displayName
+        });
 
         const transformData = (item) => ({
             ...item,

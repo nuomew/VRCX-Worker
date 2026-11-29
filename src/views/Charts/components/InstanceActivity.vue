@@ -393,10 +393,27 @@
 
     onMounted(async () => {
         try {
-            getAllDateOfActivity();
-            await getActivityData(selectedDate, currentUser, friends, allFavoriteFriendIds, () =>
-                handleIntersectionObserver(activityDetailChartRef)
-            );
+            await Promise.all([
+                getAllDateOfActivity(currentUser.value?.id),
+                getActivityData(selectedDate, currentUser, friends, allFavoriteFriendIds, () =>
+                    handleIntersectionObserver(activityDetailChartRef)
+                )
+            ]);
+            // When today has no recorded sessions yet, jump to the most recent active date
+            // so users with historical or migrated logs immediately see their latest activity.
+            if (activityData.value.length === 0 && allDateOfActivity.value.size > 0) {
+                const todayStr = dayjs().format('YYYY-MM-DD');
+                const validDates = Array.from(allDateOfActivity.value)
+                    .filter((d) => typeof d === 'string' && d <= todayStr)
+                    .sort();
+                const latestDate = validDates[validDates.length - 1];
+                if (latestDate && latestDate !== dayjs(selectedDate.value).format('YYYY-MM-DD')) {
+                    selectedDate.value = dayjs(latestDate).toDate();
+                    await getActivityData(selectedDate, currentUser, friends, allFavoriteFriendIds, () =>
+                        handleIntersectionObserver(activityDetailChartRef)
+                    );
+                }
+            }
             await getWorldNameData();
             initEcharts();
         } catch (error) {
@@ -424,23 +441,27 @@
             );
             await getWorldNameData();
             // possibility past 24:00
-            getAllDateOfActivity();
+            getAllDateOfActivity(currentUser.value?.id);
 
             await nextTick();
 
-            echartsInstance.off('click');
+            echartsInstance?.off('click');
 
-            if (echartsInstance && activityData.value.length) {
-                const chartsHeight = activityData.value.length * (barWidth.value + 10) + 200;
-                echartsInstance.resize({
-                    height: chartsHeight,
-                    animation: {
-                        duration: 300
-                    }
-                });
-                echartsInstance.setOption(getNewOption(), { notMerge: true });
-                const handleClickYAxisLabel = handleYAxisLabelClick;
-                echartsInstance.on('click', 'yAxis', handleClickYAxisLabel);
+            if (activityData.value.length) {
+                if (!echartsInstance && activityChartRef.value) {
+                    initEcharts();
+                } else if (echartsInstance) {
+                    const chartsHeight = activityData.value.length * (barWidth.value + 10) + 200;
+                    echartsInstance.resize({
+                        height: chartsHeight,
+                        animation: {
+                            duration: 300
+                        }
+                    });
+                    echartsInstance.setOption(getNewOption(), { notMerge: true });
+                    const handleClickYAxisLabel = handleYAxisLabelClick;
+                    echartsInstance.on('click', 'yAxis', handleClickYAxisLabel);
+                }
             } else if (echartsInstance) {
                 echartsInstance.clear();
             }

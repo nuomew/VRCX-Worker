@@ -239,7 +239,6 @@
 
                     <!-- Slide-over Friends Salon Drawer Trigger -->
                     <button
-                        v-if="isSideBarTabShow"
                         type="button"
                         class="lb-salon-pill inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                         :data-active="salonDrawerOpen"
@@ -553,7 +552,7 @@
                         </div>
 
                         <!-- Full Categorized Friends Roster (Reuses Native FriendsSidebar with Groups, Online, Active & Offline) -->
-                        <div v-if="isSideBarTabShow" class="flex-1 min-h-0 flex flex-col overflow-hidden">
+                        <div class="flex-1 min-h-0 flex flex-col overflow-hidden">
                             <div class="flex items-center justify-between text-xs pb-1.5 border-b border-border/50 shrink-0">
                                 <span class="font-semibold">
                                     {{ t('side_panel.friends') }}
@@ -623,13 +622,13 @@
 
         <!-- Slide-Over Friends Salon Drawer Backdrop -->
         <div
-            v-if="isSideBarTabShow && salonDrawerOpen"
+            v-if="salonDrawerOpen"
             class="fixed inset-0 z-40 bg-[#2D2228]/25 backdrop-blur-xs"
             @click="salonDrawerOpen = false" />
 
         <!-- Single Mounted Friends Salon Drawer (v-show keeps Ctrl+K & Notifications alive) -->
         <aside
-            v-show="isSideBarTabShow && salonDrawerOpen"
+            v-show="salonDrawerOpen"
             class="lb-salon-drawer fixed inset-y-0 right-0 z-50 w-[min(90vw,360px)] max-w-full flex flex-col overflow-hidden">
             <div class="flex items-center justify-between px-4 py-3 border-b border-border/80 shrink-0">
                 <div>
@@ -681,7 +680,7 @@
 </template>
 
 <script setup>
-    import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+    import { computed, onMounted, onUnmounted, ref } from 'vue';
     import { storeToRefs } from 'pinia';
     import { useI18n } from 'vue-i18n';
     import { useRouter } from 'vue-router';
@@ -750,8 +749,7 @@
     const isWeb = typeof WEB !== 'undefined' && WEB;
 
     const appearanceSettingsStore = useAppearanceSettingsStore();
-    const { themeMode, tableDensity, showNewDashboardButton, isSideBarTabShow } =
-        storeToRefs(appearanceSettingsStore);
+    const { themeMode, tableDensity, showNewDashboardButton } = storeToRefs(appearanceSettingsStore);
 
     const VRCXUpdaterStore = useVRCXUpdaterStore();
     const { pendingVRCXUpdate, pendingVRCXInstall, appVersion } = storeToRefs(VRCXUpdaterStore);
@@ -991,12 +989,6 @@
             viewportWidth.value = window.innerWidth;
         }
     };
-
-    watch(isSideBarTabShow, (show) => {
-        if (!show) {
-            salonDrawerOpen.value = false;
-        }
-    });
 
     onMounted(async () => {
         handoffEarlyBrightnessOverlay('lookbook');

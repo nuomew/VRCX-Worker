@@ -244,7 +244,6 @@
 
                     <!-- Sunny-Gold Slanted ONLINE Pill (Toggles Friends Panel) -->
                     <TooltipWrapper
-                        v-if="isSideBarTabShow"
                         side="bottom"
                         :content="t('view.settings.appearance.appearance.editorial_archive_toggle_panel')">
                         <button
@@ -593,13 +592,13 @@
                 </main>
 
                 <div
-                    v-if="isMobileViewport && isSideBarTabShow && mobileFriendsOpen"
+                    v-if="isMobileViewport && mobileFriendsOpen"
                     class="fixed inset-0 z-40 bg-[#142238]/35 backdrop-blur-xs"
                     @click="mobileFriendsOpen = false" />
 
                 <!-- Single Mounted Friends Panel (v-show preserves Ctrl+K & Notifications) -->
                 <aside
-                    v-show="isSideBarTabShow && (isMobileViewport ? mobileFriendsOpen : friendsPanelOpen)"
+                    v-show="isMobileViewport ? mobileFriendsOpen : friendsPanelOpen"
                     :class="[
                         'arc-friends-panel flex flex-col overflow-hidden',
                         isMobileViewport
@@ -639,7 +638,7 @@
 </template>
 
 <script setup>
-    import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+    import { computed, onMounted, onUnmounted, ref } from 'vue';
     import { storeToRefs } from 'pinia';
     import { useI18n } from 'vue-i18n';
     import { useRouter } from 'vue-router';
@@ -708,8 +707,7 @@
     const isWeb = typeof WEB !== 'undefined' && WEB;
 
     const appearanceSettingsStore = useAppearanceSettingsStore();
-    const { themeMode, tableDensity, showNewDashboardButton, isSideBarTabShow } =
-        storeToRefs(appearanceSettingsStore);
+    const { themeMode, tableDensity, showNewDashboardButton } = storeToRefs(appearanceSettingsStore);
 
     const VRCXUpdaterStore = useVRCXUpdaterStore();
     const { pendingVRCXUpdate, pendingVRCXInstall, appVersion } = storeToRefs(VRCXUpdaterStore);
@@ -973,12 +971,6 @@
             }
         }
     };
-
-    watch(isSideBarTabShow, (show) => {
-        if (!show) {
-            mobileFriendsOpen.value = false;
-        }
-    });
 
     onMounted(async () => {
         handoffEarlyBrightnessOverlay('archive');

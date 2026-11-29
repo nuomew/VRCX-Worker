@@ -3554,6 +3554,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
 
     if (url.pathname === '/api/gamelog/instance-activity/dates' && request.method === 'GET') {
         const userId = (url.searchParams.get('userId') ?? '').trim();
+        const legacyDb = getLegacyDb(env);
         const queries: D1PreparedStatement[] = [
             env.DB_GAMELOG.prepare('SELECT created_at FROM gamelog_location ORDER BY created_at DESC LIMIT 1500')
         ];
@@ -3564,21 +3565,62 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                 ).bind(userId)
             );
         }
-        const [results, dateChunks] = await Promise.all([
+        // Lightweight metadata-only chunk bounds lookup (avoids decompressing large join_leave payloads on Workers Free CPU)
+        const readChunkDateBounds = async (
+            db: D1Database,
+            archiveTable: 'gamelog_archive_chunks' | 'legacy_gamelog_chunks',
+            kind: 'location' | 'join_leave',
+            limit: number
+        ): Promise<Array<{ min_created_at?: string; max_created_at?: string }>> => {
+            try {
+                const res = await db
+                    .prepare(
+                        `SELECT min_created_at, max_created_at
+                         FROM ${archiveTable}
+                         WHERE gamelog_kind = ?
+                         ORDER BY max_created_at DESC, id DESC
+                         LIMIT ?`
+                    )
+                    .bind(kind, limit)
+                    .all<{ min_created_at?: string; max_created_at?: string }>();
+                return res.results ?? [];
+            } catch {
+                return [];
+            }
+        };
+
+        // Query each kind independently so dense join_leave chunks never starve location chunks out of the LIMIT quota.
+        const [
+            results,
+            activeLocChunks,
+            activeJlBounds,
+            legacyLocChunks,
+            legacyLocBounds,
+            legacyJlBounds
+        ] = await Promise.all([
             env.DB_GAMELOG.batch(queries),
-            readGameLogChunksAsDbRows(
-                env.DB_GAMELOG,
-                'gamelog_archive_chunks',
-                userId ? ['location', 'join_leave'] : ['location'],
-                { limitChunks: 16 }
-            )
+            readGameLogChunksAsDbRows(env.DB_GAMELOG, 'gamelog_archive_chunks', ['location'], { limitChunks: 32 }),
+            readChunkDateBounds(env.DB_GAMELOG, 'gamelog_archive_chunks', 'join_leave', 400),
+            legacyDb
+                ? readGameLogChunksAsDbRows(legacyDb, 'legacy_gamelog_chunks', ['location'], {
+                      limitChunks: 32,
+                      negateRowIds: true
+                  })
+                : Promise.resolve({ location: [], join_leave: [], portal: [], video: [], event: [], external: [] }),
+            legacyDb ? readChunkDateBounds(legacyDb, 'legacy_gamelog_chunks', 'location', 400) : Promise.resolve([]),
+            legacyDb ? readChunkDateBounds(legacyDb, 'legacy_gamelog_chunks', 'join_leave', 400) : Promise.resolve([])
         ]);
+
+        // Reject malformed future timestamps (e.g. corrupted desktop logs like 2056-05-05) so calendar navigation stays valid.
+        const maxAllowedMs = Date.now() + 36 * 3600_000;
         // Keep earliest + latest timestamp per UTC calendar day so client timezone conversion
         // preserves every active local calendar day while keeping payload compact.
         const perUtcDay = new Map<string, { min: string; max: string }>();
         const recordTs = (rawTs: unknown) => {
             const ts = typeof rawTs === 'string' ? rawTs.trim() : '';
             if (ts.length < 10) return;
+            const parsedMs = Date.parse(ts);
+            if (!Number.isFinite(parsedMs) || parsedMs > maxAllowedMs) return;
             const dayKey = ts.slice(0, 10);
             const cur = perUtcDay.get(dayKey);
             if (!cur) {
@@ -3593,11 +3635,11 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                 recordTs(row.created_at);
             }
         }
-        for (const r of dateChunks.location) recordTs(r.created_at);
-        if (userId) {
-            for (const r of dateChunks.join_leave) {
-                if (String(r.user_id ?? '') === userId) recordTs(r.created_at);
-            }
+        for (const r of activeLocChunks.location) recordTs(r.created_at);
+        for (const r of legacyLocChunks.location) recordTs(r.created_at);
+        for (const b of [...activeJlBounds, ...legacyLocBounds, ...legacyJlBounds]) {
+            recordTs(b.min_created_at);
+            recordTs(b.max_created_at);
         }
         const dates: string[] = [];
         for (const { min, max } of perUtcDay.values()) {
@@ -3612,6 +3654,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         const startDate = (url.searchParams.get('startDate') ?? '').trim();
         const endDate = (url.searchParams.get('endDate') ?? '').trim();
         const userId = (url.searchParams.get('userId') ?? '').trim();
+        const queryDisplayName = (url.searchParams.get('displayName') ?? '').trim();
 
         const startMs = Date.parse(startDate);
         const endMs = Date.parse(endDate);
@@ -3625,7 +3668,28 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         const windowStartIso = new Date(clampDateMs(startMs - 12 * 3600_000)).toISOString();
         const windowEndIso = new Date(clampDateMs(safeEndMs + 12 * 3600_000)).toISOString();
 
-        const [gamelogBatch, actChunks, userRow] = await Promise.all([
+        const legacyDb = getLegacyDb(env);
+        const emptyChunkRows: Record<GameLogChunkKind, Array<Record<string, unknown>>> = {
+            location: [],
+            join_leave: [],
+            portal: [],
+            video: [],
+            event: [],
+            external: []
+        };
+
+        // Read location, join_leave, and event chunks independently per database so high-volume join_leave
+        // chunks never evict location/event chunks from the LIMIT window, and include DB_LEGACY migrated logs.
+        const [
+            gamelogBatch,
+            activeLocChunks,
+            activeJlChunks,
+            activeEvChunks,
+            legacyLocChunks,
+            legacyJlChunks,
+            legacyEvChunks,
+            userRow
+        ] = await Promise.all([
             env.DB_GAMELOG.batch([
                 env.DB_GAMELOG.prepare(
                     'SELECT id, created_at, location, world_id, world_name, time FROM gamelog_location WHERE created_at >= ? AND created_at <= ? ORDER BY created_at ASC LIMIT 500'
@@ -3637,11 +3701,45 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                     "SELECT id, created_at, data FROM gamelog_event WHERE created_at >= ? AND created_at <= ? AND data LIKE '%VRChat closed%' ORDER BY created_at ASC LIMIT 2000"
                 ).bind(windowStartIso, windowEndIso)
             ]),
-            readGameLogChunksAsDbRows(env.DB_GAMELOG, 'gamelog_archive_chunks', ['location', 'join_leave', 'event'], {
+            readGameLogChunksAsDbRows(env.DB_GAMELOG, 'gamelog_archive_chunks', ['location'], {
                 sinceIso: windowStartIso,
                 untilIso: windowEndIso,
                 limitChunks: 16
             }),
+            readGameLogChunksAsDbRows(env.DB_GAMELOG, 'gamelog_archive_chunks', ['join_leave'], {
+                sinceIso: windowStartIso,
+                untilIso: windowEndIso,
+                limitChunks: 48
+            }),
+            readGameLogChunksAsDbRows(env.DB_GAMELOG, 'gamelog_archive_chunks', ['event'], {
+                sinceIso: windowStartIso,
+                untilIso: windowEndIso,
+                limitChunks: 16
+            }),
+            legacyDb
+                ? readGameLogChunksAsDbRows(legacyDb, 'legacy_gamelog_chunks', ['location'], {
+                      sinceIso: windowStartIso,
+                      untilIso: windowEndIso,
+                      limitChunks: 16,
+                      negateRowIds: true
+                  })
+                : Promise.resolve(emptyChunkRows),
+            legacyDb
+                ? readGameLogChunksAsDbRows(legacyDb, 'legacy_gamelog_chunks', ['join_leave'], {
+                      sinceIso: windowStartIso,
+                      untilIso: windowEndIso,
+                      limitChunks: 48,
+                      negateRowIds: true
+                  })
+                : Promise.resolve(emptyChunkRows),
+            legacyDb
+                ? readGameLogChunksAsDbRows(legacyDb, 'legacy_gamelog_chunks', ['event'], {
+                      sinceIso: windowStartIso,
+                      untilIso: windowEndIso,
+                      limitChunks: 16,
+                      negateRowIds: true
+                  })
+                : Promise.resolve(emptyChunkRows),
             userId
                 ? env.DB_CORE.prepare('SELECT display_name FROM entity_users WHERE user_id = ? LIMIT 1')
                       .bind(userId)
@@ -3649,7 +3747,11 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                 : Promise.resolve(null)
         ]);
 
-        const currentDisplayName = typeof userRow?.display_name === 'string' ? userRow.display_name.trim() : '';
+        const dbDisplayName = typeof userRow?.display_name === 'string' ? userRow.display_name.trim() : '';
+        const currentDisplayName = queryDisplayName || dbDisplayName;
+        const currentDisplayNamesLower = new Set<string>();
+        if (queryDisplayName) currentDisplayNamesLower.add(queryDisplayName.toLowerCase());
+        if (dbDisplayName) currentDisplayNamesLower.add(dbDisplayName.toLowerCase());
 
         interface ActivityRow {
             id: number;
@@ -3674,12 +3776,14 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
 
         const timeline: TimelineEvent[] = [];
         const seenTimelineKeys = new Set<string>();
+        const inWindow = (r: Record<string, unknown>) => {
+            const ts = String(r.created_at ?? '');
+            return ts >= windowStartIso && ts <= windowEndIso;
+        };
         const allActLocs = [
             ...((gamelogBatch[0]?.results ?? []) as Array<Record<string, unknown>>),
-            ...actChunks.location.filter((r) => {
-                const ts = String(r.created_at ?? '');
-                return ts >= windowStartIso && ts <= windowEndIso;
-            })
+            ...activeLocChunks.location.filter(inWindow),
+            ...legacyLocChunks.location.filter(inWindow)
         ];
         for (const r of allActLocs) {
             const ts = String(r.created_at ?? '');
@@ -3703,10 +3807,8 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         }
         const allActJl = [
             ...((gamelogBatch[1]?.results ?? []) as Array<Record<string, unknown>>),
-            ...actChunks.join_leave.filter((r) => {
-                const ts = String(r.created_at ?? '');
-                return ts >= windowStartIso && ts <= windowEndIso;
-            })
+            ...activeJlChunks.join_leave.filter(inWindow),
+            ...legacyJlChunks.join_leave.filter(inWindow)
         ];
         for (const r of allActJl) {
             const ts = String(r.created_at ?? '');
@@ -3731,10 +3833,8 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         }
         const allActEv = [
             ...((gamelogBatch[2]?.results ?? []) as Array<Record<string, unknown>>),
-            ...actChunks.event.filter((r) => {
-                const ts = String(r.created_at ?? '');
-                return ts >= windowStartIso && ts <= windowEndIso;
-            })
+            ...activeEvChunks.event.filter(inWindow),
+            ...legacyEvChunks.event.filter(inWindow)
         ];
         for (const r of allActEv) {
             const ts = String(r.created_at ?? '');
@@ -3772,9 +3872,15 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         let currentRoomSawCurrentUser = false;
         let lastRoomEventMs = 0;
 
+        const isSelfPlayer = (uid: string, rawName: string): boolean => {
+            if (userId && uid === userId) return true;
+            const lower = rawName.trim().toLowerCase();
+            return Boolean(lower && currentDisplayNamesLower.has(lower));
+        };
+
         const resolveUserId = (rawUid: string, rawName: string): string => {
             if (rawUid) return rawUid;
-            if (userId && currentDisplayName && rawName && rawName.toLowerCase() === currentDisplayName.toLowerCase()) {
+            if (userId && rawName && currentDisplayNamesLower.has(rawName.trim().toLowerCase())) {
                 return userId;
             }
             return '';
@@ -3821,7 +3927,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                         user_id: p.user_id,
                         time: leaveMs - p.joinMs
                     });
-                    if (userId && p.user_id === userId) {
+                    if (isSelfPlayer(p.user_id, p.display_name)) {
                         currentRoomSawCurrentUser = true;
                     }
                 }
@@ -3830,7 +3936,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
 
             // Fallback: if a desktop/historical Location row had duration or bounded next-transition
             // without a matching self OnPlayerJoined/Left row, synthesize the current user's room bar.
-            if (userId && currentLocation && !currentRoomSawCurrentUser && currentLocationStartMs > 0) {
+            if ((userId || currentDisplayName) && currentLocation && !currentRoomSawCurrentUser && currentLocationStartMs > 0) {
                 const dur =
                     currentLocationDurationMs > 0
                         ? currentLocationDurationMs
@@ -3937,7 +4043,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                     user_id: uid,
                     time: ev.time
                 });
-                if (userId && uid === userId) {
+                if (isSelfPlayer(uid, ev.display_name)) {
                     currentRoomSawCurrentUser = true;
                 }
                 lastRoomEventMs = Math.max(lastRoomEventMs, ev.ms);
@@ -3947,16 +4053,18 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
             const active = takeActivePlayer(key, ev.display_name);
             if (active) {
                 const dur = Math.max(1000, ev.ms - active.joinMs);
+                const resolvedLeftUid = uid || active.user_id;
+                const resolvedLeftName = ev.display_name || active.display_name;
                 emitted.push({
                     id: ev.id,
                     created_at: ev.created_at,
                     type: 'OnPlayerLeft',
-                    display_name: ev.display_name || active.display_name,
+                    display_name: resolvedLeftName,
                     location: active.location || loc,
-                    user_id: uid || active.user_id,
+                    user_id: resolvedLeftUid,
                     time: dur
                 });
-                if (userId && (uid || active.user_id) === userId) {
+                if (isSelfPlayer(resolvedLeftUid, resolvedLeftName)) {
                     currentRoomSawCurrentUser = true;
                 }
             }
@@ -3990,7 +4098,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         const currentUserData: ActivityRow[] = [];
         const detailMap = new Map<string, ActivityRow[]>();
         for (const row of filtered) {
-            if (userId && row.user_id === userId) {
+            if (isSelfPlayer(row.user_id, row.display_name)) {
                 currentUserData.push(row);
             }
             const bucket = detailMap.get(row.location);
