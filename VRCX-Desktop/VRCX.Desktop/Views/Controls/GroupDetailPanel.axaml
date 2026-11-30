@@ -17,10 +17,14 @@
                     <Image Source="{Binding BannerBitmap}" Stretch="UniformToFill" />
                   </Border>
                 </Button>
-                <Border Width="66" Height="66" CornerRadius="33" Margin="14,74,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
-                        Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="2" ClipToBounds="True">
-                  <Image Source="{Binding IconBitmap}" Stretch="UniformToFill" />
-                </Border>
+                <Grid Width="66" Height="66" Margin="14,74,0,0" HorizontalAlignment="Left" VerticalAlignment="Top">
+                  <Ellipse Width="66" Height="66" Fill="{DynamicResource CardBgBrush}"
+                           Stroke="{DynamicResource AppBorderBrush}" StrokeThickness="2" />
+                  <Ellipse Width="62" Height="62" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           IsVisible="{Binding IconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    <Ellipse.Fill><ImageBrush Source="{Binding IconBitmap}" Stretch="UniformToFill" /></Ellipse.Fill>
+                  </Ellipse>
+                </Grid>
                 <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,120,12,0">
                   <Button Classes="pill-btn" MinHeight="30" Padding="10,4" Command="{Binding ToggleJoinOrLeaveCommand}" Content="{Binding MembershipLabel}" />
                   <Button Classes="icon-btn" Width="32" Height="32" ToolTip.Tip="更多群组操作" Content="…">
@@ -220,9 +224,12 @@
                     <DataTemplate x:DataType="models:GroupMemberEntry">
                       <Button Classes="mini-card-167" Width="190" Margin="0,0,6,6" Click="OnMemberCardClick" Tag="{Binding}">
                         <Grid ColumnDefinitions="Auto,*">
-                          <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Margin="0,0,8,0" Background="{DynamicResource ControlHoverBrush}">
-                            <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
-                          </Border>
+                          <Grid Width="34" Height="34" Margin="0,0,8,0">
+                            <Ellipse Width="34" Height="34" Fill="{DynamicResource ControlHoverBrush}" />
+                            <Ellipse Width="34" Height="34" IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                              <Ellipse.Fill><ImageBrush Source="{Binding AvatarBitmap}" Stretch="UniformToFill" /></Ellipse.Fill>
+                            </Ellipse>
+                          </Grid>
                           <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{Binding JoinedAt}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />

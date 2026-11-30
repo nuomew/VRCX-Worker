@@ -70,13 +70,15 @@
               <DataTemplate>
                 <Button Classes="tool-card" Padding="10,8" Margin="0,0,0,6" Click="OnSearchResultClick" Tag="{Binding}">
                   <Grid ColumnDefinitions="42,*">
-                    <Border Width="38" Height="38" CornerRadius="19" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}">
-                      <Grid>
-                        <PathIcon Width="16" Height="16" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
-                                  Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
-                        <Image Source="{Binding ThumbnailBitmap}" Stretch="UniformToFill" />
-                      </Grid>
-                    </Border>
+                    <Grid Width="38" Height="38">
+                      <Ellipse Width="38" Height="38" Fill="{DynamicResource ControlBgBrush}" />
+                      <PathIcon Width="16" Height="16" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
+                                IsVisible="{Binding ThumbnailBitmap, Converter={x:Static ObjectConverters.IsNull}}"
+                                Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                      <Ellipse Width="38" Height="38" IsVisible="{Binding ThumbnailBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                        <Ellipse.Fill><ImageBrush Source="{Binding ThumbnailBitmap}" Stretch="UniformToFill" /></Ellipse.Fill>
+                      </Ellipse>
+                    </Grid>
                     <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
                       <StackPanel Orientation="Horizontal" Spacing="8">
                         <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" />

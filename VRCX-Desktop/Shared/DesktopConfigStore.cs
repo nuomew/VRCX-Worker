@@ -55,6 +55,7 @@ public sealed class DesktopConfigStore
                 byte[] plain = UnprotectBytes(raw);
                 DesktopConfig cfg = JsonConvert.DeserializeObject<DesktopConfig>(Encoding.UTF8.GetString(plain)) ?? new DesktopConfig();
                 cfg.SyncMode = DesktopSyncModes.Normalize(cfg.SyncMode);
+                cfg.GameLogViewMode = string.Equals(cfg.GameLogViewMode?.Trim(), "sessions", StringComparison.OrdinalIgnoreCase) ? "sessions" : "table";
                 return cfg;
             }
             catch
@@ -67,6 +68,7 @@ public sealed class DesktopConfigStore
     public void SaveConfig(DesktopConfig config)
     {
         config.SyncMode = DesktopSyncModes.Normalize(config.SyncMode);
+        config.GameLogViewMode = string.Equals(config.GameLogViewMode?.Trim(), "sessions", StringComparison.OrdinalIgnoreCase) ? "sessions" : "table";
         config.EnsureDeviceId();
         string json = JsonConvert.SerializeObject(config, Formatting.Indented);
         byte[] cipher = ProtectBytes(Encoding.UTF8.GetBytes(json));

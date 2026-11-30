@@ -46,9 +46,12 @@
               <DataTemplate x:DataType="models:BatchAvatarTagItem">
                 <Border Classes="dlg-section" Width="346" Margin="0,0,8,8" Padding="10,8">
                   <Grid ColumnDefinitions="Auto,*,Auto">
-                    <Border Width="38" Height="38" CornerRadius="19" ClipToBounds="True" Margin="0,0,10,0" Background="{DynamicResource ControlBgBrush}">
-                      <Image Source="{Binding ThumbnailBitmap}" Stretch="UniformToFill" />
-                    </Border>
+                    <Grid Width="38" Height="38" Margin="0,0,10,0">
+                      <Ellipse Width="38" Height="38" Fill="{DynamicResource ControlBgBrush}" />
+                      <Ellipse Width="38" Height="38" IsVisible="{Binding ThumbnailBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                        <Ellipse.Fill><ImageBrush Source="{Binding ThumbnailBitmap}" Stretch="UniformToFill" /></Ellipse.Fill>
+                      </Ellipse>
+                    </Grid>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                       <TextBlock Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                       <TextBlock Text="{Binding ReleaseStatusLabel}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />

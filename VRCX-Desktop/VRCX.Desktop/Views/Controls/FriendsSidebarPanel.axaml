@@ -7,8 +7,7 @@
   <UserControl.Resources>
     <!-- 1:1 Web FriendItem Row (Flat Mode: Location / StatusDescription) -->
     <DataTemplate x:Key="FriendFlatRowTemplate" x:DataType="models:FriendItem">
-      <Button Background="Transparent" BorderThickness="0" Padding="6,5" CornerRadius="8"
-              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+      <Button Classes="friend-row-btn" Padding="6,5" CornerRadius="8"
               Click="OnFriendRowClick" Tag="{Binding}"
               ToolTip.Tip="{Binding LocationDisplay}">
         <Button.ContextMenu>
@@ -26,20 +25,19 @@
             <MenuItem Header="复制玩家编号" Click="OnFriendCtxActionClick" Tag="copy_id" />
           </ContextMenu>
         </Button.ContextMenu>
-        <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
-          <!-- Avatar + Status Dot -->
+        <Grid ColumnDefinitions="Auto,*,Auto" HorizontalAlignment="Stretch" VerticalAlignment="Center">
+          <!-- True Circular Avatar + Status Dot -->
           <Grid Width="34" Height="34" Margin="0,0,10,0">
-            <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True"
-                    Background="{DynamicResource ControlHoverBrush}">
-              <Panel>
-                <PathIcon Width="15" Height="15" Opacity="0.45" Foreground="{DynamicResource TextMutedBrush}"
-                          IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNull}}"
-                          Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
-                <Image Width="34" Height="34" Stretch="UniformToFill"
-                       Source="{Binding AvatarBitmap}"
-                       IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}" />
-              </Panel>
-            </Border>
+            <Ellipse Width="34" Height="34" Fill="{DynamicResource ControlHoverBrush}" />
+            <PathIcon Width="15" Height="15" Opacity="0.45" Foreground="{DynamicResource TextMutedBrush}"
+                      IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNull}}"
+                      Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+            <Ellipse Width="34" Height="34"
+                     IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <Ellipse.Fill>
+                <ImageBrush Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+              </Ellipse.Fill>
+            </Ellipse>
             <Border Width="11" Height="11" CornerRadius="5.5"
                     HorizontalAlignment="Right" VerticalAlignment="Bottom"
                     Background="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}"
@@ -47,7 +45,7 @@
           </Grid>
 
           <!-- Name & World / Status -->
-          <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center" Margin="0,0,4,0">
+          <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center" Margin="0,0,6,0" HorizontalAlignment="Stretch">
             <Grid ColumnDefinitions="Auto,*">
               <PathIcon Grid.Column="0" Width="11" Height="11" Margin="0,0,4,0" VerticalAlignment="Center"
                         IsVisible="{Binding IsFavorite}"
@@ -68,8 +66,9 @@
             </Grid>
           </StackPanel>
 
-          <!-- Right Platform Pill (Online PC / Quest / iOS) -->
-          <Border Grid.Column="2" CornerRadius="4" Padding="4,1" Margin="4,0,2,0" VerticalAlignment="Center"
+          <!-- Right-Pinned Platform Pill (Online PC / Quest / iOS) -->
+          <Border Grid.Column="2" CornerRadius="4" Padding="4,1" Margin="4,0,0,0"
+                  HorizontalAlignment="Right" VerticalAlignment="Center"
                   IsVisible="{Binding HasPlatformBadge}"
                   Background="{DynamicResource ControlBgBrush}"
                   BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
@@ -82,8 +81,7 @@
 
     <!-- 1:1 Web FriendItem Row (Grouped Inside SameInstance: Timer / StatusDescription) -->
     <DataTemplate x:Key="FriendGroupedRowTemplate" x:DataType="models:FriendItem">
-      <Button Background="Transparent" BorderThickness="0" Padding="6,4.5" Margin="6,0,0,0" CornerRadius="8"
-              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+      <Button Classes="friend-row-btn" Padding="6,4.5" Margin="6,0,0,0" CornerRadius="8"
               Click="OnFriendRowClick" Tag="{Binding}">
         <Button.ContextMenu>
           <ContextMenu Opening="OnFriendContextMenuOpening">
@@ -100,26 +98,25 @@
             <MenuItem Header="复制玩家编号" Click="OnFriendCtxActionClick" Tag="copy_id" />
           </ContextMenu>
         </Button.ContextMenu>
-        <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
+        <Grid ColumnDefinitions="Auto,*,Auto" HorizontalAlignment="Stretch" VerticalAlignment="Center">
           <Grid Width="32" Height="32" Margin="0,0,9,0">
-            <Border Width="32" Height="32" CornerRadius="16" ClipToBounds="True"
-                    Background="{DynamicResource ControlHoverBrush}">
-              <Panel>
-                <PathIcon Width="14" Height="14" Opacity="0.45" Foreground="{DynamicResource TextMutedBrush}"
-                          IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNull}}"
-                          Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
-                <Image Width="32" Height="32" Stretch="UniformToFill"
-                       Source="{Binding AvatarBitmap}"
-                       IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}" />
-              </Panel>
-            </Border>
+            <Ellipse Width="32" Height="32" Fill="{DynamicResource ControlHoverBrush}" />
+            <PathIcon Width="14" Height="14" Opacity="0.45" Foreground="{DynamicResource TextMutedBrush}"
+                      IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNull}}"
+                      Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+            <Ellipse Width="32" Height="32"
+                     IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <Ellipse.Fill>
+                <ImageBrush Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+              </Ellipse.Fill>
+            </Ellipse>
             <Border Width="10" Height="10" CornerRadius="5"
                     HorizontalAlignment="Right" VerticalAlignment="Bottom"
                     Background="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}"
                     BorderBrush="{DynamicResource SidebarBgBrush}" BorderThickness="1.6" />
           </Grid>
 
-          <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center" Margin="0,0,4,0">
+          <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center" Margin="0,0,6,0" HorizontalAlignment="Stretch">
             <Grid ColumnDefinitions="Auto,*">
               <PathIcon Grid.Column="0" Width="10.5" Height="10.5" Margin="0,0,4,0" VerticalAlignment="Center"
                         IsVisible="{Binding IsFavorite}"
@@ -138,7 +135,8 @@
             </Grid>
           </StackPanel>
 
-          <Border Grid.Column="2" CornerRadius="4" Padding="4,1" Margin="4,0,2,0" VerticalAlignment="Center"
+          <Border Grid.Column="2" CornerRadius="4" Padding="4,1" Margin="4,0,0,0"
+                  HorizontalAlignment="Right" VerticalAlignment="Center"
                   IsVisible="{Binding HasPlatformBadge}"
                   Background="{DynamicResource ControlBgBrush}"
                   BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
@@ -182,7 +180,7 @@
             </StackPanel>
           </Grid>
         </Expander.Header>
-        <ItemsControl ItemsSource="{Binding Friends}" ItemTemplate="{StaticResource FriendGroupedRowTemplate}" />
+        <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding Friends}" ItemTemplate="{StaticResource FriendGroupedRowTemplate}" />
       </Expander>
     </DataTemplate>
   </UserControl.Resources>
@@ -293,16 +291,20 @@
         </Grid>
       </Border>
 
-      <!-- Tab 1: Friends Roster (Pad right=16 to cleanly clear ScrollBar so counts & badges never clip) -->
-      <ScrollViewer IsVisible="{Binding IsSidebarFriendsTab}" Padding="6,4,16,12">
-        <StackPanel Spacing="6">
+      <!-- Tab Content Host: single Grid as DockPanel's LastChildFill so BOTH Tab 1 & Tab 2 always stretch 100% width (prevents DockPanel default Dock=Left shrink!) -->
+      <Grid>
+        <!-- Tab 1: Friends Roster (Dedicated non-overlay slim scrollbar + stretched content so PC pills NEVER drift left on short private-room text) -->
+        <ScrollViewer Classes="slim-scroll" AllowAutoHide="False"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                      IsVisible="{Binding IsSidebarFriendsTab}" Padding="0">
+        <StackPanel Spacing="6" Margin="6,4,8,12" HorizontalAlignment="Stretch">
           <!-- Me (Click opens Own UserDetailDialog 1:1 Web) -->
           <Expander Classes="clean-group" IsExpanded="{Binding IsSidebarMeExpanded, Mode=TwoWay}">
             <Expander.Header>
               <TextBlock Text="我" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
             </Expander.Header>
-            <Button Background="Transparent" BorderThickness="0" Padding="6,6" CornerRadius="8"
-                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+            <Button Classes="friend-row-btn" Padding="6,6" CornerRadius="8"
                     Command="{Binding OpenCurrentUserDetailCommand}">
               <Button.ContextMenu>
                 <ContextMenu>
@@ -314,19 +316,18 @@
                   <MenuItem Header="状态：忙碌" Command="{Binding ChangeOwnStatusCommand}" CommandParameter="busy" />
                 </ContextMenu>
               </Button.ContextMenu>
-              <Grid ColumnDefinitions="Auto,*">
+              <Grid ColumnDefinitions="Auto,*" HorizontalAlignment="Stretch">
                 <Grid Width="34" Height="34" Margin="0,0,10,0">
-                  <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True"
-                          Background="{DynamicResource ControlHoverBrush}">
-                    <Panel>
-                      <PathIcon Width="15" Height="15" Opacity="0.45" Foreground="{DynamicResource TextMutedBrush}"
-                                IsVisible="{Binding CurrentUserAvatarBitmap, Converter={x:Static ObjectConverters.IsNull}}"
-                                Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
-                      <Image Width="34" Height="34" Stretch="UniformToFill"
-                             Source="{Binding CurrentUserAvatarBitmap}"
-                             IsVisible="{Binding CurrentUserAvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                    </Panel>
-                  </Border>
+                  <Ellipse Width="34" Height="34" Fill="{DynamicResource ControlHoverBrush}" />
+                  <PathIcon Width="15" Height="15" Opacity="0.45" Foreground="{DynamicResource TextMutedBrush}"
+                            IsVisible="{Binding CurrentUserAvatarBitmap, Converter={x:Static ObjectConverters.IsNull}}"
+                            Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+                  <Ellipse Width="34" Height="34"
+                           IsVisible="{Binding CurrentUserAvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    <Ellipse.Fill>
+                      <ImageBrush Source="{Binding CurrentUserAvatarBitmap}" Stretch="UniformToFill" />
+                    </Ellipse.Fill>
+                  </Ellipse>
                   <Border Width="11" Height="11" CornerRadius="5.5"
                           HorizontalAlignment="Right" VerticalAlignment="Bottom"
                           Background="{Binding CurrentUserStatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}"
@@ -351,7 +352,7 @@
               <TextBlock Text="{Binding SameInstanceGroups.Count, StringFormat='同房 — {0}'}"
                          FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
             </Expander.Header>
-            <ItemsControl ItemsSource="{Binding SameInstanceGroups}" ItemTemplate="{StaticResource SameInstanceGroupTemplate}" />
+            <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding SameInstanceGroups}" ItemTemplate="{StaticResource SameInstanceGroupTemplate}" />
           </Expander>
 
           <!-- Favorite Online Friends -->
@@ -362,7 +363,7 @@
               <TextBlock Text="{Binding VisibleFavoriteOnlineFriends.Count, StringFormat='收藏好友 — {0}'}"
                          FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource GoldAccentBrush}" />
             </Expander.Header>
-            <ItemsControl ItemsSource="{Binding VisibleFavoriteOnlineFriends}" ItemTemplate="{StaticResource FriendFlatRowTemplate}" />
+            <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding VisibleFavoriteOnlineFriends}" ItemTemplate="{StaticResource FriendFlatRowTemplate}" />
           </Expander>
 
           <!-- Same Instance Group Below Favorites -->
@@ -373,7 +374,7 @@
               <TextBlock Text="{Binding SameInstanceGroups.Count, StringFormat='同房 — {0}'}"
                          FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
             </Expander.Header>
-            <ItemsControl ItemsSource="{Binding SameInstanceGroups}" ItemTemplate="{StaticResource SameInstanceGroupTemplate}" />
+            <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding SameInstanceGroups}" ItemTemplate="{StaticResource SameInstanceGroupTemplate}" />
           </Expander>
 
           <!-- Online Friends (Non-Grouped or Flat Mode) -->
@@ -384,7 +385,7 @@
               <TextBlock Text="{Binding VisibleOnlineFriendsHeader}"
                          FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
             </Expander.Header>
-            <ItemsControl ItemsSource="{Binding VisibleOnlineFriends}" ItemTemplate="{StaticResource FriendFlatRowTemplate}" />
+            <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding VisibleOnlineFriends}" ItemTemplate="{StaticResource FriendFlatRowTemplate}" />
           </Expander>
 
           <!-- Active on Web -->
@@ -395,7 +396,7 @@
               <TextBlock Text="{Binding ActiveWebFriends.Count, StringFormat='网页活跃 — {0}'}"
                          FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
             </Expander.Header>
-            <ItemsControl ItemsSource="{Binding ActiveWebFriends}" ItemTemplate="{StaticResource FriendFlatRowTemplate}" />
+            <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding ActiveWebFriends}" ItemTemplate="{StaticResource FriendFlatRowTemplate}" />
           </Expander>
 
           <!-- Offline Friends -->
@@ -406,22 +407,24 @@
               <TextBlock Text="{Binding OfflineFriends.Count, StringFormat='离线 — {0}'}"
                          FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
             </Expander.Header>
-            <ItemsControl ItemsSource="{Binding OfflineFriends}" ItemTemplate="{StaticResource FriendFlatRowTemplate}" />
+            <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding OfflineFriends}" ItemTemplate="{StaticResource FriendFlatRowTemplate}" />
           </Expander>
         </StackPanel>
       </ScrollViewer>
 
       <!-- Tab 2: Active Group Instances -->
-      <ScrollViewer IsVisible="{Binding IsSidebarGroupsTab}" Padding="8,8,16,12">
-        <StackPanel Spacing="6">
+      <ScrollViewer Classes="slim-scroll" AllowAutoHide="False"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                    HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                    IsVisible="{Binding IsSidebarGroupsTab}" Padding="0">
+        <StackPanel Spacing="6" Margin="8,8,8,12" HorizontalAlignment="Stretch">
           <Border Classes="card" Padding="12" IsVisible="{Binding !HasActiveGroupInstances}">
             <TextBlock Text="暂无群组房间动态" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
           </Border>
-          <ItemsControl ItemsSource="{Binding ActiveGroupInstances}" IsVisible="{Binding HasActiveGroupInstances}">
+          <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding ActiveGroupInstances}" IsVisible="{Binding HasActiveGroupInstances}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="models:ActiveGroupInstanceItem">
-                <Button Background="Transparent" BorderThickness="0" Padding="6,6" CornerRadius="8"
-                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                <Button Classes="friend-row-btn" Padding="6,6" CornerRadius="8"
                         Click="OnGroupRowClick" Tag="{Binding Location}">
                   <Button.ContextMenu>
                     <ContextMenu>
@@ -433,22 +436,24 @@
                       <MenuItem Header="复制房间位置" Click="OnWorldCtxCopyClick" Tag="{Binding Location}" />
                     </ContextMenu>
                   </Button.ContextMenu>
-                  <Grid ColumnDefinitions="Auto,*,Auto">
-                    <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Margin="0,0,10,0"
-                            Background="{DynamicResource ControlHoverBrush}">
-                      <Panel>
-                        <PathIcon Width="15" Height="15" Foreground="{DynamicResource TextMutedBrush}"
-                                  IsVisible="{Binding GroupIconBitmap, Converter={x:Static ObjectConverters.IsNull}}"
-                                  Data="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" />
-                        <Image Width="34" Height="34" Stretch="UniformToFill" Source="{Binding GroupIconBitmap}"
-                               IsVisible="{Binding GroupIconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                      </Panel>
-                    </Border>
+                  <Grid ColumnDefinitions="Auto,*,Auto" HorizontalAlignment="Stretch">
+                    <Grid Width="34" Height="34" Margin="0,0,10,0">
+                      <Ellipse Width="34" Height="34" Fill="{DynamicResource ControlHoverBrush}" />
+                      <PathIcon Width="15" Height="15" Foreground="{DynamicResource TextMutedBrush}"
+                                IsVisible="{Binding GroupIconBitmap, Converter={x:Static ObjectConverters.IsNull}}"
+                                Data="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" />
+                      <Ellipse Width="34" Height="34"
+                               IsVisible="{Binding GroupIconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                        <Ellipse.Fill>
+                          <ImageBrush Source="{Binding GroupIconBitmap}" Stretch="UniformToFill" />
+                        </Ellipse.Fill>
+                      </Ellipse>
+                    </Grid>
                     <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center" Margin="0,0,6,0">
                       <TextBlock Text="{Binding GroupName}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                       <TextBlock Text="{Binding SummaryText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
-                    <TextBlock Grid.Column="2" Text="{Binding CountBadgeText}" FontSize="11"
+                    <TextBlock Grid.Column="2" Text="{Binding CountBadgeText}" FontSize="11" HorizontalAlignment="Right"
                                Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                   </Grid>
                 </Button>
@@ -457,6 +462,7 @@
           </ItemsControl>
         </StackPanel>
       </ScrollViewer>
+      </Grid>
     </DockPanel>
   </Border>
 </UserControl>

@@ -231,6 +231,7 @@ public sealed partial class MainWindow : Window
 
     private void OnTitleBarPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        _vm?.CloseOverlayMenus();
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         if (e.ClickCount == 2)
         {
@@ -239,6 +240,19 @@ public sealed partial class MainWindow : Window
             return;
         }
         BeginMoveDrag(e);
+    }
+
+    private void OnChromeBarPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        _vm?.CloseOverlayMenus();
+    }
+
+    private void OnTopBarNavHostSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        if (_vm != null && e.NewSize.Width >= 120)
+        {
+            _vm.UpdateTopBarNavHostWidth(e.NewSize.Width);
+        }
     }
 
     private void OnMinimizeClick(object? sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -251,6 +265,7 @@ public sealed partial class MainWindow : Window
     private async void OnQuickSearchTitleClick(object? sender, RoutedEventArgs e)
     {
         if (_vm == null) return;
+        _vm.CloseOverlayMenus();
         try { await _vm.SelectNavAsync("search"); }
         catch (Exception ex) { _vm.GlobalErrorMessage = MainViewModel.FormatFriendlyError(ex); }
     }
@@ -258,6 +273,7 @@ public sealed partial class MainWindow : Window
     private async void OnGoHomeClick(object? sender, RoutedEventArgs e)
     {
         if (_vm == null) return;
+        _vm.CloseOverlayMenus();
         try { await _vm.SelectNavAsync("feed"); }
         catch (Exception ex) { _vm.GlobalErrorMessage = MainViewModel.FormatFriendlyError(ex); }
     }
@@ -266,6 +282,7 @@ public sealed partial class MainWindow : Window
     {
         if (_vm != null && sender is Button btn && btn.Tag is NavItemModel item)
         {
+            _vm.CloseOverlayMenus();
             try { await _vm.SelectNavItemAsync(item); }
             catch (Exception ex) { _vm.GlobalErrorMessage = MainViewModel.FormatFriendlyError(ex); }
         }
@@ -274,6 +291,7 @@ public sealed partial class MainWindow : Window
     private async void OnNavFlyoutChildClick(object? sender, RoutedEventArgs e)
     {
         CloseEnclosingFlyout(sender);
+        _vm?.CloseOverlayMenus();
         if (_vm != null && sender is Button btn && btn.Tag is NavItemModel item)
         {
             try { await _vm.SelectNavItemAsync(item); }
@@ -366,44 +384,96 @@ public sealed partial class MainWindow : Window
 
     private void OnThemeColorClick(object? sender, RoutedEventArgs e)
     {
-        CloseAllOpenMenus(sender);
         if (_vm != null && sender is Button btn && btn.Tag is string color)
         {
             _vm.ThemeColor = color;
+            // Keep the editorial theme menu open so the user can preview accent palettes & brightness live without drift;
+            // close Classic nested theme submenu on pick to match Web dropdown semantics.
+            if (!_vm.IsEditorialThemeOverlayOpen)
+            {
+                CloseAllOpenMenus(sender);
+            }
         }
     }
 
-    private Button? _activeSubmenuTrigger;
-
-    private void OnSubmenuTriggerPointerEntered(object? sender, PointerEventArgs e)
+    private void OnToggleOverlayMenuClick(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button trigger) return;
-        if (_activeSubmenuTrigger != null && !ReferenceEquals(_activeSubmenuTrigger, trigger))
+        if (_vm != null && sender is Button btn && btn.Tag is string key)
         {
-            try { FlyoutBase.GetAttachedFlyout(_activeSubmenuTrigger)?.Hide(); } catch { /* ignore */ }
+            _vm.ToggleOverlayMenu(key);
         }
-        _activeSubmenuTrigger = trigger;
-        try { FlyoutBase.GetAttachedFlyout(trigger)?.ShowAt(trigger); } catch { /* ignore */ }
+    }
+
+    private void OnOverlaySubmenuTriggerEntered(object? sender, PointerEventArgs e)
+    {
+        if (_vm != null && sender is Button btn && btn.Tag is string sub)
+        {
+            _vm.SetOverlaySubmenu(sub);
+        }
+    }
+
+    private void OnOverlayMenuNonSubmenuEntered(object? sender, PointerEventArgs e)
+    {
+        _vm?.SetOverlaySubmenu(string.Empty);
+    }
+
+    private void OnOverlaySubmenuTriggerClick(object? sender, RoutedEventArgs e)
+    {
+        if (_vm != null && sender is Button btn && btn.Tag is string sub)
+        {
+            string next = string.Equals(_vm.ActiveOverlaySubmenu, sub, StringComparison.Ordinal) ? string.Empty : sub;
+            _vm.SetOverlaySubmenu(next);
+        }
+    }
+
+    private void OnOverlayMenuBackdropPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (_vm == null) return;
+        Point clickInWindow = e.GetPosition(this);
+        // Support instant one-click switching when clicking an adjacent overlay trigger button
+        string? switchedTarget = HitTestOverlayTriggerKey(clickInWindow);
+        if (!string.IsNullOrEmpty(switchedTarget))
+        {
+            _vm.ToggleOverlayMenu(switchedTarget);
+            e.Handled = true;
+            return;
+        }
+        _vm.CloseOverlayMenus();
+        e.Handled = true;
+    }
+
+    private string? HitTestOverlayTriggerKey(Point pointInWindow)
+    {
+        (string ControlName, string MenuKey)[] triggers =
+        {
+            ("ClassicHelpBtn", "classic_help"),
+            ("ClassicManageBtn", "classic_manage"),
+            ("ClassicCollapsedHelpBtn", "classic_help"),
+            ("ClassicCollapsedManageBtn", "classic_manage"),
+            ("LookbookThemeBtn", "editorial_theme"),
+            ("LookbookManageBtn", "editorial_manage"),
+            ("ArchiveThemeBtn", "editorial_theme"),
+            ("ArchiveManageBtn", "editorial_manage")
+        };
+        foreach (var (name, key) in triggers)
+        {
+            Button? btn = this.FindControl<Button>(name);
+            if (btn == null || !btn.IsEffectivelyVisible || btn.Bounds.Width <= 0 || btn.Bounds.Height <= 0) continue;
+            Point? topLeft = btn.TranslatePoint(new Point(0, 0), this);
+            if (!topLeft.HasValue) continue;
+            var rect = new Rect(topLeft.Value, btn.Bounds.Size);
+            if (rect.Contains(pointInWindow))
+            {
+                return key;
+            }
+        }
+        return null;
     }
 
     private void CloseAllOpenMenus(object? sender)
     {
         CloseEnclosingFlyout(sender);
-        if (_activeSubmenuTrigger != null)
-        {
-            try { FlyoutBase.GetAttachedFlyout(_activeSubmenuTrigger)?.Hide(); } catch { /* ignore */ }
-            _activeSubmenuTrigger = null;
-        }
-        foreach (Button rootBtn in new[]
-        {
-            this.FindControl<Button>("ClassicManageBtn"),
-            this.FindControl<Button>("ClassicCollapsedManageBtn"),
-            this.FindControl<Button>("LookbookManageBtn"),
-            this.FindControl<Button>("ArchiveManageBtn")
-        }.Where(b => b != null)!)
-        {
-            try { FlyoutBase.GetAttachedFlyout(rootBtn)?.Hide(); } catch { /* ignore */ }
-        }
+        _vm?.CloseOverlayMenus();
     }
 
     private static void CloseEnclosingFlyout(object? sender)
@@ -435,8 +505,24 @@ public sealed partial class MainWindow : Window
     private async void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         if (_vm == null || !_vm.IsMainWorkspaceReady) return;
+        if (e.Key == Key.Escape)
+        {
+            if (_vm.HasActiveOverlayMenu)
+            {
+                _vm.CloseOverlayMenus();
+                e.Handled = true;
+                return;
+            }
+            if (_vm.IsLookbookSalonOpen)
+            {
+                _vm.IsLookbookSalonOpen = false;
+                e.Handled = true;
+                return;
+            }
+        }
         if (e.KeyModifiers == KeyModifiers.Control && (e.Key == Key.K || e.Key == Key.D))
         {
+            _vm.CloseOverlayMenus();
             e.Handled = true;
             try { await _vm.SelectNavAsync("search"); }
             catch (Exception ex) { _vm.HandleCloudOrGeneralError(ex); }

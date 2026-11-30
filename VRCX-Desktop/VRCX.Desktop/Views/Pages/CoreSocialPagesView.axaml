@@ -8,7 +8,7 @@
     <DataTemplate x:Key="LocationFriendCardTemplate">
       <Border Classes="fl-card"
               Width="{Binding $parent[UserControl].DataContext.FriendsLocationCardWidth}"
-              MinHeight="{Binding $parent[UserControl].DataContext.FriendsLocationCardMinHeight}"
+              Height="{Binding $parent[UserControl].DataContext.FriendsLocationCardMinHeight}"
               Margin="{Binding $parent[UserControl].DataContext.FriendsLocationCardMargin}"
               PointerPressed="OnFriendCardPointerPressed"
               Tag="{Binding}"
@@ -28,12 +28,16 @@
             <MenuItem Header="复制玩家编号" Click="OnFriendCardCtxActionClick" Tag="copy_id" />
           </ContextMenu>
         </Border.ContextMenu>
-        <Grid>
-          <!-- Layer 0: Full-Bleed World Thumbnail Background (Opacity 0.30 + Theme-Aware Scrim; guarded by IsOnline + EffectiveBackgroundWorldId) -->
+        <Grid ClipToBounds="True">
+          <!-- Layer 0: Full-Bleed World Thumbnail Background via ImageBrush so raw bitmap dimensions NEVER inflate card height -->
           <Grid IsVisible="{Binding $parent[UserControl].DataContext.FriendsLocationShowCosmetics}" IsHitTestVisible="False">
             <Grid IsVisible="{Binding $parent[UserControl].DataContext.ShowLocationRowOnFriendCard}">
               <Grid IsVisible="{Binding ShowWorldBackgroundOnFriendCard}">
-                <Image Source="{Binding WorldBackgroundBitmap}" Stretch="UniformToFill" Opacity="0.30" />
+                <Border Opacity="0.30">
+                  <Border.Background>
+                    <ImageBrush Source="{Binding WorldBackgroundBitmap}" Stretch="UniformToFill" AlignmentX="Center" AlignmentY="Center" />
+                  </Border.Background>
+                </Border>
                 <Border Background="{DynamicResource FriendCardBgScrimBrush}" />
               </Grid>
             </Grid>
@@ -59,19 +63,22 @@
           <Grid RowDefinitions="Auto,*" Margin="{Binding $parent[UserControl].DataContext.FriendsLocationCardContentMargin}">
             <!-- Header (Right margin scales with dot clearance) -->
             <Grid ColumnDefinitions="Auto,*" Margin="{Binding $parent[UserControl].DataContext.FriendsLocationHeaderMargin}">
-              <Border Width="{Binding $parent[UserControl].DataContext.FriendsLocationAvatarSize}"
-                      Height="{Binding $parent[UserControl].DataContext.FriendsLocationAvatarSize}"
-                      CornerRadius="{Binding $parent[UserControl].DataContext.FriendsLocationAvatarRadius}"
-                      ClipToBounds="True"
-                      Background="{DynamicResource ControlBgBrush}"
-                      BorderBrush="{DynamicResource AppBorderBrush}"
-                      BorderThickness="1">
-                <Grid>
-                  <PathIcon Width="13" Height="13" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
-                            Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
-                  <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
-                </Grid>
-              </Border>
+              <Grid Width="{Binding $parent[UserControl].DataContext.FriendsLocationAvatarSize}"
+                    Height="{Binding $parent[UserControl].DataContext.FriendsLocationAvatarSize}">
+                <Ellipse Fill="{DynamicResource ControlBgBrush}"
+                         Stroke="{DynamicResource AppBorderBrush}"
+                         StrokeThickness="1" />
+                <PathIcon Width="13" Height="13" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
+                          IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNull}}"
+                          Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                <Ellipse IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"
+                         Stroke="{DynamicResource AppBorderBrush}"
+                         StrokeThickness="1">
+                  <Ellipse.Fill>
+                    <ImageBrush Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+                  </Ellipse.Fill>
+                </Ellipse>
+              </Grid>
               <TextBlock Grid.Column="1"
                          Margin="8,0,0,0"
                          VerticalAlignment="Center"
@@ -633,14 +640,17 @@
           <PathIcon Width="13" Height="13" Data="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
         </Button>
 
-        <!-- Sessions Date Range Popover (Web GameLogSessions.vue; Table mode uses bottom HistoryDateNavigator) -->
-        <Button x:Name="GameLogDateFilterBtn" Grid.Column="2" Classes="pill-btn" Margin="0,0,8,0" Padding="9,4" MinHeight="30"
+        <!-- Sessions Date Range Popover (1:1 Web GameLogSessions.vue: icon-only button + optional active dot; Table mode uses bottom HistoryDateNavigator) -->
+        <Button x:Name="GameLogDateFilterBtn" Grid.Column="2" Classes="seg-btn" Margin="0,0,8,0" Width="30" Height="30" Padding="0"
+                HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTip.Tip="按日期范围筛选"
                 IsVisible="{Binding IsGameLogSessionsMode}">
-          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-            <PathIcon Width="13" Height="13" Data="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14v11z" />
-            <TextBlock Text="日期范围" FontSize="12" />
-            <Border IsVisible="{Binding HasGameLogDateFilter}" CornerRadius="6" Width="7" Height="7" Background="{DynamicResource AccentBrush}" />
-          </StackPanel>
+          <Grid Width="26" Height="26">
+            <PathIcon Width="13" Height="13" HorizontalAlignment="Center" VerticalAlignment="Center"
+                      Data="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14v11z" />
+            <Border IsVisible="{Binding HasGameLogDateFilter}" CornerRadius="3" Width="6" Height="6"
+                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,2,0"
+                    Background="{DynamicResource AccentBrush}" />
+          </Grid>
           <Button.Flyout>
             <Flyout Placement="BottomEdgeAlignedLeft">
               <StackPanel Width="264" Spacing="8" Margin="4">
@@ -732,18 +742,24 @@
                   <DataTemplate>
                     <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
                       <StackPanel>
-                        <!-- 1:1 Web GameLogSessionsSegment Header Bar -->
-                        <Button Classes="session-header-btn" Click="OnGameLogSessionHeaderToggleClick" Tag="{Binding}">
+                        <!-- 1:1 Web GameLogSessionsSegment Header Bar (non-nested interactive controls: toggle button separate from location link) -->
+                        <Border Padding="12,8" Background="{DynamicResource ControlBgBrush}">
                           <Grid ColumnDefinitions="Auto,*,Auto">
-                            <!-- Collapse Chevron (invisible placeholder when segment has 0 events) -->
-                            <Grid Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center">
-                              <PathIcon Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}"
-                                        IsVisible="{Binding ShowEventsList}"
-                                        Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
-                              <PathIcon Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}"
-                                        IsVisible="{Binding ShowCollapsedChevron}"
-                                        Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
-                            </Grid>
+                            <!-- Dedicated Collapse Toggle Button (invisible placeholder when segment has 0 events) -->
+                            <Button Classes="ghost-btn" Width="22" Height="22" MinHeight="22" Padding="0" Margin="0,0,6,0"
+                                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                    IsEnabled="{Binding HasEvents}"
+                                    Click="OnGameLogSessionHeaderToggleClick" Tag="{Binding}"
+                                    ToolTip.Tip="展开或折叠该会话事件">
+                              <Grid Width="14" Height="14">
+                                <PathIcon Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}"
+                                          IsVisible="{Binding ShowEventsList}"
+                                          Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                                <PathIcon Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}"
+                                          IsVisible="{Binding ShowCollapsedChevron}"
+                                          Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+                              </Grid>
+                            </Button>
 
                             <!-- World Location + Timestamp + Duration / Current Session Outline Badge -->
                             <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -790,7 +806,7 @@
                               </StackPanel>
                             </StackPanel>
                           </Grid>
-                        </Button>
+                        </Border>
 
                         <!-- 1:1 Web GameLogSessionsEvent List (Zero Duplicate Player Names + Collapsible JoinGroup/LeftGroup) -->
                         <ItemsControl IsVisible="{Binding ShowEventsList}" ItemsSource="{Binding Events}" Margin="6,4">
@@ -1452,14 +1468,17 @@
           <DataGridTemplateColumn Header="模型" Width="46">
             <DataGridTemplateColumn.CellTemplate>
               <DataTemplate>
-                <Border Width="24" Height="24" CornerRadius="12" ClipToBounds="True" HorizontalAlignment="Center" VerticalAlignment="Center"
-                        Background="{DynamicResource ControlBgBrush}">
-                  <Grid>
-                    <PathIcon Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
-                              Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
-                    <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
-                  </Grid>
-                </Border>
+                <Grid Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Ellipse Width="24" Height="24" Fill="{DynamicResource ControlBgBrush}" />
+                  <PathIcon Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
+                            IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNull}}"
+                            Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                  <Ellipse Width="24" Height="24" IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    <Ellipse.Fill>
+                      <ImageBrush Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+                    </Ellipse.Fill>
+                  </Ellipse>
+                </Grid>
               </DataTemplate>
             </DataGridTemplateColumn.CellTemplate>
           </DataGridTemplateColumn>

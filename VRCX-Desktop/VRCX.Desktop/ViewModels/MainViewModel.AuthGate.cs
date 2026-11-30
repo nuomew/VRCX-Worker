@@ -29,6 +29,15 @@ public sealed partial class MainViewModel
     [NotifyPropertyChangedFor(nameof(IsClassicActive))]
     [NotifyPropertyChangedFor(nameof(IsLookbookActive))]
     [NotifyPropertyChangedFor(nameof(IsArchiveActive))]
+    [NotifyPropertyChangedFor(nameof(HasActiveOverlayMenu))]
+    [NotifyPropertyChangedFor(nameof(IsClassicHelpOverlayOpen))]
+    [NotifyPropertyChangedFor(nameof(IsClassicManageOverlayOpen))]
+    [NotifyPropertyChangedFor(nameof(IsEditorialThemeOverlayOpen))]
+    [NotifyPropertyChangedFor(nameof(IsEditorialManageOverlayOpen))]
+    [NotifyPropertyChangedFor(nameof(IsClassicThemeSubmenuOpen))]
+    [NotifyPropertyChangedFor(nameof(IsClassicDensitySubmenuOpen))]
+    [NotifyPropertyChangedFor(nameof(IsEditorialDensitySubmenuOpen))]
+    [NotifyPropertyChangedFor(nameof(IsEditorialHelpSubmenuOpen))]
     private bool _isCloudAuthenticated;
 
     [ObservableProperty]
@@ -38,6 +47,15 @@ public sealed partial class MainViewModel
     [NotifyPropertyChangedFor(nameof(IsClassicActive))]
     [NotifyPropertyChangedFor(nameof(IsLookbookActive))]
     [NotifyPropertyChangedFor(nameof(IsArchiveActive))]
+    [NotifyPropertyChangedFor(nameof(HasActiveOverlayMenu))]
+    [NotifyPropertyChangedFor(nameof(IsClassicHelpOverlayOpen))]
+    [NotifyPropertyChangedFor(nameof(IsClassicManageOverlayOpen))]
+    [NotifyPropertyChangedFor(nameof(IsEditorialThemeOverlayOpen))]
+    [NotifyPropertyChangedFor(nameof(IsEditorialManageOverlayOpen))]
+    [NotifyPropertyChangedFor(nameof(IsClassicThemeSubmenuOpen))]
+    [NotifyPropertyChangedFor(nameof(IsClassicDensitySubmenuOpen))]
+    [NotifyPropertyChangedFor(nameof(IsEditorialDensitySubmenuOpen))]
+    [NotifyPropertyChangedFor(nameof(IsEditorialHelpSubmenuOpen))]
     private bool _isVrchatLoggedIn;
 
     public bool IsCloudGateView => !IsCloudAuthenticated;
@@ -459,6 +477,8 @@ public sealed partial class MainViewModel
                     }
                 }
 
+                CloseOverlayMenus();
+                IsLookbookSalonOpen = false;
                 IsCloudConnected = false;
                 IsCloudAuthenticated = false;
                 IsVrchatLoggedIn = false;
@@ -501,6 +521,8 @@ public sealed partial class MainViewModel
 
     private void ResetVrchatSessionCollections()
     {
+        CloseOverlayMenus();
+        IsLookbookSalonOpen = false;
         AllFriends.Clear();
         AllOnlineFriends.Clear();
         FavoriteOnlineFriends.Clear();
@@ -635,6 +657,8 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public void ReturnToCloudGate()
     {
+        CloseOverlayMenus();
+        IsLookbookSalonOpen = false;
         IsCloudAuthenticated = false;
         IsCloudConnected = false;
         IsVrchatLoggedIn = false;
@@ -825,6 +849,8 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task LogoutVrchatAsync()
     {
+        CloseOverlayMenus();
+        IsLookbookSalonOpen = false;
         bool cloudCleared = false;
         try
         {

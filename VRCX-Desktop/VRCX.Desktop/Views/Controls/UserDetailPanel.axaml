@@ -72,23 +72,22 @@
                       Background="Transparent" BorderThickness="0" Click="OnAvatarClick" Cursor="Hand"
                       ToolTip.Tip="点击查看大图">
                 <Grid Width="92" Height="92">
-                  <Border Width="92" Height="92" CornerRadius="46" Padding="3.5"
-                          Background="{DynamicResource CardBgBrush}"
-                          BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
-                    <Border CornerRadius="43" ClipToBounds="True" Background="{DynamicResource ControlHoverBrush}">
-                      <Panel>
-                        <PathIcon Width="32" Height="32" Opacity="0.45" Foreground="{DynamicResource TextMutedBrush}"
-                                  IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNull}}"
-                                  Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
-                        <Image Stretch="UniformToFill" Source="{Binding AvatarBitmap}"
-                               IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                      </Panel>
-                    </Border>
-                  </Border>
-                  <Border Width="20" Height="20" CornerRadius="10"
-                          HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,2,2"
-                          Background="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}"
-                          BorderBrush="{DynamicResource CardBgBrush}" BorderThickness="3" />
+                  <Ellipse Width="92" Height="92" Fill="{DynamicResource CardBgBrush}"
+                           Stroke="{DynamicResource AppBorderBrush}" StrokeThickness="1" />
+                  <Grid Width="84" Height="84" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Ellipse Width="84" Height="84" Fill="{DynamicResource ControlHoverBrush}" />
+                    <PathIcon Width="32" Height="32" Opacity="0.45" Foreground="{DynamicResource TextMutedBrush}"
+                              IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNull}}"
+                              Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+                    <Ellipse Width="84" Height="84" IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                      <Ellipse.Fill>
+                        <ImageBrush Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+                      </Ellipse.Fill>
+                    </Ellipse>
+                  </Grid>
+                  <Ellipse Width="20" Height="20" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,2,2"
+                           Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}"
+                           Stroke="{DynamicResource CardBgBrush}" StrokeThickness="3" />
                 </Grid>
               </Button>
 
@@ -349,9 +348,12 @@
                     <DataTemplate x:DataType="models:UserInstancePlayerItem">
                       <Button Classes="mini-card-167" Margin="0,0,6,6" Click="OnPlayerCardClick" Tag="{Binding UserId}">
                         <Grid ColumnDefinitions="Auto,*">
-                          <Border Width="32" Height="32" CornerRadius="16" ClipToBounds="True" Margin="0,0,8,0" Background="{DynamicResource ControlHoverBrush}">
-                            <Image Stretch="UniformToFill" Source="{Binding AvatarBitmap}" />
-                          </Border>
+                          <Grid Width="32" Height="32" Margin="0,0,8,0">
+                            <Ellipse Width="32" Height="32" Fill="{DynamicResource ControlHoverBrush}" />
+                            <Ellipse Width="32" Height="32" IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                              <Ellipse.Fill><ImageBrush Source="{Binding AvatarBitmap}" Stretch="UniformToFill" /></Ellipse.Fill>
+                            </Ellipse>
+                          </Grid>
                           <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="SemiBold"
                                        Foreground="{Binding TrustColorHex, Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" TextTrimming="CharacterEllipsis" />
@@ -480,7 +482,12 @@
                     <DataTemplate x:DataType="models:UserMutualFriendItem">
                       <Button Classes="mini-card-167" Margin="0,0,6,6" Click="OnPlayerCardClick" Tag="{Binding UserId}">
                         <Grid ColumnDefinitions="Auto,*">
-                          <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Margin="0,0,8,0" Background="{DynamicResource ControlHoverBrush}"><Image Stretch="UniformToFill" Source="{Binding AvatarBitmap}" /></Border>
+                          <Grid Width="34" Height="34" Margin="0,0,8,0">
+                            <Ellipse Width="34" Height="34" Fill="{DynamicResource ControlHoverBrush}" />
+                            <Ellipse Width="34" Height="34" IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                              <Ellipse.Fill><ImageBrush Source="{Binding AvatarBitmap}" Stretch="UniformToFill" /></Ellipse.Fill>
+                            </Ellipse>
+                          </Grid>
                           <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding TrustColorHex, Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                         </Grid>
                       </Button>
@@ -513,7 +520,12 @@
                     <DataTemplate x:DataType="models:UserGroupCardItem">
                       <Button Classes="mini-card-167" Width="184" Margin="0,0,6,6" Click="OnGroupCardClick" Tag="{Binding}">
                         <Grid ColumnDefinitions="Auto,*">
-                          <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Margin="0,0,8,0" Background="{DynamicResource ControlHoverBrush}"><Image Stretch="UniformToFill" Source="{Binding IconBitmap}" /></Border>
+                          <Grid Width="34" Height="34" Margin="0,0,8,0">
+                            <Ellipse Width="34" Height="34" Fill="{DynamicResource ControlHoverBrush}" />
+                            <Ellipse Width="34" Height="34" IsVisible="{Binding IconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                              <Ellipse.Fill><ImageBrush Source="{Binding IconBitmap}" Stretch="UniformToFill" /></Ellipse.Fill>
+                            </Ellipse>
+                          </Grid>
                           <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                             <StackPanel Orientation="Horizontal" Spacing="5">
@@ -553,7 +565,12 @@
                     <DataTemplate x:DataType="models:UserWorldCardItem">
                       <Button Classes="mini-card-167" Width="184" Margin="0,0,6,6" Click="OnLaunchWorldCardClick" Tag="{Binding WorldId}">
                         <Grid ColumnDefinitions="Auto,*">
-                          <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Margin="0,0,8,0" Background="{DynamicResource ControlHoverBrush}"><Image Stretch="UniformToFill" Source="{Binding ThumbnailBitmap}" /></Border>
+                          <Grid Width="34" Height="34" Margin="0,0,8,0">
+                            <Ellipse Width="34" Height="34" Fill="{DynamicResource ControlHoverBrush}" />
+                            <Ellipse Width="34" Height="34" IsVisible="{Binding ThumbnailBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                              <Ellipse.Fill><ImageBrush Source="{Binding ThumbnailBitmap}" Stretch="UniformToFill" /></Ellipse.Fill>
+                            </Ellipse>
+                          </Grid>
                           <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{Binding OccupantsText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
@@ -595,7 +612,12 @@
                     <DataTemplate x:DataType="models:UserWorldCardItem">
                       <Button Classes="mini-card-167" Width="184" Margin="0,0,6,6" Click="OnLaunchWorldCardClick" Tag="{Binding WorldId}">
                         <Grid ColumnDefinitions="Auto,*">
-                          <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Margin="0,0,8,0" Background="{DynamicResource ControlHoverBrush}"><Image Stretch="UniformToFill" Source="{Binding ThumbnailBitmap}" /></Border>
+                          <Grid Width="34" Height="34" Margin="0,0,8,0">
+                            <Ellipse Width="34" Height="34" Fill="{DynamicResource ControlHoverBrush}" />
+                            <Ellipse Width="34" Height="34" IsVisible="{Binding ThumbnailBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                              <Ellipse.Fill><ImageBrush Source="{Binding ThumbnailBitmap}" Stretch="UniformToFill" /></Ellipse.Fill>
+                            </Ellipse>
+                          </Grid>
                           <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" /><TextBlock Text="{Binding OccupantsText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" /></StackPanel>
                         </Grid>
                       </Button>
@@ -629,7 +651,12 @@
                     <DataTemplate x:DataType="models:UserAvatarCardItem">
                       <Button Classes="mini-card-167" Width="184" Margin="0,0,6,6" Click="OnAvatarCardClick" Tag="{Binding}">
                         <Grid ColumnDefinitions="Auto,*">
-                          <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Margin="0,0,8,0" Background="{DynamicResource ControlHoverBrush}"><Image Stretch="UniformToFill" Source="{Binding ThumbnailBitmap}" /></Border>
+                          <Grid Width="34" Height="34" Margin="0,0,8,0">
+                            <Ellipse Width="34" Height="34" Fill="{DynamicResource ControlHoverBrush}" />
+                            <Ellipse Width="34" Height="34" IsVisible="{Binding ThumbnailBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                              <Ellipse.Fill><ImageBrush Source="{Binding ThumbnailBitmap}" Stretch="UniformToFill" /></Ellipse.Fill>
+                            </Ellipse>
+                          </Grid>
                           <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" /><TextBlock Text="{Binding ReleaseStatusDisplay}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" /></StackPanel>
                         </Grid>
                       </Button>

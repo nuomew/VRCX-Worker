@@ -124,7 +124,6 @@ public sealed partial class MainViewModel
     }
     public double FriendsLocationScaleRatio => CurrentFriendCardLayout.ScaleRatio;
     public double FriendsLocationAvatarSize => CurrentFriendCardLayout.AvatarSize;
-    public CornerRadius FriendsLocationAvatarRadius => new(FriendsLocationAvatarSize / 2.0);
     public double FriendsLocationDotSize => CurrentFriendCardLayout.DotSize;
     public double FriendsLocationNameFontSize => CurrentFriendCardLayout.NameFontSize;
     public double FriendsLocationMetaFontSize => CurrentFriendCardLayout.MetaFontSize;
@@ -169,7 +168,6 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(FriendsLocationGridNegativeMargin));
         OnPropertyChanged(nameof(FriendsLocationScaleRatio));
         OnPropertyChanged(nameof(FriendsLocationAvatarSize));
-        OnPropertyChanged(nameof(FriendsLocationAvatarRadius));
         OnPropertyChanged(nameof(FriendsLocationDotSize));
         OnPropertyChanged(nameof(FriendsLocationNameFontSize));
         OnPropertyChanged(nameof(FriendsLocationMetaFontSize));
@@ -1003,7 +1001,7 @@ public sealed partial class MainViewModel
     private bool _suppressGameLogTypeFilterRebuild;
     private CancellationTokenSource? _gameLogSearchDebounceCts;
 
-    [ObservableProperty] private string _gameLogViewMode = "sessions"; // sessions | table
+    [ObservableProperty] private string _gameLogViewMode = "table"; // table (1:1 Web default) | sessions
     [ObservableProperty] private bool _gameLogVipOnly;
     [ObservableProperty] private int _gameLogPageSize = 20;
     [ObservableProperty] private int _gameLogPageIndex;
@@ -2655,9 +2653,17 @@ public sealed partial class MainViewModel
 
     partial void OnGameLogViewModeChanged(string value)
     {
+        string normalized = string.Equals(value, "sessions", StringComparison.OrdinalIgnoreCase) ? "sessions" : "table";
+        if (!string.Equals(value, normalized, StringComparison.Ordinal))
+        {
+            GameLogViewMode = normalized;
+            return;
+        }
         OnPropertyChanged(nameof(IsGameLogSessionsMode));
         OnPropertyChanged(nameof(IsGameLogTableMode));
-        if (_isHydratingConfig || !_config.IsConfigured || !IsMainWorkspaceReady) return;
+        if (_isHydratingConfig) return;
+        SaveUiPreferencesQuietly();
+        if (!_config.IsConfigured || !IsMainWorkspaceReady) return;
         if (IsGameLogSessionsMode)
         {
             if (_sessionsRawLocations.Count == 0) _ = LoadGameLogSessionsAsync();

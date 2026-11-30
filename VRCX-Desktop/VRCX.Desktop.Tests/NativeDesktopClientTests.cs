@@ -319,19 +319,32 @@ public sealed class NativeDesktopClientTests : IDisposable
     }
 
     [Fact]
-    public void SoftwareBrightness_ScalesAllPaletteColorsWithoutOverlay_AndRegistryBackupWorks()
+    public void SoftwareBrightness_UsesTopLevelSoftDimmerPreservingVividPalette_AndRegistryBackupWorks()
     {
+        // 1:1 Web useThemeBrightness.js: base editorial palette stays 100% vivid (never washed into muddy grey);
+        // dimming is computed via `ComputeThemeDimOverlay` (`#161014` Lookbook / `#0E1826` Archive).
         var full = DesktopThemeManager.ResolvePalette("lookbook", "default", 100);
         var dimmed = DesktopThemeManager.ResolvePalette("lookbook", "default", 70);
         Assert.Equal("#FBF7F2", full.AppBg);
-        Assert.NotEqual(full.AppBg, dimmed.AppBg);
-        Assert.NotEqual(full.CardBg, dimmed.CardBg);
-        Assert.NotEqual(full.TextPrimary, dimmed.TextPrimary);
+        Assert.Equal(full.AppBg, dimmed.AppBg);
+        Assert.Equal(full.CardBg, dimmed.CardBg);
+
+        var dimFull = DesktopThemeManager.ComputeThemeDimOverlay("lookbook", 100);
+        Assert.False(dimFull.Active);
+        Assert.Equal(0.0, dimFull.Opacity);
+
+        var dim70 = DesktopThemeManager.ComputeThemeDimOverlay("lookbook", 70);
+        Assert.True(dim70.Active);
+        Assert.Equal("#161014", dim70.HexColor);
+        Assert.Equal(0.255, dim70.Opacity, 3);
 
         // Brightness clamps safely to [50, 100]
-        var minClamped = DesktopThemeManager.ResolvePalette("archive", "default", 10);
-        var atFifty = DesktopThemeManager.ResolvePalette("archive", "default", 50);
-        Assert.Equal(atFifty.AppBg, minClamped.AppBg);
+        var minClamped = DesktopThemeManager.ComputeThemeDimOverlay("archive", 10);
+        var atFifty = DesktopThemeManager.ComputeThemeDimOverlay("archive", 50);
+        Assert.True(minClamped.Active);
+        Assert.Equal("#0E1826", minClamped.HexColor);
+        Assert.Equal(atFifty.Opacity, minClamped.Opacity);
+        Assert.Equal(0.425, atFifty.Opacity, 3);
 
         // Registry backup snapshot creation & listing works cleanly cross-platform
         var store = new DesktopConfigStore(Path.Combine(_tempDir, "tools-reg"));
@@ -596,23 +609,24 @@ public sealed class NativeDesktopClientTests : IDisposable
         Assert.Equal(6, DesktopThemeManager.ThemeModes.Length);
 
         // 1:1 Web useThemeBrightness.js: Classic modes ignore software brightness dimming (<100%)
-        var darkFull = DesktopThemeManager.ResolvePalette("dark", "default", 100);
-        var darkDimReq = DesktopThemeManager.ResolvePalette("dark", "default", 69);
-        Assert.Equal(darkFull.AppBg, darkDimReq.AppBg);
-        Assert.Equal(darkFull.CardBg, darkDimReq.CardBg);
+        var darkDimReq = DesktopThemeManager.ComputeThemeDimOverlay("dark", 69);
+        Assert.False(darkDimReq.Active);
+        Assert.Equal(0.0, darkDimReq.Opacity);
 
-        var lightFull = DesktopThemeManager.ResolvePalette("light", "blue", 100);
-        var lightDimReq = DesktopThemeManager.ResolvePalette("light", "blue", 55);
-        Assert.Equal(lightFull.AppBg, lightDimReq.AppBg);
+        var lightDimReq = DesktopThemeManager.ComputeThemeDimOverlay("light", 55);
+        Assert.False(lightDimReq.Active);
+        Assert.Equal(0.0, lightDimReq.Opacity);
 
-        // Lookbook & Archive apply brightness scaling properly
-        var lookFull = DesktopThemeManager.ResolvePalette("lookbook", "default", 100);
-        var lookDim = DesktopThemeManager.ResolvePalette("lookbook", "default", 65);
-        Assert.NotEqual(lookFull.AppBg, lookDim.AppBg);
+        // Lookbook & Archive activate top-level soft dimmer properly while preserving crisp base colors
+        var lookDim = DesktopThemeManager.ComputeThemeDimOverlay("lookbook", 65);
+        Assert.True(lookDim.Active);
+        Assert.Equal("#161014", lookDim.HexColor);
+        Assert.Equal(0.2975, lookDim.Opacity, 4);
 
-        var arcFull = DesktopThemeManager.ResolvePalette("archive", "default", 100);
-        var arcDim = DesktopThemeManager.ResolvePalette("archive", "default", 65);
-        Assert.NotEqual(arcFull.AppBg, arcDim.AppBg);
+        var arcDim = DesktopThemeManager.ComputeThemeDimOverlay("archive", 65);
+        Assert.True(arcDim.Active);
+        Assert.Equal("#0E1826", arcDim.HexColor);
+        Assert.Equal(0.2975, arcDim.Opacity, 4);
 
         var zh = new DesktopLocaleService("zh-CN");
         Assert.Equal("行高密度", zh["density.label"]);

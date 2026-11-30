@@ -116,6 +116,7 @@ public sealed class DesktopConfig
     public string TableDensity { get; set; } = "comfortable"; // standard (舒适) | comfortable (标准) | compact (紧凑)
     public int FeedTablePageSize { get; set; } = 20;
     public int GameLogTablePageSize { get; set; } = 20;
+    public string GameLogViewMode { get; set; } = "table"; // table (1:1 Web default) | sessions
     public bool FriendsLocationShowSameInstance { get; set; }
     public bool FriendsLocationShowCosmetics { get; set; } = true;
     public double FriendsLocationCardScale { get; set; } = 100;
@@ -257,6 +258,7 @@ public sealed class DesktopConfig
         TableDensity = TableDensity,
         FeedTablePageSize = FeedTablePageSize is 10 or 15 or 20 or 25 or 50 or 100 ? FeedTablePageSize : 20,
         GameLogTablePageSize = GameLogTablePageSize is 10 or 15 or 20 or 25 or 50 or 100 ? GameLogTablePageSize : 20,
+        GameLogViewMode = string.Equals(GameLogViewMode, "sessions", StringComparison.OrdinalIgnoreCase) ? "sessions" : "table",
         FriendsLocationShowSameInstance = FriendsLocationShowSameInstance,
         FriendsLocationShowCosmetics = FriendsLocationShowCosmetics,
         FriendsLocationCardScale = Math.Clamp(FriendsLocationCardScale <= 0 ? 100 : FriendsLocationCardScale, 60, 100),

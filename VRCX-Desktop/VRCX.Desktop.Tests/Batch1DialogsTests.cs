@@ -3702,6 +3702,182 @@ public sealed class Batch1DialogsTests : IDisposable
         Assert.Equal("offline", curUserOffline.Platform);
     }
 
+    [Fact]
+    public void WebParity_TenDefectFixes_GameLogDefault_Tools16_EditorialDimmer_AndXamlGuards()
+    {
+        // 1. GameLogViewMode defaults to "table" (1:1 Web src/stores/gameLog/index.js:279) and round-trips cleanly
+        var defaultCfg = new DesktopConfig();
+        Assert.Equal("table", defaultCfg.GameLogViewMode);
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "gamelog-mode-persist"));
+        store.SaveConfig(new DesktopConfig { GameLogViewMode = "sessions" });
+        Assert.Equal("sessions", store.LoadConfig().GameLogViewMode);
+        Assert.Equal("table", new DesktopConfig { GameLogViewMode = "invalid_mode" }.Clone().GameLogViewMode);
+
+        // 2. Lookbook 8-palette cover gradients & glows + 1:1 Web top-level soft dimmer
+        foreach (string color in DesktopThemeManager.ThemeColors)
+        {
+            var stops = DesktopThemeManager.ResolveLookbookCoverStops(color);
+            Assert.StartsWith("#", stops.Stop0);
+            Assert.StartsWith("#", stops.Stop52);
+            Assert.StartsWith("#", stops.Stop100);
+            var glows = DesktopThemeManager.ResolveLookbookGlowColors(color);
+            Assert.StartsWith("#", glows.Glow1);
+            Assert.StartsWith("#", glows.Glow2);
+            Assert.StartsWith("#", glows.Glow3);
+        }
+        var lb69 = DesktopThemeManager.ComputeThemeDimOverlay("lookbook", 69);
+        Assert.True(lb69.Active);
+        Assert.Equal("#161014", lb69.HexColor);
+        Assert.Equal(Math.Round(31.0 / 100.0 * 0.85, 4), lb69.Opacity, 4);
+
+        // 3. Locate VRCX.Desktop XAML files from test binary directory
+        string repoDesktopDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "VRCX.Desktop"));
+        Assert.True(Directory.Exists(repoDesktopDir), $"Expected VRCX.Desktop directory at {repoDesktopDir}");
+
+        // 3a. ToolsWorkspaceView.axaml: exact 7 Web categories & 16 Web tools (zero hidden local / invented cards)
+        string toolsXaml = File.ReadAllText(Path.Combine(repoDesktopDir, "Views", "Pages", "ToolsWorkspaceView.axaml"));
+        int hubEndIdx = toolsXaml.IndexOf("VIEW 1: GALLERY", StringComparison.Ordinal);
+        Assert.True(hubEndIdx > 0);
+        string toolsHubXaml = toolsXaml[..hubEndIdx];
+        Assert.Equal(7, System.Text.RegularExpressions.Regex.Matches(toolsHubXaml, @"<Expander Classes=""clean-group""").Count);
+        Assert.Equal(16, System.Text.RegularExpressions.Regex.Matches(toolsHubXaml, @"Classes=""tool-card""").Count);
+        foreach (string forbiddenKey in new[]
+        {
+            "screenshot_meta", "vrchat_photos", "steam_screenshots", "vrcx_data",
+            "vrchat_logs", "crash_dumps", "vrchat_config", "launch_options",
+            "registry_backup", "free_store_items", "inventory_bundles", "verify_2fa"
+        })
+        {
+            Assert.DoesNotContain($"CommandParameter=\"{forbiddenKey}\"", toolsHubXaml, StringComparison.Ordinal);
+        }
+
+        // 3b. CoreSocialPagesView.axaml: fixed compact card height + ImageBrush world bg + non-nested session header
+        string corePagesXaml = File.ReadAllText(Path.Combine(repoDesktopDir, "Views", "Pages", "CoreSocialPagesView.axaml"));
+        Assert.Contains("Height=\"{Binding $parent[UserControl].DataContext.FriendsLocationCardMinHeight}\"", corePagesXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("<Image Source=\"{Binding WorldBackgroundBitmap}\"", corePagesXaml, StringComparison.Ordinal);
+        Assert.Contains("<ImageBrush Source=\"{Binding WorldBackgroundBitmap}\"", corePagesXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("<Button Classes=\"session-header-btn\"", corePagesXaml, StringComparison.Ordinal);
+
+        // 3c. App.axaml & FriendsSidebarPanel.axaml: Expander stretch + non-overlay slim scrollbar + single Grid DockPanel host
+        string appXaml = File.ReadAllText(Path.Combine(repoDesktopDir, "App.axaml"));
+        Assert.Contains("HorizontalContentAlignment=\"Stretch\"", appXaml, StringComparison.Ordinal);
+        Assert.Contains("ScrollViewer.slim-scroll", appXaml, StringComparison.Ordinal);
+        Assert.Contains("Button.lb-salon-pill", appXaml, StringComparison.Ordinal);
+        Assert.Contains("Button.arc-friends-pill", appXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Button.session-header-btn", appXaml, StringComparison.Ordinal);
+        string sidebarXaml = File.ReadAllText(Path.Combine(repoDesktopDir, "Views", "Controls", "FriendsSidebarPanel.axaml"));
+        Assert.DoesNotContain("<Image Width=\"34\"", sidebarXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("<Image Width=\"32\"", sidebarXaml, StringComparison.Ordinal);
+        Assert.Contains("AllowAutoHide=\"False\"", sidebarXaml, StringComparison.Ordinal);
+
+        // 3d. MainWindow.axaml: Lookbook cover art/star/dot/dividers, Archive isolated Halo + circular strip avatars, fixed overlay menus, top-level dimmer
+        string mainXaml = File.ReadAllText(Path.Combine(repoDesktopDir, "Views", "MainWindow.axaml"));
+        Assert.Contains("LookbookCoverBgBrush", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("LookbookInnerFrameWhiteBrush", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("ThemeDimOverlayBrush", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"ClassicHelpOverlay\"", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"ClassicManageOverlay\"", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"EditorialThemeOverlay\"", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"EditorialManageOverlay\"", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("OnTopBarNavHostSizeChanged", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("HasActiveOverflowTopNav", mainXaml, StringComparison.Ordinal);
+
+        // 3e. Sitewide AXAML Guard: ZERO circular <Border CornerRadius ClipToBounds="True"> wrapping <Image> anywhere in VRCX.Desktop/Views
+        var circularBorderRegex = new System.Text.RegularExpressions.Regex(
+            @"<Border\b[^>]*Width=""(\d+)""[^>]*Height=""(\d+)""[^>]*CornerRadius=""(\d+)""[^>]*>([\s\S]{0,400}?)</Border>",
+            System.Text.RegularExpressions.RegexOptions.Compiled);
+        foreach (string axamlPath in Directory.EnumerateFiles(Path.Combine(repoDesktopDir, "Views"), "*.axaml", SearchOption.AllDirectories))
+        {
+            string content = File.ReadAllText(axamlPath);
+            foreach (System.Text.RegularExpressions.Match m in circularBorderRegex.Matches(content))
+            {
+                int w = int.Parse(m.Groups[1].Value);
+                int h = int.Parse(m.Groups[2].Value);
+                int cr = int.Parse(m.Groups[3].Value);
+                if (w == h && cr >= (w / 2) - 1 && m.Groups[4].Value.Contains("<Image", StringComparison.Ordinal))
+                {
+                    Assert.Fail($"Forbidden circular Border+Image found in {Path.GetFileName(axamlPath)} (W={w}, H={h}, CR={cr}); must use <Ellipse><Ellipse.Fill><ImageBrush .../></Ellipse.Fill></Ellipse>.");
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void WebParity_DesktopThemeManager_LookbookArchivePalettes_DimmerAndZeroReallocContracts()
+    {
+        // 1. All 8 Lookbook palettes preserve authentic pastel lookbook.css surface tones (never bleached near-white)
+        var expectedLookbookSurfaces = new Dictionary<string, (string Surface, string Card, string Accent)>
+        {
+            ["default"] = ("#FFFDF9", "#FFFDF9", "#AD4468"),
+            ["blue"] = ("#DEF0FF", "#EBF6FF", "#1D6CA6"),
+            ["green"] = ("#DCF6E8", "#EAFBF1", "#19734C"),
+            ["orange"] = ("#FEE8D6", "#FFF2E6", "#B0461A"),
+            ["red"] = ("#FDE0E6", "#FFEDF1", "#B82944"),
+            ["rose"] = ("#FDDFEF", "#FFEDF7", "#A83562"),
+            ["violet"] = ("#E9E1FD", "#F3EEFF", "#5F40B0"),
+            ["yellow"] = ("#FDF2CC", "#FFF9E0", "#855605")
+        };
+        foreach (var kv in expectedLookbookSurfaces)
+        {
+            var pal = DesktopThemeManager.ResolvePalette("lookbook", kv.Key, 70);
+            Assert.False(pal.IsDark);
+            Assert.Equal(kv.Value.Surface, pal.SurfaceBg);
+            Assert.Equal(kv.Value.Card, pal.CardBg);
+            Assert.Equal(kv.Value.Accent, pal.Accent);
+            // Pastel surface MUST NOT be dimmed/grayed in ResolvePalette; brightness is handled exclusively by top-level dimmer!
+            var pal100 = DesktopThemeManager.ResolvePalette("lookbook", kv.Key, 100);
+            Assert.Equal(pal100.SurfaceBg, pal.SurfaceBg);
+            Assert.Equal(pal100.CardBg, pal.CardBg);
+        }
+
+        // 2. All 8 Lookbook cover gradients & 3-point radial glows are distinct per accent color
+        Assert.Equal(8, DesktopThemeManager.ThemeColors.Select(c => DesktopThemeManager.ResolveLookbookCoverStops(c).Stop0).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(8, DesktopThemeManager.ThemeColors.Select(c => DesktopThemeManager.ResolveLookbookGlowColors(c).Glow1).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+
+        // 3. Archive palette preserves clean white stage + distinct azure app/sidebar surfaces
+        var arcDef = DesktopThemeManager.ResolvePalette("archive", "default", 85);
+        Assert.False(arcDef.IsDark);
+        Assert.Equal("#EEF7FD", arcDef.AppBg);
+        Assert.Equal("#FFFFFF", arcDef.SurfaceBg);
+        Assert.Equal("#0077B6", arcDef.Accent);
+        Assert.Equal(arcDef.SurfaceBg, DesktopThemeManager.ResolvePalette("archive", "default", 100).SurfaceBg);
+
+        // 4. Top-level soft dimmer formula 1:1 Web useThemeBrightness.js
+        var lb100 = DesktopThemeManager.ComputeThemeDimOverlay("lookbook", 100);
+        Assert.False(lb100.Active);
+        Assert.Equal(0.0, lb100.Opacity);
+
+        var lb50 = DesktopThemeManager.ComputeThemeDimOverlay("lookbook", 50);
+        Assert.True(lb50.Active);
+        Assert.Equal("#161014", lb50.HexColor);
+        Assert.Equal(0.425, lb50.Opacity, 4);
+
+        var arc85 = DesktopThemeManager.ComputeThemeDimOverlay("archive", 85);
+        Assert.True(arc85.Active);
+        Assert.Equal("#0E1826", arc85.HexColor);
+        Assert.Equal(0.1275, arc85.Opacity, 4);
+
+        foreach (string classicMode in new[] { "dark", "midnight", "light", "system" })
+        {
+            var dim = DesktopThemeManager.ComputeThemeDimOverlay(classicMode, 60);
+            Assert.False(dim.Active);
+        }
+
+        // 5. GameLogViewMode normalization & round-trip persistence
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "gamelog-runtime-persist"));
+        var cfg = new DesktopConfig();
+        Assert.Equal("table", cfg.GameLogViewMode);
+        cfg.GameLogViewMode = "sessions";
+        store.SaveConfig(cfg);
+        Assert.Equal("sessions", store.LoadConfig().GameLogViewMode);
+        cfg.GameLogViewMode = "TABLE";
+        store.SaveConfig(cfg);
+        Assert.Equal("table", store.LoadConfig().GameLogViewMode);
+        cfg.GameLogViewMode = "garbage";
+        store.SaveConfig(cfg);
+        Assert.Equal("table", store.LoadConfig().GameLogViewMode);
+    }
+
     private static HttpResponseMessage JsonOk(object obj) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(JsonConvert.SerializeObject(obj), Encoding.UTF8, "application/json")

@@ -211,14 +211,15 @@
                                     Command="{Binding DataContext.LoginWithSavedAccountCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                     CommandParameter="{Binding}">
                               <StackPanel Orientation="Horizontal" Spacing="10">
-                                <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Background="{DynamicResource SecondaryBgBrush}">
-                                  <Grid>
-                                    <Image Source="{Binding AvatarBitmap}" Width="34" Height="34" Stretch="UniformToFill" IsVisible="{Binding HasAvatarBitmap}" />
-                                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource TextMutedBrush}"
-                                              IsVisible="{Binding !HasAvatarBitmap}"
-                                              Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
-                                  </Grid>
-                                </Border>
+                                <Grid Width="34" Height="34">
+                                  <Ellipse Width="34" Height="34" Fill="{DynamicResource SecondaryBgBrush}" />
+                                  <PathIcon Width="16" Height="16" Foreground="{DynamicResource TextMutedBrush}"
+                                            IsVisible="{Binding !HasAvatarBitmap}"
+                                            Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                                  <Ellipse Width="34" Height="34" IsVisible="{Binding HasAvatarBitmap}">
+                                    <Ellipse.Fill><ImageBrush Source="{Binding AvatarBitmap}" Stretch="UniformToFill" /></Ellipse.Fill>
+                                  </Ellipse>
+                                </Grid>
                                 <StackPanel VerticalAlignment="Center" Spacing="1">
                                   <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="150" />
                                   <TextBlock Text="{Binding Username}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" MaxWidth="150" />

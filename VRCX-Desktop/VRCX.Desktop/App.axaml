@@ -448,7 +448,7 @@
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
 
-    <!-- 1:1 Web FriendsLocationsCard & GameLog Session Header Hover Surfaces -->
+    <!-- 1:1 Web FriendsLocationsCard Hover Surface -->
     <Style Selector="Border.fl-card">
       <Setter Property="Background" Value="{DynamicResource CardBgBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
@@ -458,19 +458,6 @@
     </Style>
     <Style Selector="Border.fl-card:pointerover">
       <Setter Property="BorderBrush" Value="{DynamicResource TextMutedBrush}" />
-    </Style>
-    <Style Selector="Button.session-header-btn">
-      <Setter Property="Background" Value="{DynamicResource SurfaceBgBrush}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
-      <Setter Property="BorderThickness" Value="0,0,0,1" />
-      <Setter Property="CornerRadius" Value="0" />
-      <Setter Property="Padding" Value="12,8" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-    </Style>
-    <Style Selector="Button.session-header-btn:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
     </Style>
     <Style Selector="Button.seg-btn.active PathIcon">
       <Setter Property="Foreground" Value="{DynamicResource AccentFgBrush}" />
@@ -597,6 +584,126 @@
       <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
     </Style>
 
+    <!-- Eliminate FluentTheme default Button:pressed scale(0.98) micro-shift on left-aligned nav/menu/toolbar buttons -->
+    <Style Selector="Button.nav-btn:pressed, Button.nav-sub-btn:pressed, Button.nav-icon-btn:pressed, Button.lb-icon-btn:pressed, Button.lb-salon-pill:pressed, Button.arc-icon-btn:pressed, Button.arc-friends-pill:pressed, Button.archive-tab:pressed, Button.ghost-btn:pressed, Button.pill-btn:pressed, Button.friend-row-btn:pressed">
+      <Setter Property="RenderTransform" Value="none" />
+    </Style>
+
+    <!-- 1:1 Web Archive Tactical Friends Toggle Pill (Sunny Gold when active; outline control when hidden) -->
+    <Style Selector="Button.arc-friends-pill">
+      <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="Padding" Value="11,0" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.arc-friends-pill:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    </Style>
+    <Style Selector="Button.arc-friends-pill.active">
+      <Setter Property="Background" Value="{DynamicResource GoldAccentBrush}" />
+      <Setter Property="Foreground" Value="#142238" />
+      <Setter Property="BorderBrush" Value="{DynamicResource GoldAccentBrush}" />
+    </Style>
+    <Style Selector="Button.arc-friends-pill.active:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource GoldAccentBrush}" />
+      <Setter Property="Foreground" Value="#142238" />
+      <Setter Property="Opacity" Value="0.92" />
+    </Style>
+
+    <!-- 1:1 Web Lookbook Editorial Salon Pill (cream surface + champagne gold border when closed; accent fill when open) -->
+    <Style Selector="Button.lb-salon-pill">
+      <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource GoldAccentBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="16" />
+      <Setter Property="Padding" Value="12,0" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.lb-salon-pill:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+    </Style>
+    <Style Selector="Button.lb-salon-pill.active">
+      <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AccentFgBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    </Style>
+    <Style Selector="Button.lb-salon-pill.active:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AccentFgBrush}" />
+      <Setter Property="Opacity" Value="0.92" />
+    </Style>
+
+    <!-- Fixed In-Window Overlay Menu Card (Zero Win32 Flyout DPI/Edge Drift) -->
+    <Style Selector="Border.overlay-menu">
+      <Setter Property="Background" Value="{DynamicResource CardBgBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="6" />
+      <Setter Property="BoxShadow" Value="0 10 28 0 #44000000" />
+    </Style>
+    <Style Selector="Border.overlay-menu Button.nav-sub-btn">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+
+    <!-- Friends Sidebar Row Button (Zero press shift, clean subtle hover) -->
+    <Style Selector="Button.friend-row-btn">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.friend-row-btn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+    </Style>
+
+    <!-- Non-overlay ultra-slim ScrollBar for sidebars: force ScrollContentPresenter full-width stretch so right-pinned badges NEVER drift when text is short -->
+    <Style Selector="ScrollViewer.slim-scroll">
+      <Setter Property="AllowAutoHide" Value="False" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="ScrollViewer.slim-scroll /template/ ScrollContentPresenter#PART_ContentPresenter">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="ScrollViewer.slim-scroll /template/ ScrollBar:vertical">
+      <Setter Property="Width" Value="6" />
+      <Setter Property="MinWidth" Value="6" />
+      <Setter Property="AllowAutoHide" Value="False" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="1,4" />
+    </Style>
+    <Style Selector="ScrollViewer.slim-scroll /template/ ScrollBar:vertical /template/ RepeatButton#PART_LineUpButton">
+      <Setter Property="IsVisible" Value="False" />
+      <Setter Property="Height" Value="0" />
+    </Style>
+    <Style Selector="ScrollViewer.slim-scroll /template/ ScrollBar:vertical /template/ RepeatButton#PART_LineDownButton">
+      <Setter Property="IsVisible" Value="False" />
+      <Setter Property="Height" Value="0" />
+    </Style>
+    <Style Selector="ScrollViewer.slim-scroll /template/ ScrollBar:vertical /template/ Thumb">
+      <Setter Property="MinHeight" Value="24" />
+      <Setter Property="Width" Value="4" />
+      <Setter Property="CornerRadius" Value="2" />
+      <Setter Property="Background" Value="{DynamicResource TextMutedBrush}" />
+      <Setter Property="Opacity" Value="0.34" />
+    </Style>
+    <Style Selector="ScrollViewer.slim-scroll /template/ ScrollBar:vertical /template/ Thumb:pointerover">
+      <Setter Property="Opacity" Value="0.62" />
+    </Style>
+
     <!-- Clean Minimalist Expander (custom borderless template, unique ToggleButton name avoids FluentTheme chevron clash) -->
     <Style Selector="Expander.clean-group">
       <Setter Property="Background" Value="Transparent" />
@@ -606,7 +713,7 @@
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
       <Setter Property="Template">
         <ControlTemplate>
-          <StackPanel>
+          <StackPanel HorizontalAlignment="Stretch">
             <ToggleButton x:Name="CleanGroupHeader"
                           IsChecked="{TemplateBinding IsExpanded, Mode=TwoWay}"
                           Background="Transparent"
@@ -626,13 +733,16 @@
                 <ContentPresenter Grid.Column="1"
                                   Content="{TemplateBinding Header}"
                                   ContentTemplate="{TemplateBinding HeaderTemplate}"
-                                  VerticalAlignment="Center" />
+                                  VerticalAlignment="Center"
+                                  HorizontalAlignment="Stretch" />
               </Grid>
             </ToggleButton>
             <ContentPresenter x:Name="PART_ContentPresenter"
                               IsVisible="{TemplateBinding IsExpanded}"
                               Content="{TemplateBinding Content}"
                               ContentTemplate="{TemplateBinding ContentTemplate}"
+                              HorizontalAlignment="Stretch"
+                              HorizontalContentAlignment="Stretch"
                               Margin="0,2,0,4" />
           </StackPanel>
         </ControlTemplate>

@@ -78,16 +78,88 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<NavItemModel> PrimaryTopNavItems { get; } = new();
     public ObservableCollection<NavItemModel> OverflowTopNavItems { get; } = new();
     public bool HasOverflowTopNavItems => OverflowTopNavItems.Count > 0;
+    public bool HasActiveOverflowTopNav => OverflowTopNavItems.Any(x => x.IsActive || x.HasActiveChild);
+    private double _lastMeasuredTopBarNavHostWidth;
     public ObservableCollection<ActiveGroupInstanceItem> ActiveGroupInstances { get; } = new();
     public int ActiveGroupInstancesCount => ActiveGroupInstances.Count;
     public bool HasActiveGroupInstances => ActiveGroupInstances.Count > 0;
 
     [ObservableProperty] private string _activeNavKey = "feed";
     [ObservableProperty] private string _activeNavEntryKey = "feed";
-    [ObservableProperty] private bool _isSidebarCollapsed;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ClassicSidebarWidth))]
+    [NotifyPropertyChangedFor(nameof(CollapseMenuLabel))]
+    [NotifyPropertyChangedFor(nameof(ClassicHelpOverlayMargin))]
+    [NotifyPropertyChangedFor(nameof(ClassicManageOverlayMargin))]
+    private bool _isSidebarCollapsed;
     [ObservableProperty] private bool _isFriendsSidebarOpen = true;
     [ObservableProperty] private bool _isEditorialAuxiliaryOpen = true;
     [ObservableProperty] private bool _isLookbookSalonOpen;
+
+    // --- Fixed In-Window Overlay Menus (Zero Win32 Flyout Drift / Overlap; strictly gated by IsMainWorkspaceReady) ---
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveOverlayMenu))]
+    [NotifyPropertyChangedFor(nameof(IsClassicHelpOverlayOpen))]
+    [NotifyPropertyChangedFor(nameof(IsClassicManageOverlayOpen))]
+    [NotifyPropertyChangedFor(nameof(IsEditorialThemeOverlayOpen))]
+    [NotifyPropertyChangedFor(nameof(IsEditorialManageOverlayOpen))]
+    [NotifyPropertyChangedFor(nameof(IsClassicThemeSubmenuOpen))]
+    [NotifyPropertyChangedFor(nameof(IsClassicDensitySubmenuOpen))]
+    [NotifyPropertyChangedFor(nameof(IsEditorialDensitySubmenuOpen))]
+    [NotifyPropertyChangedFor(nameof(IsEditorialHelpSubmenuOpen))]
+    private string _activeOverlayMenu = string.Empty; // "" | "classic_help" | "classic_manage" | "editorial_theme" | "editorial_manage"
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsClassicThemeSubmenuOpen))]
+    [NotifyPropertyChangedFor(nameof(IsClassicDensitySubmenuOpen))]
+    [NotifyPropertyChangedFor(nameof(IsEditorialDensitySubmenuOpen))]
+    [NotifyPropertyChangedFor(nameof(IsEditorialHelpSubmenuOpen))]
+    private string _activeOverlaySubmenu = string.Empty; // "" | "theme" | "density" | "help"
+
+    public bool HasActiveOverlayMenu => IsMainWorkspaceReady && !string.IsNullOrEmpty(ActiveOverlayMenu);
+    public bool IsClassicHelpOverlayOpen => IsMainWorkspaceReady && string.Equals(ActiveOverlayMenu, "classic_help", StringComparison.Ordinal);
+    public bool IsClassicManageOverlayOpen => IsMainWorkspaceReady && string.Equals(ActiveOverlayMenu, "classic_manage", StringComparison.Ordinal);
+    public bool IsEditorialThemeOverlayOpen => IsMainWorkspaceReady && string.Equals(ActiveOverlayMenu, "editorial_theme", StringComparison.Ordinal);
+    public bool IsEditorialManageOverlayOpen => IsMainWorkspaceReady && string.Equals(ActiveOverlayMenu, "editorial_manage", StringComparison.Ordinal);
+    public bool IsClassicThemeSubmenuOpen => IsClassicManageOverlayOpen && string.Equals(ActiveOverlaySubmenu, "theme", StringComparison.Ordinal);
+    public bool IsClassicDensitySubmenuOpen => IsClassicManageOverlayOpen && string.Equals(ActiveOverlaySubmenu, "density", StringComparison.Ordinal);
+    public bool IsEditorialDensitySubmenuOpen => IsEditorialManageOverlayOpen && string.Equals(ActiveOverlaySubmenu, "density", StringComparison.Ordinal);
+    public bool IsEditorialHelpSubmenuOpen => IsEditorialManageOverlayOpen && string.Equals(ActiveOverlaySubmenu, "help", StringComparison.Ordinal);
+    public Thickness ClassicHelpOverlayMargin => new(ClassicSidebarWidth + 8, 0, 0, 44);
+    public Thickness ClassicManageOverlayMargin => new(ClassicSidebarWidth + 8, 0, 0, 10);
+
+    public void ToggleOverlayMenu(string? menuKey)
+    {
+        if (!IsMainWorkspaceReady)
+        {
+            CloseOverlayMenus();
+            return;
+        }
+        string target = (menuKey ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(target) || string.Equals(ActiveOverlayMenu, target, StringComparison.Ordinal))
+        {
+            CloseOverlayMenus();
+            return;
+        }
+        ActiveOverlaySubmenu = string.Empty;
+        ActiveOverlayMenu = target;
+    }
+
+    public void SetOverlaySubmenu(string? submenuKey)
+    {
+        if (!IsMainWorkspaceReady)
+        {
+            CloseOverlayMenus();
+            return;
+        }
+        ActiveOverlaySubmenu = (submenuKey ?? string.Empty).Trim();
+    }
+
+    public void CloseOverlayMenus()
+    {
+        ActiveOverlaySubmenu = string.Empty;
+        ActiveOverlayMenu = string.Empty;
+    }
     [ObservableProperty] private bool _sidebarSplitFavoriteFriends = true;
     [ObservableProperty] private bool _sidebarGroupByInstance = true;
     [ObservableProperty] private bool _sidebarShowOfflineFriends = true;
@@ -131,7 +203,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _selectedLanguage = "zh-CN";
 
     public double ClassicSidebarWidth => IsSidebarCollapsed ? 54.0 : 212.0;
-    public bool IsSettingsRoute => string.Equals(ActiveNavKey, "settings", StringComparison.OrdinalIgnoreCase);
     public bool IsLookbookShell => string.Equals(ThemeMode, "lookbook", StringComparison.OrdinalIgnoreCase);
     public bool IsArchiveShell => string.Equals(ThemeMode, "archive", StringComparison.OrdinalIgnoreCase);
     public bool IsClassicShell => !IsLookbookShell && !IsArchiveShell;
@@ -630,7 +701,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CollapseMenuLabel));
     }
 
-    public void UpdateTopBarPriorityLayout(double windowWidth)
+    public void UpdateTopBarNavHostWidth(double hostWidth)
+    {
+        if (hostWidth < 120) return;
+        if (Math.Abs(hostWidth - _lastMeasuredTopBarNavHostWidth) < 1.0) return;
+        _lastMeasuredTopBarNavHostWidth = hostWidth;
+        UpdateTopBarPriorityLayout(_lastWindowWidth, hostWidth);
+    }
+
+    public void UpdateTopBarPriorityLayout(double windowWidth, double? measuredNavHostWidth = null)
     {
         if (windowWidth > 200)
         {
@@ -643,12 +722,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             PrimaryTopNavItems.Clear();
             OverflowTopNavItems.Clear();
             OnPropertyChanged(nameof(HasOverflowTopNavItems));
+            OnPropertyChanged(nameof(HasActiveOverflowTopNav));
             return;
         }
 
-        // Real Priority+ dynamic width measurement using actual rendered glyph widths (handles CJK/EN/JA/KO & Lookbook/Archive chrome cleanly)
-        double chromeReserve = IsArchiveShell ? 470.0 : 420.0;
-        double availableWidth = Math.Max(140.0, effectiveWidth - chromeReserve);
+        // 1:1 Web `usePriorityNav.js`: prefer actual measured center-column host width when available;
+        // fallback uses accurate shell chrome reserves (Archive right controls ~372px < Lookbook Salon pill ~416px).
+        double chromeReserve = IsArchiveShell ? 372.0 : 416.0;
+        double availableWidth = measuredNavHostWidth.HasValue && measuredNavHostWidth.Value >= 120
+            ? Math.Max(120.0, measuredNavHostWidth.Value - 16.0)
+            : (_lastMeasuredTopBarNavHostWidth >= 120
+                ? Math.Max(120.0, _lastMeasuredTopBarNavHostWidth - 16.0)
+                : Math.Max(140.0, effectiveWidth - chromeReserve));
         double[] itemWidths = new double[totalCount];
         double totalWidth = 0;
         for (int i = 0; i < totalCount; i++)
@@ -664,7 +749,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         else
         {
-            const double moreButtonReserve = 72.0;
+            const double moreButtonReserve = 78.0;
             double budgetWithMore = Math.Max(60.0, availableWidth - moreButtonReserve);
             double acc = 0;
             int fit = 0;
@@ -682,6 +767,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         if (PrimaryTopNavItems.Count == maxVisible && OverflowTopNavItems.Count == totalCount - maxVisible)
         {
+            OnPropertyChanged(nameof(HasActiveOverflowTopNav));
             return;
         }
 
@@ -693,27 +779,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             else OverflowTopNavItems.Add(TopBarNavItems[i]);
         }
         OnPropertyChanged(nameof(HasOverflowTopNavItems));
+        OnPropertyChanged(nameof(HasActiveOverflowTopNav));
     }
 
     private static double MeasureTopBarItemWidth(NavItemModel item, bool isArchive)
     {
-        double paddingAndChrome = isArchive ? 40.0 : 34.0;
-        if (item.IsFolder) paddingAndChrome += 14.0;
+        double paddingAndChrome = isArchive ? 46.0 : 40.0;
+        if (item.IsFolder) paddingAndChrome += 15.0;
         try
         {
-            var typeface = new Typeface(new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter, avares://VRCX.Desktop/Assets/Fonts#Noto Sans SC, sans-serif"), FontStyle.Normal, FontWeight.Medium);
+            var typeface = new Typeface(new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter, avares://VRCX.Desktop/Assets/Fonts#Noto Sans SC, sans-serif"), FontStyle.Normal, isArchive ? FontWeight.SemiBold : FontWeight.Medium);
             var ft = new FormattedText(
                 item.Label ?? string.Empty,
                 CultureInfo.CurrentUICulture,
                 FlowDirection.LeftToRight,
                 typeface,
-                isArchive ? 12.5 : 13.0,
+                isArchive ? 12.5 : 13.5,
                 Brushes.White);
             return Math.Ceiling(ft.Width) + paddingAndChrome;
         }
         catch
         {
-            return Math.Max(68.0, (item.Label?.Length ?? 4) * 12.0 + paddingAndChrome);
+            return Math.Max(76.0, (item.Label?.Length ?? 4) * 13.5 + paddingAndChrome);
         }
     }
 
@@ -744,7 +831,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 entry.HasActiveChild = false;
             }
         }
-        OnPropertyChanged(nameof(IsSettingsRoute));
+        OnPropertyChanged(nameof(HasActiveOverflowTopNav));
     }
 
     private bool MatchesNavLeaf(NavItemModel leaf)
@@ -882,7 +969,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public void ToggleSidebarCollapsed() => IsSidebarCollapsed = !IsSidebarCollapsed;
+    public void ToggleSidebarCollapsed()
+    {
+        CloseOverlayMenus();
+        IsSidebarCollapsed = !IsSidebarCollapsed;
+    }
 
     [RelayCommand]
     public void ToggleFolderExpanded(NavItemModel? folder)
@@ -970,6 +1061,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             DiscordHidePrivateWorld = cfg.DiscordHidePrivateWorld;
             FeedPageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(cfg.FeedTablePageSize);
             GameLogPageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(cfg.GameLogTablePageSize);
+            GameLogViewMode = string.Equals(cfg.GameLogViewMode, "sessions", StringComparison.OrdinalIgnoreCase) ? "sessions" : "table";
             FriendsLocationShowSameInstance = cfg.FriendsLocationShowSameInstance;
             FriendsLocationShowCosmetics = cfg.FriendsLocationShowCosmetics;
             FriendsLocationCardScale = Math.Clamp(cfg.FriendsLocationCardScale <= 0 ? 100 : cfg.FriendsLocationCardScale, 60, 100);
@@ -1007,6 +1099,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     partial void OnThemeModeChanged(string value)
     {
         if (_isHydratingConfig) return;
+        CloseOverlayMenus();
+        _lastMeasuredTopBarNavHostWidth = 0;
         var p = DesktopThemeManager.ApplyToApplication(Application.Current, value, ThemeColor, ThemeBrightness);
         NotifyShellProperties();
         NotifyThemeSelectionProperties();
@@ -1032,7 +1126,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
         if (_isHydratingConfig) return;
-        // True software-level brightness scaling across all theme brushes (zero flickering full-window black overlay).
+        // 1:1 Web useThemeBrightness.js: updates ONLY ThemeDimOverlayBrush in-place while keeping pastel base palette 100% vivid.
         DesktopThemeManager.ApplyToApplication(Application.Current, ThemeMode, ThemeColor, clamped);
         ScheduleDebouncedUiSave();
     }
@@ -1165,6 +1259,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 cfg.TableDensity = TableDensity;
                 cfg.FeedTablePageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(FeedPageSize);
                 cfg.GameLogTablePageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(GameLogPageSize);
+                cfg.GameLogViewMode = IsGameLogSessionsMode ? "sessions" : "table";
                 cfg.FriendsLocationShowSameInstance = FriendsLocationShowSameInstance;
                 cfg.FriendsLocationShowCosmetics = FriendsLocationShowCosmetics;
                 cfg.FriendsLocationCardScale = Math.Clamp(FriendsLocationCardScale, 60, 100);
@@ -3240,13 +3335,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly Batch1ImageProcessor.FreeStoreSessionExclusionCache _sessionInventoryBundleCache = new();
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanCheckFreeStoreItems))]
-    [NotifyPropertyChangedFor(nameof(FreeStoreCheckSubtitle))]
     private bool _isCheckingFreeStoreItems;
-    public bool CanCheckFreeStoreItems => !IsCheckingFreeStoreItems;
-    public string FreeStoreCheckSubtitle => IsCheckingFreeStoreItems
-        ? "正在核实已购记录并检查免费商店物品…"
-        : "检测并一键领取当前限时免费商店物品";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasWorkspaceToast))]
@@ -3681,9 +3770,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     public void ToggleFriendsSidebar() => IsFriendsSidebarOpen = !IsFriendsSidebarOpen;
-
-    [RelayCommand]
-    public void ToggleLeftSidebar() => IsSidebarCollapsed = !IsSidebarCollapsed;
 
     [RelayCommand]
     public void ToggleEditorialAuxiliary() => IsEditorialAuxiliaryOpen = !IsEditorialAuxiliaryOpen;
