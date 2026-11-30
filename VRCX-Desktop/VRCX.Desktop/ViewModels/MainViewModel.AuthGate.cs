@@ -510,6 +510,8 @@ public sealed partial class MainViewModel
         FilteredFriendTable.Clear();
         _friendFavoriteIds.Clear();
         _hasLoadedRemoteFavorites = false;
+        _sessionFreeStoreCache.Clear();
+        DismissWorkspaceToast();
         SameInstanceGroups.Clear();
         VisibleFavoriteOnlineFriends.Clear();
         VisibleOnlineFriends.Clear();
@@ -579,6 +581,9 @@ public sealed partial class MainViewModel
         IsCloudConnected = false;
         IsVrchatLoggedIn = false;
         CurrentUser = null;
+        _sessionFreeStoreCache.Clear();
+        Interlocked.Exchange(ref _postLoginPromptRan, 0);
+        DismissWorkspaceToast();
         _cloud.ResetVrchatRoutingState();
         OnPropertyChanged(nameof(IsEffectiveLocalDirect));
         ResetGatePromptState(clearInputs: true);
@@ -789,6 +794,9 @@ public sealed partial class MainViewModel
 
     public void PrepareForDialogVrchatSwitch()
     {
+        _sessionFreeStoreCache.Clear();
+        Interlocked.Exchange(ref _postLoginPromptRan, 0);
+        DismissWorkspaceToast();
         _cloud.ResetVrchatRoutingState();
         OnPropertyChanged(nameof(IsEffectiveLocalDirect));
     }

@@ -16,7 +16,9 @@ public sealed partial class FreeStoreItemDialog : Window
 {
     private readonly MainViewModel? _main;
     private readonly List<StoreFreeItemDto> _items = new();
+    private readonly object _ctsLock = new();
     private readonly CancellationTokenSource _cts = new();
+    private bool _disposed;
     public bool DoNotShowAgain => DontShowBox.IsChecked == true;
 
     public FreeStoreItemDialog() => InitializeComponent();
@@ -27,36 +29,141 @@ public sealed partial class FreeStoreItemDialog : Window
         _main = main;
         if (initialItems != null) _items.AddRange(initialItems);
         DialogWindowHelper.ConfigureModalWindow(this, main);
-        Closed += (_, _) => { try { _cts.Cancel(); _cts.Dispose(); } catch { /* ignore */ } };
+        Closed += (_, _) =>
+        {
+            bool shouldDispose = false;
+            lock (_ctsLock)
+            {
+                if (!_disposed)
+                {
+                    _disposed = true;
+                    shouldDispose = true;
+                }
+            }
+            if (shouldDispose)
+            {
+                try { _cts.Cancel(); } catch { /* ignore */ }
+                try { _cts.Dispose(); } catch { /* ignore */ }
+            }
+        };
         Opened += OnDialogOpened;
+    }
+
+    private CancellationToken GetLiveToken()
+    {
+        lock (_ctsLock)
+        {
+            return _disposed ? new CancellationToken(canceled: true) : _cts.Token;
+        }
     }
 
     private async void OnDialogOpened(object? sender, EventArgs e)
     {
+        if (_items.Count > 0 || _main == null)
+        {
+            RenderItems();
+            return;
+        }
+        await LoadItemsAsync();
+    }
+
+    private async System.Threading.Tasks.Task LoadItemsAsync()
+    {
+        if (_main == null) return;
+        CancellationToken token = GetLiveToken();
+        ClaimAllBtn.IsEnabled = false;
+        LoadBar.IsVisible = true;
+        StatusText.IsVisible = false;
+        ListPanel.Children.Clear();
+        ListPanel.Children.Add(new TextBlock
+        {
+            Text = "正在核实已购记录并检查免费商店物品…",
+            FontSize = 12.5,
+            Opacity = 0.78,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Avalonia.Thickness(0, 32, 0, 0)
+        });
         try
         {
-            if (_items.Count == 0 && _main != null)
+            string? uid = _main.CurrentUser?.UserId;
+            var (verified, err, loaded, _) = await _main.Cloud.FetchFreeStoreItemsDetailedAsync(
+                _main.CurrentConfig,
+                uid,
+                isVrcPlusSupporter: _main.CurrentUser?.IsVrcPlusSupporter == true,
+                ignoredListingIds: _main.GetExcludedFreeStoreListingIds(uid),
+                ignoredResolver: _main.GetExcludedFreeStoreListingIds,
+                ct: token);
+            if (token.IsCancellationRequested) return;
+            if (!verified)
             {
-                LoadBar.IsVisible = true;
-                var loaded = await _main.Cloud.FetchFreeStoreItemsAsync(
-                    _main.CurrentConfig,
-                    isVrcPlusSupporter: _main.CurrentUser?.IsVrcPlusSupporter == true,
-                    ct: _cts.Token);
-                if (_cts.IsCancellationRequested) return;
-                _items.AddRange(loaded);
+                string friendly = Batch1ImageProcessor.FormatFriendlyStoreApiError(err);
+                RenderErrorState($"无法核实已购物品记录，已暂停显示免费商店物品：{friendly}");
+                return;
+            }
+            _items.Clear();
+            _items.AddRange(loaded);
+            if (_items.Count == 0)
+            {
+                _main.DialogHost?.ShowToast("所有免费商店物品均已领取，当前无可领取项目");
+                Close();
+                return;
             }
             RenderItems();
         }
         catch (OperationCanceledException) { /* ignore */ }
+        catch (CloudUnauthorizedException uex)
+        {
+            _main.HandleCloudUnauthorized(uex.Message);
+            Close();
+        }
         catch (Exception ex)
         {
-            StatusText.Text = $"获取免费商店物品失败：{MainViewModel.FormatFriendlyError(ex)}";
-            StatusText.IsVisible = true;
+            RenderErrorState($"获取免费商店物品失败：{MainViewModel.FormatFriendlyError(ex)}");
         }
         finally
         {
             LoadBar.IsVisible = false;
         }
+    }
+
+    private void RenderErrorState(string errorMessage)
+    {
+        ListPanel.Children.Clear();
+        ClaimAllBtn.IsEnabled = false;
+        var container = new StackPanel
+        {
+            Spacing = 10,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Avalonia.Thickness(12, 28, 12, 0)
+        };
+        container.Children.Add(new TextBlock
+        {
+            Text = errorMessage,
+            FontSize = 12.5,
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+            MaxWidth = 420
+        });
+        var retryBtn = new Button
+        {
+            Content = "重新检查",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        retryBtn.Classes.Add("pill-btn");
+        retryBtn.Click += OnRetryLoadClick;
+        container.Children.Add(retryBtn);
+        ListPanel.Children.Add(container);
+        StatusText.Text = errorMessage;
+        StatusText.IsVisible = true;
+    }
+
+    private async void OnRetryLoadClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await LoadItemsAsync();
+        }
+        catch { /* handled inside LoadItemsAsync */ }
     }
 
     private void RenderItems()
@@ -66,7 +173,7 @@ public sealed partial class FreeStoreItemDialog : Window
         {
             ListPanel.Children.Add(new TextBlock
             {
-                Text = "当前暂无可领取的限时免费商店物品",
+                Text = "所有免费商店物品均已领取",
                 FontSize = 12.5,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Avalonia.Thickness(0, 28, 0, 0)
@@ -95,7 +202,14 @@ public sealed partial class FreeStoreItemDialog : Window
                 _ = LoadItemImageAsync(thumbBox, item.ImageUrl);
             }
             var textCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
-            textCol.Children.Add(new TextBlock { Text = item.DisplayName, FontWeight = FontWeight.SemiBold, FontSize = 13 });
+            textCol.Children.Add(new TextBlock
+            {
+                Text = item.DisplayName,
+                FontWeight = FontWeight.SemiBold,
+                FontSize = 13,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 370
+            });
             textCol.Children.Add(new TextBlock
             {
                 Text = string.IsNullOrWhiteSpace(item.Description) ? "限时免费领取" : item.Description,
@@ -112,11 +226,12 @@ public sealed partial class FreeStoreItemDialog : Window
 
     private async System.Threading.Tasks.Task LoadItemImageAsync(Border box, string url)
     {
+        CancellationToken token = GetLiveToken();
         try
         {
-            if (_main == null || _cts.IsCancellationRequested) return;
-            var bmp = await _main.ImageCache.GetOrFetchAsync(url, _main.CurrentConfig, 128, _cts.Token);
-            if (bmp != null && !_cts.IsCancellationRequested)
+            if (_main == null || token.IsCancellationRequested) return;
+            var bmp = await _main.ImageCache.GetOrFetchAsync(url, _main.CurrentConfig, 128, token);
+            if (bmp != null && !token.IsCancellationRequested)
             {
                 box.Child = new Image { Source = bmp, Stretch = Stretch.UniformToFill };
             }
@@ -127,41 +242,102 @@ public sealed partial class FreeStoreItemDialog : Window
     private async void OnClaimAllClick(object? sender, RoutedEventArgs e)
     {
         if (_main == null || _items.Count == 0) { Close(); return; }
+        CancellationToken token = GetLiveToken();
+        string? claimUserId = _main.CurrentUser?.UserId;
         ClaimAllBtn.IsEnabled = false;
         LoadBar.IsVisible = true;
+        var claimedIds = new List<string>();
+        var alreadyOwnedIds = new List<string>();
+        bool hitUnauthorized = false;
+        bool cacheFlushed = false;
+
+        void FlushCapturedOutcomes()
+        {
+            if (cacheFlushed) return;
+            cacheFlushed = true;
+            if (!hitUnauthorized && claimedIds.Count > 0 &&
+                !string.IsNullOrWhiteSpace(claimUserId) &&
+                string.Equals(_main.CurrentUser?.UserId, claimUserId, StringComparison.OrdinalIgnoreCase))
+            {
+                _main.MarkSessionClaimedFreeStoreListings(claimUserId, claimedIds);
+            }
+            if (alreadyOwnedIds.Count > 0 && !string.IsNullOrWhiteSpace(claimUserId))
+            {
+                bool allowSessionUpdate = !hitUnauthorized &&
+                    string.Equals(_main.CurrentUser?.UserId, claimUserId, StringComparison.OrdinalIgnoreCase);
+                _main.RecordIgnoredFreeStoreListings(claimUserId, alreadyOwnedIds, updateSessionCache: allowSessionUpdate);
+            }
+        }
+
         try
         {
-            int total = _items.Count;
             var remaining = new List<StoreFreeItemDto>();
             string lastErr = string.Empty;
             foreach (StoreFreeItemDto item in _items)
             {
-                if (_cts.IsCancellationRequested) return;
-                var (ok, msg) = await _main.Cloud.ClaimFreeStoreItemAsync(_main.CurrentConfig, item.ListingId, _cts.Token);
-                if (!ok)
+                if (token.IsCancellationRequested) return;
+                var (ok, msg) = await _main.Cloud.ClaimFreeStoreItemAsync(_main.CurrentConfig, item.ListingId, token);
+                if (ok)
+                {
+                    claimedIds.Add(item.ListingId);
+                }
+                else if (Batch1ImageProcessor.IsAlreadyOwnedStoreError(msg))
+                {
+                    alreadyOwnedIds.Add(item.ListingId);
+                }
+                else
                 {
                     remaining.Add(item);
-                    lastErr = msg;
+                    lastErr = Batch1ImageProcessor.FormatFriendlyStoreApiError(msg);
                 }
             }
-            int claimed = total - remaining.Count;
+
+            FlushCapturedOutcomes();
             _items.Clear();
             _items.AddRange(remaining);
+            if (remaining.Count == 0)
+            {
+                string summary = (claimedIds.Count, alreadyOwnedIds.Count) switch
+                {
+                    (> 0, > 0) => $"已领取 {claimedIds.Count} 件免费物品，另有 {alreadyOwnedIds.Count} 件此前已领取已自动隐藏",
+                    (> 0, 0) => $"已成功领取全部 {claimedIds.Count} 件免费商店物品",
+                    (0, > 0) => $"列表中的 {alreadyOwnedIds.Count} 件免费商店物品此前均已领取，已自动隐藏",
+                    _ => "当前无可领取的免费商店物品"
+                };
+                _main.DialogHost?.ShowToast(summary);
+                Close();
+                return;
+            }
+
             RenderItems();
-            StatusText.Text = remaining.Count == 0
-                ? $"已成功领取全部 {claimed} 件免费物品"
-                : $"已领取 {claimed}/{total} 件，{remaining.Count} 件失败：{lastErr}";
+            string ownedPart = alreadyOwnedIds.Count > 0 ? $"，{alreadyOwnedIds.Count} 件已领取已自动隐藏" : string.Empty;
+            StatusText.Text = $"已领取 {claimedIds.Count} 件{ownedPart}，{remaining.Count} 件失败：{lastErr}";
             StatusText.IsVisible = true;
         }
         catch (OperationCanceledException) { /* ignore */ }
+        catch (CloudUnauthorizedException uex)
+        {
+            hitUnauthorized = true;
+            _main.HandleCloudUnauthorized(uex.Message);
+            Close();
+        }
         catch (Exception ex)
         {
-            StatusText.Text = $"领取失败：{MainViewModel.FormatFriendlyError(ex)}";
+            // Immediately remove items already claimed or confirmed owned before the exception so retrying never re-submits them.
+            if (claimedIds.Count > 0 || alreadyOwnedIds.Count > 0)
+            {
+                var handled = new HashSet<string>(claimedIds, StringComparer.OrdinalIgnoreCase);
+                foreach (string ownedId in alreadyOwnedIds) handled.Add(ownedId);
+                _items.RemoveAll(it => handled.Contains(it.ListingId));
+                RenderItems();
+            }
+            StatusText.Text = $"领取中断：{MainViewModel.FormatFriendlyError(ex)}";
             StatusText.IsVisible = true;
             ClaimAllBtn.IsEnabled = _items.Count > 0;
         }
         finally
         {
+            FlushCapturedOutcomes();
             LoadBar.IsVisible = false;
         }
     }

@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Newtonsoft.Json;
 using VRCX.Desktop.Models;
 
 namespace VRCX.Desktop.Services;
@@ -574,5 +575,249 @@ public static partial class Batch1ImageProcessor
                 yield return $"author_tag_{cleanCustom}";
             }
         }
+    }
+
+    public static bool IsAlreadyOwnedStoreError(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return false;
+        return message.Contains("CE-PUR-015", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("already own", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string FormatFriendlyStoreApiError(string? raw)
+    {
+        string text = (raw ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(text)) return "请检查网络连接或稍后重试";
+        if (text.Contains("429", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("too many requests", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("rate limit", StringComparison.OrdinalIgnoreCase))
+        {
+            return "VRChat 接口请求过于频繁（HTTP 429），请稍后再试";
+        }
+        if (text.Contains("401", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("unauthorized", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("missing credentials", StringComparison.OrdinalIgnoreCase))
+        {
+            return "VRChat 登录状态已失效，请重新登录";
+        }
+        if (text.Contains("500", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("502", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("503", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("504", StringComparison.OrdinalIgnoreCase))
+        {
+            return "VRChat 或云端服务暂时不可用，请稍后重试";
+        }
+        if (text.StartsWith("VRChat API error", StringComparison.OrdinalIgnoreCase))
+        {
+            return "VRChat 商店服务返回异常，请稍后重试";
+        }
+        return text;
+    }
+
+    public const int MaxIgnoredFreeListingsPerUser = 500;
+    public const int MaxIgnoredFreeListingUsers = 64;
+    public const int MaxFreeListingIdLength = 128;
+
+    public static HashSet<string> ParseIgnoredFreeStoreListingIds(string? json, string? userId)
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string uid = (userId ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(json) || string.IsNullOrWhiteSpace(uid)) return result;
+        try
+        {
+            var map = JsonConvert.DeserializeObject<Dictionary<string, List<string>>>(json);
+            if (map == null) return result;
+            foreach (KeyValuePair<string, List<string>> kv in map)
+            {
+                if (!string.Equals(kv.Key?.Trim(), uid, StringComparison.OrdinalIgnoreCase) || kv.Value == null)
+                {
+                    continue;
+                }
+                foreach (string id in kv.Value)
+                {
+                    string clean = (id ?? string.Empty).Trim();
+                    if (!string.IsNullOrEmpty(clean) && clean.Length <= MaxFreeListingIdLength)
+                    {
+                        result.Add(clean);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Corrupted persisted cache safely falls back to empty set.
+        }
+        return result;
+    }
+
+    public static string MergeIgnoredFreeStoreListingIds(string? json, string? userId, IEnumerable<string>? listingIds)
+    {
+        string uid = (userId ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(uid) || uid.Length > MaxFreeListingIdLength) return json ?? string.Empty;
+
+        // Preserve insertion order for LRU-like outer user bucket eviction while merging case-insensitive keys.
+        var orderedUsers = new List<string>();
+        var map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+
+        void MergeIntoBucket(string rawKey, IEnumerable<string>? ids)
+        {
+            string k = (rawKey ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(k) || k.Length > MaxFreeListingIdLength || ids == null) return;
+            if (!map.TryGetValue(k, out List<string>? bucket))
+            {
+                bucket = new List<string>();
+                map[k] = bucket;
+                orderedUsers.Add(k);
+            }
+            var seen = new HashSet<string>(bucket, StringComparer.OrdinalIgnoreCase);
+            foreach (string rawId in ids)
+            {
+                string clean = (rawId ?? string.Empty).Trim();
+                if (!string.IsNullOrEmpty(clean) && clean.Length <= MaxFreeListingIdLength && seen.Add(clean))
+                {
+                    bucket.Add(clean);
+                }
+            }
+            if (bucket.Count > MaxIgnoredFreeListingsPerUser)
+            {
+                map[k] = bucket.Skip(bucket.Count - MaxIgnoredFreeListingsPerUser).ToList();
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(json))
+        {
+            try
+            {
+                var existing = JsonConvert.DeserializeObject<Dictionary<string, List<string>>>(json);
+                if (existing != null)
+                {
+                    foreach (KeyValuePair<string, List<string>> kv in existing)
+                    {
+                        MergeIntoBucket(kv.Key, kv.Value);
+                    }
+                }
+            }
+            catch
+            {
+                map.Clear();
+                orderedUsers.Clear();
+            }
+        }
+
+        if (listingIds != null)
+        {
+            MergeIntoBucket(uid, listingIds);
+            // Bump active user to tail so active accounts are never evicted first.
+            int existingIdx = orderedUsers.FindIndex(u => string.Equals(u, uid, StringComparison.OrdinalIgnoreCase));
+            if (existingIdx >= 0 && existingIdx < orderedUsers.Count - 1)
+            {
+                string activeKey = orderedUsers[existingIdx];
+                orderedUsers.RemoveAt(existingIdx);
+                orderedUsers.Add(activeKey);
+            }
+        }
+
+        while (orderedUsers.Count > MaxIgnoredFreeListingUsers)
+        {
+            string evictKey = orderedUsers[0];
+            orderedUsers.RemoveAt(0);
+            map.Remove(evictKey);
+        }
+
+        var output = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (string k in orderedUsers)
+        {
+            if (map.TryGetValue(k, out List<string>? list) && list.Count > 0)
+            {
+                output[k] = list;
+            }
+        }
+        return JsonConvert.SerializeObject(output);
+    }
+
+    /// <summary>
+    /// Thread-safe, strictly per-user in-memory exclusion cache for free store listings claimed
+    /// during the current session so switching VRChat accounts never leaks exclusions across users.
+    /// </summary>
+    public sealed class FreeStoreSessionExclusionCache
+    {
+        private readonly object _lock = new();
+        private readonly Dictionary<string, HashSet<string>> _byUser = new(StringComparer.OrdinalIgnoreCase);
+
+        public void Mark(string? userId, IEnumerable<string>? listingIds)
+        {
+            string uid = (userId ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(uid) || listingIds == null) return;
+            lock (_lock)
+            {
+                if (!_byUser.TryGetValue(uid, out HashSet<string>? set))
+                {
+                    if (_byUser.Count >= MaxIgnoredFreeListingUsers)
+                    {
+                        string? first = _byUser.Keys.FirstOrDefault();
+                        if (first != null) _byUser.Remove(first);
+                    }
+                    set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    _byUser[uid] = set;
+                }
+                foreach (string raw in listingIds)
+                {
+                    string clean = (raw ?? string.Empty).Trim();
+                    if (!string.IsNullOrEmpty(clean) && clean.Length <= MaxFreeListingIdLength && set.Count < MaxIgnoredFreeListingsPerUser)
+                    {
+                        set.Add(clean);
+                    }
+                }
+            }
+        }
+
+        public void CopyInto(string? userId, HashSet<string> target)
+        {
+            string uid = (userId ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(uid) || target == null) return;
+            lock (_lock)
+            {
+                if (_byUser.TryGetValue(uid, out HashSet<string>? set))
+                {
+                    foreach (string id in set) target.Add(id);
+                }
+            }
+        }
+
+        public void Clear()
+        {
+            lock (_lock) { _byUser.Clear(); }
+        }
+    }
+
+    public static List<StoreFreeItemDto> FilterOutBundleSubListings(
+        IReadOnlyList<(StoreFreeItemDto Item, HashSet<string> ProductIds)> candidates)
+    {
+        var result = new List<StoreFreeItemDto>(candidates.Count);
+        foreach (var entry in candidates)
+        {
+            bool coveredByLargerBundle = false;
+            if (entry.ProductIds.Count > 0)
+            {
+                foreach (var other in candidates)
+                {
+                    if (string.Equals(other.Item.ListingId, entry.Item.ListingId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    if (other.ProductIds.Count > entry.ProductIds.Count &&
+                        entry.ProductIds.All(pid => other.ProductIds.Contains(pid)))
+                    {
+                        coveredByLargerBundle = true;
+                        break;
+                    }
+                }
+            }
+            if (!coveredByLargerBundle)
+            {
+                result.Add(entry.Item);
+            }
+        }
+        return result;
     }
 }

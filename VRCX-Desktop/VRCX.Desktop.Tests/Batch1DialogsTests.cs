@@ -657,15 +657,16 @@ public sealed class Batch1DialogsTests : IDisposable
         using var direct = new LocalVrcDirectClient(store);
         using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
 
-        // 1. Free store items: non-VRC+ sees lst_free only; VRC+ also sees lst_vrcp; traverses all 3 official stores
-        var freeNormal = await client.FetchFreeStoreItemsAsync(cfg, isVrcPlusSupporter: false);
+        // 1. Free store items: non-VRC+ sees lst_free only; VRC+ also sees lst_vrcp; traverses all 3 official stores with official buyerId & n=50
+        var freeNormal = await client.FetchFreeStoreItemsAsync(cfg, isVrcPlusSupporter: false, currentUserId: "usr_store_test");
         Assert.Single(freeNormal);
         Assert.Equal("lst_free", freeNormal[0].ListingId);
+        Assert.Contains(recordedUrls, u => u.Url.Contains("economy/purchases?buyerId=usr_store_test&order=desc&sort=purchaseDate&n=50&offset=0"));
         Assert.Contains(recordedUrls, u => u.Url.Contains("storeId=esto_00000000-0000-0000-0000-000000000000"));
         Assert.Contains(recordedUrls, u => u.Url.Contains("storeId=esto_00000000-0000-0000-0000-000000000001"));
         Assert.Contains(recordedUrls, u => u.Url.Contains("storeId=esto_00000000-0000-0000-0000-000000000002"));
 
-        var freeVrcPlus = await client.FetchFreeStoreItemsAsync(cfg, isVrcPlusSupporter: true);
+        var freeVrcPlus = await client.FetchFreeStoreItemsAsync(cfg, isVrcPlusSupporter: true, currentUserId: "usr_store_test");
         Assert.Equal(2, freeVrcPlus.Count);
 
         var (claimOk, _) = await client.ClaimFreeStoreItemAsync(cfg, "lst_free");
@@ -1180,15 +1181,19 @@ public sealed class Batch1DialogsTests : IDisposable
                         }
                     });
                 }
-                if (url.Contains("economy/purchases?n=100&offset=0"))
+                if (url.Contains("economy/purchases?buyerId=usr_r3&order=desc&sort=purchaseDate&n=50&offset=0"))
                 {
-                    var p1 = Enumerable.Range(0, 100).Select(i => new { id = $"pur_{i}", listingId = $"lst_owned_{i}" }).ToArray();
+                    var p1 = Enumerable.Range(0, 50).Select(i => new { purchaseId = $"pur_{i}", buyerId = "usr_r3", purchaseActive = true, listingId = $"lst_owned_{i}" }).ToArray();
                     return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(p1) } });
                 }
-                if (url.Contains("economy/purchases?n=100&offset=100"))
+                if (url.Contains("economy/purchases?buyerId=usr_r3&order=desc&sort=purchaseDate&n=50&offset=50"))
                 {
-                    var p2 = new[] { new { id = "pur_100", listingId = "lst_owned_page2" } };
+                    var p2 = new[] { new { purchaseId = "pur_50", buyerId = "usr_r3", purchaseActive = true, listingId = "lst_owned_page2" } };
                     return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(p2) } });
+                }
+                if (url.Contains("economy/purchases?receiverId=usr_r3"))
+                {
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "[]" } });
                 }
                 if (url.Contains("economy/store/shelves"))
                 {
@@ -1260,8 +1265,8 @@ public sealed class Batch1DialogsTests : IDisposable
             LocalDirectVrcApi = false
         };
 
-        // 4. FetchFreeStoreItemsAsync paginates >100 purchases, skips page2 owned item, honors VRC+ discount, falls back empty imageUrl
-        var freeItems = await client.FetchFreeStoreItemsAsync(cloudOnlyCfg, isVrcPlusSupporter: true);
+        // 4. FetchFreeStoreItemsAsync paginates >50 purchases with buyerId, skips page2 owned item, honors VRC+ discount, falls back empty imageUrl
+        var freeItems = await client.FetchFreeStoreItemsAsync(cloudOnlyCfg, isVrcPlusSupporter: true, currentUserId: "usr_r3");
         var free = Assert.Single(freeItems);
         Assert.Equal("lst_supporter_free", free.ListingId);
         Assert.Equal("https://api.vrchat.cloud/api/1/image/file_abc123/1/128", free.ImageUrl);
@@ -1358,6 +1363,414 @@ public sealed class Batch1DialogsTests : IDisposable
         reg2.Dispose();
         Assert.Equal(1, cascade.CloseCascadeGroup("invite-flow"));
         Assert.Equal(1, closedCalls);
+    }
+
+    [Fact]
+    public async Task CloudWorkerClient_FreeStoreOwnedFiltering_OfficialProductsSchema_FailClosed_BundleDedup_AndCePur015Cache()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "free-store-owned"));
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.com",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            LocalDirectVrcApi = false
+        };
+        store.SaveConfig(cfg);
+
+        int buyerPurchaseStatus = 200;
+        bool authUserReturnsEmpty = false;
+        var seenPurchaseUrls = new List<string>();
+
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            string body = req.Content != null ? await req.Content.ReadAsStringAsync().ConfigureAwait(false) : string.Empty;
+            if (req.RequestUri!.AbsolutePath == "/api/vrc/execute")
+            {
+                JObject reqJson = JObject.Parse(body);
+                string url = reqJson.Value<string>("url") ?? string.Empty;
+
+                if (url.EndsWith("/auth/user", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (authUserReturnsEmpty)
+                    {
+                        return JsonOk(new { ok = true, data = new { status = 401, data = "{\"error\":{\"message\":\"Unauthorized\"}}" } });
+                    }
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "{\"id\":\"usr_me\",\"displayName\":\"Self\"}" } });
+                }
+
+                if (url.Contains("economy/purchases?"))
+                {
+                    seenPurchaseUrls.Add(url);
+                    if (url.Contains("buyerId="))
+                    {
+                        if (buyerPurchaseStatus != 200)
+                        {
+                            return JsonOk(new { ok = true, data = new { status = buyerPurchaseStatus, data = "{\"error\":{\"message\":\"Invalid buyerId or limit\"}}" } });
+                        }
+                        var buyerPurchases = new object[]
+                        {
+                            // Owned directly by listingId
+                            new
+                            {
+                                purchaseId = "pur_direct",
+                                buyerId = "usr_me",
+                                receiverId = "usr_me",
+                                isGift = false,
+                                purchaseActive = true,
+                                listingId = "lst_direct_owned",
+                                products = new[] { new { id = "prod_direct", displayName = "Direct" } }
+                            },
+                            // Owned via a different bundle listingId whose products[] contains Basic Cube's productId (plus null element guard)
+                            new
+                            {
+                                purchaseId = "pur_bundle",
+                                buyerId = "usr_me",
+                                receiverId = "usr_me",
+                                isGift = false,
+                                purchaseActive = true,
+                                listingId = "lst_old_starter_pack",
+                                products = new object?[] { null, new { id = "prod_basic_cube", displayName = "Basic Cube" } }
+                            },
+                            // Refunded / inactive purchase must NOT hide unclaimed listing
+                            new
+                            {
+                                purchaseId = "pur_inactive",
+                                buyerId = "usr_me",
+                                receiverId = "usr_me",
+                                isGift = false,
+                                purchaseActive = false,
+                                listingId = "lst_refunded_free",
+                                products = new[] { new { id = "prod_refunded", displayName = "Refunded" } }
+                            },
+                            // Gift bought for another user must NOT hide item for buyer
+                            new
+                            {
+                                purchaseId = "pur_gift_out",
+                                buyerId = "usr_me",
+                                receiverId = "usr_friend_other",
+                                isGift = true,
+                                purchaseActive = true,
+                                listingId = "lst_gifted_to_other",
+                                products = new[] { new { id = "prod_gifted_out", displayName = "Gifted Out" } }
+                            }
+                        };
+                        return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(buyerPurchases) } });
+                    }
+
+                    if (url.Contains("receiverId="))
+                    {
+                        var receivedGifts = new object[]
+                        {
+                            new
+                            {
+                                purchaseId = "pur_gift_in",
+                                buyerId = "usr_friend_sender",
+                                receiverId = "usr_me",
+                                isGift = true,
+                                purchaseActive = true,
+                                listingId = "lst_gifted_to_me",
+                                products = new[] { new { id = "prod_gifted_in", displayName = "Received Gift" } }
+                            }
+                        };
+                        return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(receivedGifts) } });
+                    }
+                }
+
+                if (url.Contains("economy/store/shelves"))
+                {
+                    if (!url.Contains("esto_00000000-0000-0000-0000-000000000000"))
+                    {
+                        return JsonOk(new { ok = true, data = new { status = 200, data = "[]" } });
+                    }
+                    var shelves = new[]
+                    {
+                        new
+                        {
+                            listings = new object[]
+                            {
+                                new { id = "lst_direct_owned", displayName = "已直接领", priceTokens = 0, active = true, productIds = new[] { "prod_direct" } },
+                                new { id = "lst_basic_cube", displayName = "Basic Cube", priceTokens = 0, active = true, productIds = new[] { "prod_basic_cube" } },
+                                new { id = "lst_gifted_to_me", displayName = "收礼已有", priceTokens = 0, active = true, productIds = new[] { "prod_gifted_in" } },
+                                new { id = "lst_ignored_cepur015", displayName = "此前已报CE-PUR-015", priceTokens = 0, active = true, productIds = new[] { "prod_cepur" } },
+                                new { id = "lst_refunded_free", displayName = "失效后可再领", priceTokens = 0, active = true, productIds = new[] { "prod_refunded" } },
+                                new { id = "lst_gifted_to_other", displayName = "仅送人自己未领", priceTokens = 0, active = true, productIds = new[] { "prod_gifted_out" } },
+                                new { id = "lst_bundle_free", displayName = "免费大礼包", priceTokens = 0, active = true, productIds = new[] { "prod_sub_a", "prod_sub_b" } },
+                                new { id = "lst_bundle_child", displayName = "礼包内子物品A", priceTokens = 0, active = true, productIds = new[] { "prod_sub_a" } }
+                            }
+                        }
+                    };
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(shelves) } });
+                }
+            }
+            return JsonOk(new { ok = true, data = new { status = 200, data = "[]" } });
+        });
+
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        // 1. Official products[] schema + receiverId gift + ignoredListingIds + bundle dedup (only truly unclaimed non-sub items survive)
+        var ignored = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "lst_ignored_cepur015" };
+        var (ok, err, items, resolvedUid) = await client.FetchFreeStoreItemsDetailedAsync(cfg, "usr_me", isVrcPlusSupporter: false, ignoredListingIds: ignored);
+        Assert.True(ok);
+        Assert.Empty(err);
+        Assert.Equal("usr_me", resolvedUid);
+        Assert.Contains(seenPurchaseUrls, u => u.Contains("buyerId=usr_me&order=desc&sort=purchaseDate&n=50&offset=0"));
+        var ids = items.Select(i => i.ListingId).OrderBy(s => s).ToArray();
+        Assert.Equal(new[] { "lst_bundle_free", "lst_gifted_to_other", "lst_refunded_free" }, ids);
+
+        // 2. When currentUserId is omitted, auto-resolves via /auth/user and still filters properly
+        var autoItems = await client.FetchFreeStoreItemsAsync(cfg, isVrcPlusSupporter: false, ignoredListingIds: ignored);
+        Assert.Equal(new[] { "lst_bundle_free", "lst_gifted_to_other", "lst_refunded_free" }, autoItems.Select(i => i.ListingId).OrderBy(s => s).ToArray());
+
+        // 3. Fail-Closed: when economy/purchases returns 400, MUST return PurchasesVerified=false & empty list (never leak owned items!)
+        buyerPurchaseStatus = 400;
+        var (failOk, failErr, failItems, _) = await client.FetchFreeStoreItemsDetailedAsync(cfg, "usr_me");
+        Assert.False(failOk);
+        Assert.NotEmpty(failErr);
+        Assert.Empty(failItems);
+        buyerPurchaseStatus = 200;
+
+        // 4. Fail-Closed: when currentUserId is empty AND /auth/user fails, MUST return PurchasesVerified=false & empty list
+        authUserReturnsEmpty = true;
+        var (noUserOk, noUserErr, noUserItems, _) = await client.FetchFreeStoreItemsDetailedAsync(cfg, currentUserId: null);
+        Assert.False(noUserOk);
+        Assert.NotEmpty(noUserErr);
+        Assert.Empty(noUserItems);
+
+        // 5. CE-PUR-015 detector & per-user persisted ignore cache + DesktopConfig.Clone preservation
+        Assert.True(Batch1ImageProcessor.IsAlreadyOwnedStoreError("(CE-PUR-015) You already own this and it cannot be purchased"));
+        Assert.True(Batch1ImageProcessor.IsAlreadyOwnedStoreError("You already owned this item"));
+        Assert.False(Batch1ImageProcessor.IsAlreadyOwnedStoreError("HTTP 429 Too Many Requests"));
+        Assert.False(Batch1ImageProcessor.IsAlreadyOwnedStoreError(null));
+
+        string merged = Batch1ImageProcessor.MergeIgnoredFreeStoreListingIds("not-json{", "usr_me", new[] { "lst_1", "lst_2", "LST_1" });
+        merged = Batch1ImageProcessor.MergeIgnoredFreeStoreListingIds(merged, "usr_other", new[] { "lst_other" });
+        var meSet = Batch1ImageProcessor.ParseIgnoredFreeStoreListingIds(merged, "usr_me");
+        var otherSet = Batch1ImageProcessor.ParseIgnoredFreeStoreListingIds(merged, "usr_other");
+        Assert.Equal(2, meSet.Count);
+        Assert.Contains("lst_1", meSet);
+        Assert.Contains("lst_2", meSet);
+        Assert.DoesNotContain("lst_other", meSet);
+        Assert.Single(otherSet);
+        Assert.Contains("lst_other", otherSet);
+
+        cfg.IgnoredFreeStoreListingIdsJson = merged;
+        Assert.Equal(merged, cfg.Clone().IgnoredFreeStoreListingIdsJson);
+    }
+
+    [Fact]
+    public async Task CloudWorkerClient_FreeStoreDeepGuards_Page2FailClosed_NoOffsetLoop_AllStoresFail_Bounds_AndSessionIsolation()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "free-store-deep"));
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.com",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            LocalDirectVrcApi = false
+        };
+        store.SaveConfig(cfg);
+
+        string scenario = "page2_429";
+        int buyerCalls = 0;
+        int receiverCalls = 0;
+
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            string body = req.Content != null ? await req.Content.ReadAsStringAsync().ConfigureAwait(false) : string.Empty;
+            if (req.RequestUri!.AbsolutePath == "/api/vrc/execute")
+            {
+                JObject reqJson = JObject.Parse(body);
+                string url = reqJson.Value<string>("url") ?? string.Empty;
+
+                if (url.EndsWith("/auth/user", StringComparison.OrdinalIgnoreCase))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            data = JsonConvert.SerializeObject(new
+                            {
+                                id = "usr_auto",
+                                displayName = "SupporterSelf",
+                                tags = new[] { "system_supporter" }
+                            })
+                        }
+                    });
+                }
+
+                if (url.Contains("economy/purchases?buyerId="))
+                {
+                    buyerCalls++;
+                    if (scenario == "page2_429")
+                    {
+                        if (url.Contains("offset=0"))
+                        {
+                            var p1 = Enumerable.Range(0, 50).Select(i => new { purchaseId = $"pur_a_{i}", buyerId = "usr_deep", purchaseActive = true, listingId = $"lst_a_{i}" }).ToArray();
+                            return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(p1) } });
+                        }
+                        return JsonOk(new { ok = true, data = new { status = 429, data = "{\"error\":{\"message\":\"Too Many Requests\"}}" } });
+                    }
+                    if (scenario == "duplicate_offset")
+                    {
+                        // Simulate misbehaving proxy returning identical 50 purchaseIds regardless of offset
+                        var samePage = Enumerable.Range(0, 50).Select(i => new { purchaseId = $"pur_dup_{i}", buyerId = "usr_deep", purchaseActive = true, listingId = $"lst_dup_{i}" }).ToArray();
+                        return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(samePage) } });
+                    }
+                    if (scenario == "auto_resolve_and_edge_fields")
+                    {
+                        var rows = new object[]
+                        {
+                            // Gift with missing receiverId must NOT hide listing for buyer
+                            new { purchaseId = "pur_gift_no_recv", buyerId = "usr_auto", isGift = true, purchaseActive = true, listingId = "lst_gift_no_recv" },
+                            // Malformed non-scalar fields must not throw
+                            new { purchaseId = "pur_bad_shape", buyerId = new { nested = 1 }, purchaseActive = "yes", listingId = 12345, products = new object[] { 99, new { id = new { bad = true } } } },
+                            // Valid owned via hydrated product ID
+                            new { purchaseId = "pur_hyd", buyerId = "usr_auto", purchaseActive = true, listingId = "lst_other", products = new[] { new { id = "prod_hydrated_owned" } } }
+                        };
+                        return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(rows) } });
+                    }
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "[]" } });
+                }
+
+                if (url.Contains("economy/purchases?receiverId="))
+                {
+                    receiverCalls++;
+                    // Return full 50 rows to verify single-page cap never loops into offset=50
+                    var recRows = Enumerable.Range(0, 50).Select(i => new { purchaseId = $"pur_rx_{i}", buyerId = "usr_sender", receiverId = "usr_auto", isGift = true, purchaseActive = true, listingId = $"lst_rx_{i}" }).ToArray();
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(recRows) } });
+                }
+
+                if (url.Contains("economy/store/shelves"))
+                {
+                    if (scenario == "all_stores_fail")
+                    {
+                        return JsonOk(new { ok = true, data = new { status = 503, data = "{\"error\":{\"message\":\"Service Unavailable\"}}" } });
+                    }
+                    if (!url.Contains("esto_00000000-0000-0000-0000-000000000000"))
+                    {
+                        return JsonOk(new { ok = true, data = new { status = 200, data = "[]" } });
+                    }
+                    var shelves = new[]
+                    {
+                        new
+                        {
+                            listings = new object[]
+                            {
+                                new { id = "lst_archived", displayName = "已归档不应显示", priceTokens = 0, active = true, archived = true },
+                                new { id = "lst_hydrated_skip", displayName = "hydratedProducts已拥有应跳过", priceTokens = 0, active = true, hydratedProducts = new[] { new { id = "prod_hydrated_owned" } } },
+                                new { id = "lst_ignored_auto", displayName = "自动解析忽略集应跳过", priceTokens = 0, active = true },
+                                new { id = "lst_gift_no_recv", displayName = "赠礼无收礼人不误判已购", priceTokens = 0, active = true },
+                                new { id = "lst_vrcp_auto", displayName = "自动解析会员免费", priceTokens = 500, vrcPlusDiscountPrice = 0, active = true, displayNameBad = new { x = 1 } }
+                            }
+                        }
+                    };
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(shelves) } });
+                }
+            }
+            return JsonOk(new { ok = true, data = new { status = 200, data = "[]" } });
+        });
+
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        // 1. Page-2 HTTP 429 MUST fail-closed with friendly Chinese error
+        var (p2Ok, p2Err, p2Items, _) = await client.FetchFreeStoreItemsDetailedAsync(cfg, "usr_deep");
+        Assert.False(p2Ok);
+        Assert.Empty(p2Items);
+        Assert.Contains("429", p2Err);
+        Assert.Contains("频繁", p2Err);
+
+        // 2. Duplicate offset responses stop after 2 buyer calls instead of spinning 200 pages
+        scenario = "duplicate_offset";
+        buyerCalls = 0;
+        receiverCalls = 0;
+        var (dupOk, _, _, _) = await client.FetchFreeStoreItemsDetailedAsync(cfg, "usr_deep");
+        Assert.True(dupOk);
+        Assert.Equal(2, buyerCalls);
+        Assert.Equal(1, receiverCalls); // receiverId capped to single page
+
+        // 3. All 3 stores failing (503) MUST fail-closed with friendly Chinese error
+        scenario = "all_stores_fail";
+        var (stOk, stErr, stItems, _) = await client.FetchFreeStoreItemsDetailedAsync(cfg, "usr_deep");
+        Assert.False(stOk);
+        Assert.Empty(stItems);
+        Assert.Contains("不可用", stErr);
+
+        // 4. Null currentUserId resolves /auth/user (with system_supporter), invokes ignoredResolver, honors archived & hydratedProducts & malformed shape safety
+        scenario = "auto_resolve_and_edge_fields";
+        receiverCalls = 0;
+        var (autoOk, autoErr, autoItems, resolvedUid) = await client.FetchFreeStoreItemsDetailedAsync(
+            cfg,
+            currentUserId: null,
+            isVrcPlusSupporter: false,
+            ignoredListingIds: null,
+            ignoredResolver: uid => uid == "usr_auto"
+                ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "lst_ignored_auto" }
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        Assert.True(autoOk);
+        Assert.Empty(autoErr);
+        Assert.Equal("usr_auto", resolvedUid);
+        Assert.Equal(1, receiverCalls);
+        Assert.Equal(new[] { "lst_gift_no_recv", "lst_vrcp_auto" }, autoItems.Select(x => x.ListingId).OrderBy(s => s).ToArray());
+
+        // 5. FilterOutBundleSubListings: equal-size independent items & empty productIds MUST survive
+        var bundleTestInput = new List<(StoreFreeItemDto Item, HashSet<string> ProductIds)>
+        {
+            (new StoreFreeItemDto { ListingId = "lst_empty_pids" }, new HashSet<string>(StringComparer.OrdinalIgnoreCase)),
+            (new StoreFreeItemDto { ListingId = "lst_solo_1" }, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "p1" }),
+            (new StoreFreeItemDto { ListingId = "lst_solo_2" }, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "p2" }),
+            (new StoreFreeItemDto { ListingId = "lst_same_size_clone" }, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "p1" })
+        };
+        var bundleSurvivors = Batch1ImageProcessor.FilterOutBundleSubListings(bundleTestInput);
+        Assert.Equal(4, bundleSurvivors.Count);
+
+        // 6. MergeIgnoredFreeStoreListingIds bounds: null list, case-insensitive key merge, >128 char id drop, >500 cap, >64 user cap
+        string caseDupJson = "{\"usr_CASE\":[\"lst_old\"],\"USR_case\":[\"lst_old2\"]}";
+        Assert.Equal(caseDupJson, Batch1ImageProcessor.MergeIgnoredFreeStoreListingIds(caseDupJson, "   ", null));
+        string mergedCase = Batch1ImageProcessor.MergeIgnoredFreeStoreListingIds(caseDupJson, "usr_case", null);
+        var caseSet = Batch1ImageProcessor.ParseIgnoredFreeStoreListingIds(mergedCase, "USR_CASE");
+        Assert.Equal(2, caseSet.Count);
+        Assert.Contains("lst_old", caseSet);
+        Assert.Contains("lst_old2", caseSet);
+
+        string overlongId = new string('x', 129);
+        var manyIds = Enumerable.Range(0, 520).Select(i => $"lst_{i}").Append(overlongId);
+        string capped500 = Batch1ImageProcessor.MergeIgnoredFreeStoreListingIds(string.Empty, "usr_cap", manyIds);
+        var capSet = Batch1ImageProcessor.ParseIgnoredFreeStoreListingIds(capped500, "usr_cap");
+        Assert.Equal(Batch1ImageProcessor.MaxIgnoredFreeListingsPerUser, capSet.Count);
+        Assert.DoesNotContain(overlongId, capSet);
+        Assert.DoesNotContain("lst_0", capSet);
+        Assert.Contains("lst_519", capSet);
+
+        string manyUsersJson = string.Empty;
+        for (int u = 0; u < 70; u++)
+        {
+            manyUsersJson = Batch1ImageProcessor.MergeIgnoredFreeStoreListingIds(manyUsersJson, $"usr_bucket_{u}", new[] { $"lst_u_{u}" });
+        }
+        Assert.Empty(Batch1ImageProcessor.ParseIgnoredFreeStoreListingIds(manyUsersJson, "usr_bucket_0"));
+        Assert.Contains("lst_u_69", Batch1ImageProcessor.ParseIgnoredFreeStoreListingIds(manyUsersJson, "usr_bucket_69"));
+
+        // 7. Per-user in-memory session exclusion cache strictly isolates accounts across switches
+        var sessionCache = new Batch1ImageProcessor.FreeStoreSessionExclusionCache();
+        sessionCache.Mark("usr_a", new[] { "lst_shared_free" });
+        var targetA = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var targetB = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        sessionCache.CopyInto("usr_a", targetA);
+        sessionCache.CopyInto("usr_b", targetB);
+        Assert.Contains("lst_shared_free", targetA);
+        Assert.Empty(targetB);
+        sessionCache.Clear();
+        targetA.Clear();
+        sessionCache.CopyInto("usr_a", targetA);
+        Assert.Empty(targetA);
+
+        // 8. Friendly Chinese error formatter maps raw English API strings cleanly
+        Assert.Contains("429", Batch1ImageProcessor.FormatFriendlyStoreApiError("VRChat API error (HTTP 429)"));
+        Assert.Contains("登录状态", Batch1ImageProcessor.FormatFriendlyStoreApiError("401 Unauthorized"));
+        Assert.Contains("暂时不可用", Batch1ImageProcessor.FormatFriendlyStoreApiError("HTTP 503 Service Unavailable"));
+        Assert.Contains("异常", Batch1ImageProcessor.FormatFriendlyStoreApiError("VRChat API error (HTTP 418)"));
     }
 
     private static HttpResponseMessage JsonOk(object obj) => new(HttpStatusCode.OK)

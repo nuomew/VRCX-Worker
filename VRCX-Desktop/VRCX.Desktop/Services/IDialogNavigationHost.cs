@@ -59,7 +59,7 @@ public interface IDialogNavigationHost
     Task OpenFullscreenPreviewAsync(Bitmap? bitmap, string? imageUrl = null);
     Task<ImageCropResult> OpenImageCropAsync(Bitmap? initialBitmap = null, string title = "裁剪并上传图片 (4:3)");
     Task OpenExternalLinkAsync(string url);
-    Task OpenFreeStoreItemsAsync();
+    Task OpenFreeStoreItemsAsync(IReadOnlyList<StoreFreeItemDto>? initialItems = null);
     Task OpenInventoryBundlesAsync();
 
     Task<AlertDialogResult> ShowAlertAsync(string title, string message, string confirmText = "确认", bool isDanger = true, bool showDoNotAskAgain = false, string doNotAskLabel = "不再提示");

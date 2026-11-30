@@ -4,13 +4,34 @@
              xmlns:conv="using:VRCX.Desktop.Views.Converters"
              x:Class="VRCX.Desktop.Views.Pages.WorkspaceHostView">
   <DockPanel>
-    <!-- Global Error / Status Banner (UI Error & Loading States) -->
+    <!-- Global Error Banner (UI Error State) -->
     <Border DockPanel.Dock="Top" Margin="0,0,0,8" Padding="10,7" CornerRadius="6"
             Background="{DynamicResource DangerBannerBgBrush}" BorderBrush="{DynamicResource DangerBannerBorderBrush}" BorderThickness="1"
             IsVisible="{Binding GlobalErrorMessage, Converter={x:Static conv:NotEmptyStringToBoolConverter.Instance}}">
-      <Grid ColumnDefinitions="*,Auto">
+      <Grid ColumnDefinitions="*,Auto,Auto">
         <TextBlock Text="{Binding GlobalErrorMessage}" Foreground="{DynamicResource DangerBannerFgBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
-        <Button Grid.Column="1" Classes="pill-btn" Padding="8,3" Content="{Binding L[common.retry]}" Command="{Binding RefreshActivePageCommand}" />
+        <Button Grid.Column="1" Classes="pill-btn" Padding="8,3" Margin="8,0,4,0" Content="{Binding L[common.retry]}" Command="{Binding RefreshActivePageCommand}" />
+        <Button Grid.Column="2" Classes="ghost-btn" Padding="6,3" Content="关闭" Command="{Binding DismissGlobalErrorCommand}" />
+      </Grid>
+    </Border>
+
+    <!-- Workspace Toast Banner (Info / Success / Loading Feedback) -->
+    <Border DockPanel.Dock="Top" Margin="0,0,0,8" Padding="10,7" CornerRadius="6"
+            Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
+            IsVisible="{Binding IsWorkspaceToastInfo}">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Text="{Binding WorkspaceToastMessage}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Classes="ghost-btn" Padding="6,2" Margin="8,0,0,0" Content="关闭" Command="{Binding DismissWorkspaceToastCommand}" />
+      </Grid>
+    </Border>
+
+    <!-- Workspace Toast Banner (Scoped Action Error Feedback) -->
+    <Border DockPanel.Dock="Top" Margin="0,0,0,8" Padding="10,7" CornerRadius="6"
+            Background="{DynamicResource DangerBannerBgBrush}" BorderBrush="{DynamicResource DangerBannerBorderBrush}" BorderThickness="1"
+            IsVisible="{Binding IsWorkspaceToastErrorBanner}">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Text="{Binding WorkspaceToastMessage}" Foreground="{DynamicResource DangerBannerFgBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Classes="ghost-btn" Padding="6,2" Margin="8,0,0,0" Content="关闭" Command="{Binding DismissWorkspaceToastCommand}" />
       </Grid>
     </Border>
 

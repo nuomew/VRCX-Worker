@@ -117,6 +117,7 @@ public sealed class DesktopConfig
     public string HiddenNavKeysJson { get; set; } = string.Empty;
     public string SavedVrchatCredentialsJson { get; set; } = string.Empty;
     public string LocalFavoriteGroupsJson { get; set; } = string.Empty;
+    public string IgnoredFreeStoreListingIdsJson { get; set; } = string.Empty;
     public bool SuppressFreeStoreItemsPrompt { get; set; }
     public bool SuppressInventoryBundlesPrompt { get; set; }
 
@@ -246,6 +247,7 @@ public sealed class DesktopConfig
         HiddenNavKeysJson = HiddenNavKeysJson,
         SavedVrchatCredentialsJson = SavedVrchatCredentialsJson,
         LocalFavoriteGroupsJson = LocalFavoriteGroupsJson,
+        IgnoredFreeStoreListingIdsJson = IgnoredFreeStoreListingIdsJson,
         SuppressFreeStoreItemsPrompt = SuppressFreeStoreItemsPrompt,
         SuppressInventoryBundlesPrompt = SuppressInventoryBundlesPrompt
     };

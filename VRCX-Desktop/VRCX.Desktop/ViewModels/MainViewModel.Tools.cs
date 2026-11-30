@@ -200,7 +200,7 @@ public sealed partial class MainViewModel
 
         if (key == "free_store_items")
         {
-            if (DialogHost != null) await DialogHost.OpenFreeStoreItemsAsync();
+            await OpenFreeStoreItemsCheckedAsync();
             return;
         }
         if (key == "inventory_bundles")

@@ -915,71 +915,270 @@ public sealed partial class CloudWorkerClient
     public async Task<List<StoreFreeItemDto>> FetchFreeStoreItemsAsync(
         DesktopConfig cfg,
         bool isVrcPlusSupporter = false,
+        CancellationToken ct = default,
+        string? currentUserId = null,
+        IReadOnlySet<string>? ignoredListingIds = null)
+    {
+        var (_, _, items, _) = await FetchFreeStoreItemsDetailedAsync(
+            cfg,
+            currentUserId,
+            isVrcPlusSupporter,
+            ignoredListingIds,
+            ignoredResolver: null,
+            ct).ConfigureAwait(false);
+        return items;
+    }
+
+    public async Task<(bool PurchasesVerified, string ErrorMessage, List<StoreFreeItemDto> Items, string ResolvedUserId)> FetchFreeStoreItemsDetailedAsync(
+        DesktopConfig cfg,
+        string? currentUserId,
+        bool isVrcPlusSupporter = false,
+        IReadOnlySet<string>? ignoredListingIds = null,
+        Func<string, IReadOnlySet<string>>? ignoredResolver = null,
         CancellationToken ct = default)
     {
-        var ownedListingIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var ownedProductIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (int offset = 0; offset < 1000; offset += 100)
+        string resolvedUserId = (currentUserId ?? string.Empty).Trim();
+        bool effectiveSupporter = isVrcPlusSupporter;
+        if (string.IsNullOrEmpty(resolvedUserId))
         {
-            var (purOk, _, purTok, _) = await ExecuteVrcJsonAsync(cfg, $"economy/purchases?n=100&offset={offset}", "GET", ct: ct).ConfigureAwait(false);
-            if (!purOk || purTok is not JArray purArr || purArr.Count == 0) break;
-            foreach (JToken p in purArr)
-            {
-                string? lid = p["listingId"]?.Value<string>();
-                if (!string.IsNullOrWhiteSpace(lid)) ownedListingIds.Add(lid!);
-                if (p["productIds"] is JArray pids)
-                {
-                    foreach (JToken pid in pids)
-                    {
-                        string? pv = pid.Value<string>();
-                        if (!string.IsNullOrWhiteSpace(pv)) ownedProductIds.Add(pv!);
-                    }
-                }
-            }
-            if (purArr.Count < 100) break;
+            CurrentUserProfile? profile = await FetchCurrentVrchatUserAsync(cfg, ct).ConfigureAwait(false);
+            resolvedUserId = (profile?.UserId ?? string.Empty).Trim();
+            if (profile?.IsVrcPlusSupporter == true) effectiveSupporter = true;
+        }
+        if (string.IsNullOrEmpty(resolvedUserId))
+        {
+            // Fail-closed: never show store items as unclaimed when we cannot query the active buyer's purchases.
+            return (false, "无法获取当前账号编号，已跳过免费商店物品检查", new List<StoreFreeItemDto>(), string.Empty);
         }
 
-        var list = new Dictionary<string, StoreFreeItemDto>(StringComparer.OrdinalIgnoreCase);
+        IReadOnlySet<string>? effectiveIgnored = ignoredListingIds;
+        if (ignoredResolver != null && (effectiveIgnored == null || effectiveIgnored.Count == 0))
+        {
+            effectiveIgnored = ignoredResolver(resolvedUserId);
+        }
+
+        const int PageSize = 50;
+        const int MaxPages = 200;
+        var ownedListingIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ownedProductIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenPurchaseIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        for (int page = 0; page < MaxPages; page++)
+        {
+            int offset = page * PageSize;
+            string purchasesPath =
+                $"economy/purchases?buyerId={Uri.EscapeDataString(resolvedUserId)}&order=desc&sort=purchaseDate&n={PageSize}&offset={offset}";
+            var (purOk, purMsg, purTok, _) = await ExecuteVrcJsonAsync(cfg, purchasesPath, "GET", ct: ct).ConfigureAwait(false);
+            if (!purOk || purTok is not JArray purArr)
+            {
+                // Fail-closed: if purchase history cannot be verified, do NOT treat already-owned items as unclaimed.
+                string err = string.IsNullOrWhiteSpace(purMsg)
+                    ? "读取已购记录失败，已跳过免费商店检查"
+                    : Batch1ImageProcessor.FormatFriendlyStoreApiError(purMsg);
+                return (false, err, new List<StoreFreeItemDto>(), resolvedUserId);
+            }
+
+            if (purArr.Count == 0) break;
+
+            int newIdsThisPage = 0;
+            int rowsWithPurchaseId = 0;
+            foreach (JToken p in purArr)
+            {
+                if (p is JObject po)
+                {
+                    string pid = TryGetJsonString(po, "purchaseId") ?? TryGetJsonString(po, "id") ?? string.Empty;
+                    if (!string.IsNullOrEmpty(pid))
+                    {
+                        rowsWithPurchaseId++;
+                        if (seenPurchaseIds.Add(pid)) newIdsThisPage++;
+                    }
+                }
+                CollectOwnedFromPurchase(p, resolvedUserId, ownedListingIds, ownedProductIds);
+            }
+
+            // Guard against misbehaving upstream proxies ignoring `offset` and returning the exact same page repeatedly.
+            if (page > 0 && rowsWithPurchaseId > 0 && newIdsThisPage == 0) break;
+            if (purArr.Count < PageSize) break;
+        }
+
+        // Lightweight single-page best-effort lookup for recently received gifts (avoids 20-page duplicate 429 load).
+        string giftPath =
+            $"economy/purchases?receiverId={Uri.EscapeDataString(resolvedUserId)}&order=desc&sort=purchaseDate&n={PageSize}&offset=0";
+        var (giftOk, _, giftTok, _) = await ExecuteVrcJsonAsync(cfg, giftPath, "GET", ct: ct).ConfigureAwait(false);
+        if (giftOk && giftTok is JArray giftArr)
+        {
+            foreach (JToken p in giftArr)
+            {
+                CollectOwnedFromPurchase(p, resolvedUserId, ownedListingIds, ownedProductIds);
+            }
+        }
+
+        var candidates = new Dictionary<string, (StoreFreeItemDto Item, HashSet<string> ProductIds)>(StringComparer.OrdinalIgnoreCase);
+        int storeOkCount = 0;
+        string lastStoreErr = string.Empty;
+
         foreach (string storeId in OfficialVrchatStoreIds)
         {
-            var (ok, _, tok, _) = await ExecuteVrcJsonAsync(
+            var (ok, storeMsg, tok, _) = await ExecuteVrcJsonAsync(
                 cfg,
                 $"economy/store/shelves?storeId={Uri.EscapeDataString(storeId)}&fetch=public&hydrateListings=true",
                 "GET",
                 ct: ct).ConfigureAwait(false);
-            if (!ok || tok is not JArray shelves) continue;
+            if (!ok || tok is not JArray shelves)
+            {
+                if (!string.IsNullOrWhiteSpace(storeMsg)) lastStoreErr = storeMsg;
+                continue;
+            }
+
+            storeOkCount++;
             foreach (JToken shelf in shelves)
             {
-                if (shelf["listings"] is not JArray listings) continue;
+                if (shelf is not JObject shelfObj || shelfObj["listings"] is not JArray listings) continue;
                 foreach (JToken item in listings)
                 {
-                    if (item["active"]?.Value<bool?>() == false) continue;
-                    string listingId = item["id"]?.Value<string>() ?? string.Empty;
-                    if (string.IsNullOrEmpty(listingId) || ownedListingIds.Contains(listingId)) continue;
+                    if (item is not JObject itemObj) continue;
+                    if (TryGetJsonBool(itemObj, "active") == false) continue;
+                    if (TryGetJsonBool(itemObj, "archived") == true) continue;
 
-                    var listingPids = item["productIds"]?.Values<string>().Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList() ?? new List<string>();
+                    string listingId = (TryGetJsonString(itemObj, "id") ?? string.Empty).Trim();
+                    if (string.IsNullOrEmpty(listingId)) continue;
+                    if (ownedListingIds.Contains(listingId)) continue;
+                    if (effectiveIgnored != null && effectiveIgnored.Contains(listingId)) continue;
+
+                    var listingPids = ExtractProductIdsFromToken(itemObj);
                     if (listingPids.Count > 0 && listingPids.All(pid => ownedProductIds.Contains(pid))) continue;
 
-                    int? disc = item["vrcPlusDiscountPrice"]?.Value<int?>();
-                    int effectivePrice = (isVrcPlusSupporter && disc.HasValue) ? disc.Value : (item["priceTokens"]?.Value<int?>() ?? -1);
+                    int? disc = TryGetJsonInt(itemObj, "vrcPlusDiscountPrice");
+                    int effectivePrice = (effectiveSupporter && disc.HasValue)
+                        ? disc.Value
+                        : (TryGetJsonInt(itemObj, "priceTokens") ?? -1);
                     if (effectivePrice != 0) continue;
 
-                    string imgId = item["imageId"]?.Value<string>() ?? string.Empty;
-                    string? explicitImgUrl = item["imageUrl"]?.Value<string>();
+                    string imgId = TryGetJsonString(itemObj, "imageId") ?? string.Empty;
+                    string? explicitImgUrl = TryGetJsonString(itemObj, "imageUrl");
                     string rawImg = !string.IsNullOrWhiteSpace(explicitImgUrl)
                         ? explicitImgUrl
                         : (string.IsNullOrEmpty(imgId) ? string.Empty : $"https://api.vrchat.cloud/api/1/file/{Uri.EscapeDataString(imgId)}/1/");
-                    list[listingId] = new StoreFreeItemDto
-                    {
-                        ListingId = listingId,
-                        DisplayName = item["displayName"]?.Value<string>() ?? "免费商店物品",
-                        Description = item["description"]?.Value<string>() ?? string.Empty,
-                        ImageUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(rawImg, 128)
-                    };
+
+                    candidates[listingId] = (
+                        new StoreFreeItemDto
+                        {
+                            ListingId = listingId,
+                            DisplayName = TryGetJsonString(itemObj, "displayName") ?? "免费商店物品",
+                            Description = TryGetJsonString(itemObj, "description") ?? string.Empty,
+                            ImageUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(rawImg, 128)
+                        },
+                        listingPids);
                 }
             }
         }
-        return list.Values.ToList();
+
+        if (storeOkCount == 0)
+        {
+            string err = string.IsNullOrWhiteSpace(lastStoreErr)
+                ? "读取商店货架失败"
+                : Batch1ImageProcessor.FormatFriendlyStoreApiError(lastStoreErr);
+            return (false, err, new List<StoreFreeItemDto>(), resolvedUserId);
+        }
+
+        List<StoreFreeItemDto> filtered = Batch1ImageProcessor.FilterOutBundleSubListings(candidates.Values.ToList());
+        return (true, string.Empty, filtered, resolvedUserId);
+    }
+
+    private static string? TryGetJsonString(JObject obj, string propertyName)
+    {
+        JToken? tok = obj[propertyName];
+        return tok != null && tok.Type == JTokenType.String ? tok.Value<string>() : null;
+    }
+
+    private static bool? TryGetJsonBool(JObject obj, string propertyName)
+    {
+        JToken? tok = obj[propertyName];
+        return tok != null && tok.Type == JTokenType.Boolean ? tok.Value<bool>() : null;
+    }
+
+    private static int? TryGetJsonInt(JObject obj, string propertyName)
+    {
+        JToken? tok = obj[propertyName];
+        if (tok == null) return null;
+        if (tok.Type == JTokenType.Integer) return tok.Value<int>();
+        if (tok.Type == JTokenType.Float) return (int)tok.Value<double>();
+        return null;
+    }
+
+    private static void CollectOwnedFromPurchase(
+        JToken purchase,
+        string resolvedUserId,
+        HashSet<string> ownedListingIds,
+        HashSet<string> ownedProductIds)
+    {
+        if (purchase is not JObject obj) return;
+        if (TryGetJsonBool(obj, "purchaseActive") == false) return;
+
+        string buyerId = (TryGetJsonString(obj, "buyerId") ?? string.Empty).Trim();
+        string receiverId = (TryGetJsonString(obj, "receiverId") ?? string.Empty).Trim();
+        bool isGift = TryGetJsonBool(obj, "isGift") == true;
+
+        // If user bought a gift for someone else (or receiver unknown on a gift), never treat the buyer as owner.
+        if (isGift && (string.IsNullOrEmpty(receiverId) ||
+                       !string.Equals(receiverId, resolvedUserId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(buyerId) &&
+            !string.Equals(buyerId, resolvedUserId, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(receiverId, resolvedUserId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        string? lid = TryGetJsonString(obj, "listingId");
+        if (!string.IsNullOrWhiteSpace(lid)) ownedListingIds.Add(lid!.Trim());
+
+        foreach (string pid in ExtractProductIdsFromToken(obj))
+        {
+            ownedProductIds.Add(pid);
+        }
+    }
+
+    private static HashSet<string> ExtractProductIdsFromToken(JToken token)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (token is not JObject obj) return ids;
+
+        if (obj["productIds"] is JArray pidArr)
+        {
+            foreach (JToken pid in pidArr)
+            {
+                string? pv = pid is JObject pidObj
+                    ? (TryGetJsonString(pidObj, "id") ?? TryGetJsonString(pidObj, "productId"))
+                    : (pid.Type == JTokenType.String ? pid.Value<string>() : null);
+                if (!string.IsNullOrWhiteSpace(pv)) ids.Add(pv!.Trim());
+            }
+        }
+
+        if (obj["products"] is JArray prodArr)
+        {
+            foreach (JToken prod in prodArr)
+            {
+                string? pv = prod is JObject prodObj
+                    ? (TryGetJsonString(prodObj, "id") ?? TryGetJsonString(prodObj, "productId"))
+                    : (prod.Type == JTokenType.String ? prod.Value<string>() : null);
+                if (!string.IsNullOrWhiteSpace(pv)) ids.Add(pv!.Trim());
+            }
+        }
+
+        if (ids.Count == 0 && obj["hydratedProducts"] is JArray hydratedArr)
+        {
+            foreach (JToken prod in hydratedArr)
+            {
+                string? pv = prod is JObject prodObj ? TryGetJsonString(prodObj, "id") : null;
+                if (!string.IsNullOrWhiteSpace(pv)) ids.Add(pv!.Trim());
+            }
+        }
+
+        return ids;
     }
 
     public async Task<(bool Ok, string Message)> ClaimFreeStoreItemAsync(DesktopConfig cfg, string listingId, CancellationToken ct = default)

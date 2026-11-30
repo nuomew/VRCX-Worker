@@ -141,7 +141,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static string ResolveAssemblyVersion()
     {
         var ver = typeof(MainViewModel).Assembly.GetName().Version;
-        return ver != null ? $"VRCX v{ver.Major}.{ver.Minor}.{ver.Build}" : "VRCX v1.0.3";
+        return ver != null ? $"VRCX v{ver.Major}.{ver.Minor}.{ver.Build}" : "VRCX v1.0.4";
     }
 
     public static string FormatFriendlyError(Exception ex)
@@ -1220,6 +1220,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void ApplyCurrentUser(CurrentUserProfile user)
     {
+        string prevUid = (CurrentUser?.UserId ?? string.Empty).Trim();
+        string nextUid = (user.UserId ?? string.Empty).Trim();
+        if (!string.IsNullOrEmpty(prevUid) &&
+            !string.Equals(prevUid, nextUid, StringComparison.OrdinalIgnoreCase))
+        {
+            _sessionFreeStoreCache.Clear();
+            Interlocked.Exchange(ref _postLoginPromptRan, 0);
+        }
         CurrentUser = user;
         OwnStatusSelection = user.Status;
         OwnStatusDescInput = user.StatusDescription;
@@ -2214,33 +2222,228 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     private int _postLoginPromptRan;
+    private int _checkingFreeStoreItems;
+    private int _workspaceToastEpoch;
+    private readonly Batch1ImageProcessor.FreeStoreSessionExclusionCache _sessionFreeStoreCache = new();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCheckFreeStoreItems))]
+    [NotifyPropertyChangedFor(nameof(FreeStoreCheckSubtitle))]
+    private bool _isCheckingFreeStoreItems;
+    public bool CanCheckFreeStoreItems => !IsCheckingFreeStoreItems;
+    public string FreeStoreCheckSubtitle => IsCheckingFreeStoreItems
+        ? "正在核实已购记录并检查免费商店物品…"
+        : "检测并一键领取当前限时免费商店物品";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasWorkspaceToast))]
+    [NotifyPropertyChangedFor(nameof(IsWorkspaceToastInfo))]
+    [NotifyPropertyChangedFor(nameof(IsWorkspaceToastErrorBanner))]
+    private string _workspaceToastMessage = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWorkspaceToastInfo))]
+    [NotifyPropertyChangedFor(nameof(IsWorkspaceToastErrorBanner))]
+    private bool _workspaceToastIsError;
+
+    public bool HasWorkspaceToast => !string.IsNullOrWhiteSpace(WorkspaceToastMessage);
+    public bool IsWorkspaceToastInfo => HasWorkspaceToast && !WorkspaceToastIsError;
+    public bool IsWorkspaceToastErrorBanner => HasWorkspaceToast && WorkspaceToastIsError;
+
+    [RelayCommand]
+    private void DismissWorkspaceToast()
+    {
+        Interlocked.Increment(ref _workspaceToastEpoch);
+        WorkspaceToastMessage = string.Empty;
+        WorkspaceToastIsError = false;
+    }
+
+    [RelayCommand]
+    private void DismissGlobalError()
+    {
+        GlobalErrorMessage = string.Empty;
+    }
+
+    public void ShowWorkspaceToast(string message, bool isError = false, int autoDismissMs = 5500)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return;
+        int epoch = Interlocked.Increment(ref _workspaceToastEpoch);
+        void Apply()
+        {
+            WorkspaceToastIsError = isError;
+            WorkspaceToastMessage = message;
+        }
+        if (Dispatcher.UIThread.CheckAccess()) Apply();
+        else Dispatcher.UIThread.Post(Apply);
+
+        if (autoDismissMs > 0)
+        {
+            _ = AutoDismissWorkspaceToastAsync(epoch, autoDismissMs);
+        }
+    }
+
+    private async Task AutoDismissWorkspaceToastAsync(int epoch, int delayMs)
+    {
+        try
+        {
+            await Task.Delay(delayMs, _lifeCts.Token).ConfigureAwait(false);
+            if (Volatile.Read(ref _workspaceToastEpoch) == epoch && !_lifeCts.IsCancellationRequested)
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (Volatile.Read(ref _workspaceToastEpoch) == epoch)
+                    {
+                        WorkspaceToastMessage = string.Empty;
+                        WorkspaceToastIsError = false;
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch { /* ignore */ }
+    }
+
+    public IReadOnlySet<string> GetExcludedFreeStoreListingIds(string? userId)
+    {
+        string ignoredJson;
+        lock (_configSaveLock)
+        {
+            ignoredJson = _config.IgnoredFreeStoreListingIdsJson;
+        }
+        var excluded = Batch1ImageProcessor.ParseIgnoredFreeStoreListingIds(ignoredJson, userId);
+        _sessionFreeStoreCache.CopyInto(userId, excluded);
+        return excluded;
+    }
+
+    public void MarkSessionClaimedFreeStoreListings(string? userId, IEnumerable<string> listingIds)
+    {
+        _sessionFreeStoreCache.Mark(userId, listingIds);
+    }
+
+    public void RecordIgnoredFreeStoreListings(string? userId, IEnumerable<string> listingIds, bool updateSessionCache = true)
+    {
+        var batch = listingIds
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (batch.Count == 0) return;
+
+        string uid = (userId ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(uid)) return;
+
+        if (updateSessionCache)
+        {
+            _sessionFreeStoreCache.Mark(uid, batch);
+        }
+
+        try
+        {
+            lock (_configSaveLock)
+            {
+                DesktopConfig cfg = _configStore.LoadConfig();
+                cfg.IgnoredFreeStoreListingIdsJson = Batch1ImageProcessor.MergeIgnoredFreeStoreListingIds(
+                    cfg.IgnoredFreeStoreListingIdsJson,
+                    uid,
+                    batch);
+                _configStore.SaveConfig(cfg);
+                _config = cfg.Clone();
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[VRCX.Desktop] RecordIgnoredFreeStoreListings failed: {ex.Message}");
+        }
+    }
+
+    public async Task OpenFreeStoreItemsCheckedAsync()
+    {
+        if (DialogHost == null || Interlocked.CompareExchange(ref _checkingFreeStoreItems, 1, 0) != 0) return;
+        IsCheckingFreeStoreItems = true;
+        ShowWorkspaceToast("正在核实已购记录并检查免费商店物品…", isError: false, autoDismissMs: 0);
+        try
+        {
+            string? uid = CurrentUser?.UserId;
+            var (verified, err, freeItems, resolvedUid) = await _cloud.FetchFreeStoreItemsDetailedAsync(
+                _config,
+                uid,
+                isVrcPlusSupporter: CurrentUser?.IsVrcPlusSupporter == true,
+                ignoredListingIds: GetExcludedFreeStoreListingIds(uid),
+                ignoredResolver: GetExcludedFreeStoreListingIds,
+                ct: _lifeCts.Token);
+            if (_lifeCts.IsCancellationRequested || !IsMainWorkspaceReady) return;
+            string liveUid = (CurrentUser?.UserId ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(resolvedUid) && !string.IsNullOrEmpty(liveUid) &&
+                !string.Equals(liveUid, resolvedUid, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            if (!verified)
+            {
+                string friendly = Batch1ImageProcessor.FormatFriendlyStoreApiError(err);
+                DialogHost.ShowToast($"无法核实已购记录：{friendly}", isError: true);
+                return;
+            }
+            if (freeItems.Count == 0)
+            {
+                DialogHost.ShowToast("所有免费商店物品均已领取，当前无可领取项目");
+                return;
+            }
+            DismissWorkspaceToast();
+            await DialogHost.OpenFreeStoreItemsAsync(freeItems);
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
+        catch (Exception ex) { DialogHost.ShowToast($"检查免费商店物品失败：{FormatFriendlyError(ex)}", isError: true); }
+        finally
+        {
+            IsCheckingFreeStoreItems = false;
+            Interlocked.Exchange(ref _checkingFreeStoreItems, 0);
+        }
+    }
 
     private async Task TriggerPostLoginPromptsOnceAsync()
     {
         if (DialogHost == null || Interlocked.CompareExchange(ref _postLoginPromptRan, 1, 0) != 0) return;
         try
         {
-            if (!_config.SuppressFreeStoreItemsPrompt)
+            if (!_config.SuppressFreeStoreItemsPrompt &&
+                Interlocked.CompareExchange(ref _checkingFreeStoreItems, 1, 0) == 0)
             {
-                var freeItems = await _cloud.FetchFreeStoreItemsAsync(
-            _config,
-            isVrcPlusSupporter: CurrentUser?.IsVrcPlusSupporter == true,
-            ct: _lifeCts.Token);
-                if (freeItems.Count > 0 && !_lifeCts.IsCancellationRequested)
+                try
                 {
-                    await Dispatcher.UIThread.InvokeAsync(() => DialogHost.OpenFreeStoreItemsAsync());
+                    string? uid = CurrentUser?.UserId;
+                    var (verified, _, freeItems, resolvedUid) = await _cloud.FetchFreeStoreItemsDetailedAsync(
+                        _config,
+                        uid,
+                        isVrcPlusSupporter: CurrentUser?.IsVrcPlusSupporter == true,
+                        ignoredListingIds: GetExcludedFreeStoreListingIds(uid),
+                        ignoredResolver: GetExcludedFreeStoreListingIds,
+                        ct: _lifeCts.Token);
+                    string liveUid = (CurrentUser?.UserId ?? string.Empty).Trim();
+                    bool sameUser = string.IsNullOrEmpty(resolvedUid) || string.IsNullOrEmpty(liveUid) ||
+                                    string.Equals(liveUid, resolvedUid, StringComparison.OrdinalIgnoreCase);
+                    if (verified && freeItems.Count > 0 && sameUser && IsMainWorkspaceReady && !_lifeCts.IsCancellationRequested)
+                    {
+                        await Dispatcher.UIThread.InvokeAsync(() => DialogHost.OpenFreeStoreItemsAsync(freeItems));
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _checkingFreeStoreItems, 0);
                 }
             }
-            if (!_config.SuppressInventoryBundlesPrompt && !_lifeCts.IsCancellationRequested)
+            if (!_config.SuppressInventoryBundlesPrompt && IsMainWorkspaceReady && !_lifeCts.IsCancellationRequested)
             {
                 var bundles = await _cloud.FetchUnopenedInventoryBundlesAsync(_config, _lifeCts.Token);
-                if (bundles.Count > 0 && !_lifeCts.IsCancellationRequested)
+                if (bundles.Count > 0 && IsMainWorkspaceReady && !_lifeCts.IsCancellationRequested)
                 {
                     await Dispatcher.UIThread.InvokeAsync(() => DialogHost.OpenInventoryBundlesAsync());
                 }
             }
         }
         catch (OperationCanceledException) { /* ignore */ }
+        catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch { /* non-fatal startup check */ }
     }
 

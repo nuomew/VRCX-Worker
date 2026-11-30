@@ -46,8 +46,8 @@ public sealed class DialogCoordinator : IDialogNavigationHost
             {
                 _mainDialogVm.ShowToast(message, isError);
             }
-            if (isError) _mainVm.GlobalErrorMessage = message;
-            else _mainVm.GlobalStatusMessage = message;
+            _mainVm.ShowWorkspaceToast(message, isError);
+            if (!isError) _mainVm.GlobalStatusMessage = message;
         });
     }
 
@@ -289,10 +289,10 @@ public sealed class DialogCoordinator : IDialogNavigationHost
     public Task OpenExternalLinkAsync(string url) =>
         ShowModalWindowAsync(() => new OpenExternalLinkDialog(_mainVm, url));
 
-    public async Task OpenFreeStoreItemsAsync()
+    public async Task OpenFreeStoreItemsAsync(IReadOnlyList<StoreFreeItemDto>? initialItems = null)
     {
         bool dontShow = await ShowModalResultAsync(
-            () => new FreeStoreItemDialog(_mainVm),
+            () => new FreeStoreItemDialog(_mainVm, initialItems),
             dlg => dlg.DoNotShowAgain,
             false);
         if (dontShow) _mainVm.UpdatePromptSuppression(suppressFreeStore: true);

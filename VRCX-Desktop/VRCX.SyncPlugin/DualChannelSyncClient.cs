@@ -108,7 +108,7 @@ public sealed class DualChannelSyncClient
 {
     public const int MaxUploadEventsPerRequest = 20;
     public const int MaxUploadPayloadBytes = 24 * 1024; // Keeps Worker JSON parse + D1 batch comfortably <10ms CPU
-    public const string PluginVersion = "1.0.3";
+    public const string PluginVersion = "1.0.4";
 
     private readonly Func<HttpClient> _httpProvider;
     private readonly bool _usesInjectedClient;
