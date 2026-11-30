@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -2934,12 +2935,22 @@ public sealed partial class CloudWorkerClient : IDisposable
         };
     }
 
-    public async Task<(string WorldName, string Location, List<InstancePlayerItem> Players)> FetchCurrentInstancePlayersAsync(DesktopConfig cfg, CancellationToken ct = default)
+    public async Task<(string WorldName, string Location, string GroupName, long InstanceJoinedAtUtcMs, List<InstancePlayerItem> Players, HashSet<string> RecentlyLeftUserIds)> FetchCurrentInstancePlayersAsync(DesktopConfig cfg, CancellationToken ct = default)
     {
         JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/gamelog/current-instance", ct: ct).ConfigureAwait(false);
         string worldName = string.Empty;
         string location = string.Empty;
+        string groupName = string.Empty;
+        long instanceJoinedMs = 0;
         var activeMap = new Dictionary<string, InstancePlayerItem>(StringComparer.OrdinalIgnoreCase);
+        var recentlyLeft = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        long recentLeaveCutoffMs = DateTimeOffset.UtcNow.AddSeconds(-120).ToUnixTimeMilliseconds();
+
+        static long ParseUtcMs(string? iso) =>
+            !string.IsNullOrWhiteSpace(iso) &&
+            DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset dto)
+                ? dto.ToUnixTimeMilliseconds()
+                : 0;
 
         JArray? rows = data is JArray a ? a : data?["entries"] as JArray ?? data?["rows"] as JArray;
         if (rows != null)
@@ -2952,33 +2963,71 @@ public sealed partial class CloudWorkerClient : IDisposable
                 {
                     worldName = o.Value<string>("worldName") ?? o.Value<string>("world_name") ?? worldName;
                     location = o.Value<string>("location") ?? location;
+                    groupName = o.Value<string>("groupName") ?? o.Value<string>("group_name") ?? groupName;
+                    long locMs = ParseUtcMs(o.Value<string>("created_at") ?? o.Value<string>("createdAt"));
+                    if (locMs > 0) instanceJoinedMs = locMs;
                     activeMap.Clear();
+                    recentlyLeft.Clear();
                 }
                 else if (type == "OnPlayerJoined")
                 {
-                    string dn = o.Value<string>("displayName") ?? o.Value<string>("display_name") ?? string.Empty;
-                    string uid = o.Value<string>("userId") ?? o.Value<string>("user_id") ?? string.Empty;
+                    string dn = (o.Value<string>("displayName") ?? o.Value<string>("display_name") ?? string.Empty).Trim();
+                    string uid = (o.Value<string>("userId") ?? o.Value<string>("user_id") ?? string.Empty).Trim();
+                    string createdAt = o.Value<string>("created_at") ?? o.Value<string>("createdAt") ?? string.Empty;
+                    long joinedMs = ParseUtcMs(createdAt);
+                    if (instanceJoinedMs <= 0 && joinedMs > 0) instanceJoinedMs = joinedMs;
                     string key = !string.IsNullOrEmpty(uid) ? uid : dn;
                     if (!string.IsNullOrEmpty(key))
                     {
+                        if (!string.IsNullOrEmpty(uid)) recentlyLeft.Remove(uid);
+                        // Deduplicate legacy displayName-keyed entry when userId arrives later
+                        if (!string.IsNullOrEmpty(uid) && !string.IsNullOrEmpty(dn) && activeMap.ContainsKey(dn) && !string.Equals(dn, uid, StringComparison.OrdinalIgnoreCase))
+                        {
+                            activeMap.Remove(dn);
+                        }
                         activeMap[key] = new InstancePlayerItem
                         {
                             UserId = uid,
                             DisplayName = string.IsNullOrEmpty(dn) ? uid : dn,
-                            JoinedAt = o.Value<string>("created_at") ?? string.Empty
+                            JoinedAt = createdAt,
+                            JoinedAtUtcMs = joinedMs > 0 ? joinedMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                         };
                     }
                 }
                 else if (type == "OnPlayerLeft")
                 {
-                    string dn = o.Value<string>("displayName") ?? o.Value<string>("display_name") ?? string.Empty;
-                    string uid = o.Value<string>("userId") ?? o.Value<string>("user_id") ?? string.Empty;
-                    if (!string.IsNullOrEmpty(uid)) activeMap.Remove(uid);
-                    if (!string.IsNullOrEmpty(dn)) activeMap.Remove(dn);
+                    string dn = (o.Value<string>("displayName") ?? o.Value<string>("display_name") ?? string.Empty).Trim();
+                    string uid = (o.Value<string>("userId") ?? o.Value<string>("user_id") ?? string.Empty).Trim();
+                    long leftMs = ParseUtcMs(o.Value<string>("created_at") ?? o.Value<string>("createdAt"));
+                    bool removed = false;
+                    if (!string.IsNullOrEmpty(uid) && activeMap.Remove(uid)) removed = true;
+                    if (!string.IsNullOrEmpty(dn) && activeMap.Remove(dn)) removed = true;
+                    if (!removed && (!string.IsNullOrEmpty(dn) || !string.IsNullOrEmpty(uid)))
+                    {
+                        // Fallback scan by displayName or userId when join/leave had asymmetric keys
+                        var matchedKeys = activeMap
+                            .Where(kv =>
+                                (!string.IsNullOrEmpty(uid) && string.Equals(kv.Value.UserId, uid, StringComparison.OrdinalIgnoreCase)) ||
+                                (!string.IsNullOrEmpty(dn) && string.Equals(kv.Value.DisplayName, dn, StringComparison.OrdinalIgnoreCase)))
+                            .Select(kv => kv.Key)
+                            .ToList();
+                        foreach (string mk in matchedKeys)
+                        {
+                            if (!string.IsNullOrWhiteSpace(activeMap[mk].UserId) && leftMs >= recentLeaveCutoffMs)
+                            {
+                                recentlyLeft.Add(activeMap[mk].UserId);
+                            }
+                            activeMap.Remove(mk);
+                        }
+                    }
+                    if (!string.IsNullOrEmpty(uid) && leftMs >= recentLeaveCutoffMs)
+                    {
+                        recentlyLeft.Add(uid);
+                    }
                 }
             }
         }
-        return (worldName, location, activeMap.Values.ToList());
+        return (worldName, location, groupName, instanceJoinedMs, activeMap.Values.ToList(), recentlyLeft);
     }
 
     public async Task<List<FriendLogRowItem>> FetchFriendLogHistoryAsync(DesktopConfig cfg, int limit = 100, CancellationToken ct = default)
@@ -3709,31 +3758,132 @@ public sealed partial class CloudWorkerClient : IDisposable
         return list;
     }
 
-    public async Task<List<ActivitySliceItem>> FetchTodayInstanceActivityAsync(DesktopConfig cfg, DateTimeOffset dateLocal, CancellationToken ct = default)
+    public async Task<InstanceActivityFetchResult> FetchInstanceActivityAsync(
+        DesktopConfig cfg,
+        DateTimeOffset dateLocal,
+        string? userId = null,
+        string? displayName = null,
+        CancellationToken ct = default)
     {
-        DateTimeOffset start = new DateTimeOffset(dateLocal.Year, dateLocal.Month, dateLocal.Day, 0, 0, 0, dateLocal.Offset);
-        DateTimeOffset end = start.AddDays(1);
-        string qs = $"?start={Uri.EscapeDataString(start.UtcDateTime.ToString("O"))}&end={Uri.EscapeDataString(end.UtcDateTime.ToString("O"))}";
-        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/gamelog/instance-activity" + qs, ct: ct).ConfigureAwait(false);
-        var list = new List<ActivitySliceItem>();
-        JArray? locs = data?["locations"] as JArray ?? data?["sessions"] as JArray;
-        if (locs == null) return list;
-        foreach (JToken t in locs)
+        var (start, nextMidnight) = Batch1ImageProcessor.GetLocalDayBounds(dateLocal);
+        DateTimeOffset end = nextMidnight.AddMilliseconds(-1);
+        var qs = new List<string>
         {
-            if (t is not JObject o) continue;
-            string? created = o.Value<string>("created_at") ?? o.Value<string>("start");
-            if (!DateTimeOffset.TryParse(created, out DateTimeOffset st)) continue;
-            int secs = o.Value<int?>("time") ?? 600;
-            if (secs <= 0) secs = 600;
-            list.Add(new ActivitySliceItem
-            {
-                WorldName = o.Value<string>("worldName") ?? o.Value<string>("world_name") ?? "VRChat World",
-                Location = o.Value<string>("location") ?? string.Empty,
-                StartTime = st,
-                EndTime = st.AddSeconds(secs)
-            });
+            $"startDate={Uri.EscapeDataString(start.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture))}",
+            $"endDate={Uri.EscapeDataString(end.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture))}"
+        };
+        if (!string.IsNullOrWhiteSpace(userId))
+        {
+            qs.Add($"userId={Uri.EscapeDataString(userId.Trim())}");
         }
-        return list;
+        if (!string.IsNullOrWhiteSpace(displayName))
+        {
+            qs.Add($"displayName={Uri.EscapeDataString(displayName.Trim())}");
+        }
+        string path = "/api/gamelog/instance-activity?" + string.Join("&", qs);
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, path, ct: ct).ConfigureAwait(false);
+        return ParseInstanceActivityPayload(data);
+    }
+
+    public async Task<HashSet<string>> FetchInstanceActivityDatesAsync(
+        DesktopConfig cfg,
+        string? userId = null,
+        CancellationToken ct = default)
+    {
+        string query = !string.IsNullOrWhiteSpace(userId)
+            ? $"?userId={Uri.EscapeDataString(userId.Trim())}"
+            : string.Empty;
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/gamelog/instance-activity/dates" + query, ct: ct).ConfigureAwait(false);
+        return ParseInstanceActivityDatesPayload(data);
+    }
+
+    public static InstanceActivityFetchResult ParseInstanceActivityPayload(JToken? data)
+    {
+        var result = new InstanceActivityFetchResult();
+        if (data is not JObject root) return result;
+
+        static InstanceActivityPlayerRow? ParseRow(JToken tok, string fallbackLocation = "")
+        {
+            if (tok is not JObject o) return null;
+            string createdRaw = (o.Value<string>("created_at") ?? o.Value<string>("createdAt") ?? string.Empty).Trim();
+            if (!DateTimeOffset.TryParse(createdRaw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset leaveTime))
+            {
+                return null;
+            }
+            string loc = (o.Value<string>("location") ?? fallbackLocation).Trim();
+            if (string.IsNullOrWhiteSpace(loc) || string.Equals(loc, "traveling", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            // Worker returns `time` in milliseconds (exact 1:1 Web useInstanceActivityData.js: joinTime = created_at - time).
+            long durationMs = Math.Max(0L, o.Value<long?>("time") ?? 0L);
+            if (durationMs <= 0) durationMs = 1000L;
+            DateTimeOffset joinTime = leaveTime.AddMilliseconds(-durationMs);
+            return new InstanceActivityPlayerRow
+            {
+                Id = o.Value<long?>("id") ?? 0L,
+                Location = loc,
+                UserId = (o.Value<string>("user_id") ?? o.Value<string>("userId") ?? string.Empty).Trim(),
+                DisplayName = (o.Value<string>("display_name") ?? o.Value<string>("displayName") ?? string.Empty).Trim(),
+                JoinTime = joinTime,
+                LeaveTime = leaveTime,
+                DurationMs = durationMs,
+                CreatedAtIso = createdRaw
+            };
+        }
+
+        if (root["currentUserData"] is JArray currentArr)
+        {
+            foreach (JToken tok in currentArr)
+            {
+                InstanceActivityPlayerRow? row = ParseRow(tok);
+                if (row != null) result.CurrentUserRows.Add(row);
+            }
+        }
+
+        if (root["detailEntries"] is JArray detailArr)
+        {
+            foreach (JToken entry in detailArr)
+            {
+                if (entry is not JArray pair || pair.Count < 2) continue;
+                string loc = (pair[0]?.Value<string>() ?? string.Empty).Trim();
+                if (string.IsNullOrWhiteSpace(loc) || pair[1] is not JArray rowsArr) continue;
+                var bucket = result.DetailByLocation.TryGetValue(loc, out List<InstanceActivityPlayerRow>? existing)
+                    ? existing
+                    : (result.DetailByLocation[loc] = new List<InstanceActivityPlayerRow>());
+                foreach (JToken rowTok in rowsArr)
+                {
+                    InstanceActivityPlayerRow? row = ParseRow(rowTok, loc);
+                    if (row != null) bucket.Add(row);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    public static HashSet<string> ParseInstanceActivityDatesPayload(JToken? data, TimeZoneInfo? localTimeZone = null)
+    {
+        var dates = new HashSet<string>(StringComparer.Ordinal);
+        JArray? arr = data as JArray ?? data?["dates"] as JArray;
+        if (arr == null) return dates;
+        TimeZoneInfo tz = localTimeZone ?? TimeZoneInfo.Local;
+        foreach (JToken tok in arr)
+        {
+            string raw = (tok?.Value<string>() ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            if (raw.Length == 10 && DateTime.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            {
+                dates.Add(raw);
+                continue;
+            }
+            if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset dto))
+            {
+                DateTimeOffset local = TimeZoneInfo.ConvertTime(dto, tz);
+                dates.Add(local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            }
+        }
+        return dates;
     }
 
     public async Task<List<CloudScreenshotItem>> FetchCloudScreenshotsAsync(DesktopConfig cfg, int limit = 40, CancellationToken ct = default)
@@ -3994,14 +4144,39 @@ public sealed partial class CloudWorkerClient : IDisposable
                          tagList.Any(t => string.Equals(t, "system_supporter", StringComparison.OrdinalIgnoreCase));
         string iconUrl = o.Value<string>("iconUrl") ?? string.Empty;
         string userIcon = o.Value<string>("userIcon") ?? string.Empty;
+        string ppo = o.Value<string>("profilePicOverride") ?? string.Empty;
+        string avatarThumb = o.Value<string>("currentAvatarThumbnailImageUrl") ?? string.Empty;
+        string avatarImage = o.Value<string>("currentAvatarImageUrl") ?? string.Empty;
         string thumb = VrchatImageUrlHelper.ResolveUserAvatarThumbUrl(
             userIcon,
             o.Value<string>("profilePicOverrideThumbnail"),
-            o.Value<string>("profilePicOverride"),
-            o.Value<string>("currentAvatarThumbnailImageUrl"),
-            o.Value<string>("currentAvatarImageUrl"),
+            ppo,
+            avatarThumb,
+            avatarImage,
             128,
             iconUrl);
+        string fullUrl = VrchatImageUrlHelper.ResolveUserImageFullUrl(userIcon, ppo, avatarImage, avatarThumb, iconUrl);
+        string langs = string.Join(", ", tagList
+            .Where(t => t.StartsWith("language_", StringComparison.OrdinalIgnoreCase))
+            .Select(t => t["language_".Length..].ToUpperInvariant())
+            .Take(3));
+        var bioLinks = o["bioLinks"]?.Values<string>()
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s!.Trim())
+            .ToList() ?? new List<string>();
+        string presenceWorld = o["presence"]?["world"]?.Value<string>() ?? string.Empty;
+        string presenceInst = o["presence"]?["instance"]?.Value<string>() ?? string.Empty;
+        string presenceLoc = !string.IsNullOrWhiteSpace(presenceWorld) && presenceWorld.StartsWith("wrld_", StringComparison.OrdinalIgnoreCase)
+            ? (!string.IsNullOrWhiteSpace(presenceInst) ? $"{presenceWorld}:{presenceInst}" : presenceWorld)
+            : string.Empty;
+        string rawLoc = o.Value<string>("location") ?? string.Empty;
+        string effectiveLoc = !string.IsNullOrWhiteSpace(presenceLoc) ? presenceLoc : rawLoc;
+        string platform = !string.IsNullOrWhiteSpace(o["presence"]?["platform"]?.Value<string>())
+            ? o["presence"]!["platform"]!.Value<string>()!
+            : (o.Value<string>("platform") ?? string.Empty);
+        bool ageVerified = o.Value<bool?>("ageVerified") == true ||
+                           string.Equals(o.Value<string>("ageVerificationStatus"), "18+", StringComparison.OrdinalIgnoreCase);
+
         return new CurrentUserProfile
         {
             UserId = userId,
@@ -4012,6 +4187,15 @@ public sealed partial class CloudWorkerClient : IDisposable
             Bio = o.Value<string>("bio") ?? string.Empty,
             CurrentAvatarId = o.Value<string>("currentAvatar") ?? string.Empty,
             AvatarThumbnailUrl = thumb,
+            FullAvatarImageUrl = fullUrl,
+            Location = effectiveLoc,
+            HomeLocation = o.Value<string>("homeLocation") ?? string.Empty,
+            Platform = platform,
+            LastPlatform = o.Value<string>("last_platform") ?? string.Empty,
+            LanguagesLabel = langs,
+            BioLinks = bioLinks,
+            AgeVerified = ageVerified,
+            Note = o.Value<string>("note") ?? string.Empty,
             IsVrcPlusSupporter = isVrcPlus,
             TrustRank = rank,
             TrustColorHex = color,

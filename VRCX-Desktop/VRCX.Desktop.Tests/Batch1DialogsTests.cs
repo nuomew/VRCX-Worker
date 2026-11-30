@@ -3120,6 +3120,588 @@ public sealed class Batch1DialogsTests : IDisposable
         Assert.False(travelingFriend.ShowWorldBackgroundOnFriendCard);
     }
 
+    [Fact]
+    public async Task InstanceActivity_CloudContract_QueryParams_MsDuration_DetailSplitting_AndDateNav()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "inst-act-contract"));
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.test",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            CloudAuthMode = DesktopCloudAuthModes.SyncKey,
+            InstanceActivityBarWidth = 32,
+            InstanceActivityDetailVisible = true,
+            InstanceActivitySoloInstanceVisible = false,
+            InstanceActivityNoFriendInstanceVisible = false
+        };
+        store.SaveConfig(cfg);
+        DesktopConfig loadedCfg = store.LoadConfig();
+        Assert.Equal(32, loadedCfg.InstanceActivityBarWidth);
+        Assert.True(loadedCfg.InstanceActivityDetailVisible);
+        Assert.False(loadedCfg.InstanceActivitySoloInstanceVisible);
+        Assert.False(loadedCfg.InstanceActivityNoFriendInstanceVisible);
+        Assert.Equal(50, new DesktopConfig { InstanceActivityBarWidth = 999 }.Clone().InstanceActivityBarWidth);
+
+        var seenPaths = new List<string>();
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            string pq = req.RequestUri!.PathAndQuery;
+            seenPaths.Add(pq);
+            if (req.RequestUri.AbsolutePath == "/api/gamelog/instance-activity/dates")
+            {
+                return Task.FromResult(JsonOk(new
+                {
+                    ok = true,
+                    data = new[]
+                    {
+                        "2026-11-25T12:00:00.000Z",
+                        "2026-11-28T04:00:00.000Z",
+                        "2026-11-29T10:30:00.000Z"
+                    }
+                }));
+            }
+            if (req.RequestUri.AbsolutePath == "/api/gamelog/instance-activity")
+            {
+                // Exact Worker response shape from cloud/src/routes/eventsData.ts:4112-4118 (time in milliseconds!)
+                return Task.FromResult(JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        currentUserData = new object[]
+                        {
+                            // Session 1: midnight-crossing (23:30 prev day -> 01:00 selected day, 90 min = 5400000 ms)
+                            new
+                            {
+                                id = 101,
+                                created_at = "2026-11-29T01:00:00.000Z",
+                                type = "OnPlayerLeft",
+                                display_name = "MeSelf",
+                                location = "wrld_home_001:1001~private(usr_me)~region(jp)",
+                                user_id = "usr_me",
+                                time = 5_400_000L
+                            },
+                            // Session 2: re-entered SAME location hours later (05:00 -> 06:00, 60 min = 3600000 ms)
+                            new
+                            {
+                                id = 102,
+                                created_at = "2026-11-29T06:00:00.000Z",
+                                type = "OnPlayerLeft",
+                                display_name = "MeSelf",
+                                location = "wrld_home_001:1001~private(usr_me)~region(jp)",
+                                user_id = "usr_me",
+                                time = 3_600_000L
+                            },
+                            // Session 3: solo room (08:00 -> 08:30, 30 min = 1800000 ms)
+                            new
+                            {
+                                id = 103,
+                                created_at = "2026-11-29T08:30:00.000Z",
+                                type = "OnPlayerLeft",
+                                display_name = "MeSelf",
+                                location = "wrld_solo_002:2002~region(jp)",
+                                user_id = "usr_me",
+                                time = 1_800_000L
+                            }
+                        },
+                        detailEntries = new object[]
+                        {
+                            new object[]
+                            {
+                                "wrld_home_001:1001~private(usr_me)~region(jp)",
+                                new object[]
+                                {
+                                    new { id = 101, created_at = "2026-11-29T01:00:00.000Z", type = "OnPlayerLeft", display_name = "MeSelf", location = "wrld_home_001:1001~private(usr_me)~region(jp)", user_id = "usr_me", time = 5_400_000L },
+                                    new { id = 201, created_at = "2026-11-29T00:50:00.000Z", type = "OnPlayerLeft", display_name = "FavFriend", location = "wrld_home_001:1001~private(usr_me)~region(jp)", user_id = "usr_fav", time = 3_000_000L },
+                                    new { id = 102, created_at = "2026-11-29T06:00:00.000Z", type = "OnPlayerLeft", display_name = "MeSelf", location = "wrld_home_001:1001~private(usr_me)~region(jp)", user_id = "usr_me", time = 3_600_000L },
+                                    new { id = 202, created_at = "2026-11-29T05:40:00.000Z", type = "OnPlayerLeft", display_name = "StrangerZ", location = "wrld_home_001:1001~private(usr_me)~region(jp)", user_id = "usr_stranger", time = 2_400_000L }
+                                }
+                            },
+                            new object[]
+                            {
+                                "wrld_solo_002:2002~region(jp)",
+                                new object[]
+                                {
+                                    new { id = 103, created_at = "2026-11-29T08:30:00.000Z", type = "OnPlayerLeft", display_name = "MeSelf", location = "wrld_solo_002:2002~region(jp)", user_id = "usr_me", time = 1_800_000L }
+                                }
+                            }
+                        }
+                    }
+                }));
+            }
+            return Task.FromResult(JsonOk(new { ok = true, data = new { } }));
+        });
+
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        DateTimeOffset targetDay = new(2026, 11, 29, 12, 0, 0, TimeSpan.Zero);
+        var dates = await client.FetchInstanceActivityDatesAsync(cfg, "usr_me");
+        var fetched = await client.FetchInstanceActivityAsync(cfg, targetDay, "usr_me", "MeSelf");
+
+        // 1. Strict Worker query param contract (MUST be startDate/endDate/userId/displayName, NEVER broken start/end)
+        Assert.Contains(seenPaths, p => p.StartsWith("/api/gamelog/instance-activity/dates?userId=usr_me", StringComparison.Ordinal));
+        Assert.Contains(seenPaths, p =>
+            p.StartsWith("/api/gamelog/instance-activity?", StringComparison.Ordinal) &&
+            p.Contains("startDate=", StringComparison.Ordinal) &&
+            p.Contains("endDate=", StringComparison.Ordinal) &&
+            p.Contains("userId=usr_me", StringComparison.Ordinal) &&
+            p.Contains("displayName=MeSelf", StringComparison.Ordinal) &&
+            !p.Contains("?start=", StringComparison.Ordinal));
+        Assert.Equal(3, dates.Count);
+
+        // 2. Build view data: 3 slices + 3 split detail clusters (same location split into 2 separate sessions!)
+        var friendIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "usr_fav" };
+        var favIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "usr_fav" };
+        var (slices, details) = Batch1ImageProcessor.BuildInstanceActivityViewData(
+            fetched,
+            "usr_me",
+            "MeSelf",
+            friendIds,
+            favIds,
+            wid => wid == "wrld_home_001" ? "星穹小窝" : "静谧花海");
+
+        Assert.Equal(3, slices.Count);
+        Assert.Equal(3, details.Count);
+        Assert.Equal("星穹小窝", slices[0].WorldName);
+        Assert.Equal(5_400_000L, slices[0].EffectiveDurationMs);
+        Assert.Equal(2, details[0].UniquePlayerCount);
+        Assert.True(details[0].HasFriend);
+        Assert.Contains(details[0].Rows, r => r.UserId == "usr_fav" && r.IsFavorite && r.IsFriend);
+        Assert.Equal(2, details[1].UniquePlayerCount);
+        Assert.False(details[1].HasFriend);
+        Assert.True(details[2].IsSolo);
+
+        // 3. Midnight clamp on first slice: 01:00 UTC + 60m + 30m = 150m = 2 小时 30 分钟
+        long totalMs = Batch1ImageProcessor.ComputeInstanceActivityTotalOnlineMs(slices, targetDay, TimeZoneInfo.Utc);
+        Assert.Equal((60L + 60L + 30L) * 60_000L, totalMs);
+        Assert.Equal("2 小时 30 分钟", Batch1ImageProcessor.FormatInstanceActivityDurationZh(totalMs));
+
+        // 4. Filter logic matches Web useChartHelpers.js (solo + no-friend toggles)
+        Assert.False(Batch1ImageProcessor.IsInstanceActivityDetailFiltered(details[0], isSoloInstanceVisible: false, isNoFriendInstanceVisible: false));
+        Assert.True(Batch1ImageProcessor.IsInstanceActivityDetailFiltered(details[1], isSoloInstanceVisible: true, isNoFriendInstanceVisible: false));
+        Assert.True(Batch1ImageProcessor.IsInstanceActivityDetailFiltered(details[2], isSoloInstanceVisible: false, isNoFriendInstanceVisible: true));
+
+        // 5. Recorded-day navigation & auto-jump to latest recorded date
+        var recordedSet = new HashSet<string>(StringComparer.Ordinal) { "2026-11-25", "2026-11-28", "2026-11-29" };
+        DateTimeOffset? autoLatest = Batch1ImageProcessor.ResolveLatestRecordedDateBeforeOrOn(recordedSet, new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero), TimeZoneInfo.Utc);
+        Assert.NotNull(autoLatest);
+        Assert.Equal("2026-11-29", autoLatest!.Value.ToString("yyyy-MM-dd"));
+        DateTimeOffset? prevFrom29 = Batch1ImageProcessor.NavigateActivityRecordedDate(recordedSet, autoLatest.Value, isNext: false, localTimeZone: TimeZoneInfo.Utc);
+        Assert.Equal("2026-11-28", prevFrom29!.Value.ToString("yyyy-MM-dd"));
+        var (prevDisabledAt25, nextDisabledAt25) = Batch1ImageProcessor.ComputeActivityDateNavButtonStates(recordedSet, new DateTimeOffset(2026, 11, 25, 12, 0, 0, TimeSpan.Zero), localTimeZone: TimeZoneInfo.Utc);
+        Assert.True(prevDisabledAt25);
+        Assert.False(nextDisabledAt25);
+    }
+
+    [Fact]
+    public async Task PlayerList_WorldHydration_SelfEnrichment_Sorting_AndZeroDataGridSingleClickGuards()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "player-list-parity"));
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.test",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            CloudAuthMode = DesktopCloudAuthModes.SyncKey
+        };
+
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/gamelog/current-instance")
+            {
+                return Task.FromResult(JsonOk(new
+                {
+                    ok = true,
+                    data = new object[]
+                    {
+                        new
+                        {
+                            type = "Location",
+                            created_at = "2026-11-30T08:00:00.000Z",
+                            location = "wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c:91713~private(usr_self)~region(jp)",
+                            worldName = "崩铁小窝-愿此行，终抵群星 1.0.3-5",
+                            groupName = ""
+                        },
+                        new
+                        {
+                            type = "OnPlayerJoined",
+                            created_at = "2026-11-30T08:00:01.000Z",
+                            userId = "usr_self",
+                            displayName = "异瞳白雪喵"
+                        },
+                        new
+                        {
+                            type = "OnPlayerJoined",
+                            created_at = "2026-11-30T08:15:00.000Z",
+                            userId = "usr_friend_1",
+                            displayName = "白いバラの夜"
+                        }
+                    }
+                }));
+            }
+            return Task.FromResult(JsonOk(new { ok = true, data = new { } }));
+        });
+
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+        var (wName, loc, gName, joinedMs, players, recentlyLeft) = await client.FetchCurrentInstancePlayersAsync(cfg);
+
+        Assert.Equal("崩铁小窝-愿此行，终抵群星 1.0.3-5", wName);
+        Assert.Contains("wrld_5036fe9b-ebcc-4bfd-81a0-e5611c921a4c", loc);
+        Assert.True(joinedMs > 0);
+        Assert.Equal(2, players.Count);
+        Assert.Empty(recentlyLeft);
+        Assert.All(players, p => Assert.True(p.JoinedAtUtcMs > 0));
+
+        // 2. Sorting & icon weight parity (Web columns.jsx)
+        var pSelf = new InstancePlayerItem
+        {
+            UserId = "usr_self",
+            DisplayName = "异瞳白雪喵",
+            JoinedAtUtcMs = 1000,
+            IsSelf = true,
+            TrustRank = "Trusted",
+            TrustColorHex = "#8143E6",
+            PlatformRaw = "standalonewindows",
+            PlatformText = "PC"
+        };
+        pSelf.SetBioLinks(new[] { "https://github.com/vrcx" });
+        var pFriend = new InstancePlayerItem
+        {
+            UserId = "usr_friend_1",
+            DisplayName = "白いバラの夜",
+            JoinedAtUtcMs = 2000,
+            IsFriend = true,
+            IsFavorite = true,
+            TrustRank = "Known",
+            TrustColorHex = "#FF7B42",
+            PlatformRaw = "android",
+            PlatformText = "Quest"
+        };
+        Assert.True(pSelf.HasBioLinks);
+        Assert.Equal("信任用户", pSelf.TrustRankZh);
+        Assert.True(pSelf.IsPcPlatform);
+        Assert.True(pFriend.IsAndroidPlatform);
+        Assert.True(Batch1ImageProcessor.ComputePlayerIconWeight(pFriend) > Batch1ImageProcessor.ComputePlayerIconWeight(pSelf));
+
+        var byRankDesc = Batch1ImageProcessor.SortInstancePlayers(new[] { pFriend, pSelf }, "rank", descending: true);
+        Assert.Equal("usr_self", byRankDesc[0].UserId);
+        var byIconDesc = Batch1ImageProcessor.SortInstancePlayers(new[] { pSelf, pFriend }, "icon", descending: true);
+        Assert.Equal("usr_friend_1", byIconDesc[0].UserId);
+        var byTimerDesc = Batch1ImageProcessor.SortInstancePlayers(new[] { pFriend, pSelf }, "timer", descending: true);
+        Assert.Equal("usr_self", byTimerDesc[0].UserId); // Joined earlier (1000 < 2000) => longer stay => first when descending
+        var byTimerAsc = Batch1ImageProcessor.SortInstancePlayers(new[] { pSelf, pFriend }, "timer", descending: false);
+        Assert.Equal("usr_friend_1", byTimerAsc[0].UserId);
+
+        // 3. Static XAML source guards: ZERO PlayerListGrid DataGrid / DoubleTapped; 1:1 single-click row + Platform before Language + InstanceDetailTimelineChart
+        string desktopRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "VRCX.Desktop"));
+        string coreSocialXaml = File.ReadAllText(Path.Combine(desktopRoot, "Views", "Pages", "CoreSocialPagesView.axaml"));
+        Assert.DoesNotContain("PlayerListGrid", coreSocialXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("OnPlayerGridDoubleTapped", coreSocialXaml, StringComparison.Ordinal);
+        Assert.Contains("OnPlayerRowPointerPressed", coreSocialXaml, StringComparison.Ordinal);
+        Assert.Contains("OnPlayerListWorldThumbClick", coreSocialXaml, StringComparison.Ordinal);
+        int iconHeaderIdx = coreSocialXaml.IndexOf("Text=\"图标\"", StringComparison.Ordinal);
+        int platformHeaderIdx = coreSocialXaml.IndexOf("Text=\"平台\"", StringComparison.Ordinal);
+        int langHeaderIdx = coreSocialXaml.IndexOf("Text=\"语言\"", StringComparison.Ordinal);
+        Assert.True(iconHeaderIdx > 0 && platformHeaderIdx > iconHeaderIdx && langHeaderIdx > platformHeaderIdx,
+            "PlayerList columns must match Web columns.jsx order: 图标 -> 平台 -> 语言");
+
+        string analyticsXaml = File.ReadAllText(Path.Combine(desktopRoot, "Views", "Pages", "AnalyticsToolsSettingsView.axaml"));
+        Assert.Contains("InstanceDetailTimelineChart", analyticsXaml, StringComparison.Ordinal);
+        Assert.Contains("ActivityCalendarCells", analyticsXaml, StringComparison.Ordinal);
+        Assert.Contains("InstanceActivityBarWidth", analyticsXaml, StringComparison.Ordinal);
+        Assert.Contains("Classes=\"cal-day-btn\"", analyticsXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("当日暂无世界活动时间轴记录", analyticsXaml, StringComparison.Ordinal);
+        Assert.Contains("AdaptiveHexToBrushConverter", coreSocialXaml, StringComparison.Ordinal);
+        Assert.Contains("BadgePlatformAndroidBrush", coreSocialXaml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void InstanceActivity_StrictWeakOrder32Players_NonUtcDualMidnightClamp_EmptyDates_AndLocationFilter()
+    {
+        // 1. 32 players with 1.5s staggered joins & reverse display names MUST NEVER throw ArgumentException under .NET IntroSort
+        DateTimeOffset baseTime = new(2026, 11, 29, 10, 0, 0, TimeSpan.Zero);
+        var rows32 = new List<InstanceActivityPlayerRow>();
+        for (int i = 0; i < 32; i++)
+        {
+            rows32.Add(new InstanceActivityPlayerRow
+            {
+                Id = i + 1,
+                Location = "wrld_party:1234~region(jp)",
+                UserId = $"usr_p_{i:00}",
+                DisplayName = $"Player_{32 - i:00}",
+                JoinTime = baseTime.AddMilliseconds(i * 1500),
+                LeaveTime = baseTime.AddMinutes(30 - (i % 5)),
+                DurationMs = 1_500_000L
+            });
+        }
+        var ex = Record.Exception(() => Batch1ImageProcessor.SortClusterPlayersWithThreeSecondStaircase(rows32));
+        Assert.Null(ex);
+        Assert.Equal(32, rows32.Count);
+        // Within first 3s bucket (i=0: 0ms leave +30m, i=1: 1500ms leave +29m), shorter leaveTime comes first (Web staircase order)
+        Assert.Equal("usr_p_01", rows32[0].UserId);
+        Assert.Equal("usr_p_00", rows32[1].UserId);
+
+        // 2. Non-UTC (+08:00) dual-end midnight clamp: slice crossing both 00:00 and 24:00 local must clamp strictly to 24h
+        var utcPlus8 = TimeZoneInfo.CreateCustomTimeZone("TestUTC+8", TimeSpan.FromHours(8), "UTC+8", "UTC+8");
+        DateTimeOffset localDay = new(2026, 11, 29, 4, 0, 0, TimeSpan.Zero); // 2026-11-29 12:00 UTC+8
+        var slices = new List<ActivitySliceItem>
+        {
+            // 2026-11-28 23:00+08 -> 2026-11-29 01:30+08 (only 90 min inside 11-29!)
+            new()
+            {
+                StartTime = new DateTimeOffset(2026, 11, 28, 15, 0, 0, TimeSpan.Zero),
+                EndTime = new DateTimeOffset(2026, 11, 28, 17, 30, 0, TimeSpan.Zero),
+                DurationMs = 150 * 60_000L
+            },
+            // 2026-11-29 23:00+08 -> 2026-11-30 02:00+08 (only 60 min inside 11-29!)
+            new()
+            {
+                StartTime = new DateTimeOffset(2026, 11, 29, 15, 0, 0, TimeSpan.Zero),
+                EndTime = new DateTimeOffset(2026, 11, 29, 18, 0, 0, TimeSpan.Zero),
+                DurationMs = 180 * 60_000L
+            }
+        };
+        long clampedMs = Batch1ImageProcessor.ComputeInstanceActivityTotalOnlineMs(slices, localDay, utcPlus8);
+        Assert.Equal((90L + 60L) * 60_000L, clampedMs);
+
+        // 3. Confirmed empty recorded dates MUST disable prev/next buttons and every calendar cell
+        var emptySet = new HashSet<string>(StringComparer.Ordinal);
+        var (prevDis, nextDis) = Batch1ImageProcessor.ComputeActivityDateNavButtonStates(emptySet, localDay, hasConfirmedEmptyDates: true, utcPlus8);
+        Assert.True(prevDis);
+        Assert.True(nextDis);
+        Assert.Null(Batch1ImageProcessor.NavigateActivityRecordedDate(emptySet, localDay, isNext: false, hasConfirmedEmptyDates: true, utcPlus8));
+        var calCells = Batch1ImageProcessor.BuildActivityCalendarCells(2026, 11, emptySet, "2026-11-29", hasConfirmedEmptyDates: true);
+        Assert.All(calCells.Where(c => !c.IsPlaceholder), c => Assert.False(c.IsEnabled));
+
+        // 4. Orphan location in detailEntries (not in currentUserData) MUST be excluded; bridged re-entry matches SessionKey
+        var fetch = new InstanceActivityFetchResult();
+        string locVisited = "wrld_vis:111~region(jp)";
+        string locOrphan = "wrld_orphan:999~region(us)";
+        fetch.CurrentUserRows.Add(new InstanceActivityPlayerRow { Id = 1, Location = locVisited, UserId = "usr_me", DisplayName = "Me", JoinTime = baseTime, LeaveTime = baseTime.AddMinutes(30), DurationMs = 1_800_000 });
+        fetch.CurrentUserRows.Add(new InstanceActivityPlayerRow { Id = 2, Location = locVisited, UserId = "usr_me", DisplayName = "Me", JoinTime = baseTime.AddMinutes(40), LeaveTime = baseTime.AddMinutes(70), DurationMs = 1_800_000 });
+        fetch.DetailByLocation[locVisited] = new List<InstanceActivityPlayerRow>
+        {
+            new() { Id = 1, Location = locVisited, UserId = "usr_me", DisplayName = "Me", JoinTime = baseTime, LeaveTime = baseTime.AddMinutes(30), DurationMs = 1_800_000 },
+            new() { Id = 9, Location = locVisited, UserId = "usr_afk", DisplayName = "AfkBridge", JoinTime = baseTime.AddMinutes(5), LeaveTime = baseTime.AddMinutes(65), DurationMs = 3_600_000 },
+            new() { Id = 2, Location = locVisited, UserId = "usr_me", DisplayName = "Me", JoinTime = baseTime.AddMinutes(40), LeaveTime = baseTime.AddMinutes(70), DurationMs = 1_800_000 }
+        };
+        fetch.DetailByLocation[locOrphan] = new List<InstanceActivityPlayerRow>
+        {
+            new() { Id = 88, Location = locOrphan, UserId = "usr_other", DisplayName = "Other", JoinTime = baseTime, LeaveTime = baseTime.AddMinutes(20), DurationMs = 1_200_000 }
+        };
+        var (builtSlices, builtDetails) = Batch1ImageProcessor.BuildInstanceActivityViewData(
+            fetch, "usr_me", "Me", new HashSet<string>(), new HashSet<string>());
+        Assert.Single(builtDetails); // orphan filtered out; bridged cluster kept as 1 spanning session
+        Assert.Equal(locVisited, builtDetails[0].Location);
+        Assert.Equal(baseTime, builtDetails[0].StartTime);
+        Assert.Equal(baseTime.AddMinutes(70), builtDetails[0].EndTime);
+        Assert.Equal(builtDetails[0].SessionKey, builtSlices[0].SessionKey);
+        Assert.Equal(builtDetails[0].SessionKey, builtSlices[1].SessionKey);
+    }
+
+    [Fact]
+    public async Task PlayerList_EndToEndLoadPlayerList_WorldSwitchClearsStale_LogoutNoGhost_AndOfflinePlatformFallback()
+    {
+        // 1. Platform helper & InstancePlayerItem property notifications
+        Assert.Equal("android", Batch1ImageProcessor.ResolveActiveInstancePlatformRaw("offline", "android"));
+        Assert.Equal("standalonewindows", Batch1ImageProcessor.ResolveActiveInstancePlatformRaw("web", "standalonewindows"));
+        Assert.Equal(string.Empty, Batch1ImageProcessor.ResolveActiveInstancePlatformRaw("offline", "web"));
+
+        var notified = new List<string>();
+        var probeItem = new InstancePlayerItem();
+        probeItem.PropertyChanged += (_, e) => { if (!string.IsNullOrEmpty(e.PropertyName)) notified.Add(e.PropertyName); };
+        probeItem.IsFriend = true;
+        probeItem.PlatformText = "Quest";
+        Assert.Contains(nameof(InstancePlayerItem.RelationIconText), notified);
+        Assert.Contains(nameof(InstancePlayerItem.IsAndroidPlatform), notified);
+
+        // 2. Real MainViewModel.LoadPlayerListAsync end-to-end driven via StubHttpMessageHandler
+        string dir = Path.Combine(_tempDir, "playerlist-e2e");
+        var store = new DesktopConfigStore(dir);
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.test",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            CloudAuthMode = DesktopCloudAuthModes.SyncKey,
+            LocalDirectVrcApi = false
+        };
+        store.SaveConfig(cfg);
+
+        int phase = 1; // 1 = World A populated; 2 = World B (world fetch 404); 3 = Left room (empty + user offline)
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            string path = req.RequestUri!.AbsolutePath;
+            if (path == "/api/gamelog/current-instance")
+            {
+                if (phase == 1)
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new object[]
+                        {
+                            new { type = "Location", created_at = "2026-11-30T08:00:00.000Z", location = "wrld_aaaa_1111:1001~private(usr_self)~region(jp)", worldName = "World Alpha" },
+                            new { type = "OnPlayerJoined", created_at = "2026-11-30T08:00:01.000Z", userId = "usr_self", displayName = "异瞳白雪喵" },
+                            new { type = "OnPlayerJoined", created_at = "2026-11-30T08:01:00.000Z", userId = "usr_left_ghost", displayName = "AlreadyLeft" },
+                            // Asymmetric OnPlayerLeft missing userId -> MUST remove usr_left_ghost by displayName!
+                            new { type = "OnPlayerLeft", created_at = DateTimeOffset.UtcNow.AddSeconds(-10).ToString("O"), userId = "", displayName = "AlreadyLeft" },
+                            new { type = "OnPlayerJoined", created_at = "2026-11-30T08:02:00.000Z", userId = "usr_stranger_x", displayName = "StrangerX" }
+                        }
+                    });
+                }
+                if (phase == 2)
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new object[]
+                        {
+                            new { type = "Location", created_at = "2026-11-30T09:00:00.000Z", location = "wrld_bbbb_2222:2002~region(us)", worldName = "World Beta" },
+                            new { type = "OnPlayerJoined", created_at = "2026-11-30T09:00:01.000Z", userId = "usr_self", displayName = "异瞳白雪喵" }
+                        }
+                    });
+                }
+                return JsonOk(new { ok = true, data = Array.Empty<object>() });
+            }
+
+            if (path == "/api/vrc/execute")
+            {
+                string body = req.Content != null ? await req.Content.ReadAsStringAsync().ConfigureAwait(false) : string.Empty;
+                JObject reqJson = JObject.Parse(body);
+                string url = reqJson.Value<string>("url") ?? string.Empty;
+                if (url.EndsWith("/auth/user", StringComparison.OrdinalIgnoreCase))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            data = JsonConvert.SerializeObject(new
+                            {
+                                id = "usr_self",
+                                displayName = "异瞳白雪喵",
+                                status = "active",
+                                statusDescription = "实测在线状态",
+                                tags = new[] { "system_trust_veteran", "language_zho" },
+                                platform = phase == 3 ? "offline" : "standalonewindows",
+                                last_platform = "standalonewindows",
+                                location = phase == 3 ? "offline" : "wrld_aaaa_1111:1001~private(usr_self)~region(jp)"
+                            })
+                        }
+                    });
+                }
+                if (url.Contains("worlds/wrld_aaaa_1111", StringComparison.OrdinalIgnoreCase))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            data = JsonConvert.SerializeObject(new
+                            {
+                                id = "wrld_aaaa_1111",
+                                name = "World Alpha Full",
+                                authorId = "usr_author_a",
+                                authorName = "AuthorAlpha",
+                                description = "Alpha Desc",
+                                releaseStatus = "public",
+                                recommendedCapacity = 16,
+                                capacity = 32,
+                                created_at = "2026-08-01T00:00:00.000Z",
+                                updated_at = "2026-11-20T00:00:00.000Z",
+                                tags = new[] { "author_tag_test" },
+                                unityPackages = new[] { new { platform = "standalonewindows" }, new { platform = "android" } }
+                            })
+                        }
+                    });
+                }
+                if (url.Contains("worlds/wrld_bbbb_2222", StringComparison.OrdinalIgnoreCase))
+                {
+                    return JsonOk(new { ok = true, data = new { status = 404, data = "{\"error\":{\"message\":\"Not Found\"}}" } });
+                }
+                if (url.Contains("users/usr_stranger_x", StringComparison.OrdinalIgnoreCase))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            data = JsonConvert.SerializeObject(new
+                            {
+                                id = "usr_stranger_x",
+                                displayName = "StrangerX",
+                                status = "active",
+                                statusDescription = "陌生人状态",
+                                tags = new[] { "system_trust_known", "language_eng" },
+                                platform = "offline",
+                                last_platform = "android"
+                            })
+                        }
+                    });
+                }
+            }
+            return JsonOk(new { ok = true, data = new { } });
+        });
+
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        // Phase 1: World A populated, asymmetric OnPlayerLeft missing userId removed, RecentlyLeftUserIds recorded,
+        // CurrentUser parsed with real Trusted rank & Platform unpolluted by last_platform, stranger offline platform falls back cleanly.
+        var (wNameA, locA, _, joinedMsA, playersA, recentlyLeftA) = await client.FetchCurrentInstancePlayersAsync(cfg);
+        Assert.Equal("World Alpha", wNameA);
+        Assert.Contains("wrld_aaaa_1111", locA);
+        Assert.True(joinedMsA > 0);
+        Assert.Equal(2, playersA.Count); // AlreadyLeft removed even though OnPlayerLeft lacked userId!
+        Assert.DoesNotContain(playersA, p => p.UserId == "usr_left_ghost");
+        Assert.Contains("usr_left_ghost", recentlyLeftA);
+
+        CurrentUserProfile? curUserA = await client.FetchCurrentVrchatUserAsync(cfg);
+        Assert.NotNull(curUserA);
+        Assert.Equal("Trusted", curUserA!.TrustRank);
+        Assert.Equal("实测在线状态", curUserA.StatusDescription);
+        Assert.Equal("standalonewindows", curUserA.Platform);
+        Assert.Equal("ZHO", curUserA.LanguagesLabel);
+
+        var (worldOkA, _, worldA) = await client.FetchWorldFullAsync(cfg, "wrld_aaaa_1111", locA);
+        Assert.True(worldOkA);
+        Assert.NotNull(worldA);
+        Assert.Equal("World Alpha Full", worldA!.Name);
+        Assert.Equal("AuthorAlpha", worldA.AuthorName);
+        Assert.Equal(16, worldA.RecommendedCapacity);
+        Assert.Equal(32, worldA.Capacity);
+
+        JObject? strangerJson = await client.FetchUserPublicProfileAsync(cfg, "usr_stranger_x");
+        Assert.NotNull(strangerJson);
+        FriendItem strangerParsed = CloudWorkerClient.ParseFriendObject(strangerJson!);
+        Assert.Equal("android", Batch1ImageProcessor.ResolveActiveInstancePlatformRaw(strangerParsed.Platform, strangerParsed.LastPlatform));
+        Assert.Equal("User", strangerParsed.TrustRank);
+
+        // Phase 2: Switch to World B whose detail returns 404
+        phase = 2;
+        var (wNameB, locB, _, _, playersB, _) = await client.FetchCurrentInstancePlayersAsync(cfg);
+        Assert.Equal("World Beta", wNameB);
+        Assert.Contains("wrld_bbbb_2222", locB);
+        Assert.Single(playersB);
+        var (worldOkB, _, worldB) = await client.FetchWorldFullAsync(cfg, "wrld_bbbb_2222", locB);
+        Assert.False(worldOkB);
+        Assert.Null(worldB);
+
+        // Phase 3: Quit VRChat -> empty snapshot + offline CurrentUser (Platform stays "offline", NEVER polluted by last_platform!)
+        phase = 3;
+        var (_, locC, _, _, playersC, _) = await client.FetchCurrentInstancePlayersAsync(cfg);
+        Assert.Equal(string.Empty, locC);
+        Assert.Empty(playersC);
+        CurrentUserProfile? curUserOffline = await client.FetchCurrentVrchatUserAsync(cfg);
+        Assert.NotNull(curUserOffline);
+        Assert.Equal("offline", curUserOffline!.Location);
+        Assert.Equal("offline", curUserOffline.Platform);
+    }
+
     private static HttpResponseMessage JsonOk(object obj) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(JsonConvert.SerializeObject(obj), Encoding.UTF8, "application/json")

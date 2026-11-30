@@ -10,6 +10,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Newtonsoft.Json;
 using VRCX.Desktop.Models;
+using VRCX.Desktop.Shared;
 
 namespace VRCX.Desktop.Services;
 
@@ -1876,4 +1877,526 @@ public static partial class Batch1ImageProcessor
 
     public static bool IsUnredeemableInventoryBundleError(string? message) =>
         IsUnredeemableBundleTemplateError(message) || IsAlreadyConsumedBundleError(message);
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 1:1 Web Instance Activity (`useInstanceActivityData` / `useActivityDataProcessor` / `useDateNavigation`)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    public static DateTimeOffset CreateLocalDateNoon(int year, int month, int day, TimeZoneInfo? localTimeZone = null)
+    {
+        TimeZoneInfo tz = localTimeZone ?? TimeZoneInfo.Local;
+        DateTime localNoon = new DateTime(year, month, day, 12, 0, 0, DateTimeKind.Unspecified);
+        return new DateTimeOffset(localNoon, tz.GetUtcOffset(localNoon));
+    }
+
+    public static (DateTimeOffset Midnight, DateTimeOffset NextMidnight) GetLocalDayBounds(
+        DateTimeOffset selectedDate,
+        TimeZoneInfo? localTimeZone = null)
+    {
+        TimeZoneInfo tz = localTimeZone ?? TimeZoneInfo.Local;
+        DateTimeOffset local = TimeZoneInfo.ConvertTime(selectedDate, tz);
+        DateTime startLocal = new DateTime(local.Year, local.Month, local.Day, 0, 0, 0, DateTimeKind.Unspecified);
+        DateTime endLocal = startLocal.AddDays(1);
+        return (
+            new DateTimeOffset(startLocal, tz.GetUtcOffset(startLocal)),
+            new DateTimeOffset(endLocal, tz.GetUtcOffset(endLocal)));
+    }
+
+    public static long ComputeInstanceActivityTotalOnlineMs(
+        IReadOnlyList<ActivitySliceItem> slices,
+        DateTimeOffset selectedLocalDate,
+        TimeZoneInfo? localTimeZone = null)
+    {
+        if (slices == null || slices.Count == 0) return 0;
+        var (midnight, nextMidnight) = GetLocalDayBounds(selectedLocalDate, localTimeZone);
+        long totalMs = 0;
+        for (int i = 0; i < slices.Count; i++)
+        {
+            ActivitySliceItem item = slices[i];
+            DateTimeOffset effStart = item.StartTime < midnight ? midnight : item.StartTime;
+            DateTimeOffset effEnd = item.EndTime > nextMidnight ? nextMidnight : item.EndTime;
+            if (effEnd > effStart)
+            {
+                totalMs += (long)(effEnd - effStart).TotalMilliseconds;
+            }
+        }
+        return Math.Max(0, totalMs);
+    }
+
+    public static string FormatInstanceActivityDurationZh(long durationMs)
+    {
+        if (durationMs <= 0) return "0 分钟";
+        long totalSeconds = durationMs / 1000L;
+        if (totalSeconds < 60)
+        {
+            return $"{Math.Max(1, totalSeconds)} 秒";
+        }
+        long hours = totalSeconds / 3600L;
+        long minutes = (totalSeconds % 3600L) / 60L;
+        long seconds = totalSeconds % 60L;
+        if (hours > 0)
+        {
+            return minutes > 0 ? $"{hours} 小时 {minutes} 分钟" : $"{hours} 小时";
+        }
+        return seconds > 0 && minutes < 10 ? $"{minutes} 分钟 {seconds} 秒" : $"{minutes} 分钟";
+    }
+
+    /// <summary>
+    /// Strict weak-order two-pass 3-second staircase sort 1:1 matching Web `useInstanceActivityData.js:57-61`
+    /// without violating .NET IntroSort transitivity (prevents `ArgumentException` crashes in 16+ player rooms).
+    /// </summary>
+    public static void SortClusterPlayersWithThreeSecondStaircase(List<InstanceActivityPlayerRow> cluster)
+    {
+        if (cluster == null || cluster.Count <= 1) return;
+
+        // Pass 1: strict total-order sort by JoinTime -> LeaveTime -> DisplayName
+        cluster.Sort((a, b) =>
+        {
+            int cmp = a.JoinTime.CompareTo(b.JoinTime);
+            if (cmp != 0) return cmp;
+            cmp = a.LeaveTime.CompareTo(b.LeaveTime);
+            if (cmp != 0) return cmp;
+            return string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
+        });
+
+        // Pass 2: partition into contiguous buckets anchored at bucket-head JoinTime (< 3000ms)
+        // and sort each bucket strictly by LeaveTime ascending (Web staircase tie-break), then DisplayName.
+        int start = 0;
+        while (start < cluster.Count)
+        {
+            DateTimeOffset anchorJoin = cluster[start].JoinTime;
+            int end = start + 1;
+            while (end < cluster.Count && (cluster[end].JoinTime - anchorJoin).TotalMilliseconds < 3000.0)
+            {
+                end++;
+            }
+            if (end - start > 1)
+            {
+                cluster.Sort(start, end - start, Comparer<InstanceActivityPlayerRow>.Create((a, b) =>
+                {
+                    int cmp = a.LeaveTime.CompareTo(b.LeaveTime);
+                    if (cmp != 0) return cmp;
+                    return string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
+                }));
+            }
+            start = end;
+        }
+    }
+
+    /// <summary>
+    /// 1:1 port of Web `useInstanceActivityData.js` `handleSplitActivityDetailData`:
+    /// filters DetailByLocation by visited locations, splits overlapping session clusters, tags friend/favorite markers,
+    /// applies strict weak-order 3s staircase sort, and aligns SessionKeys across bridged re-entries.
+    /// </summary>
+    public static (List<ActivitySliceItem> Slices, List<InstanceActivityDetailGroup> DetailGroups) BuildInstanceActivityViewData(
+        InstanceActivityFetchResult fetchResult,
+        string? currentUserId,
+        string? currentDisplayName,
+        IReadOnlySet<string> friendUserIds,
+        IReadOnlySet<string> favoriteFriendIds,
+        Func<string, string>? resolveWorldName = null)
+    {
+        string cleanUid = (currentUserId ?? string.Empty).Trim();
+        string cleanName = (currentDisplayName ?? string.Empty).Trim();
+        var detailGroups = new List<InstanceActivityDetailGroup>();
+
+        bool IsSelfRow(InstanceActivityPlayerRow r)
+        {
+            if (!string.IsNullOrEmpty(cleanUid) && !string.IsNullOrWhiteSpace(r.UserId))
+            {
+                return string.Equals(r.UserId.Trim(), cleanUid, StringComparison.OrdinalIgnoreCase);
+            }
+            if (!string.IsNullOrEmpty(cleanName) && !string.IsNullOrWhiteSpace(r.DisplayName))
+            {
+                return string.Equals(r.DisplayName.Trim(), cleanName, StringComparison.OrdinalIgnoreCase);
+            }
+            return false;
+        }
+
+        string ResolveTitle(string location)
+        {
+            var parsed = VrchatLocationParser.ParseLocation(location);
+            string wid = parsed.WorldId ?? string.Empty;
+            if (resolveWorldName != null && !string.IsNullOrWhiteSpace(wid))
+            {
+                string resolved = resolveWorldName(wid);
+                if (!string.IsNullOrWhiteSpace(resolved)) return resolved.Trim();
+            }
+            return !string.IsNullOrWhiteSpace(wid) ? wid : location;
+        }
+
+        // 1:1 Web useInstanceActivityData.js:64-71: when currentUserData exists, filter detailMap to locations user actually visited
+        HashSet<string>? visitedLocations = fetchResult.CurrentUserRows.Count > 0
+            ? new HashSet<string>(
+                fetchResult.CurrentUserRows
+                    .Select(r => (r.Location ?? string.Empty).Trim())
+                    .Where(loc => !string.IsNullOrWhiteSpace(loc)),
+                StringComparer.Ordinal)
+            : null;
+
+        // Build split session clusters per location (overlapping [JoinTime, LeaveTime] connected components)
+        foreach (KeyValuePair<string, List<InstanceActivityPlayerRow>> kv in fetchResult.DetailByLocation)
+        {
+            string loc = (kv.Key ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(loc) || kv.Value.Count == 0) continue;
+            if (visitedLocations != null && !visitedLocations.Contains(loc)) continue;
+
+            var rows = kv.Value
+                .Select(r => new InstanceActivityPlayerRow
+                {
+                    Id = r.Id,
+                    Location = string.IsNullOrWhiteSpace(r.Location) ? loc : r.Location,
+                    UserId = r.UserId,
+                    DisplayName = string.IsNullOrWhiteSpace(r.DisplayName) ? r.UserId : r.DisplayName,
+                    JoinTime = r.JoinTime,
+                    LeaveTime = r.LeaveTime >= r.JoinTime ? r.LeaveTime : r.JoinTime.AddSeconds(1),
+                    DurationMs = Math.Max(1000L, r.DurationMs > 0 ? r.DurationMs : (long)(r.LeaveTime - r.JoinTime).TotalMilliseconds),
+                    IsFriend = !string.IsNullOrWhiteSpace(r.UserId) && friendUserIds.Contains(r.UserId) && !IsSelfRow(r),
+                    IsFavorite = !string.IsNullOrWhiteSpace(r.UserId) && favoriteFriendIds.Contains(r.UserId) && !IsSelfRow(r),
+                    CreatedAtIso = r.CreatedAtIso
+                })
+                .OrderBy(r => r.JoinTime)
+                .ThenBy(r => r.LeaveTime)
+                .ToList();
+
+            var clusters = new List<List<InstanceActivityPlayerRow>>();
+            var currentCluster = new List<InstanceActivityPlayerRow>();
+            DateTimeOffset maxLeave = DateTimeOffset.MinValue;
+
+            foreach (InstanceActivityPlayerRow row in rows)
+            {
+                if (currentCluster.Count == 0)
+                {
+                    currentCluster.Add(row);
+                    maxLeave = row.LeaveTime;
+                }
+                else if (row.JoinTime <= maxLeave.AddSeconds(2))
+                {
+                    currentCluster.Add(row);
+                    if (row.LeaveTime > maxLeave) maxLeave = row.LeaveTime;
+                }
+                else
+                {
+                    clusters.Add(currentCluster);
+                    currentCluster = new List<InstanceActivityPlayerRow> { row };
+                    maxLeave = row.LeaveTime;
+                }
+            }
+            if (currentCluster.Count > 0) clusters.Add(currentCluster);
+
+            var parsedLoc = VrchatLocationParser.ParseLocation(loc);
+            string worldId = parsedLoc.WorldId ?? string.Empty;
+            string worldName = ResolveTitle(loc);
+
+            foreach (List<InstanceActivityPlayerRow> cluster in clusters)
+            {
+                SortClusterPlayersWithThreeSecondStaircase(cluster);
+
+                // Cover all self entries inside the cluster (handles bridged re-entry when an AFK player stays between visits)
+                var selfEntries = cluster.Where(IsSelfRow).ToList();
+                DateTimeOffset startTime = selfEntries.Count > 0 ? selfEntries.Min(x => x.JoinTime) : cluster.Min(x => x.JoinTime);
+                DateTimeOffset endTime = selfEntries.Count > 0 ? selfEntries.Max(x => x.LeaveTime) : cluster.Max(x => x.LeaveTime);
+                if (endTime <= startTime) endTime = startTime.AddSeconds(1);
+
+                var uniqueKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                bool hasFriend = false;
+                foreach (InstanceActivityPlayerRow item in cluster)
+                {
+                    string key = !string.IsNullOrWhiteSpace(item.UserId) ? item.UserId : item.DisplayName;
+                    if (!string.IsNullOrWhiteSpace(key)) uniqueKeys.Add(key);
+                    if (item.IsFriend || item.IsFavorite) hasFriend = true;
+                }
+
+                string sessionKey = $"{loc}|{startTime.ToUnixTimeMilliseconds()}";
+                detailGroups.Add(new InstanceActivityDetailGroup
+                {
+                    SessionKey = sessionKey,
+                    Location = loc,
+                    WorldId = worldId,
+                    WorldName = worldName,
+                    StartTime = startTime,
+                    EndTime = endTime,
+                    Rows = cluster,
+                    UniquePlayerCount = Math.Max(1, uniqueKeys.Count),
+                    HasFriend = hasFriend
+                });
+            }
+        }
+
+        detailGroups.Sort((a, b) => a.StartTime.CompareTo(b.StartTime));
+
+        // Build currentUser slices in chronological order
+        var slices = new List<ActivitySliceItem>();
+        var orderedSelfRows = fetchResult.CurrentUserRows
+            .Where(r => !string.IsNullOrWhiteSpace(r.Location))
+            .OrderBy(r => r.JoinTime)
+            .ThenBy(r => r.LeaveTime)
+            .ToList();
+
+        foreach (InstanceActivityPlayerRow selfRow in orderedSelfRows)
+        {
+            var parsed = VrchatLocationParser.ParseLocation(selfRow.Location);
+            string wid = parsed.WorldId ?? string.Empty;
+            DateTimeOffset selfEnd = selfRow.LeaveTime >= selfRow.JoinTime ? selfRow.LeaveTime : selfRow.JoinTime.AddSeconds(1);
+
+            // Match by overlapping [StartTime, EndTime] window (with 5s tolerance) so bridged re-entries match their detail cluster cleanly
+            InstanceActivityDetailGroup? matchedDetail = detailGroups.FirstOrDefault(g =>
+                string.Equals(g.Location, selfRow.Location, StringComparison.Ordinal) &&
+                selfRow.JoinTime <= g.EndTime.AddSeconds(5) &&
+                selfEnd >= g.StartTime.AddSeconds(-5));
+
+            slices.Add(new ActivitySliceItem
+            {
+                Id = selfRow.Id,
+                WorldId = wid,
+                WorldName = ResolveTitle(selfRow.Location),
+                Location = selfRow.Location,
+                StartTime = selfRow.JoinTime,
+                EndTime = selfEnd,
+                DurationMs = Math.Max(1000L, selfRow.DurationMs),
+                SessionKey = matchedDetail?.SessionKey ?? $"{selfRow.Location}|{selfRow.JoinTime.ToUnixTimeMilliseconds()}"
+            });
+        }
+
+        // Fallback: if backend returned detailGroups but currentUserData was empty (e.g. userId mismatch),
+        // synthesize slices from detailGroups so the user still sees their recorded activity cleanly.
+        if (slices.Count == 0 && detailGroups.Count > 0)
+        {
+            foreach (InstanceActivityDetailGroup g in detailGroups)
+            {
+                slices.Add(new ActivitySliceItem
+                {
+                    WorldId = g.WorldId,
+                    WorldName = g.WorldName,
+                    Location = g.Location,
+                    StartTime = g.StartTime,
+                    EndTime = g.EndTime,
+                    DurationMs = Math.Max(1000L, (long)(g.EndTime - g.StartTime).TotalMilliseconds),
+                    SessionKey = g.SessionKey
+                });
+            }
+        }
+
+        return (slices, detailGroups);
+    }
+
+    public static bool IsInstanceActivityDetailFiltered(
+        InstanceActivityDetailGroup? group,
+        bool isSoloInstanceVisible,
+        bool isNoFriendInstanceVisible)
+    {
+        if (group == null) return false;
+        if (!isSoloInstanceVisible && group.IsSolo) return true;
+        if (!isNoFriendInstanceVisible && !group.IsSolo && !group.HasFriend) return true;
+        return false;
+    }
+
+    public static DateTimeOffset? ResolveLatestRecordedDateBeforeOrOn(
+        IReadOnlyCollection<string> recordedDateKeys,
+        DateTimeOffset todayLocal,
+        TimeZoneInfo? localTimeZone = null)
+    {
+        if (recordedDateKeys == null || recordedDateKeys.Count == 0) return null;
+        TimeZoneInfo tz = localTimeZone ?? TimeZoneInfo.Local;
+        string todayKey = TimeZoneInfo.ConvertTime(todayLocal, tz).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string? latest = recordedDateKeys
+            .Where(d => !string.IsNullOrWhiteSpace(d) && string.CompareOrdinal(d, todayKey) <= 0)
+            .OrderBy(d => d, StringComparer.Ordinal)
+            .LastOrDefault();
+        if (string.IsNullOrWhiteSpace(latest)) return null;
+        if (DateTime.TryParseExact(latest, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime dt))
+        {
+            return CreateLocalDateNoon(dt.Year, dt.Month, dt.Day, tz);
+        }
+        return null;
+    }
+
+    public static (bool PrevDisabled, bool NextDisabled) ComputeActivityDateNavButtonStates(
+        IReadOnlyCollection<string> recordedDateKeys,
+        DateTimeOffset selectedLocalDate,
+        bool hasConfirmedEmptyDates = false,
+        TimeZoneInfo? localTimeZone = null)
+    {
+        TimeZoneInfo tz = localTimeZone ?? TimeZoneInfo.Local;
+        DateTimeOffset localSelected = TimeZoneInfo.ConvertTime(selectedLocalDate, tz);
+        if (recordedDateKeys == null || recordedDateKeys.Count == 0)
+        {
+            if (hasConfirmedEmptyDates) return (true, true);
+            DateTime todayDate = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, tz).Date;
+            return (false, localSelected.Date >= todayDate);
+        }
+        var sortedDesc = recordedDateKeys
+            .Where(d => !string.IsNullOrWhiteSpace(d))
+            .Distinct(StringComparer.Ordinal)
+            .OrderByDescending(d => d, StringComparer.Ordinal)
+            .ToList();
+        if (sortedDesc.Count == 0) return (true, true);
+
+        string curKey = localSelected.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        bool nextDisabled = string.CompareOrdinal(curKey, sortedDesc[0]) >= 0;
+        bool prevDisabled = string.CompareOrdinal(curKey, sortedDesc[^1]) <= 0;
+        return (prevDisabled, nextDisabled);
+    }
+
+    public static DateTimeOffset? NavigateActivityRecordedDate(
+        IReadOnlyCollection<string> recordedDateKeys,
+        DateTimeOffset selectedLocalDate,
+        bool isNext,
+        bool hasConfirmedEmptyDates = false,
+        TimeZoneInfo? localTimeZone = null)
+    {
+        TimeZoneInfo tz = localTimeZone ?? TimeZoneInfo.Local;
+        DateTimeOffset localSelected = TimeZoneInfo.ConvertTime(selectedLocalDate, tz);
+        if (recordedDateKeys == null || recordedDateKeys.Count == 0)
+        {
+            if (hasConfirmedEmptyDates) return null;
+            DateTime nextDate = localSelected.Date.AddDays(isNext ? 1 : -1);
+            DateTime todayDate = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, tz).Date;
+            if (isNext && nextDate > todayDate) return null;
+            return CreateLocalDateNoon(nextDate.Year, nextDate.Month, nextDate.Day, tz);
+        }
+        var sortedDesc = recordedDateKeys
+            .Where(d => !string.IsNullOrWhiteSpace(d))
+            .Distinct(StringComparer.Ordinal)
+            .OrderByDescending(d => d, StringComparer.Ordinal)
+            .ToList();
+        if (sortedDesc.Count == 0) return null;
+
+        string curKey = localSelected.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        int idx = sortedDesc.FindIndex(d => string.Equals(d, curKey, StringComparison.Ordinal));
+        string? targetKey = null;
+
+        if (idx == -1)
+        {
+            targetKey = isNext
+                ? sortedDesc.LastOrDefault(d => string.CompareOrdinal(d, curKey) > 0) ?? sortedDesc[0]
+                : sortedDesc.FirstOrDefault(d => string.CompareOrdinal(d, curKey) < 0) ?? sortedDesc[^1];
+        }
+        else
+        {
+            int nextIdx = isNext ? idx - 1 : idx + 1;
+            if (nextIdx >= 0 && nextIdx < sortedDesc.Count)
+            {
+                targetKey = sortedDesc[nextIdx];
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(targetKey) ||
+            !DateTime.TryParseExact(targetKey, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime dt))
+        {
+            return null;
+        }
+        return CreateLocalDateNoon(dt.Year, dt.Month, dt.Day, tz);
+    }
+
+    public static List<CalendarDayCellItem> BuildActivityCalendarCells(
+        int year,
+        int month,
+        IReadOnlySet<string> recordedDateKeys,
+        string selectedDateKey,
+        bool hasConfirmedEmptyDates = false)
+    {
+        var cells = new List<CalendarDayCellItem>();
+        int safeYear = Math.Clamp(year, 2000, 2100);
+        int safeMonth = Math.Clamp(month, 1, 12);
+        DateTime firstDay = new DateTime(safeYear, safeMonth, 1);
+        int offset = ((int)firstDay.DayOfWeek + 6) % 7; // Monday-first
+        for (int i = 0; i < offset; i++)
+        {
+            cells.Add(new CalendarDayCellItem { IsPlaceholder = true });
+        }
+        int daysInMonth = DateTime.DaysInMonth(safeYear, safeMonth);
+        DateTime todayLocal = DateTime.Now.Date;
+        for (int d = 1; d <= daysInMonth; d++)
+        {
+            DateTime cur = new DateTime(safeYear, safeMonth, d);
+            string key = cur.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            bool recorded = recordedDateKeys.Count == 0
+                ? (!hasConfirmedEmptyDates && cur <= todayLocal)
+                : (cur <= todayLocal && recordedDateKeys.Contains(key));
+            cells.Add(new CalendarDayCellItem
+            {
+                DateKey = key,
+                DayText = d.ToString(CultureInfo.InvariantCulture),
+                IsPlaceholder = false,
+                IsRecorded = recorded,
+                IsSelected = string.Equals(key, selectedDateKey, StringComparison.Ordinal)
+            });
+        }
+        return cells;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 1:1 Web PlayerList Sorting & Metadata Helpers (`PlayerList/columns.jsx`)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// 1:1 port of Web `userTransforms.js` `computeUserPlatform`:
+    /// ignores empty / "offline" / "web" real-time platform privacy placeholders and falls back to `last_platform`
+    /// (for live in-room PlayerList display only; never used for offline sidebar status).
+    /// </summary>
+    public static string ResolveActiveInstancePlatformRaw(string? platform, string? lastPlatform)
+    {
+        static bool IsLiveGamePlatform(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            string clean = raw.Trim();
+            return !string.Equals(clean, "offline", StringComparison.OrdinalIgnoreCase) &&
+                   !string.Equals(clean, "web", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (IsLiveGamePlatform(platform)) return platform!.Trim();
+        if (IsLiveGamePlatform(lastPlatform)) return lastPlatform!.Trim();
+        return string.Empty;
+    }
+
+    public static int ComputePlayerIconWeight(InstancePlayerItem? item)
+    {
+        if (item == null) return 0;
+        int score = 0;
+        if (item.IsMaster) score += 1000;
+        if (item.IsModerator) score += 500;
+        if (item.IsFavorite) score += 250;
+        if (item.IsFriend) score += 200;
+        if (item.IsBlocked) score -= 100;
+        if (item.IsMuted) score -= 50;
+        if (item.AgeVerified) score += 5;
+        return score;
+    }
+
+    public static List<InstancePlayerItem> SortInstancePlayers(
+        IEnumerable<InstancePlayerItem> players,
+        string sortColumn,
+        bool descending)
+    {
+        var list = players.ToList();
+        string col = (sortColumn ?? "timer").Trim().ToLowerInvariant();
+        IOrderedEnumerable<InstancePlayerItem> ordered = col switch
+        {
+            "displayname" => descending
+                ? list.OrderByDescending(p => p.DisplayName, StringComparer.OrdinalIgnoreCase)
+                : list.OrderBy(p => p.DisplayName, StringComparer.OrdinalIgnoreCase),
+            "rank" => descending
+                ? list.OrderByDescending(p => p.TrustSortNum).ThenBy(p => p.DisplayName, StringComparer.OrdinalIgnoreCase)
+                : list.OrderBy(p => p.TrustSortNum).ThenBy(p => p.DisplayName, StringComparer.OrdinalIgnoreCase),
+            "icon" => descending
+                ? list.OrderByDescending(ComputePlayerIconWeight).ThenBy(p => p.DisplayName, StringComparer.OrdinalIgnoreCase)
+                : list.OrderBy(ComputePlayerIconWeight).ThenBy(p => p.DisplayName, StringComparer.OrdinalIgnoreCase),
+            // Timer duration = now - JoinedAtUtcMs: descending (longest stay first) => smallest JoinedAtUtcMs first!
+            _ => descending
+                ? list.OrderBy(p => p.JoinedAtUtcMs == 0 ? long.MaxValue : p.JoinedAtUtcMs).ThenBy(p => p.DisplayName, StringComparer.OrdinalIgnoreCase)
+                : list.OrderByDescending(p => p.JoinedAtUtcMs).ThenBy(p => p.DisplayName, StringComparer.OrdinalIgnoreCase)
+        };
+        return ordered.ToList();
+    }
+
+    public static string FormatWorldLongTimestamp(string? iso)
+    {
+        if (string.IsNullOrWhiteSpace(iso)) return "—";
+        if (DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset dto))
+        {
+            return dto.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        }
+        return iso.Trim();
+    }
 }

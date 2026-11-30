@@ -1084,139 +1084,313 @@
     </DockPanel>
 
     <!-- =========================================================================
-         4. CURRENT INSTANCE PLAYER LIST (1:1 Web PlayerList.vue: Real Image Bindings + 3-Row Capacity/Updated/Created + 11 Columns)
+         4. CURRENT INSTANCE PLAYER LIST (1:1 Web PlayerList.vue + columns.jsx: Real World Card + Clean Single-Click Table)
          ========================================================================= -->
     <DockPanel IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=player_list}">
-      <Grid DockPanel.Dock="Top" ColumnDefinitions="164,*,Auto" Margin="0,0,0,12"
+      <!-- Top World Metadata Header (exact 1:1 Web PlayerList.vue:4-164) -->
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="160,*,Auto" Margin="0,0,0,18" MinHeight="120"
             IsVisible="{Binding HasCurrentInstanceWorld}">
-        <Border Width="154" Height="108" CornerRadius="6" ClipToBounds="True"
-                Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
-          <Grid>
-            <PathIcon Width="24" Height="24" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.45"
-                      Data="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5S10.62 6.5 12 6.5s2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" />
-            <Image Source="{Binding CurrentInstanceWorldThumbBitmap}" Stretch="UniformToFill" />
-          </Grid>
-        </Border>
+        <!-- Left: 160x120 Clickable World Thumbnail -> Fullscreen Preview -->
+        <Button Classes="ghost-btn" Padding="0" Width="160" Height="120" CornerRadius="6"
+                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                Click="OnPlayerListWorldThumbClick" Cursor="Hand" ToolTip.Tip="点击查看大图">
+          <Border Width="160" Height="120" CornerRadius="6" ClipToBounds="True"
+                  Background="{DynamicResource ControlBgBrush}">
+            <Grid>
+              <PathIcon Width="28" Height="28" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.45"
+                        IsVisible="{Binding !HasCurrentInstanceWorldThumb}"
+                        Data="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z" />
+              <Image Source="{Binding CurrentInstanceWorldThumbBitmap}" Stretch="UniformToFill" />
+            </Grid>
+          </Border>
+        </Button>
 
-        <StackPanel Grid.Column="1" Margin="14,2,12,2" VerticalAlignment="Center" Spacing="4">
-          <Button Background="Transparent" BorderThickness="0" Padding="0" HorizontalAlignment="Left"
-                  Command="{Binding OpenCurrentInstanceWorldDetailCommand}" Cursor="Hand" ToolTip.Tip="点击查看当前世界详情">
-            <TextBlock Text="{Binding CurrentInstanceWorldName}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" TextTrimming="CharacterEllipsis" />
+        <!-- Middle: World Name + Author + Real Outline Badges + Formatted Location/Count/Timer + Description -->
+        <StackPanel Grid.Column="1" Margin="12,0,12,0" Spacing="3">
+          <Button Classes="ghost-btn" Padding="0" MinHeight="22" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                  Command="{Binding OpenCurrentInstanceWorldDetailCommand}" Cursor="Hand" ToolTip.Tip="点击查看世界详情">
+            <Grid ColumnDefinitions="Auto,*">
+              <PathIcon Width="14" Height="14" Margin="0,0,5,0" IsVisible="{Binding CurrentInstanceIsHomeWorld}"
+                        VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"
+                        Data="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" />
+              <TextBlock Grid.Column="1" Text="{Binding CurrentInstanceWorldName}" FontSize="15" FontWeight="Bold"
+                         VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+            </Grid>
           </Button>
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <TextBlock Text="{Binding CurrentInstanceAuthorName, StringFormat='作者：{0}'}" FontSize="11.5"
-                       Foreground="{DynamicResource TextMutedBrush}"
-                       IsVisible="{Binding CurrentInstanceAuthorName, Converter={x:Static conv:NotEmptyStringToBoolConverter.Instance}}" />
-            <TextBlock Text="{Binding CurrentInstanceWorldTags}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
-          </StackPanel>
-          <TextBlock Text="{Binding CurrentInstanceLocation}" FontSize="11" FontFamily="{StaticResource AppMonoFontFamily}"
-                     Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+
+          <Button Classes="ghost-btn" Padding="0" MinHeight="18" HorizontalAlignment="Left"
+                  IsVisible="{Binding HasCurrentInstanceAuthor}"
+                  Command="{Binding OpenCurrentInstanceAuthorDetailCommand}" Cursor="Hand" ToolTip.Tip="点击查看作者资料">
+            <TextBlock Text="{Binding CurrentInstanceAuthorDisplay}" FontSize="12"
+                       FontFamily="{StaticResource AppMonoFontFamily}"
+                       Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+          </Button>
+
+          <!-- Real Outline Badges Row (never hardcoded; WCAG AA theme tokens) -->
+          <WrapPanel Orientation="Horizontal" Margin="0,3,0,0">
+            <Border IsVisible="{Binding HasCurrentInstanceReleaseBadge}"
+                    CornerRadius="4" Padding="6,1" Margin="0,0,6,2"
+                    Background="Transparent" BorderThickness="1" BorderBrush="{DynamicResource AppBorderBrush}">
+              <TextBlock Text="{Binding CurrentInstanceReleaseBadgeText}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" />
+            </Border>
+            <Border IsVisible="{Binding CurrentInstanceIsPc}"
+                    CornerRadius="4" Padding="6,1" Margin="0,0,6,2"
+                    Background="Transparent" BorderThickness="1" BorderBrush="{DynamicResource BadgePlatformPcBrush}" ToolTip.Tip="PC">
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <PathIcon Width="12" Height="12" Foreground="{DynamicResource BadgePlatformPcBrush}"
+                          Data="M21 2H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7l-2 3v1h8v-1l-2-3h7c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 12H3V4h18v10z" />
+                <TextBlock Text="PC" FontSize="11" Foreground="{DynamicResource BadgePlatformPcBrush}" />
+              </StackPanel>
+            </Border>
+            <Border IsVisible="{Binding CurrentInstanceIsAndroid}"
+                    CornerRadius="4" Padding="6,1" Margin="0,0,6,2"
+                    Background="Transparent" BorderThickness="1" BorderBrush="{DynamicResource BadgePlatformAndroidBrush}" ToolTip.Tip="Android">
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <PathIcon Width="12" Height="12" Foreground="{DynamicResource BadgePlatformAndroidBrush}"
+                          Data="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z" />
+                <TextBlock Text="Android" FontSize="11" Foreground="{DynamicResource BadgePlatformAndroidBrush}" />
+              </StackPanel>
+            </Border>
+            <Border IsVisible="{Binding CurrentInstanceIsIos}"
+                    CornerRadius="4" Padding="6,1" Margin="0,0,6,2"
+                    Background="Transparent" BorderThickness="1" BorderBrush="{DynamicResource BadgePlatformIosBrush}" ToolTip.Tip="iOS">
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <PathIcon Width="12" Height="12" Foreground="{DynamicResource BadgePlatformIosBrush}"
+                          Data="M17 2H7c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-5 18a1 1 0 1 1 0-2 1 1 0 0 1 0 2zm5-4H7V5h10v11z" />
+                <TextBlock Text="iOS" FontSize="11" Foreground="{DynamicResource BadgePlatformIosBrush}" />
+              </StackPanel>
+            </Border>
+            <Border IsVisible="{Binding CurrentInstanceAvatarScalingDisabled}"
+                    CornerRadius="4" Padding="6,1" Margin="0,0,6,2"
+                    Background="Transparent" BorderThickness="1" BorderBrush="{DynamicResource AppBorderBrush}">
+              <TextBlock Text="禁用模型缩放" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+            </Border>
+          </WrapPanel>
+
+          <!-- Formatted LocationWorld + Player Count (Friend Count) — Live Timer -->
+          <WrapPanel Orientation="Horizontal" Margin="0,3,0,0">
+            <Button Classes="ghost-btn" Padding="0" MinHeight="20" Margin="0,0,8,0"
+                    Command="{Binding OpenCurrentInstanceWorldDetailCommand}" Cursor="Hand">
+              <TextBlock Text="{Binding CurrentInstanceLocationDisplay}" FontSize="12.5"
+                         Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+            </Button>
+            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"
+                        IsVisible="{Binding HasCurrentInstancePlayers}">
+              <TextBlock Text="{Binding CurrentInstancePlayerCount}" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding CurrentInstanceFriendCountParenText}" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}"
+                         IsVisible="{Binding HasCurrentInstanceFriends}" VerticalAlignment="Center" />
+              <TextBlock Text="—" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                         IsVisible="{Binding HasCurrentInstanceTimer}" VerticalAlignment="Center" Margin="2,0" />
+              <TextBlock Text="{Binding CurrentInstanceTimerText}" FontSize="12"
+                         FontFamily="{StaticResource AppMonoFontFamily}" Foreground="{DynamicResource TextMutedBrush}"
+                         IsVisible="{Binding HasCurrentInstanceTimer}" VerticalAlignment="Center" />
+            </StackPanel>
+          </WrapPanel>
+
+          <!-- World Description -->
+          <TextBlock Text="{Binding CurrentInstanceWorldDescription}"
+                     IsVisible="{Binding HasCurrentInstanceDescription}"
+                     Margin="0,3,0,0" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                     TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
         </StackPanel>
 
-        <!-- Exact Web PlayerList.vue Right 3-Row World Metadata (容量 / 最后更新 / 创建时间) -->
-        <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="4" MinWidth="156">
-          <Grid ColumnDefinitions="Auto,*">
-            <TextBlock Text="容量：" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
-            <TextBlock Grid.Column="1" Text="{Binding CurrentInstanceCapacityText}" FontSize="11.5" FontWeight="Medium" />
-          </Grid>
-          <Grid ColumnDefinitions="Auto,*">
-            <TextBlock Text="最后更新：" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
-            <TextBlock Grid.Column="1" Text="{Binding CurrentInstanceUpdatedText}" FontSize="11.5" FontWeight="Medium" />
-          </Grid>
-          <Grid ColumnDefinitions="Auto,*">
-            <TextBlock Text="创建时间：" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
-            <TextBlock Grid.Column="1" Text="{Binding CurrentInstanceCreatedText}" FontSize="11.5" FontWeight="Medium" />
-          </Grid>
+        <!-- Right: Exact Web PlayerList.vue 3 Stacked Metadata Blocks (容量 / 最后更新 / 创建时间) -->
+        <StackPanel Grid.Column="2" Margin="16,0,0,0" Spacing="6" MinWidth="156">
+          <StackPanel Spacing="1">
+            <TextBlock Text="容量" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" />
+            <TextBlock Text="{Binding CurrentInstanceCapacityText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+          </StackPanel>
+          <StackPanel Spacing="1">
+            <TextBlock Text="最后更新" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" />
+            <TextBlock Text="{Binding CurrentInstanceUpdatedText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+          </StackPanel>
+          <StackPanel Spacing="1">
+            <TextBlock Text="创建时间" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" />
+            <TextBlock Text="{Binding CurrentInstanceCreatedText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+          </StackPanel>
         </StackPanel>
       </Grid>
 
-      <!-- 1:1 Web PlayerList 11 Columns (模型 | 时长 | 昵称 | 信誉等级 | 状态 | 图标 | 语言 | 社交 | 平台 | 备注 | 备忘录) -->
-      <DataGrid x:Name="PlayerListGrid" ItemsSource="{Binding InstancePlayers}" AutoGenerateColumns="False" DoubleTapped="OnPlayerGridDoubleTapped">
-        <DataGrid.Columns>
-          <DataGridTemplateColumn Header="模型" Width="48">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <Border Width="26" Height="26" CornerRadius="13" ClipToBounds="True" HorizontalAlignment="Center" VerticalAlignment="Center"
-                        Background="{DynamicResource ControlBgBrush}">
-                  <Grid>
-                    <PathIcon Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.6"
-                              Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
-                    <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
-                  </Grid>
-                </Border>
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-          <DataGridTemplateColumn Header="时长" Width="80">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <TextBlock Text="{Binding DurationText}" FontSize="11.5" VerticalAlignment="Center" Margin="6,0" />
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-          <DataGridTemplateColumn Header="昵称" Width="1.0*">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <TextBlock Text="{Binding DisplayName}" FontSize="12" VerticalAlignment="Center" Margin="6,0" TextTrimming="CharacterEllipsis" />
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-          <DataGridTemplateColumn Header="信誉等级" Width="76">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <TextBlock Text="{Binding TrustRankZh}" FontSize="12" VerticalAlignment="Center" Margin="6,0"
-                           Foreground="{Binding TrustColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-          <DataGridTemplateColumn Header="状态" Width="1.0*">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="6,0">
-                  <Ellipse Width="7" Height="7" Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
-                  <TextBlock Text="{Binding StatusDescription}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+      <!-- 1:1 Web PlayerList DataTableLayout (11 Exact Columns, Single-Click Row Opens User Profile, Zero Blue Selection / Focus Box) -->
+      <Border CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource AppBorderBrush}"
+              Background="{DynamicResource SurfaceBgBrush}" ClipToBounds="True">
+        <DockPanel>
+          <!-- Table Header (Exact Web columns.jsx order: 模型 | 时长 | 昵称 | 信誉等级 | 状态 | 图标 | 平台 | 语言 | 社交链接 | 备注 | 备忘录) -->
+          <Border DockPanel.Dock="Top" Background="{DynamicResource CardBgBrush}"
+                  BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1" Padding="6,4">
+            <Grid ColumnDefinitions="54,84,1.2*,92,1.3*,64,70,86,84,0.9*,1.1*">
+              <TextBlock Text="模型" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}"
+                         VerticalAlignment="Center" Margin="8,0" />
+              <Button Grid.Column="1" Classes="player-sort-header" Click="OnPlayerListSortClick" Tag="timer">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <TextBlock Text="时长" FontSize="12" FontWeight="Medium" />
+                  <TextBlock Text="{Binding PlayerListTimerSortGlyph}" FontSize="11" Opacity="0.7" />
                 </StackPanel>
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-          <DataGridTemplateColumn Header="图标" Width="46">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <TextBlock Text="{Binding RelationIconText}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-          <DataGridTemplateColumn Header="语言" Width="88">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <TextBlock Text="{Binding LanguagesLabel}" FontSize="11.5" VerticalAlignment="Center" Margin="6,0" TextTrimming="CharacterEllipsis" />
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-          <DataGridTextColumn Header="社交" Binding="{Binding SocialLinksLabel}" Width="46" />
-          <DataGridTemplateColumn Header="平台" Width="62">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <TextBlock Text="{Binding PlatformText}" FontSize="11.5" VerticalAlignment="Center" Margin="6,0" />
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-          <DataGridTemplateColumn Header="备注" Width="0.65*">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <TextBlock Text="{Binding Note}" FontSize="11.5" VerticalAlignment="Center" Margin="6,0" TextTrimming="CharacterEllipsis" />
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-          <DataGridTemplateColumn Header="备忘录" Width="1.35*">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <TextBlock Text="{Binding Memo}" FontSize="11.5" VerticalAlignment="Center" Margin="6,0" TextTrimming="CharacterEllipsis" />
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-        </DataGrid.Columns>
-      </DataGrid>
+              </Button>
+              <Button Grid.Column="2" Classes="player-sort-header" Click="OnPlayerListSortClick" Tag="displayname">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <TextBlock Text="昵称" FontSize="12" FontWeight="Medium" />
+                  <TextBlock Text="{Binding PlayerListNameSortGlyph}" FontSize="11" Opacity="0.7" />
+                </StackPanel>
+              </Button>
+              <Button Grid.Column="3" Classes="player-sort-header" Click="OnPlayerListSortClick" Tag="rank">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <TextBlock Text="信誉等级" FontSize="12" FontWeight="Medium" />
+                  <TextBlock Text="{Binding PlayerListRankSortGlyph}" FontSize="11" Opacity="0.7" />
+                </StackPanel>
+              </Button>
+              <TextBlock Grid.Column="4" Text="状态" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}"
+                         VerticalAlignment="Center" Margin="6,0" />
+              <Button Grid.Column="5" Classes="player-sort-header" HorizontalAlignment="Center" Click="OnPlayerListSortClick" Tag="icon">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <TextBlock Text="图标" FontSize="12" FontWeight="Medium" />
+                  <TextBlock Text="{Binding PlayerListIconSortGlyph}" FontSize="11" Opacity="0.7" />
+                </StackPanel>
+              </Button>
+              <TextBlock Grid.Column="6" Text="平台" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}"
+                         VerticalAlignment="Center" Margin="6,0" />
+              <TextBlock Grid.Column="7" Text="语言" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}"
+                         VerticalAlignment="Center" Margin="6,0" />
+              <TextBlock Grid.Column="8" Text="社交链接" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}"
+                         VerticalAlignment="Center" Margin="6,0" />
+              <TextBlock Grid.Column="9" Text="备注" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}"
+                         VerticalAlignment="Center" Margin="6,0" />
+              <TextBlock Grid.Column="10" Text="备忘录" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}"
+                         VerticalAlignment="Center" Margin="6,0" />
+            </Grid>
+          </Border>
+
+          <!-- Table Body -->
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <Grid>
+              <TextBlock IsVisible="{Binding !HasCurrentInstancePlayers}" Margin="0,64"
+                         HorizontalAlignment="Center" FontSize="13" Foreground="{DynamicResource TextMutedBrush}"
+                         Text="暂无数据" />
+
+              <ItemsControl ItemsSource="{Binding InstancePlayers}" IsVisible="{Binding HasCurrentInstancePlayers}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border Classes="player-table-row" Padding="6,0" MinHeight="30" Focusable="False"
+                            PointerPressed="OnPlayerRowPointerPressed"
+                            PointerReleased="OnPlayerRowPointerReleased"
+                            Tag="{Binding}">
+                      <Grid ColumnDefinitions="54,84,1.2*,92,1.3*,64,70,86,84,0.9*,1.1*">
+                        <!-- Col 0: Avatar (1:1 Web 16-18px rounded-sm) -->
+                        <Border Width="20" Height="20" CornerRadius="3" ClipToBounds="True"
+                                HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,4,0,4"
+                                Background="{DynamicResource ControlBgBrush}">
+                          <Grid>
+                            <PathIcon Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
+                                      IsVisible="{Binding !HasAvatarBitmap}"
+                                      Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
+                            <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+                          </Grid>
+                        </Border>
+
+                        <!-- Col 1: Timer -->
+                        <TextBlock Grid.Column="1" Text="{Binding DurationText}" FontSize="12"
+                                   FontFamily="{StaticResource AppMonoFontFamily}"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="6,0" />
+
+                        <!-- Col 2: DisplayName -->
+                        <TextBlock Grid.Column="2" Text="{Binding DisplayName}" FontSize="12.5"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"
+                                   Margin="6,0" TextTrimming="CharacterEllipsis" />
+
+                        <!-- Col 3: Trust Rank (WCAG AA Adaptive Converter) -->
+                        <TextBlock Grid.Column="3" Text="{Binding TrustRankZh}" FontSize="12" VerticalAlignment="Center" Margin="6,0"
+                                   Foreground="{Binding TrustColorHex, Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}"
+                                   TextTrimming="CharacterEllipsis" />
+
+                        <!-- Col 4: Status Dot + Status Description (Grid Auto,* so 32-char status always ellipses cleanly without overflowing) -->
+                        <Grid Grid.Column="4" ColumnDefinitions="Auto,*" VerticalAlignment="Center" Margin="6,0">
+                          <Ellipse Width="7" Height="7" VerticalAlignment="Center"
+                                   Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                          <TextBlock Grid.Column="1" Margin="6,0,0,0" Text="{Binding StatusDescription}" FontSize="12"
+                                     Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"
+                                     TextTrimming="CharacterEllipsis" />
+                        </Grid>
+
+                        <!-- Col 5: Icon (Friend / Favorite / 18+ / Blocked / Muted, pure BMP/PathIcon, zero Emoji) -->
+                        <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="4"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                          <TextBlock IsVisible="{Binding HasRelationIcon}" Text="{Binding RelationIconText}"
+                                     FontSize="12" ToolTip.Tip="{Binding RelationTooltip}" VerticalAlignment="Center"
+                                     Foreground="{Binding RelationIconColorHex, Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" />
+                          <PathIcon IsVisible="{Binding AgeVerified}" Width="13" Height="13"
+                                    Foreground="{DynamicResource BadgePlatformPcBrush}"
+                                    ToolTip.Tip="已通过 18+ 年龄认证"
+                                    Data="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-9 9H6v-1.5c0-1.1 1.79-1.5 2.5-1.5s2.5.4 2.5 1.5V13zm-2.5-4C7.67 9 7 8.33 7 7.5S7.67 6 8.5 6s1.5.67 1.5 1.5S9.33 9 8.5 9zm9.5 4h-5v-1.5h5V13zm0-3h-5V8.5h5V10z" />
+                          <PathIcon IsVisible="{Binding IsBlocked}" Width="12" Height="12" Foreground="#EF4444"
+                                    ToolTip.Tip="已屏蔽"
+                                    Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9A7.902 7.902 0 0 1 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1A7.902 7.902 0 0 1 20 12c0 4.42-3.58 8-8 8z" />
+                          <PathIcon IsVisible="{Binding IsMuted}" Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}"
+                                    ToolTip.Tip="已静音"
+                                    Data="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z" />
+                        </StackPanel>
+
+                        <!-- Col 6: Platform (1:1 Web right after Icon; WCAG AA theme platform brushes) -->
+                        <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="6,0">
+                          <PathIcon IsVisible="{Binding IsPcPlatform}" Width="13" Height="13" Foreground="{DynamicResource BadgePlatformPcBrush}"
+                                    Data="M21 2H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7l-2 3v1h8v-1l-2-3h7c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 12H3V4h18v10z" />
+                          <PathIcon IsVisible="{Binding IsAndroidPlatform}" Width="13" Height="13" Foreground="{DynamicResource BadgePlatformAndroidBrush}"
+                                    Data="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z" />
+                          <PathIcon IsVisible="{Binding IsIosPlatform}" Width="13" Height="13" Foreground="{DynamicResource BadgePlatformIosBrush}"
+                                    Data="M17 2H7c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-5 18a1 1 0 1 1 0-2 1 1 0 0 1 0 2zm5-4H7V5h10v11z" />
+                          <TextBlock IsVisible="{Binding IsPcPlatform}" Text="PC" FontSize="11.5"
+                                     Foreground="{DynamicResource BadgePlatformPcBrush}" VerticalAlignment="Center" />
+                          <TextBlock IsVisible="{Binding IsAndroidPlatform}" Text="Quest" FontSize="11.5"
+                                     Foreground="{DynamicResource BadgePlatformAndroidBrush}" VerticalAlignment="Center" />
+                          <TextBlock IsVisible="{Binding IsIosPlatform}" Text="iOS" FontSize="11.5"
+                                     Foreground="{DynamicResource BadgePlatformIosBrush}" VerticalAlignment="Center" />
+                          <TextBlock IsVisible="{Binding !HasKnownPlatformIcon}" Text="{Binding PlatformText}" FontSize="11.5"
+                                     Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+
+                        <!-- Col 7: Languages -->
+                        <TextBlock Grid.Column="7" Text="{Binding LanguagesLabel}" FontSize="11.5"
+                                   Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
+                                   Margin="6,0" TextTrimming="CharacterEllipsis" />
+
+                        <!-- Col 8: Bio Links (Bounded to <=3 visible icons + ClipToBounds so never overflows into Note column) -->
+                        <Border Grid.Column="8" ClipToBounds="True" VerticalAlignment="Center" Margin="4,0">
+                          <ItemsControl ItemsSource="{Binding VisibleBioLinks}">
+                            <ItemsControl.ItemsPanel>
+                              <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="2" />
+                              </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate>
+                                <Button Classes="ghost-btn" Width="22" Height="22" MinHeight="22" Padding="0"
+                                        Click="OnPlayerBioLinkClick" Tag="{Binding}" Cursor="Hand"
+                                        ToolTip.Tip="{Binding}">
+                                  <PathIcon Width="12" Height="12" Foreground="{DynamicResource AccentBrush}"
+                                            Data="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z" />
+                                </Button>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </Border>
+
+                        <!-- Col 9: Note -->
+                        <TextBlock Grid.Column="9" Text="{Binding Note}" FontSize="11.5"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"
+                                   Margin="6,0" TextTrimming="CharacterEllipsis" />
+
+                        <!-- Col 10: Memo -->
+                        <TextBlock Grid.Column="10" Text="{Binding Memo}" FontSize="11.5"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"
+                                   Margin="6,0" TextTrimming="CharacterEllipsis" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </Grid>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
     </DockPanel>
 
     <!-- =========================================================================

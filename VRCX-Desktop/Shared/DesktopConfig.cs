@@ -120,6 +120,10 @@ public sealed class DesktopConfig
     public bool FriendsLocationShowCosmetics { get; set; } = true;
     public double FriendsLocationCardScale { get; set; } = 100;
     public double FriendsLocationCardSpacing { get; set; } = 100;
+    public int InstanceActivityBarWidth { get; set; } = 25;
+    public bool InstanceActivityDetailVisible { get; set; } = true;
+    public bool InstanceActivitySoloInstanceVisible { get; set; } = true;
+    public bool InstanceActivityNoFriendInstanceVisible { get; set; } = true;
     public string HiddenNavKeysJson { get; set; } = string.Empty;
     public string SavedVrchatCredentialsJson { get; set; } = string.Empty;
     public string LocalFavoriteGroupsJson { get; set; } = string.Empty;
@@ -257,6 +261,10 @@ public sealed class DesktopConfig
         FriendsLocationShowCosmetics = FriendsLocationShowCosmetics,
         FriendsLocationCardScale = Math.Clamp(FriendsLocationCardScale <= 0 ? 100 : FriendsLocationCardScale, 60, 100),
         FriendsLocationCardSpacing = Math.Clamp(FriendsLocationCardSpacing <= 0 ? 100 : FriendsLocationCardSpacing, 25, 100),
+        InstanceActivityBarWidth = Math.Clamp(InstanceActivityBarWidth <= 0 ? 25 : InstanceActivityBarWidth, 1, 50),
+        InstanceActivityDetailVisible = InstanceActivityDetailVisible,
+        InstanceActivitySoloInstanceVisible = InstanceActivitySoloInstanceVisible,
+        InstanceActivityNoFriendInstanceVisible = InstanceActivityNoFriendInstanceVisible,
         HiddenNavKeysJson = HiddenNavKeysJson,
         SavedVrchatCredentialsJson = SavedVrchatCredentialsJson,
         LocalFavoriteGroupsJson = LocalFavoriteGroupsJson,

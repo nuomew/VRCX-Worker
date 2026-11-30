@@ -16,6 +16,7 @@ public sealed partial class CoreSocialPagesView : UserControl
 {
     private MainViewModel? _subscribedVm;
     private FriendItem? _contextFriend;
+    private InstancePlayerItem? _pressedPlayerRow;
 
     public CoreSocialPagesView()
     {
@@ -459,12 +460,60 @@ public sealed partial class CoreSocialPagesView : UserControl
         }
     }
 
-    private void OnPlayerGridDoubleTapped(object? sender, TappedEventArgs e)
+    private void OnPlayerRowPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (PlayerListGrid.SelectedItem is InstancePlayerItem p && DataContext is MainViewModel vm)
+        _pressedPlayerRow = null;
+        if (e.Handled || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        // Let nested bio-link buttons handle their own click without triggering user profile dialog
+        if (e.Source is Avalonia.Visual v && v.FindAncestorOfType<Button>(includeSelf: true) != null) return;
+        if (sender is Border border && border.Tag is InstancePlayerItem player)
         {
-            FriendItem? match = vm.AllFriends.FirstOrDefault(f => string.Equals(f.UserId, p.UserId, StringComparison.OrdinalIgnoreCase));
-            vm.OpenUserDetail(match ?? new FriendItem { UserId = p.UserId, DisplayName = p.DisplayName, TrustRank = p.TrustRank, TrustColorHex = p.TrustColorHex, Memo = p.Memo });
+            _pressedPlayerRow = player;
+        }
+    }
+
+    private void OnPlayerRowPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        InstancePlayerItem? pressed = _pressedPlayerRow;
+        _pressedPlayerRow = null;
+        if (e.Handled || pressed == null || e.InitialPressMouseButton != MouseButton.Left) return;
+        if (e.Source is Avalonia.Visual v && v.FindAncestorOfType<Button>(includeSelf: true) != null) return;
+        if (sender is Border border && ReferenceEquals(border.Tag, pressed) && DataContext is MainViewModel vm)
+        {
+            Avalonia.Point pt = e.GetPosition(border);
+            if (pt.X >= 0 && pt.Y >= 0 && pt.X <= border.Bounds.Width && pt.Y <= border.Bounds.Height)
+            {
+                e.Handled = true;
+                vm.OpenInstancePlayerProfile(pressed);
+            }
+        }
+    }
+
+    private void OnPlayerListSortClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string col && DataContext is MainViewModel vm)
+        {
+            vm.TogglePlayerListSort(col);
+        }
+    }
+
+    private async void OnPlayerListWorldThumbClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm)
+        {
+            try { await vm.OpenCurrentInstanceWorldImagePreviewAsync(); }
+            catch { /* ignore */ }
+        }
+    }
+
+    private async void OnPlayerBioLinkClick(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is Button btn && btn.Tag is string url && !string.IsNullOrWhiteSpace(url) &&
+            DataContext is MainViewModel vm && vm.DialogHost != null)
+        {
+            try { await vm.DialogHost.OpenExternalLinkAsync(url); }
+            catch { /* ignore */ }
         }
     }
 

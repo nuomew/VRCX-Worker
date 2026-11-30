@@ -14,6 +14,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Newtonsoft.Json;
 using VRCX.Desktop.Models;
+using VRCX.Desktop.Services;
 using VRCX.Desktop.Shared;
 using VRCX.SyncPlugin;
 
@@ -2098,9 +2099,41 @@ public sealed partial class MainViewModel
         RebuildFilteredNotifications();
     }
 
-    // --- 12. Charts (InstanceActivity + HotWorlds + Real MutualFriends Graph Edges) ---
+    // --- 12. Charts (1:1 Web InstanceActivity + InstanceActivityDetail + HotWorlds + Real MutualFriends) ---
     [ObservableProperty] private string _activeChartsTab = "instance"; // instance | hot_worlds | mutual
-    [ObservableProperty] private DateTimeOffset _selectedActivityDate = DateTimeOffset.Now;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedActivityDateText))]
+    [NotifyPropertyChangedFor(nameof(TotalActivityOnlineText))]
+    [NotifyPropertyChangedFor(nameof(IsPrevActivityDateDisabled))]
+    [NotifyPropertyChangedFor(nameof(IsNextActivityDateDisabled))]
+    private DateTimeOffset _selectedActivityDate = DateTimeOffset.Now;
+
+    [ObservableProperty] private int _instanceActivityBarWidth = 25;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowInstanceActivityDetails))]
+    private bool _isInstanceActivityDetailVisible = true;
+    [ObservableProperty] private bool _isInstanceActivitySoloVisible = true;
+    [ObservableProperty] private bool _isInstanceActivityNoFriendVisible = true;
+    [ObservableProperty] private bool _isInstanceActivityLoading;
+    [ObservableProperty] private int _instanceActivityChartVersion;
+
+    private readonly HashSet<string> _recordedActivityDateKeys = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _activityWorldNameCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _activityWorldNameCacheOrder = new();
+    private const int MaxActivityWorldNameCacheEntries = 512;
+    private bool _hasLoadedInitialActivityDate;
+    private bool _hasConfirmedEmptyActivityDates;
+    private int _activityCalendarYear = DateTime.Now.Year;
+    private int _activityCalendarMonth = DateTime.Now.Month;
+    private int _activityLoadSeq;
+
+    public ObservableCollection<InstanceActivityDetailGroup> InstanceActivityDetailGroups { get; } = new();
+    public ObservableCollection<InstanceActivityDetailGroup> FilteredInstanceActivityDetailGroups { get; } = new();
+    public ObservableCollection<CalendarDayCellItem> ActivityCalendarCells { get; } = new();
+    public string ActivityCalendarMonthLabel => $"{_activityCalendarYear}年{_activityCalendarMonth:00}月";
+    public bool CanGoNextActivityCalendarMonth =>
+        new DateTime(_activityCalendarYear, _activityCalendarMonth, 1) < new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1);
+
     public ObservableCollection<HotWorldStatItem> HotWorldsLeftCol { get; } = new();
     public ObservableCollection<HotWorldStatItem> HotWorldsRightCol { get; } = new();
     public ObservableCollection<HotWorldVisitorItem> SelectedHotWorldVisitors { get; } = new();
@@ -2114,22 +2147,256 @@ public sealed partial class MainViewModel
     public bool IsChartsHotWorldsTab => string.Equals(ActiveChartsTab, "hot_worlds", StringComparison.OrdinalIgnoreCase);
     public bool IsChartsMutualTab => string.Equals(ActiveChartsTab, "mutual", StringComparison.OrdinalIgnoreCase);
     public string SelectedActivityDateText => SelectedActivityDate.ToLocalTime().ToString("yyyy-MM-dd");
-    public string TotalActivityOnlineText
-    {
-        get
-        {
-            int mins = TodayActivitySlices.Sum(s => s.DurationMinutes);
-            int h = mins / 60;
-            int m = mins % 60;
-            return h > 0 ? $"{h} 小时 {m} 分钟" : $"{m} 分钟";
-        }
-    }
+    public bool HasInstanceActivityData => TodayActivitySlices.Count > 0;
+    public bool ShowInstanceActivityEmptyState => !IsInstanceActivityLoading && TodayActivitySlices.Count == 0;
+    public bool ShowInstanceActivityDetails => IsInstanceActivityDetailVisible && !IsInstanceActivityLoading && TodayActivitySlices.Count > 0;
+    public bool IsPrevActivityDateDisabled =>
+        Batch1ImageProcessor.ComputeActivityDateNavButtonStates(_recordedActivityDateKeys, SelectedActivityDate, _hasConfirmedEmptyActivityDates).PrevDisabled;
+    public bool IsNextActivityDateDisabled =>
+        Batch1ImageProcessor.ComputeActivityDateNavButtonStates(_recordedActivityDateKeys, SelectedActivityDate, _hasConfirmedEmptyActivityDates).NextDisabled;
+    public string TotalActivityOnlineText =>
+        Batch1ImageProcessor.FormatInstanceActivityDurationZh(
+            Batch1ImageProcessor.ComputeInstanceActivityTotalOnlineMs(TodayActivitySlices, SelectedActivityDate));
     public int HotWorldsTotalVisits => HotWorlds.Sum(w => w.VisitCount);
     public int HotWorldsRisingCount => HotWorlds.Count(w => string.Equals(w.Trend, "rising", StringComparison.OrdinalIgnoreCase));
     public int HotWorldsCoolingCount => HotWorlds.Count(w => string.Equals(w.Trend, "cooling", StringComparison.OrdinalIgnoreCase));
     public bool HasHotWorldsRising => HotWorldsRisingCount > 0;
     public bool HasHotWorldsCooling => HotWorldsCoolingCount > 0;
     public bool HasSelectedHotWorld => SelectedHotWorld != null;
+
+    partial void OnInstanceActivityBarWidthChanged(int value)
+    {
+        int clamped = Math.Clamp(value, 1, 50);
+        if (clamped != value)
+        {
+            InstanceActivityBarWidth = clamped;
+            return;
+        }
+        if (!_isHydratingConfig) ScheduleDebouncedUiSave();
+    }
+
+    partial void OnIsInstanceActivityDetailVisibleChanged(bool value)
+    {
+        RebuildInstanceActivityFilterState();
+        if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+    }
+
+    partial void OnIsInstanceActivitySoloVisibleChanged(bool value)
+    {
+        RebuildInstanceActivityFilterState();
+        if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+    }
+
+    partial void OnIsInstanceActivityNoFriendVisibleChanged(bool value)
+    {
+        RebuildInstanceActivityFilterState();
+        if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+    }
+
+    partial void OnIsInstanceActivityLoadingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowInstanceActivityEmptyState));
+        OnPropertyChanged(nameof(ShowInstanceActivityDetails));
+    }
+
+    partial void OnSelectedActivityDateChanged(DateTimeOffset value)
+    {
+        SyncActivityCalendarToSelectedDate();
+    }
+
+    public void SyncActivityCalendarToSelectedDate()
+    {
+        DateTimeOffset local = SelectedActivityDate.ToLocalTime();
+        _activityCalendarYear = local.Year;
+        _activityCalendarMonth = local.Month;
+        RebuildActivityCalendarCells();
+    }
+
+    internal void ResetInstanceActivitySessionState()
+    {
+        // Invalidate all in-flight activity & world-name requests immediately across account switch / logout / 401
+        Interlocked.Increment(ref _activityLoadSeq);
+        IsInstanceActivityLoading = false;
+        TodayActivitySlices.Clear();
+        InstanceActivityDetailGroups.Clear();
+        FilteredInstanceActivityDetailGroups.Clear();
+        _recordedActivityDateKeys.Clear();
+        _activityWorldNameCache.Clear();
+        _activityWorldNameCacheOrder.Clear();
+        _hasLoadedInitialActivityDate = false;
+        _hasConfirmedEmptyActivityDates = false;
+        SelectedActivityDate = DateTimeOffset.Now;
+        SyncActivityCalendarToSelectedDate();
+        InstanceActivityChartVersion++;
+        NotifyInstanceActivityDerivedProperties();
+    }
+
+    private void CacheActivityWorldName(string worldId, string worldName)
+    {
+        if (string.IsNullOrWhiteSpace(worldId) || string.IsNullOrWhiteSpace(worldName)) return;
+        if (!_activityWorldNameCache.ContainsKey(worldId))
+        {
+            while (_activityWorldNameCache.Count >= MaxActivityWorldNameCacheEntries && _activityWorldNameCacheOrder.Count > 0)
+            {
+                string oldest = _activityWorldNameCacheOrder.Dequeue();
+                _activityWorldNameCache.Remove(oldest);
+            }
+            _activityWorldNameCacheOrder.Enqueue(worldId);
+        }
+        _activityWorldNameCache[worldId] = worldName.Trim();
+    }
+
+    private void NotifyInstanceActivityDerivedProperties()
+    {
+        OnPropertyChanged(nameof(TotalActivityOnlineText));
+        OnPropertyChanged(nameof(SelectedActivityDateText));
+        OnPropertyChanged(nameof(HasInstanceActivityData));
+        OnPropertyChanged(nameof(ShowInstanceActivityEmptyState));
+        OnPropertyChanged(nameof(ShowInstanceActivityDetails));
+        OnPropertyChanged(nameof(IsPrevActivityDateDisabled));
+        OnPropertyChanged(nameof(IsNextActivityDateDisabled));
+        OnPropertyChanged(nameof(ActivityCalendarMonthLabel));
+        OnPropertyChanged(nameof(CanGoNextActivityCalendarMonth));
+    }
+
+    public void RebuildInstanceActivityFilterState()
+    {
+        FilteredInstanceActivityDetailGroups.Clear();
+        var filteredSessionKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (InstanceActivityDetailGroup grp in InstanceActivityDetailGroups)
+        {
+            bool filtered = Batch1ImageProcessor.IsInstanceActivityDetailFiltered(
+                grp,
+                IsInstanceActivitySoloVisible,
+                IsInstanceActivityNoFriendVisible);
+            if (filtered)
+            {
+                filteredSessionKeys.Add(grp.SessionKey);
+            }
+            else if (IsInstanceActivityDetailVisible)
+            {
+                FilteredInstanceActivityDetailGroups.Add(grp);
+            }
+        }
+        foreach (ActivitySliceItem slice in TodayActivitySlices)
+        {
+            slice.IsFilteredOut = IsInstanceActivityDetailVisible && filteredSessionKeys.Contains(slice.SessionKey);
+        }
+        InstanceActivityChartVersion++;
+        NotifyInstanceActivityDerivedProperties();
+    }
+
+    public void RebuildActivityCalendarCells()
+    {
+        ActivityCalendarCells.Clear();
+        string selectedKey = SelectedActivityDate.ToLocalTime().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        foreach (CalendarDayCellItem cell in Batch1ImageProcessor.BuildActivityCalendarCells(
+                     _activityCalendarYear,
+                     _activityCalendarMonth,
+                     _recordedActivityDateKeys,
+                     selectedKey,
+                     _hasConfirmedEmptyActivityDates))
+        {
+            ActivityCalendarCells.Add(cell);
+        }
+        OnPropertyChanged(nameof(ActivityCalendarMonthLabel));
+        OnPropertyChanged(nameof(CanGoNextActivityCalendarMonth));
+    }
+
+    [RelayCommand]
+    public void PrevActivityCalendarMonth()
+    {
+        DateTime prev = new DateTime(_activityCalendarYear, _activityCalendarMonth, 1).AddMonths(-1);
+        _activityCalendarYear = prev.Year;
+        _activityCalendarMonth = prev.Month;
+        RebuildActivityCalendarCells();
+    }
+
+    [RelayCommand]
+    public void NextActivityCalendarMonth()
+    {
+        if (!CanGoNextActivityCalendarMonth) return;
+        DateTime next = new DateTime(_activityCalendarYear, _activityCalendarMonth, 1).AddMonths(1);
+        _activityCalendarYear = next.Year;
+        _activityCalendarMonth = next.Month;
+        RebuildActivityCalendarCells();
+    }
+
+    public async Task SelectActivityCalendarDayAsync(string? dateKey)
+    {
+        if (string.IsNullOrWhiteSpace(dateKey)) return;
+        if (!DateTime.TryParseExact(dateKey.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateTime dt))
+        {
+            return;
+        }
+        SelectedActivityDate = Batch1ImageProcessor.CreateLocalDateNoon(dt.Year, dt.Month, dt.Day);
+        await LoadActivityForSelectedDateAsync();
+    }
+
+    public Task OpenInstanceActivityDetailHistoryAsync(InstanceActivityDetailGroup? group)
+    {
+        if (group == null || string.IsNullOrWhiteSpace(group.Location)) return Task.CompletedTask;
+        if (DialogHost != null)
+        {
+            return DispatchDialogTaskAsync(() => DialogHost.OpenPreviousInstanceInfoAsync(group.Location, group.WorldName));
+        }
+        if (!string.IsNullOrWhiteSpace(group.WorldId))
+        {
+            OpenWorldDetail(group.WorldId, group.WorldName, group.Location);
+        }
+        return Task.CompletedTask;
+    }
+
+    public void OpenActivityPlayerProfile(InstanceActivityPlayerRow? row)
+    {
+        if (row == null) return;
+        string uid = (row.UserId ?? string.Empty).Trim();
+        string dname = (row.DisplayName ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(uid) && string.IsNullOrEmpty(dname)) return;
+
+        // Only fall back to displayName match for current user when userId is absent (prevents colliding with same-named strangers)
+        if (CurrentUser != null &&
+            ((!string.IsNullOrEmpty(uid) && string.Equals(uid, CurrentUser.UserId, StringComparison.OrdinalIgnoreCase)) ||
+             (string.IsNullOrEmpty(uid) && !string.IsNullOrEmpty(dname) && string.Equals(dname, CurrentUser.DisplayName, StringComparison.OrdinalIgnoreCase))))
+        {
+            OpenCurrentUserDetail();
+            return;
+        }
+
+        FriendItem? match = !string.IsNullOrEmpty(uid)
+            ? AllFriends.FirstOrDefault(f => string.Equals(f.UserId, uid, StringComparison.OrdinalIgnoreCase))
+            : AllFriends.FirstOrDefault(f => string.Equals(f.DisplayName, dname, StringComparison.OrdinalIgnoreCase));
+        if (match != null)
+        {
+            OpenUserDetail(match);
+            return;
+        }
+
+        // Resolve missing userId from active room or recent game logs before giving up
+        if (string.IsNullOrEmpty(uid) && !string.IsNullOrEmpty(dname))
+        {
+            uid = InstancePlayers.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.UserId) && string.Equals(p.DisplayName, dname, StringComparison.OrdinalIgnoreCase))?.UserId
+                  ?? GameLogEntries.FirstOrDefault(g => !string.IsNullOrWhiteSpace(g.UserId) && string.Equals(g.DisplayName, dname, StringComparison.OrdinalIgnoreCase))?.UserId
+                  ?? string.Empty;
+        }
+
+        if (!string.IsNullOrEmpty(uid))
+        {
+            OpenUserDetail(new FriendItem
+            {
+                UserId = uid,
+                DisplayName = string.IsNullOrEmpty(dname) ? uid : dname,
+                Location = row.Location
+            });
+            return;
+        }
+
+        // Graceful fallback when historical log lacks userId: navigate to Search pre-filled with displayName
+        SearchKind = "user";
+        SearchQuery = dname;
+        ActiveNavKey = "search";
+        GlobalStatusMessage = $"历史记录缺少「{dname}」的用户编号，已为您填入搜索框查询";
+    }
 
     [RelayCommand]
     public async Task LoadMutualFriendsGraphAsync()
@@ -2608,7 +2875,6 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(IsChartsMutualTab));
         SyncNavActiveStates();
     }
-    partial void OnSelectedActivityDateChanged(DateTimeOffset value) => OnPropertyChanged(nameof(SelectedActivityDateText));
     partial void OnSelectedHotWorldChanged(HotWorldStatItem? value) => OnPropertyChanged(nameof(HasSelectedHotWorld));
     partial void OnMutualSearchQueryChanged(string value) => RebuildMutualFriendStats();
 
@@ -3232,13 +3498,12 @@ public sealed partial class MainViewModel
             if (i < half) HotWorldsLeftCol.Add(HotWorlds[i]);
             else HotWorldsRightCol.Add(HotWorlds[i]);
         }
-        OnPropertyChanged(nameof(TotalActivityOnlineText));
+        NotifyInstanceActivityDerivedProperties();
         OnPropertyChanged(nameof(HotWorldsTotalVisits));
         OnPropertyChanged(nameof(HotWorldsRisingCount));
         OnPropertyChanged(nameof(HotWorldsCoolingCount));
         OnPropertyChanged(nameof(HasHotWorldsRising));
         OnPropertyChanged(nameof(HasHotWorldsCooling));
-        OnPropertyChanged(nameof(SelectedActivityDateText));
     }
 
     public void RebuildGalleryDateGroups()
@@ -3572,15 +3837,20 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task PrevActivityDateAsync()
     {
-        SelectedActivityDate = SelectedActivityDate.AddDays(-1);
+        DateTimeOffset? target = Batch1ImageProcessor.NavigateActivityRecordedDate(
+            _recordedActivityDateKeys, SelectedActivityDate, isNext: false, _hasConfirmedEmptyActivityDates);
+        if (target == null) return;
+        SelectedActivityDate = target.Value;
         await LoadActivityForSelectedDateAsync();
     }
 
     [RelayCommand]
     public async Task NextActivityDateAsync()
     {
-        if (SelectedActivityDate.Date >= DateTimeOffset.Now.Date) return;
-        SelectedActivityDate = SelectedActivityDate.AddDays(1);
+        DateTimeOffset? target = Batch1ImageProcessor.NavigateActivityRecordedDate(
+            _recordedActivityDateKeys, SelectedActivityDate, isNext: true, _hasConfirmedEmptyActivityDates);
+        if (target == null) return;
+        SelectedActivityDate = target.Value;
         await LoadActivityForSelectedDateAsync();
     }
 
@@ -3591,14 +3861,241 @@ public sealed partial class MainViewModel
         IsLoading = true;
         try
         {
-            var slices = await _cloud.FetchTodayInstanceActivityAsync(_config, SelectedActivityDate, _lifeCts.Token);
-            TodayActivitySlices.Clear();
-            foreach (var s in slices) TodayActivitySlices.Add(s);
+            await LoadActivityCoreAsync(allowAutoJumpToLatest: false);
             RebuildChartsDerivedViews();
         }
         catch (OperationCanceledException) { /* ignore */ }
         catch (Exception ex) { HandleCloudOrGeneralError(ex); }
         finally { IsLoading = false; }
+    }
+
+    private string ResolveKnownActivityWorldName(string worldId)
+    {
+        if (string.IsNullOrWhiteSpace(worldId)) return string.Empty;
+        if (_activityWorldNameCache.TryGetValue(worldId, out string? cached) && !string.IsNullOrWhiteSpace(cached))
+            return cached;
+        FriendItem? friendMatch = AllFriends.FirstOrDefault(f => string.Equals(f.WorldId, worldId, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(f.WorldName));
+        if (friendMatch != null)
+        {
+            CacheActivityWorldName(worldId, friendMatch.WorldName);
+            return friendMatch.WorldName;
+        }
+        HotWorldStatItem? hotMatch = HotWorlds.FirstOrDefault(h => string.Equals(h.WorldId, worldId, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(h.WorldName));
+        if (hotMatch != null)
+        {
+            CacheActivityWorldName(worldId, hotMatch.WorldName);
+            return hotMatch.WorldName;
+        }
+        GameLogRowItem? logMatch = GameLogEntries.FirstOrDefault(g => string.Equals(g.WorldId, worldId, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(g.WorldName));
+        if (logMatch != null)
+        {
+            CacheActivityWorldName(worldId, logMatch.WorldName);
+            return logMatch.WorldName;
+        }
+        if (!string.IsNullOrWhiteSpace(CurrentInstanceLocation) &&
+            string.Equals(VrchatLocationParser.ParseLocation(CurrentInstanceLocation).WorldId, worldId, StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(CurrentInstanceWorldName) &&
+            CurrentInstanceWorldName != "—")
+        {
+            CacheActivityWorldName(worldId, CurrentInstanceWorldName);
+            return CurrentInstanceWorldName;
+        }
+        return string.Empty;
+    }
+
+    internal async Task LoadActivityCoreAsync(bool allowAutoJumpToLatest)
+    {
+        if (!_config.IsConfigured || Volatile.Read(ref _disposed) != 0) return;
+        CancellationToken ct = SnapshotLifeToken();
+        if (ct.IsCancellationRequested) return;
+
+        int mySeq = Interlocked.Increment(ref _activityLoadSeq);
+        IsInstanceActivityLoading = true;
+        try
+        {
+            string uid = CurrentUser?.UserId ?? string.Empty;
+            string dname = CurrentUser?.DisplayName ?? string.Empty;
+
+            // Isolate `/dates` transient errors so a slow/failing dates index never discards primary activity data
+            Task<(bool Ok, HashSet<string> Dates)> datesTask = FetchActivityDatesSafeAsync(uid, ct);
+            Task<InstanceActivityFetchResult> actTask = _cloud.FetchInstanceActivityAsync(_config, SelectedActivityDate, uid, dname, ct);
+            await Task.WhenAll(datesTask, actTask);
+            if (mySeq != Volatile.Read(ref _activityLoadSeq) || ct.IsCancellationRequested) return;
+
+            var (datesOk, datesSet) = datesTask.Result;
+            if (datesOk)
+            {
+                _recordedActivityDateKeys.Clear();
+                foreach (string dk in datesSet) _recordedActivityDateKeys.Add(dk);
+                _hasConfirmedEmptyActivityDates = _recordedActivityDateKeys.Count == 0;
+                _hasLoadedInitialActivityDate = true;
+            }
+
+            InstanceActivityFetchResult fetched = actTask.Result;
+            if (allowAutoJumpToLatest &&
+                fetched.CurrentUserRows.Count == 0 &&
+                fetched.DetailByLocation.Count == 0 &&
+                _recordedActivityDateKeys.Count > 0)
+            {
+                DateTimeOffset? latestDate = Batch1ImageProcessor.ResolveLatestRecordedDateBeforeOrOn(_recordedActivityDateKeys, DateTimeOffset.Now);
+                if (latestDate.HasValue &&
+                    !string.Equals(latestDate.Value.ToLocalTime().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                                   SelectedActivityDate.ToLocalTime().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                                   StringComparison.Ordinal))
+                {
+                    SelectedActivityDate = latestDate.Value;
+                    fetched = await _cloud.FetchInstanceActivityAsync(_config, SelectedActivityDate, uid, dname, ct);
+                    if (mySeq != Volatile.Read(ref _activityLoadSeq) || ct.IsCancellationRequested) return;
+                }
+            }
+
+            ApplyInstanceActivityFetchResult(fetched);
+            RebuildActivityCalendarCells();
+
+            var missingWorldIds = TodayActivitySlices
+                .Select(s => s.WorldId)
+                .Concat(InstanceActivityDetailGroups.Select(g => g.WorldId))
+                .Where(id => !string.IsNullOrWhiteSpace(id) && id.StartsWith("wrld_", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(ResolveKnownActivityWorldName(id)))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(16)
+                .ToList();
+            if (missingWorldIds.Count > 0)
+            {
+                _ = HydrateActivityWorldNamesAsync(missingWorldIds, mySeq, ct);
+            }
+        }
+        finally
+        {
+            if (mySeq == Volatile.Read(ref _activityLoadSeq))
+            {
+                IsInstanceActivityLoading = false;
+                NotifyInstanceActivityDerivedProperties();
+            }
+        }
+    }
+
+    private async Task<(bool Ok, HashSet<string> Dates)> FetchActivityDatesSafeAsync(string uid, CancellationToken ct)
+    {
+        try
+        {
+            HashSet<string> dates = await _cloud.FetchInstanceActivityDatesAsync(_config, uid, ct);
+            return (true, dates);
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch (OperationCanceledException) { throw; }
+        catch
+        {
+            return (false, new HashSet<string>(StringComparer.Ordinal));
+        }
+    }
+
+    public void ApplyInstanceActivityFetchResult(InstanceActivityFetchResult fetched)
+    {
+        var friendIds = new HashSet<string>(
+            AllFriends.Select(f => f.UserId).Where(id => !string.IsNullOrWhiteSpace(id)),
+            StringComparer.OrdinalIgnoreCase);
+        var favIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string id in _friendFavoriteIds.Keys)
+        {
+            if (!string.IsNullOrWhiteSpace(id)) favIds.Add(id.Trim());
+        }
+        foreach (string id in CollectLocalFavoriteFriendIds())
+        {
+            if (!string.IsNullOrWhiteSpace(id)) favIds.Add(id.Trim());
+        }
+        foreach (FriendItem f in AllFriends)
+        {
+            if (f.IsFavorite && !string.IsNullOrWhiteSpace(f.UserId)) favIds.Add(f.UserId.Trim());
+        }
+
+        var (slices, details) = Batch1ImageProcessor.BuildInstanceActivityViewData(
+            fetched,
+            CurrentUser?.UserId,
+            CurrentUser?.DisplayName,
+            friendIds,
+            favIds,
+            ResolveKnownActivityWorldName);
+
+        TodayActivitySlices.Clear();
+        foreach (ActivitySliceItem s in slices) TodayActivitySlices.Add(s);
+
+        InstanceActivityDetailGroups.Clear();
+        foreach (InstanceActivityDetailGroup g in details) InstanceActivityDetailGroups.Add(g);
+
+        RebuildInstanceActivityFilterState();
+    }
+
+    private async Task HydrateActivityWorldNamesAsync(List<string> worldIds, int expectedSeq, CancellationToken ct)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || ct.IsCancellationRequested) return;
+        try
+        {
+            DesktopConfig cfgSnapshot = _config.Clone();
+            using var gate = new SemaphoreSlim(4, 4);
+            var tasks = worldIds.Select(async wid =>
+            {
+                bool acquired = false;
+                try
+                {
+                    await gate.WaitAsync(ct).ConfigureAwait(false);
+                    acquired = true;
+                    if (expectedSeq != Volatile.Read(ref _activityLoadSeq) || ct.IsCancellationRequested)
+                        return (wid, string.Empty);
+                    var (ok, _, world) = await _cloud.FetchWorldFullAsync(cfgSnapshot, wid, ct: ct).ConfigureAwait(false);
+                    if (ok && world != null && !string.IsNullOrWhiteSpace(world.Name))
+                    {
+                        return (wid, world.Name.Trim());
+                    }
+                }
+                catch (OperationCanceledException) { /* expected on cancel/dispose */ }
+                catch (ObjectDisposedException) { /* expected on shutdown */ }
+                catch { /* non-fatal world name lookup */ }
+                finally
+                {
+                    if (acquired) gate.Release();
+                }
+                return (wid, string.Empty);
+            });
+            var resolved = await Task.WhenAll(tasks).ConfigureAwait(false);
+            if (Volatile.Read(ref _disposed) != 0 || ct.IsCancellationRequested || expectedSeq != Volatile.Read(ref _activityLoadSeq))
+                return;
+
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (Volatile.Read(ref _disposed) != 0 || ct.IsCancellationRequested || expectedSeq != Volatile.Read(ref _activityLoadSeq))
+                    return;
+                bool changed = false;
+                foreach (var (wid, name) in resolved)
+                {
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    CacheActivityWorldName(wid, name);
+                    foreach (ActivitySliceItem s in TodayActivitySlices)
+                    {
+                        if (string.Equals(s.WorldId, wid, StringComparison.OrdinalIgnoreCase))
+                        {
+                            s.WorldName = name;
+                            changed = true;
+                        }
+                    }
+                    foreach (InstanceActivityDetailGroup g in InstanceActivityDetailGroups)
+                    {
+                        if (string.Equals(g.WorldId, wid, StringComparison.OrdinalIgnoreCase))
+                        {
+                            g.WorldName = name;
+                            changed = true;
+                        }
+                    }
+                }
+                if (changed)
+                {
+                    InstanceActivityChartVersion++;
+                    NotifyInstanceActivityDerivedProperties();
+                }
+            });
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (ObjectDisposedException) { /* ignore */ }
+        catch { /* non-fatal background enrichment */ }
     }
 
     [RelayCommand]

@@ -129,7 +129,9 @@ public sealed partial class MainViewModel
             StatusDescription = CurrentUser.StatusDescription,
             Bio = CurrentUser.Bio,
             AvatarThumbnailUrl = CurrentUser.AvatarThumbnailUrl,
-            FullAvatarImageUrl = CurrentUser.AvatarThumbnailUrl,
+            FullAvatarImageUrl = !string.IsNullOrWhiteSpace(CurrentUser.FullAvatarImageUrl)
+                ? CurrentUser.FullAvatarImageUrl
+                : CurrentUser.AvatarThumbnailUrl,
             AvatarBitmap = CurrentUserAvatarBitmap,
             TrustRank = CurrentUser.TrustRank,
             TrustColorHex = CurrentUser.TrustColorHex,
@@ -217,6 +219,11 @@ public sealed partial class MainViewModel
             {
                 MergeFriendsList(merged.Values);
                 EnsureMissingFriendAvatarsLoaded();
+                if (string.Equals(ActiveNavKey, "player_list", StringComparison.OrdinalIgnoreCase) &&
+                    Volatile.Read(ref _disposed) == 0)
+                {
+                    _ = LoadPlayerListAsync();
+                }
             });
 
             await EnrichWorldAndGroupNamesAsync(merged.Values).ConfigureAwait(false);

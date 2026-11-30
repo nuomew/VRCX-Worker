@@ -601,6 +601,7 @@ public sealed partial class MainViewModel
         MutualFriendStats.Clear();
         MutualFriendEdges.Clear();
         TodayActivitySlices.Clear();
+        ResetInstanceActivitySessionState();
         CloudScreenshots.Clear();
         GalleryDateGroups.Clear();
         CurrentGalleryFiles.Clear();
@@ -617,11 +618,10 @@ public sealed partial class MainViewModel
         _totalUptimeSyncedAt = DateTimeOffset.MinValue;
         CurrentInstanceWorldName = "—";
         CurrentInstanceLocation = string.Empty;
-        CurrentInstanceAuthorName = string.Empty;
-        CurrentInstanceCapacityText = "—";
-        CurrentInstanceUpdatedText = "—";
-        CurrentInstanceCreatedText = "—";
-        CurrentInstanceWorldThumbBitmap = null;
+        CurrentInstanceGroupName = string.Empty;
+        CurrentInstanceJoinedAtUtcMs = 0;
+        ResetCurrentInstanceWorldMetadata();
+        ResetPlayerListSessionCache();
         try { _cloud.RssCache.Clear(); } catch { /* ignore */ }
         _cloud.ResetVrchatRoutingState();
         OnPropertyChanged(nameof(OnlineFriendsCount));

@@ -789,36 +789,137 @@ public sealed class GameLogRowItem
 public sealed partial class InstancePlayerItem : ObservableObject
 {
     public string UserId { get; set; } = string.Empty;
-    public string DisplayName { get; set; } = string.Empty;
+    [ObservableProperty] private string _displayName = string.Empty;
     public string JoinedAt { get; set; } = string.Empty;
+    public long JoinedAtUtcMs { get; set; }
     public string JoinedTimeText => FeedEntryItem.FormatShortTime(JoinedAt);
     public string DurationText
     {
         get
         {
+            if (JoinedAtUtcMs > 0)
+            {
+                long elapsedMs = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - JoinedAtUtcMs);
+                TimeSpan span = TimeSpan.FromMilliseconds(elapsedMs);
+                int totalHours = (int)span.TotalHours;
+                return $"{totalHours:00}:{span.Minutes:00}:{span.Seconds:00}";
+            }
             if (DateTimeOffset.TryParse(JoinedAt, out DateTimeOffset dto))
             {
                 TimeSpan diff = DateTimeOffset.UtcNow - dto.ToUniversalTime();
                 if (diff < TimeSpan.Zero) diff = TimeSpan.Zero;
-                return diff.ToString(@"hh\:mm\:ss");
+                int totalHours = (int)diff.TotalHours;
+                return $"{totalHours:00}:{diff.Minutes:00}:{diff.Seconds:00}";
             }
             return "00:00:00";
         }
     }
-    public bool IsFriend { get; set; }
-    public string StatusColorHex { get; set; } = "#2ED319";
-    public string StatusDescription { get; set; } = string.Empty;
-    public string PlatformText { get; set; } = "PC";
-    public string TrustRank { get; set; } = string.Empty;
-    public string TrustRankZh => FriendItem.ResolveTrustRankZh(TrustRank);
-    public string TrustColorHex { get; set; } = "#9CA3AF";
-    public string LanguagesLabel { get; set; } = string.Empty;
-    public string SocialLinksLabel { get; set; } = string.Empty;
-    public string AvatarThumbnailUrl { get; set; } = string.Empty;
-    [ObservableProperty] private Bitmap? _avatarBitmap;
-    public string Note { get; set; } = string.Empty;
-    public string Memo { get; set; } = string.Empty;
-    public string RelationIconText => IsFriend ? "★" : "";
+
+    [ObservableProperty] private bool _isSelf;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RelationIconText))]
+    [NotifyPropertyChangedFor(nameof(RelationIconColorHex))]
+    [NotifyPropertyChangedFor(nameof(HasRelationIcon))]
+    [NotifyPropertyChangedFor(nameof(RelationTooltip))]
+    private bool _isFriend;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RelationIconText))]
+    [NotifyPropertyChangedFor(nameof(RelationIconColorHex))]
+    [NotifyPropertyChangedFor(nameof(HasRelationIcon))]
+    [NotifyPropertyChangedFor(nameof(RelationTooltip))]
+    private bool _isFavorite;
+    [ObservableProperty] private bool _isMaster;
+    [ObservableProperty] private bool _isModerator;
+    [ObservableProperty] private bool _isBlocked;
+    [ObservableProperty] private bool _isMuted;
+    [ObservableProperty] private bool _ageVerified;
+    [ObservableProperty] private string _status = "active";
+    [ObservableProperty] private string _statusColorHex = "#2ED319";
+    [ObservableProperty] private string _statusDescription = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPcPlatform))]
+    [NotifyPropertyChangedFor(nameof(IsAndroidPlatform))]
+    [NotifyPropertyChangedFor(nameof(IsIosPlatform))]
+    [NotifyPropertyChangedFor(nameof(HasKnownPlatformIcon))]
+    [NotifyPropertyChangedFor(nameof(PlatformColorHex))]
+    private string _platformRaw = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPcPlatform))]
+    [NotifyPropertyChangedFor(nameof(IsAndroidPlatform))]
+    [NotifyPropertyChangedFor(nameof(IsIosPlatform))]
+    [NotifyPropertyChangedFor(nameof(HasKnownPlatformIcon))]
+    [NotifyPropertyChangedFor(nameof(PlatformColorHex))]
+    private string _platformText = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TrustRankZh))]
+    [NotifyPropertyChangedFor(nameof(TrustSortNum))]
+    private string _trustRank = string.Empty;
+    public string TrustRankZh => string.IsNullOrWhiteSpace(TrustRank) ? string.Empty : FriendItem.ResolveTrustRankZh(TrustRank);
+    public int TrustSortNum => (TrustRank ?? string.Empty).Trim() switch
+    {
+        "Moderator" => 6,
+        "Trusted" or "Trusted User" => 5,
+        "Known" or "Known User" => 4,
+        "User" => 3,
+        "New User" => 2,
+        "Visitor" => 1,
+        _ => 0
+    };
+    [ObservableProperty] private string _trustColorHex = "#9CA3AF";
+    [ObservableProperty] private string _languagesLabel = string.Empty;
+    [ObservableProperty] private string _socialLinksLabel = string.Empty;
+    public ObservableCollection<string> BioLinks { get; } = new();
+    public ObservableCollection<string> VisibleBioLinks { get; } = new();
+    public bool HasBioLinks => BioLinks.Count > 0;
+    [ObservableProperty] private string _avatarThumbnailUrl = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAvatarBitmap))]
+    private Bitmap? _avatarBitmap;
+    public bool HasAvatarBitmap => AvatarBitmap != null;
+    [ObservableProperty] private string _note = string.Empty;
+    [ObservableProperty] private string _memo = string.Empty;
+
+    public bool IsPcPlatform =>
+        string.Equals(PlatformRaw, "standalonewindows", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(PlatformText, "PC", StringComparison.OrdinalIgnoreCase);
+    public bool IsAndroidPlatform =>
+        string.Equals(PlatformRaw, "android", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(PlatformText, "Quest", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(PlatformText, "Android", StringComparison.OrdinalIgnoreCase);
+    public bool IsIosPlatform =>
+        string.Equals(PlatformRaw, "ios", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(PlatformText, "iOS", StringComparison.OrdinalIgnoreCase);
+    public bool HasKnownPlatformIcon => IsPcPlatform || IsAndroidPlatform || IsIosPlatform;
+    public string PlatformColorHex => IsPcPlatform
+        ? "#0078D4"
+        : (IsAndroidPlatform ? "#3DDC84" : (IsIosPlatform ? "#8E8E93" : "#9CA3AF"));
+
+    public string RelationIconText => IsFavorite ? "★" : (IsFriend ? "●" : string.Empty);
+    public string RelationIconColorHex => IsFavorite ? "#F59E0B" : "#22C55E";
+    public bool HasRelationIcon => IsFavorite || IsFriend;
+    public string RelationTooltip => IsFavorite ? "收藏好友" : (IsFriend ? "好友" : string.Empty);
+
+    public void RefreshDurationTick() => OnPropertyChanged(nameof(DurationText));
+
+    public void SetBioLinks(IEnumerable<string>? links)
+    {
+        BioLinks.Clear();
+        VisibleBioLinks.Clear();
+        if (links != null)
+        {
+            foreach (string link in links)
+            {
+                string clean = (link ?? string.Empty).Trim();
+                if (!string.IsNullOrEmpty(clean) && !BioLinks.Contains(clean))
+                {
+                    BioLinks.Add(clean);
+                    if (VisibleBioLinks.Count < 3) VisibleBioLinks.Add(clean);
+                }
+            }
+        }
+        SocialLinksLabel = BioLinks.Count > 0 ? $"{BioLinks.Count}" : string.Empty;
+        OnPropertyChanged(nameof(HasBioLinks));
+    }
 }
 
 public sealed class FriendLogRowItem
@@ -1168,14 +1269,59 @@ public sealed class MutualFriendStatItem
     public int SharedRoomScore { get; set; }
 }
 
-public sealed class ActivitySliceItem
+public sealed partial class ActivitySliceItem : ObservableObject
 {
-    public string WorldName { get; set; } = string.Empty;
+    public long Id { get; set; }
+    public string WorldId { get; set; } = string.Empty;
+    [ObservableProperty] private string _worldName = string.Empty;
     public string Location { get; set; } = string.Empty;
     public DateTimeOffset StartTime { get; set; }
     public DateTimeOffset EndTime { get; set; }
-    public int DurationMinutes => Math.Max(1, (int)Math.Round((EndTime - StartTime).TotalMinutes));
+    public long DurationMs { get; set; }
+    [ObservableProperty] private bool _isFilteredOut;
+    public string SessionKey { get; set; } = string.Empty;
+    public int DurationMinutes => Math.Max(1, (int)Math.Round(EffectiveDurationMs / 60000.0));
+    public long EffectiveDurationMs => DurationMs > 0
+        ? DurationMs
+        : Math.Max(0, (long)(EndTime - StartTime).TotalMilliseconds);
     public string TimeRangeText => $"{StartTime.ToLocalTime():HH:mm} - {EndTime.ToLocalTime():HH:mm} ({DurationMinutes}m)";
+}
+
+public sealed class InstanceActivityPlayerRow
+{
+    public long Id { get; set; }
+    public string Location { get; set; } = string.Empty;
+    public string UserId { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public DateTimeOffset JoinTime { get; set; }
+    public DateTimeOffset LeaveTime { get; set; }
+    public long DurationMs { get; set; }
+    public bool IsFriend { get; set; }
+    public bool IsFavorite { get; set; }
+    public string CreatedAtIso { get; set; } = string.Empty;
+}
+
+public sealed partial class InstanceActivityDetailGroup : ObservableObject
+{
+    public string SessionKey { get; set; } = string.Empty;
+    public string Location { get; set; } = string.Empty;
+    public string WorldId { get; set; } = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayLocationText))]
+    private string _worldName = string.Empty;
+    public DateTimeOffset StartTime { get; set; }
+    public DateTimeOffset EndTime { get; set; }
+    public List<InstanceActivityPlayerRow> Rows { get; set; } = new();
+    public int UniquePlayerCount { get; set; }
+    public bool HasFriend { get; set; }
+    public bool IsSolo => Rows.Count <= 1 || UniquePlayerCount <= 1;
+    public string DisplayLocationText => GameLogRowItem.FormatLocationDisplay(Location, WorldName, string.Empty);
+}
+
+public sealed class InstanceActivityFetchResult
+{
+    public List<InstanceActivityPlayerRow> CurrentUserRows { get; } = new();
+    public Dictionary<string, List<InstanceActivityPlayerRow>> DetailByLocation { get; } = new(StringComparer.Ordinal);
 }
 
 public sealed partial class CloudScreenshotItem : ObservableObject
@@ -1246,6 +1392,15 @@ public sealed class CurrentUserProfile
     public string Bio { get; set; } = string.Empty;
     public string CurrentAvatarId { get; set; } = string.Empty;
     public string AvatarThumbnailUrl { get; set; } = string.Empty;
+    public string FullAvatarImageUrl { get; set; } = string.Empty;
+    public string Location { get; set; } = string.Empty;
+    public string HomeLocation { get; set; } = string.Empty;
+    public string Platform { get; set; } = string.Empty;
+    public string LastPlatform { get; set; } = string.Empty;
+    public string LanguagesLabel { get; set; } = string.Empty;
+    public List<string> BioLinks { get; set; } = new();
+    public bool AgeVerified { get; set; }
+    public string Note { get; set; } = string.Empty;
     public bool IsVrcPlusSupporter { get; set; }
     public string TrustRank { get; set; } = "User";
     public string TrustColorHex { get; set; } = "#2BCF5C";

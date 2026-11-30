@@ -242,18 +242,200 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _gameLogTypeFilter = "All";
 
     public ObservableCollection<InstancePlayerItem> InstancePlayers { get; } = new();
+    private readonly Dictionary<string, (WorldDetailPayload Payload, DateTimeOffset ExpiresAtUtc)> _playerListWorldCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _playerListWorldCacheOrder = new();
+    private readonly Dictionary<string, (JObject Profile, DateTimeOffset ExpiresAtUtc)> _playerPublicProfileCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _playerPublicProfileCacheOrder = new();
+    private const int MaxPlayerListWorldCacheEntries = 128;
+    private const int MaxPlayerPublicProfileCacheEntries = 512;
+    private static readonly TimeSpan PlayerListCacheTtl = TimeSpan.FromMinutes(3);
+    private DateTimeOffset _lastCurrentUserRefreshUtc = DateTimeOffset.MinValue;
+    private int _playerListLoadSeq;
+
+    internal CancellationToken SnapshotLifeToken()
+    {
+        if (Volatile.Read(ref _disposed) != 0) return new CancellationToken(canceled: true);
+        try { return _lifeCts.Token; }
+        catch (ObjectDisposedException) { return new CancellationToken(canceled: true); }
+    }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasCurrentInstanceWorld))]
+    [NotifyPropertyChangedFor(nameof(HasCurrentInstanceDescription))]
     private string _currentInstanceWorldName = "—";
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasCurrentInstanceWorld))]
+    [NotifyPropertyChangedFor(nameof(CurrentInstanceLocationDisplay))]
     private string _currentInstanceLocation = string.Empty;
-    [ObservableProperty] private string _currentInstanceAuthorName = string.Empty;
-    [ObservableProperty] private string _currentInstanceWorldTags = "公开 · PC / Android";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurrentInstanceLocationDisplay))]
+    private string _currentInstanceGroupName = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurrentInstanceAuthorDisplay))]
+    [NotifyPropertyChangedFor(nameof(HasCurrentInstanceAuthor))]
+    private string _currentInstanceAuthorId = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurrentInstanceAuthorDisplay))]
+    [NotifyPropertyChangedFor(nameof(HasCurrentInstanceAuthor))]
+    private string _currentInstanceAuthorName = string.Empty;
+    [ObservableProperty] private string _currentInstanceWorldTags = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCurrentInstanceDescription))]
+    private string _currentInstanceWorldDescription = string.Empty;
+    [ObservableProperty] private string _currentInstanceWorldImageUrl = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCurrentInstanceReleaseBadge))]
+    private string _currentInstanceReleaseBadgeText = string.Empty;
+    [ObservableProperty] private bool _currentInstanceIsPc;
+    [ObservableProperty] private bool _currentInstanceIsAndroid;
+    [ObservableProperty] private bool _currentInstanceIsIos;
+    [ObservableProperty] private bool _currentInstanceAvatarScalingDisabled;
+    [ObservableProperty] private bool _currentInstanceIsHomeWorld;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurrentInstanceTimerText))]
+    [NotifyPropertyChangedFor(nameof(HasCurrentInstanceTimer))]
+    private long _currentInstanceJoinedAtUtcMs;
     [ObservableProperty] private string _currentInstanceCapacityText = "—";
     [ObservableProperty] private string _currentInstanceUpdatedText = "—";
     [ObservableProperty] private string _currentInstanceCreatedText = "—";
-    [ObservableProperty] private Bitmap? _currentInstanceWorldThumbBitmap;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCurrentInstanceWorldThumb))]
+    private Bitmap? _currentInstanceWorldThumbBitmap;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PlayerListTimerSortGlyph))]
+    [NotifyPropertyChangedFor(nameof(PlayerListNameSortGlyph))]
+    [NotifyPropertyChangedFor(nameof(PlayerListRankSortGlyph))]
+    [NotifyPropertyChangedFor(nameof(PlayerListIconSortGlyph))]
+    private string _playerListSortColumn = "timer";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PlayerListTimerSortGlyph))]
+    [NotifyPropertyChangedFor(nameof(PlayerListNameSortGlyph))]
+    [NotifyPropertyChangedFor(nameof(PlayerListRankSortGlyph))]
+    [NotifyPropertyChangedFor(nameof(PlayerListIconSortGlyph))]
+    private bool _playerListSortDesc = true;
+
+    public bool HasCurrentInstanceWorldThumb => CurrentInstanceWorldThumbBitmap != null;
+    public bool HasCurrentInstanceReleaseBadge => !string.IsNullOrWhiteSpace(CurrentInstanceReleaseBadgeText);
+    public string CurrentInstanceAuthorDisplay =>
+        !string.IsNullOrWhiteSpace(CurrentInstanceAuthorName) ? CurrentInstanceAuthorName : CurrentInstanceAuthorId;
+    public bool HasCurrentInstanceAuthor => !string.IsNullOrWhiteSpace(CurrentInstanceAuthorDisplay);
+    public bool HasCurrentInstanceDescription =>
+        !string.IsNullOrWhiteSpace(CurrentInstanceWorldDescription) &&
+        !string.Equals(CurrentInstanceWorldDescription.Trim(), CurrentInstanceWorldName.Trim(), StringComparison.Ordinal);
+    public bool HasCurrentInstanceTimer => CurrentInstanceJoinedAtUtcMs > 0;
+    public bool HasCurrentInstancePlayers => InstancePlayers.Count > 0;
+    public bool HasCurrentInstanceFriends => CurrentInstanceFriendCount > 0;
+    public string CurrentInstanceFriendCountParenText => $"({CurrentInstanceFriendCount})";
+    public string CurrentInstanceLocationDisplay
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(CurrentInstanceLocation)) return string.Empty;
+            var parsed = VrchatLocationParser.ParseLocation(CurrentInstanceLocation);
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(parsed.InstanceName)) parts.Add("#" + parsed.InstanceName);
+            if (!string.IsNullOrWhiteSpace(parsed.AccessTypeLabelZh)) parts.Add(parsed.AccessTypeLabelZh);
+            if (!string.IsNullOrWhiteSpace(parsed.RegionUpper)) parts.Add(parsed.RegionUpper);
+            if (!string.IsNullOrWhiteSpace(CurrentInstanceGroupName)) parts.Add(CurrentInstanceGroupName.Trim());
+            return parts.Count > 0 ? string.Join(" · ", parts) : CurrentInstanceLocation;
+        }
+    }
+    public string CurrentInstanceTimerText
+    {
+        get
+        {
+            if (CurrentInstanceJoinedAtUtcMs <= 0) return string.Empty;
+            long elapsed = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - CurrentInstanceJoinedAtUtcMs);
+            TimeSpan ts = TimeSpan.FromMilliseconds(elapsed);
+            int hours = (int)ts.TotalHours;
+            return $"{hours:00}:{ts.Minutes:00}:{ts.Seconds:00}";
+        }
+    }
+    public string PlayerListTimerSortGlyph => FormatSortGlyph("timer");
+    public string PlayerListNameSortGlyph => FormatSortGlyph("displayname");
+    public string PlayerListRankSortGlyph => FormatSortGlyph("rank");
+    public string PlayerListIconSortGlyph => FormatSortGlyph("icon");
+
+    private string FormatSortGlyph(string col) =>
+        string.Equals(PlayerListSortColumn, col, StringComparison.OrdinalIgnoreCase)
+            ? (PlayerListSortDesc ? "↓" : "↑")
+            : "↕";
+
+    partial void OnCurrentUserAvatarBitmapChanged(Bitmap? value)
+    {
+        if (value == null || CurrentUser == null) return;
+        foreach (InstancePlayerItem p in InstancePlayers)
+        {
+            if (p.IsSelf && p.AvatarBitmap == null)
+            {
+                p.AvatarBitmap = value;
+            }
+        }
+    }
+
+    internal void ResetCurrentInstanceWorldMetadata()
+    {
+        CurrentInstanceAuthorId = string.Empty;
+        CurrentInstanceAuthorName = string.Empty;
+        CurrentInstanceWorldDescription = string.Empty;
+        CurrentInstanceWorldImageUrl = string.Empty;
+        CurrentInstanceWorldTags = string.Empty;
+        CurrentInstanceReleaseBadgeText = string.Empty;
+        CurrentInstanceIsPc = false;
+        CurrentInstanceIsAndroid = false;
+        CurrentInstanceIsIos = false;
+        CurrentInstanceAvatarScalingDisabled = false;
+        CurrentInstanceIsHomeWorld = false;
+        CurrentInstanceCapacityText = "—";
+        CurrentInstanceUpdatedText = "—";
+        CurrentInstanceCreatedText = "—";
+        CurrentInstanceWorldThumbBitmap = null;
+    }
+
+    internal void ResetPlayerListSessionCache()
+    {
+        // Invalidate all in-flight player-list / world-metadata / stranger-enrichment tasks on account switch or 401
+        Interlocked.Increment(ref _playerListLoadSeq);
+        _playerListWorldCache.Clear();
+        _playerListWorldCacheOrder.Clear();
+        _playerPublicProfileCache.Clear();
+        _playerPublicProfileCacheOrder.Clear();
+        _lastCurrentUserRefreshUtc = DateTimeOffset.MinValue;
+        OnPropertyChanged(nameof(HasCurrentInstancePlayers));
+        OnPropertyChanged(nameof(HasCurrentInstanceFriends));
+        OnPropertyChanged(nameof(CurrentInstanceFriendCountParenText));
+    }
+
+    private void CachePlayerListWorld(string worldId, WorldDetailPayload payload)
+    {
+        if (string.IsNullOrWhiteSpace(worldId)) return;
+        if (!_playerListWorldCache.ContainsKey(worldId))
+        {
+            while (_playerListWorldCache.Count >= MaxPlayerListWorldCacheEntries && _playerListWorldCacheOrder.Count > 0)
+            {
+                string oldest = _playerListWorldCacheOrder.Dequeue();
+                _playerListWorldCache.Remove(oldest);
+            }
+            _playerListWorldCacheOrder.Enqueue(worldId);
+        }
+        _playerListWorldCache[worldId] = (payload, DateTimeOffset.UtcNow.Add(PlayerListCacheTtl));
+    }
+
+    private void CachePlayerPublicProfile(string userId, JObject profile)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return;
+        if (!_playerPublicProfileCache.ContainsKey(userId))
+        {
+            while (_playerPublicProfileCache.Count >= MaxPlayerPublicProfileCacheEntries && _playerPublicProfileCacheOrder.Count > 0)
+            {
+                string oldest = _playerPublicProfileCacheOrder.Dequeue();
+                _playerPublicProfileCache.Remove(oldest);
+            }
+            _playerPublicProfileCacheOrder.Enqueue(userId);
+        }
+        _playerPublicProfileCache[userId] = (profile, DateTimeOffset.UtcNow.Add(PlayerListCacheTtl));
+    }
 
     [ObservableProperty] private string _friendTableSearch = string.Empty;
     [ObservableProperty] private string _friendTableStatusFilter = "All";
@@ -331,6 +513,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 if (IsMainWorkspaceReady && Volatile.Read(ref _disposed) == 0)
                 {
                     await PullCloudRssIncrementallyAsync(forceSync: false);
+                    if (string.Equals(ActiveNavKey, "player_list", StringComparison.OrdinalIgnoreCase) &&
+                        Volatile.Read(ref _disposed) == 0)
+                    {
+                        await LoadPlayerListAsync();
+                    }
                 }
             }
             catch (OperationCanceledException) { /* ignore cancellation */ }
@@ -787,6 +974,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             FriendsLocationShowCosmetics = cfg.FriendsLocationShowCosmetics;
             FriendsLocationCardScale = Math.Clamp(cfg.FriendsLocationCardScale <= 0 ? 100 : cfg.FriendsLocationCardScale, 60, 100);
             FriendsLocationCardSpacing = Math.Clamp(cfg.FriendsLocationCardSpacing <= 0 ? 100 : cfg.FriendsLocationCardSpacing, 25, 100);
+            InstanceActivityBarWidth = Math.Clamp(cfg.InstanceActivityBarWidth <= 0 ? 25 : cfg.InstanceActivityBarWidth, 1, 50);
+            IsInstanceActivityDetailVisible = cfg.InstanceActivityDetailVisible;
+            IsInstanceActivitySoloVisible = cfg.InstanceActivitySoloInstanceVisible;
+            IsInstanceActivityNoFriendVisible = cfg.InstanceActivityNoFriendInstanceVisible;
             HydrateLocalFavoritesFromConfig(cfg);
             HydrateToolsConfig(cfg);
             HydrateGateAndMenuState(cfg);
@@ -978,6 +1169,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 cfg.FriendsLocationShowCosmetics = FriendsLocationShowCosmetics;
                 cfg.FriendsLocationCardScale = Math.Clamp(FriendsLocationCardScale, 60, 100);
                 cfg.FriendsLocationCardSpacing = Math.Clamp(FriendsLocationCardSpacing, 25, 100);
+                cfg.InstanceActivityBarWidth = Math.Clamp(InstanceActivityBarWidth, 1, 50);
+                cfg.InstanceActivityDetailVisible = IsInstanceActivityDetailVisible;
+                cfg.InstanceActivitySoloInstanceVisible = IsInstanceActivitySoloVisible;
+                cfg.InstanceActivityNoFriendInstanceVisible = IsInstanceActivityNoFriendVisible;
                 cfg.HiddenNavKeysJson = _hiddenNavKeys.Count == 0
                     ? string.Empty
                     : JsonConvert.SerializeObject(_hiddenNavKeys.OrderBy(x => x, StringComparer.Ordinal).ToList());
@@ -1660,6 +1855,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             _pluginManager.SignalSyncNow();
             await PullCloudRssIncrementallyAsync(forceSync: true);
+            if (string.Equals(ActiveNavKey, "player_list", StringComparison.OrdinalIgnoreCase) &&
+                Volatile.Read(ref _disposed) == 0)
+            {
+                await LoadPlayerListAsync();
+            }
             ProbeLocalHardwareAndPlugin();
             GlobalStatusMessage = "数据同步已触发";
         }
@@ -1677,44 +1877,557 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task LoadPlayerListAsync()
     {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        CancellationToken ct = SnapshotLifeToken();
+        if (ct.IsCancellationRequested) return;
+
+        int mySeq = Interlocked.Increment(ref _playerListLoadSeq);
         IsLoading = true;
         try
         {
-            var (worldName, location, players) = await _cloud.FetchCurrentInstancePlayersAsync(_config, _lifeCts.Token);
-            CurrentInstanceWorldName = string.IsNullOrWhiteSpace(worldName) ? "未检测到进行中的世界实例" : worldName;
-            CurrentInstanceLocation = location;
-            var friendMap = AllFriends.ToDictionary(x => x.UserId, StringComparer.OrdinalIgnoreCase);
-            InstancePlayers.Clear();
-            foreach (var p in players)
+            var (worldName, location, groupName, instanceJoinedMs, players, recentlyLeftUserIds) =
+                await _cloud.FetchCurrentInstancePlayersAsync(_config, ct);
+            if (mySeq != Volatile.Read(ref _playerListLoadSeq) || ct.IsCancellationRequested) return;
+
+            string effectiveLocation = (location ?? string.Empty).Trim();
+
+            // Refresh CurrentUser when room snapshot is empty or stale (>20s) so:
+            // (a) agentless fallback ONLY uses a genuinely fresh live online location (never a stale ghost room after quitting VRChat),
+            // (b) self status/statusDescription/avatar stays up-to-date while viewing PlayerList.
+            bool needFreshUser = string.IsNullOrWhiteSpace(effectiveLocation) ||
+                                 (DateTimeOffset.UtcNow - _lastCurrentUserRefreshUtc) > TimeSpan.FromSeconds(20);
+            CurrentUserProfile? freshUser = null;
+            if (needFreshUser && _config.IsConfigured)
             {
-                if (!string.IsNullOrWhiteSpace(p.UserId) && friendMap.TryGetValue(p.UserId, out FriendItem? f))
+                try
                 {
-                    p.IsFriend = true;
-                    p.StatusColorHex = f.StatusColorHex;
-                    p.StatusDescription = f.StatusDescription;
-                    p.TrustRank = f.TrustRank;
-                    p.TrustColorHex = f.TrustColorHex;
-                    p.LanguagesLabel = f.LanguagesLabel;
-                    p.AvatarThumbnailUrl = f.AvatarThumbnailUrl;
-                    p.AvatarBitmap = f.AvatarBitmap;
-                    p.Memo = f.Memo;
+                    freshUser = await _cloud.FetchCurrentVrchatUserAsync(_config, ct);
+                    if (mySeq != Volatile.Read(ref _playerListLoadSeq) || ct.IsCancellationRequested) return;
+                    if (freshUser != null)
+                    {
+                        _lastCurrentUserRefreshUtc = DateTimeOffset.UtcNow;
+                        bool avatarChanged = !string.Equals(CurrentUser?.AvatarThumbnailUrl, freshUser.AvatarThumbnailUrl, StringComparison.Ordinal);
+                        CurrentUser = freshUser;
+                        if ((CurrentUserAvatarBitmap == null || avatarChanged) && !string.IsNullOrWhiteSpace(freshUser.AvatarThumbnailUrl))
+                        {
+                            _imageCache.LoadInto(freshUser.AvatarThumbnailUrl, _config, bmp => CurrentUserAvatarBitmap = bmp);
+                        }
+                    }
                 }
-                if (p.AvatarBitmap == null && !string.IsNullOrWhiteSpace(p.AvatarThumbnailUrl))
-                {
-                    InstancePlayerItem cap = p;
-                    _imageCache.LoadInto(cap.AvatarThumbnailUrl, _config, bmp => cap.AvatarBitmap = bmp);
-                }
-                InstancePlayers.Add(p);
+                catch (CloudUnauthorizedException) { throw; }
+                catch (OperationCanceledException) { throw; }
+                catch { /* non-fatal: keep existing CurrentUser for display, do not synthesize ghost room */ }
             }
-            CurrentInstanceCapacityText = $"{InstancePlayers.Count} / 32";
-            OnPropertyChanged(nameof(CurrentInstancePlayerCount));
-            OnPropertyChanged(nameof(CurrentInstanceFriendCount));
+
+            if (string.IsNullOrWhiteSpace(effectiveLocation) &&
+                freshUser != null &&
+                VrchatLocationParser.ParseLocation(freshUser.Location).IsRealInstance)
+            {
+                effectiveLocation = freshUser.Location.Trim();
+            }
+
+            string previousWorldId = VrchatLocationParser.ParseLocation(CurrentInstanceLocation).WorldId ?? string.Empty;
+            ParsedLocationInfo parsedLoc = VrchatLocationParser.ParseLocation(effectiveLocation);
+            string nextWorldId = parsedLoc.IsRealInstance ? (parsedLoc.WorldId ?? string.Empty) : string.Empty;
+
+            // Immediately clear previous world's thumbnail & metadata whenever leaving a room OR switching to a different worldId (1:1 Web instance.js:399-413)
+            if (!parsedLoc.IsRealInstance || !string.Equals(previousWorldId, nextWorldId, StringComparison.OrdinalIgnoreCase))
+            {
+                ResetCurrentInstanceWorldMetadata();
+            }
+
+            CurrentInstanceLocation = effectiveLocation;
+            CurrentInstanceGroupName = (groupName ?? string.Empty).Trim();
+            CurrentInstanceJoinedAtUtcMs = instanceJoinedMs > 0
+                ? instanceJoinedMs
+                : (players.Count > 0 ? players.Min(x => x.JoinedAtUtcMs) : 0);
+
+            if (string.IsNullOrWhiteSpace(effectiveLocation) || !parsedLoc.IsRealInstance)
+            {
+                CurrentInstanceWorldName = "—";
+            }
+            else
+            {
+                CurrentInstanceWorldName = !string.IsNullOrWhiteSpace(worldName)
+                    ? worldName.Trim()
+                    : (!string.IsNullOrWhiteSpace(parsedLoc.WorldId) ? parsedLoc.WorldId : effectiveLocation);
+                string homeWorldId = VrchatLocationParser.ParseLocation(CurrentUser?.HomeLocation).WorldId ?? string.Empty;
+                CurrentInstanceIsHomeWorld = !string.IsNullOrWhiteSpace(homeWorldId) &&
+                                             string.Equals(homeWorldId, parsedLoc.WorldId, StringComparison.OrdinalIgnoreCase);
+            }
+
+            // Enrich players: Self (CurrentUser) + Friends (AllFriends) + same-instance online friends (minus recently left) + Strangers
+            var friendById = AllFriends
+                .Where(x => !string.IsNullOrWhiteSpace(x.UserId))
+                .GroupBy(x => x.UserId, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            var friendByName = AllFriends
+                .Where(x => !string.IsNullOrWhiteSpace(x.DisplayName))
+                .GroupBy(x => x.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            var blockedIds = new HashSet<string>(
+                ModerationEntries.Where(m => string.Equals(m.Type, "block", StringComparison.OrdinalIgnoreCase))
+                    .Select(m => m.TargetUserId).Where(id => !string.IsNullOrWhiteSpace(id)),
+                StringComparer.OrdinalIgnoreCase);
+            var mutedIds = new HashSet<string>(
+                ModerationEntries.Where(m => string.Equals(m.Type, "mute", StringComparison.OrdinalIgnoreCase))
+                    .Select(m => m.TargetUserId).Where(id => !string.IsNullOrWhiteSpace(id)),
+                StringComparer.OrdinalIgnoreCase);
+
+            var assembled = new List<InstancePlayerItem>();
+            bool hasSelfInList = false;
+
+            if (parsedLoc.IsRealInstance)
+            {
+                foreach (InstancePlayerItem raw in players)
+                {
+                    bool isSelf = IsCurrentUserMatch(raw.UserId, raw.DisplayName);
+                    if (isSelf) hasSelfInList = true;
+                    EnrichInstancePlayerItem(raw, isSelf, friendById, friendByName, blockedIds, mutedIds);
+                    assembled.Add(raw);
+                }
+
+                // Ensure current user appears in a real active instance (1:1 Web instance.js:1333)
+                if (CurrentUser != null && !hasSelfInList)
+                {
+                    var selfItem = new InstancePlayerItem
+                    {
+                        UserId = CurrentUser.UserId,
+                        DisplayName = string.IsNullOrWhiteSpace(CurrentUser.DisplayName) ? CurrentUser.Username : CurrentUser.DisplayName,
+                        JoinedAtUtcMs = CurrentInstanceJoinedAtUtcMs > 0 ? CurrentInstanceJoinedAtUtcMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    };
+                    EnrichInstancePlayerItem(selfItem, isSelf: true, friendById, friendByName, blockedIds, mutedIds);
+                    assembled.Insert(0, selfItem);
+                }
+
+                // Supplement with online friends currently in the exact same real instance (skipping recentlyLeftUserIds)
+                foreach (FriendItem f in AllFriends)
+                {
+                    if (!f.IsOnline || string.IsNullOrWhiteSpace(f.Location)) continue;
+                    if (!string.Equals(f.Location, effectiveLocation, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (IsCurrentUserMatch(f.UserId, f.DisplayName)) continue;
+                    if (!string.IsNullOrWhiteSpace(f.UserId) && recentlyLeftUserIds.Contains(f.UserId)) continue;
+                    bool already = assembled.Any(u =>
+                        (!string.IsNullOrWhiteSpace(f.UserId) && string.Equals(u.UserId, f.UserId, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrWhiteSpace(f.DisplayName) && string.Equals(u.DisplayName, f.DisplayName, StringComparison.OrdinalIgnoreCase)));
+                    if (!already)
+                    {
+                        var friendPlayer = new InstancePlayerItem
+                        {
+                            UserId = f.UserId,
+                            DisplayName = f.DisplayName,
+                            JoinedAtUtcMs = f.LocationAtMs > 0 ? f.LocationAtMs : (CurrentInstanceJoinedAtUtcMs > 0 ? CurrentInstanceJoinedAtUtcMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+                        };
+                        EnrichInstancePlayerItem(friendPlayer, isSelf: false, friendById, friendByName, blockedIds, mutedIds);
+                        assembled.Add(friendPlayer);
+                    }
+                }
+            }
+
+            ApplySortedInstancePlayers(assembled);
+            NotifyPlayerListCountsChanged();
+
+            // Fetch real world metadata & thumbnail (fixes permanently missing world image/author/tags/capacity/dates)
+            if (parsedLoc.IsRealInstance && !string.IsNullOrWhiteSpace(parsedLoc.WorldId))
+            {
+                await HydrateCurrentInstanceWorldMetadataAsync(parsedLoc.WorldId, effectiveLocation, mySeq, ct);
+            }
+
+            // Hydrate any non-friend players whose public profile is not yet cached (avatars, trust rank, status, platform, languages, bioLinks)
+            var strangerPlayers = InstancePlayers
+                .Where(p => !p.IsSelf && !p.IsFriend && !string.IsNullOrWhiteSpace(p.UserId) && string.IsNullOrWhiteSpace(p.TrustRank))
+                .Take(24)
+                .ToList();
+            if (strangerPlayers.Count > 0)
+            {
+                _ = HydrateStrangerInstancePlayersAsync(strangerPlayers, mySeq, ct);
+            }
+
             UpdateLocalDiscordFromState();
             await EvaluateAutoChangeStatusAsync();
         }
         catch (OperationCanceledException) { /* ignore */ }
         catch (Exception ex) { HandleCloudOrGeneralError(ex); }
-        finally { IsLoading = false; }
+        finally
+        {
+            if (mySeq == Volatile.Read(ref _playerListLoadSeq))
+            {
+                IsLoading = false;
+            }
+        }
+    }
+
+    private bool IsCurrentUserMatch(string? userId, string? displayName)
+    {
+        if (CurrentUser == null) return false;
+        if (!string.IsNullOrWhiteSpace(userId))
+        {
+            return string.Equals(userId.Trim(), CurrentUser.UserId, StringComparison.OrdinalIgnoreCase);
+        }
+        if (!string.IsNullOrWhiteSpace(displayName))
+        {
+            return string.Equals(displayName.Trim(), CurrentUser.DisplayName, StringComparison.OrdinalIgnoreCase);
+        }
+        return false;
+    }
+
+    public void EnrichInstancePlayerItem(
+        InstancePlayerItem p,
+        bool isSelf,
+        IReadOnlyDictionary<string, FriendItem> friendById,
+        IReadOnlyDictionary<string, FriendItem> friendByName,
+        IReadOnlySet<string> blockedIds,
+        IReadOnlySet<string> mutedIds)
+    {
+        p.IsSelf = isSelf;
+        if (isSelf && CurrentUser != null)
+        {
+            if (string.IsNullOrWhiteSpace(p.UserId)) p.UserId = CurrentUser.UserId;
+            if (string.IsNullOrWhiteSpace(p.DisplayName)) p.DisplayName = CurrentUser.DisplayName;
+            p.Status = CurrentUser.Status;
+            p.StatusColorHex = FriendItem.ResolveStatusColor(CurrentUser.Status, isOnline: true, isActiveWeb: false);
+            p.StatusDescription = CurrentUser.StatusDescription;
+            p.TrustRank = CurrentUser.TrustRank;
+            p.TrustColorHex = CurrentUser.TrustColorHex;
+            p.PlatformRaw = Batch1ImageProcessor.ResolveActiveInstancePlatformRaw(CurrentUser.Platform, CurrentUser.LastPlatform);
+            p.PlatformText = ResolvePlayerPlatformLabel(p.PlatformRaw);
+            p.LanguagesLabel = CurrentUser.LanguagesLabel;
+            p.SetBioLinks(CurrentUser.BioLinks);
+            p.AgeVerified = CurrentUser.AgeVerified;
+            p.Note = CurrentUser.Note;
+            if (_userMemos.TryGetValue(CurrentUser.UserId, out string? selfMemo)) p.Memo = selfMemo;
+            p.AvatarThumbnailUrl = CurrentUser.AvatarThumbnailUrl;
+            p.AvatarBitmap = CurrentUserAvatarBitmap;
+            if (p.AvatarBitmap == null && !string.IsNullOrWhiteSpace(p.AvatarThumbnailUrl))
+            {
+                InstancePlayerItem cap = p;
+                _imageCache.LoadInto(cap.AvatarThumbnailUrl, _config, bmp => cap.AvatarBitmap = bmp);
+            }
+            return;
+        }
+
+        FriendItem? f = null;
+        if (!string.IsNullOrWhiteSpace(p.UserId)) friendById.TryGetValue(p.UserId, out f);
+        if (f == null && !string.IsNullOrWhiteSpace(p.DisplayName)) friendByName.TryGetValue(p.DisplayName, out f);
+
+        if (f != null)
+        {
+            if (string.IsNullOrWhiteSpace(p.UserId)) p.UserId = f.UserId;
+            p.IsFriend = true;
+            p.IsFavorite = f.IsFavorite;
+            p.Status = f.Status;
+            p.StatusColorHex = f.StatusColorHex;
+            p.StatusDescription = f.StatusDescription;
+            p.TrustRank = f.TrustRank;
+            p.TrustColorHex = f.TrustColorHex;
+            p.PlatformRaw = Batch1ImageProcessor.ResolveActiveInstancePlatformRaw(f.Platform, f.LastPlatform);
+            p.PlatformText = ResolvePlayerPlatformLabel(p.PlatformRaw);
+            p.LanguagesLabel = f.LanguagesLabel;
+            p.SetBioLinks(f.BioLinks);
+            p.AgeVerified = f.AgeVerified;
+            p.Note = f.Note;
+            p.Memo = !string.IsNullOrWhiteSpace(f.Memo)
+                ? f.Memo
+                : (_userMemos.TryGetValue(f.UserId, out string? m) ? m : string.Empty);
+            p.AvatarThumbnailUrl = f.AvatarThumbnailUrl;
+            p.AvatarBitmap = f.AvatarBitmap;
+            p.IsBlocked = !string.IsNullOrWhiteSpace(f.UserId) && blockedIds.Contains(f.UserId);
+            p.IsMuted = !string.IsNullOrWhiteSpace(f.UserId) && mutedIds.Contains(f.UserId);
+            if (p.AvatarBitmap == null && !string.IsNullOrWhiteSpace(p.AvatarThumbnailUrl))
+            {
+                InstancePlayerItem cap = p;
+                _imageCache.LoadInto(cap.AvatarThumbnailUrl, _config, bmp => cap.AvatarBitmap = bmp);
+            }
+            return;
+        }
+
+        // Stranger: apply fresh cached public profile immediately if available
+        if (!string.IsNullOrWhiteSpace(p.UserId))
+        {
+            p.IsBlocked = blockedIds.Contains(p.UserId);
+            p.IsMuted = mutedIds.Contains(p.UserId);
+            if (_userMemos.TryGetValue(p.UserId, out string? memo)) p.Memo = memo;
+            if (_playerPublicProfileCache.TryGetValue(p.UserId, out var cachedEntry) &&
+                cachedEntry.ExpiresAtUtc > DateTimeOffset.UtcNow)
+            {
+                ApplyPublicProfileJsonToInstancePlayer(p, cachedEntry.Profile);
+            }
+        }
+    }
+
+    private void ApplyPublicProfileJsonToInstancePlayer(InstancePlayerItem p, JObject o)
+    {
+        FriendItem parsed = CloudWorkerClient.ParseFriendObject(o);
+        if (!string.IsNullOrWhiteSpace(parsed.DisplayName) && parsed.DisplayName != "Unknown")
+            p.DisplayName = parsed.DisplayName;
+        p.Status = parsed.Status;
+        p.StatusColorHex = FriendItem.ResolveStatusColor(parsed.Status, isOnline: true, isActiveWeb: false);
+        p.StatusDescription = parsed.StatusDescription;
+        p.TrustRank = parsed.TrustRank;
+        p.TrustColorHex = parsed.TrustColorHex;
+        p.PlatformRaw = Batch1ImageProcessor.ResolveActiveInstancePlatformRaw(parsed.Platform, parsed.LastPlatform);
+        p.PlatformText = ResolvePlayerPlatformLabel(p.PlatformRaw);
+        p.LanguagesLabel = parsed.LanguagesLabel;
+        p.SetBioLinks(parsed.BioLinks);
+        p.AgeVerified = parsed.AgeVerified ||
+                        string.Equals(o.Value<string>("ageVerificationStatus"), "18+", StringComparison.OrdinalIgnoreCase);
+        p.Note = parsed.Note;
+        p.AvatarThumbnailUrl = parsed.AvatarThumbnailUrl;
+        if (p.AvatarBitmap == null && !string.IsNullOrWhiteSpace(p.AvatarThumbnailUrl))
+        {
+            InstancePlayerItem cap = p;
+            _imageCache.LoadInto(cap.AvatarThumbnailUrl, _config, bmp => cap.AvatarBitmap = bmp);
+        }
+    }
+
+    private static string ResolvePlayerPlatformLabel(string? rawPlatform) => (rawPlatform ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "standalonewindows" => "PC",
+        "android" => "Quest",
+        "ios" => "iOS",
+        "web" or "offline" => string.Empty,
+        _ => string.IsNullOrWhiteSpace(rawPlatform) ? string.Empty : rawPlatform.Trim()
+    };
+
+    private async Task HydrateCurrentInstanceWorldMetadataAsync(string worldId, string location, int expectedSeq, CancellationToken ct)
+    {
+        WorldDetailPayload? world = null;
+        if (_playerListWorldCache.TryGetValue(worldId, out var cached) &&
+            cached.ExpiresAtUtc > DateTimeOffset.UtcNow)
+        {
+            world = cached.Payload;
+        }
+        else
+        {
+            var (ok, _, fetched) = await _cloud.FetchWorldFullAsync(_config, worldId, location, ct);
+            if (expectedSeq != Volatile.Read(ref _playerListLoadSeq) || ct.IsCancellationRequested) return;
+            if (ok && fetched != null)
+            {
+                CachePlayerListWorld(worldId, fetched);
+                world = fetched;
+            }
+        }
+        if (world == null || expectedSeq != Volatile.Read(ref _playerListLoadSeq) || ct.IsCancellationRequested) return;
+        ApplyCurrentInstanceWorldPayload(world, expectedSeq);
+    }
+
+    public void ApplyCurrentInstanceWorldPayload(WorldDetailPayload world, int? expectedSeq = null)
+    {
+        if (!string.IsNullOrWhiteSpace(world.Name)) CurrentInstanceWorldName = world.Name;
+        CurrentInstanceAuthorId = world.AuthorId ?? string.Empty;
+        CurrentInstanceAuthorName = world.AuthorName ?? string.Empty;
+        CurrentInstanceWorldDescription = world.Description ?? string.Empty;
+        CurrentInstanceWorldImageUrl = !string.IsNullOrWhiteSpace(world.ImageUrl)
+            ? world.ImageUrl
+            : world.ThumbnailImageUrl;
+
+        bool isLabs = world.Tags.Any(t => string.Equals(t, "system_labs", StringComparison.OrdinalIgnoreCase)) ||
+                      (!string.IsNullOrWhiteSpace(world.LabsPublicationDate) &&
+                       !string.Equals(world.LabsPublicationDate, "none", StringComparison.OrdinalIgnoreCase) &&
+                       (string.IsNullOrWhiteSpace(world.PublicationDate) ||
+                        string.Equals(world.PublicationDate, "none", StringComparison.OrdinalIgnoreCase)));
+        CurrentInstanceReleaseBadgeText = isLabs
+            ? "Labs"
+            : (string.Equals(world.ReleaseStatus, "public", StringComparison.OrdinalIgnoreCase)
+                ? "公开"
+                : (string.Equals(world.ReleaseStatus, "private", StringComparison.OrdinalIgnoreCase) ? "私有" : string.Empty));
+
+        CurrentInstanceIsPc = world.PlatformPackages.Any(p => string.Equals(p.Platform, "standalonewindows", StringComparison.OrdinalIgnoreCase));
+        CurrentInstanceIsAndroid = world.PlatformPackages.Any(p => string.Equals(p.Platform, "android", StringComparison.OrdinalIgnoreCase));
+        CurrentInstanceIsIos = world.PlatformPackages.Any(p => string.Equals(p.Platform, "ios", StringComparison.OrdinalIgnoreCase));
+        CurrentInstanceAvatarScalingDisabled = world.Tags.Any(t => string.Equals(t, "feature_avatar_scaling_disabled", StringComparison.OrdinalIgnoreCase));
+
+        var tagsSummary = new List<string>();
+        if (!string.IsNullOrWhiteSpace(CurrentInstanceReleaseBadgeText)) tagsSummary.Add(CurrentInstanceReleaseBadgeText);
+        if (CurrentInstanceIsPc) tagsSummary.Add("PC");
+        if (CurrentInstanceIsAndroid) tagsSummary.Add("Android");
+        if (CurrentInstanceIsIos) tagsSummary.Add("iOS");
+        CurrentInstanceWorldTags = string.Join(" · ", tagsSummary);
+
+        // 1:1 Web PlayerList.vue:134-137 -> recommendedCapacity (capacity)
+        CurrentInstanceCapacityText = world.RecommendedCapacity > 0 && world.Capacity > 0
+            ? $"{world.RecommendedCapacity} ({world.Capacity})"
+            : (world.Capacity > 0 ? $"{world.Capacity}" : "—");
+        CurrentInstanceUpdatedText = Batch1ImageProcessor.FormatWorldLongTimestamp(world.UpdatedAt);
+        CurrentInstanceCreatedText = Batch1ImageProcessor.FormatWorldLongTimestamp(world.CreatedAt);
+
+        string thumbUrl = !string.IsNullOrWhiteSpace(world.ThumbnailImageUrl) ? world.ThumbnailImageUrl : world.ImageUrl;
+        if (string.IsNullOrWhiteSpace(thumbUrl))
+        {
+            CurrentInstanceWorldThumbBitmap = null;
+            return;
+        }
+
+        string expectedWid = world.WorldId;
+        int seqGate = expectedSeq ?? Volatile.Read(ref _playerListLoadSeq);
+        _imageCache.LoadInto(thumbUrl, _config, bmp =>
+        {
+            if (Volatile.Read(ref _disposed) != 0 || seqGate != Volatile.Read(ref _playerListLoadSeq)) return;
+            if (string.Equals(VrchatLocationParser.ParseLocation(CurrentInstanceLocation).WorldId, expectedWid, StringComparison.OrdinalIgnoreCase))
+            {
+                CurrentInstanceWorldThumbBitmap = bmp;
+            }
+        });
+    }
+
+    private async Task HydrateStrangerInstancePlayersAsync(List<InstancePlayerItem> targets, int expectedSeq, CancellationToken ct)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || ct.IsCancellationRequested) return;
+        try
+        {
+            DesktopConfig cfgSnapshot = _config.Clone();
+            using var gate = new SemaphoreSlim(4, 4);
+            var tasks = targets.Select(async p =>
+            {
+                bool acquired = false;
+                try
+                {
+                    await gate.WaitAsync(ct).ConfigureAwait(false);
+                    acquired = true;
+                    if (expectedSeq != Volatile.Read(ref _playerListLoadSeq) || ct.IsCancellationRequested)
+                        return (p, (JObject?)null);
+                    JObject? profile = await _cloud.FetchUserPublicProfileAsync(cfgSnapshot, p.UserId, ct).ConfigureAwait(false);
+                    return (p, profile);
+                }
+                catch (OperationCanceledException) { return (p, (JObject?)null); }
+                catch (ObjectDisposedException) { return (p, (JObject?)null); }
+                catch { return (p, (JObject?)null); }
+                finally
+                {
+                    if (acquired) gate.Release();
+                }
+            });
+            var results = await Task.WhenAll(tasks).ConfigureAwait(false);
+            if (Volatile.Read(ref _disposed) != 0 || ct.IsCancellationRequested || expectedSeq != Volatile.Read(ref _playerListLoadSeq))
+                return;
+
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (Volatile.Read(ref _disposed) != 0 || ct.IsCancellationRequested || expectedSeq != Volatile.Read(ref _playerListLoadSeq))
+                    return;
+                bool updated = false;
+                foreach (var (player, profile) in results)
+                {
+                    if (profile == null) continue;
+                    CachePlayerPublicProfile(player.UserId, profile);
+                    ApplyPublicProfileJsonToInstancePlayer(player, profile);
+                    updated = true;
+                }
+                // Re-apply active column sort when rank/displayName/icon changed after hydration
+                if (updated && !string.Equals(PlayerListSortColumn, "timer", StringComparison.OrdinalIgnoreCase))
+                {
+                    ApplySortedInstancePlayers(InstancePlayers.ToList());
+                }
+            });
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (ObjectDisposedException) { /* ignore */ }
+        catch { /* non-fatal background enrichment */ }
+    }
+
+    private void ApplySortedInstancePlayers(IEnumerable<InstancePlayerItem> items)
+    {
+        List<InstancePlayerItem> sorted = Batch1ImageProcessor.SortInstancePlayers(items, PlayerListSortColumn, PlayerListSortDesc);
+        InstancePlayers.Clear();
+        foreach (InstancePlayerItem item in sorted) InstancePlayers.Add(item);
+    }
+
+    private void NotifyPlayerListCountsChanged()
+    {
+        OnPropertyChanged(nameof(CurrentInstancePlayerCount));
+        OnPropertyChanged(nameof(CurrentInstanceFriendCount));
+        OnPropertyChanged(nameof(HasCurrentInstancePlayers));
+        OnPropertyChanged(nameof(HasCurrentInstanceFriends));
+        OnPropertyChanged(nameof(CurrentInstanceFriendCountParenText));
+        OnPropertyChanged(nameof(CurrentInstanceLocationDisplay));
+        OnPropertyChanged(nameof(CurrentInstanceTimerText));
+    }
+
+    [RelayCommand]
+    public void TogglePlayerListSort(string? column)
+    {
+        string col = (column ?? "timer").Trim().ToLowerInvariant();
+        if (string.Equals(PlayerListSortColumn, col, StringComparison.OrdinalIgnoreCase))
+        {
+            PlayerListSortDesc = !PlayerListSortDesc;
+        }
+        else
+        {
+            PlayerListSortColumn = col;
+            PlayerListSortDesc = string.Equals(col, "icon", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(col, "timer", StringComparison.OrdinalIgnoreCase);
+        }
+        ApplySortedInstancePlayers(InstancePlayers.ToList());
+    }
+
+    [RelayCommand]
+    public void OpenCurrentInstanceAuthorDetail()
+    {
+        if (string.IsNullOrWhiteSpace(CurrentInstanceAuthorId)) return;
+        FriendItem? match = AllFriends.FirstOrDefault(f => string.Equals(f.UserId, CurrentInstanceAuthorId, StringComparison.OrdinalIgnoreCase));
+        if (match != null)
+        {
+            OpenUserDetail(match);
+            return;
+        }
+        OpenUserDetail(new FriendItem
+        {
+            UserId = CurrentInstanceAuthorId,
+            DisplayName = string.IsNullOrWhiteSpace(CurrentInstanceAuthorName) ? CurrentInstanceAuthorId : CurrentInstanceAuthorName
+        });
+    }
+
+    public async Task OpenCurrentInstanceWorldImagePreviewAsync()
+    {
+        if (DialogHost == null) return;
+        if (CurrentInstanceWorldThumbBitmap == null && string.IsNullOrWhiteSpace(CurrentInstanceWorldImageUrl)) return;
+        await DialogHost.OpenFullscreenPreviewAsync(CurrentInstanceWorldThumbBitmap, CurrentInstanceWorldImageUrl);
+    }
+
+    public void OpenInstancePlayerProfile(InstancePlayerItem? p)
+    {
+        if (p == null) return;
+        if (p.IsSelf || IsCurrentUserMatch(p.UserId, p.DisplayName))
+        {
+            OpenCurrentUserDetail();
+            return;
+        }
+        FriendItem? match = !string.IsNullOrWhiteSpace(p.UserId)
+            ? AllFriends.FirstOrDefault(f => string.Equals(f.UserId, p.UserId, StringComparison.OrdinalIgnoreCase))
+            : AllFriends.FirstOrDefault(f => string.Equals(f.DisplayName, p.DisplayName, StringComparison.OrdinalIgnoreCase));
+        if (match != null)
+        {
+            OpenUserDetail(match);
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(p.UserId))
+        {
+            OpenUserDetail(new FriendItem
+            {
+                UserId = p.UserId,
+                DisplayName = p.DisplayName,
+                TrustRank = p.TrustRank,
+                TrustColorHex = p.TrustColorHex,
+                Status = p.Status,
+                StatusDescription = p.StatusDescription,
+                Platform = p.PlatformRaw,
+                LanguagesLabel = p.LanguagesLabel,
+                AvatarThumbnailUrl = p.AvatarThumbnailUrl,
+                AvatarBitmap = p.AvatarBitmap,
+                Note = p.Note,
+                Memo = p.Memo,
+                Location = CurrentInstanceLocation,
+                WorldName = CurrentInstanceWorldName
+            });
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(p.DisplayName))
+        {
+            SearchKind = "user";
+            SearchQuery = p.DisplayName;
+            ActiveNavKey = "search";
+            GlobalStatusMessage = $"该玩家缺少用户编号，已为您填入搜索框查找「{p.DisplayName}」";
+        }
     }
 
     private async Task EvaluateAutoChangeStatusAsync()
@@ -2219,22 +2932,55 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task LoadChartsAsync()
     {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        CancellationToken ct = SnapshotLifeToken();
+        if (ct.IsCancellationRequested) return;
+
         IsLoading = true;
         try
         {
-            var hotTask = _cloud.FetchHotWorldsAsync(_config, HotWorldsDays, _lifeCts.Token);
-            var actTask = _cloud.FetchTodayInstanceActivityAsync(_config, SelectedActivityDate, _lifeCts.Token);
+            // Isolate HotWorlds & InstanceActivity tasks so transient failure in one chart never breaks the other
+            Task<(bool Ok, List<HotWorldStatItem> Worlds, Exception? Err)> hotTask = FetchHotWorldsSafeAsync(ct);
+            Task<Exception?> actTask = RunActivityLoadSafeAsync(allowAutoJumpToLatest: !_hasLoadedInitialActivityDate);
             await Task.WhenAll(hotTask, actTask);
-            HotWorlds.Clear();
-            foreach (var h in hotTask.Result) HotWorlds.Add(h);
-            TodayActivitySlices.Clear();
-            foreach (var s in actTask.Result) TodayActivitySlices.Add(s);
+            if (ct.IsCancellationRequested) return;
+
+            var (hotOk, hotWorlds, hotErr) = hotTask.Result;
+            if (hotOk)
+            {
+                HotWorlds.Clear();
+                foreach (var h in hotWorlds) HotWorlds.Add(h);
+            }
             RebuildChartsDerivedViews();
             RebuildMutualFriendStats();
+            Exception? firstErr = actTask.Result ?? hotErr;
+            if (firstErr != null) HandleCloudOrGeneralError(firstErr);
         }
         catch (OperationCanceledException) { /* ignore */ }
         catch (Exception ex) { HandleCloudOrGeneralError(ex); }
         finally { IsLoading = false; }
+    }
+
+    private async Task<(bool Ok, List<HotWorldStatItem> Worlds, Exception? Err)> FetchHotWorldsSafeAsync(CancellationToken ct)
+    {
+        try
+        {
+            List<HotWorldStatItem> worlds = await _cloud.FetchHotWorldsAsync(_config, HotWorldsDays, ct);
+            return (true, worlds, null);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { return (false, new List<HotWorldStatItem>(), ex); }
+    }
+
+    private async Task<Exception?> RunActivityLoadSafeAsync(bool allowAutoJumpToLatest)
+    {
+        try
+        {
+            await LoadActivityCoreAsync(allowAutoJumpToLatest);
+            return null;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { return ex; }
     }
 
     [RelayCommand]
@@ -3218,6 +3964,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void UpdateClocksAndUptime()
     {
         TickOnlineFriendDurations();
+        if (string.Equals(ActiveNavKey, "player_list", StringComparison.OrdinalIgnoreCase) && HasCurrentInstanceWorld)
+        {
+            OnPropertyChanged(nameof(CurrentInstanceTimerText));
+            foreach (InstancePlayerItem p in InstancePlayers)
+            {
+                p.RefreshDurationTick();
+            }
+        }
         DateTimeOffset now = DateTimeOffset.Now;
         ClockLocalText = Use24HourClock ? now.ToString("HH:mm:ss") : now.ToString("hh:mm:ss tt");
         ClockUtcText = "UTC " + now.UtcDateTime.ToString("HH:mm");

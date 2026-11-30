@@ -9,48 +9,192 @@
          12. CHARTS (3 Independent Web Routes: InstanceActivity / HotWorlds / MutualFriends)
          ========================================================================= -->
     <Grid IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=charts}">
-      <!-- 12A. INSTANCE ACTIVITY (1:1 Web InstanceActivity.vue) -->
+      <!-- 12A. INSTANCE ACTIVITY (1:1 Web InstanceActivity.vue + InstanceActivityDetail.vue) -->
       <DockPanel IsVisible="{Binding IsChartsInstanceTab}">
         <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-          <TextBlock Text="{Binding L[charts.instance_title]}" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <!-- Left: Header + Info Hover Tip (1:1 Web) -->
+          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <TextBlock Text="活动记录" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <Border Background="Transparent" Padding="3" VerticalAlignment="Center" Cursor="Help">
+              <ToolTip.Tip>
+                <StackPanel Spacing="4" MaxWidth="300">
+                  <TextBlock Text="在线时长是指 VRCX 记录的，在当天的游戏时长" TextWrapping="Wrap" FontSize="12" />
+                  <TextBlock Text="点击Y轴标签可以查看其对应内容的详细信息" TextWrapping="Wrap" FontSize="12" />
+                  <TextBlock Text="点击房间名称可以查看对应房间的记录" TextWrapping="Wrap" FontSize="12" />
+                </StackPanel>
+              </ToolTip.Tip>
+              <PathIcon Width="14" Height="14" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.75"
+                        Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z" />
+            </Border>
+          </StackPanel>
+
+          <!-- Right: Refresh + Settings Gear Popover + Prev/Next Recorded Day + Calendar Date Picker -->
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
             <Button Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                     Command="{Binding LoadActivityForSelectedDateCommand}" ToolTip.Tip="刷新">
               <PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
             </Button>
-            <Button Classes="pill-btn" Padding="8,4" MinHeight="28" Content="←" Command="{Binding PrevActivityDateCommand}" ToolTip.Tip="前一天" />
-            <Border CornerRadius="6" Padding="10,4" Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
-              <TextBlock Text="{Binding SelectedActivityDateText}" FontFamily="Consolas, monospace" FontSize="12" VerticalAlignment="Center" />
-            </Border>
-            <Button Classes="pill-btn" Padding="8,4" MinHeight="28" Content="→" Command="{Binding NextActivityDateCommand}" ToolTip.Tip="后一天" />
+
+            <Button Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
+                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                    ToolTip.Tip="设置">
+              <PathIcon Width="14" Height="14" Data="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.37 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z" />
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedRight">
+                  <StackPanel Width="250" Spacing="10" Margin="4">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                      <TextBlock Text="柱条宽度" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,10,0" />
+                      <Slider Grid.Column="1" Minimum="1" Maximum="50" Value="{Binding InstanceActivityBarWidth}"
+                              IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="2" Text="{Binding InstanceActivityBarWidth}" FontSize="11.5"
+                                 FontFamily="{StaticResource AppMonoFontFamily}" Foreground="{DynamicResource TextMutedBrush}"
+                                 VerticalAlignment="Center" Margin="8,0,0,0" Width="22" TextAlignment="Right" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Text="显示更多信息" FontSize="12.5" VerticalAlignment="Center" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsInstanceActivityDetailVisible}" OnContent="" OffContent="" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsInstanceActivityDetailVisible}">
+                      <TextBlock Text="显示“只有一人”的房间" FontSize="12.5" VerticalAlignment="Center" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsInstanceActivitySoloVisible}" OnContent="" OffContent="" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsInstanceActivityDetailVisible}">
+                      <TextBlock Text="显示没有好友的房间" FontSize="12.5" VerticalAlignment="Center" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsInstanceActivityNoFriendVisible}" OnContent="" OffContent="" />
+                    </Grid>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+
+            <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+              <Button Classes="ghost-btn" Width="28" Height="28" Padding="0"
+                      HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                      IsEnabled="{Binding !IsPrevActivityDateDisabled}"
+                      Command="{Binding PrevActivityDateCommand}" ToolTip.Tip="前一天">
+                <PathIcon Width="13" Height="13" Data="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
+              </Button>
+              <Button Classes="ghost-btn" Width="28" Height="28" Padding="0"
+                      HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                      IsEnabled="{Binding !IsNextActivityDateDisabled}"
+                      Command="{Binding NextActivityDateCommand}" ToolTip.Tip="后一天">
+                <PathIcon Width="13" Height="13" Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+              </Button>
+            </StackPanel>
+
+            <Button x:Name="ActivityDatePickerBtn" Classes="pill-btn" MinWidth="136" MinHeight="30" Padding="10,4"
+                    HorizontalContentAlignment="Left" IsEnabled="{Binding !IsInstanceActivityLoading}"
+                    Click="OnActivityDatePickerOpenClick">
+              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <PathIcon Width="13" Height="13" Foreground="{DynamicResource TextMutedBrush}"
+                          Data="M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11z" />
+                <TextBlock Text="{Binding SelectedActivityDateText}" FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12" VerticalAlignment="Center" />
+              </StackPanel>
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedRight">
+                  <StackPanel Width="244" Spacing="8" Margin="4">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                      <Button Classes="ghost-btn" Width="26" Height="26" Padding="0"
+                              Command="{Binding PrevActivityCalendarMonthCommand}" ToolTip.Tip="上个月">
+                        <PathIcon Width="12" Height="12" Data="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
+                      </Button>
+                      <TextBlock Grid.Column="1" Text="{Binding ActivityCalendarMonthLabel}" FontSize="13" FontWeight="SemiBold"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      <Button Grid.Column="2" Classes="ghost-btn" Width="26" Height="26" Padding="0"
+                              IsEnabled="{Binding CanGoNextActivityCalendarMonth}"
+                              Command="{Binding NextActivityCalendarMonthCommand}" ToolTip.Tip="下个月">
+                        <PathIcon Width="12" Height="12" Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+                      </Button>
+                    </Grid>
+                    <UniformGrid Columns="7">
+                      <TextBlock Text="一" HorizontalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                      <TextBlock Text="二" HorizontalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                      <TextBlock Text="三" HorizontalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                      <TextBlock Text="四" HorizontalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                      <TextBlock Text="五" HorizontalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                      <TextBlock Text="六" HorizontalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                      <TextBlock Text="日" HorizontalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                    </UniformGrid>
+                    <ItemsControl ItemsSource="{Binding ActivityCalendarCells}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <UniformGrid Columns="7" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Grid Height="28" Margin="1">
+                            <Button Classes="cal-day-btn" Classes.selected="{Binding IsSelected}"
+                                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                    IsVisible="{Binding !IsPlaceholder}"
+                                    IsEnabled="{Binding IsEnabled}"
+                                    Click="OnActivityCalendarDayClick" Tag="{Binding DateKey}">
+                              <TextBlock Text="{Binding DayText}" FontSize="12" />
+                            </Button>
+                          </Grid>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
           </StackPanel>
         </Grid>
 
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel Spacing="14">
+        <ScrollViewer x:Name="InstanceActivityScrollViewer" VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="12" Margin="0,0,0,28">
+            <!-- Centered Total Online Time (1:1 Web) -->
             <StackPanel HorizontalAlignment="Center" Margin="0,6,0,4" Spacing="2">
-              <TextBlock HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="当日在线总时长" />
-              <TextBlock HorizontalAlignment="Center" FontSize="24" FontWeight="Bold" Text="{Binding TotalActivityOnlineText}" />
+              <TextBlock HorizontalAlignment="Center" FontSize="13" Foreground="{DynamicResource TextMutedBrush}" Text="在线时长" />
+              <TextBlock HorizontalAlignment="Center" FontSize="24" FontWeight="SemiBold" Text="{Binding TotalActivityOnlineText}" />
             </StackPanel>
 
-            <ctrl:ActivityTimelineChart Slices="{Binding TodayActivitySlices}" Height="230" />
+            <!-- Primary 24h User Instance Timeline Gantt Chart (1:1 Web) -->
+            <ctrl:ActivityTimelineChart x:Name="MainActivityTimelineChart"
+                                        IsVisible="{Binding HasInstanceActivityData}"
+                                        Slices="{Binding TodayActivitySlices}"
+                                        SelectedDate="{Binding SelectedActivityDate}"
+                                        BarWidth="{Binding InstanceActivityBarWidth}"
+                                        Use24HourClock="{Binding Use24HourClock}"
+                                        RenderVersion="{Binding InstanceActivityChartVersion}" />
 
-            <StackPanel Spacing="6" IsVisible="{Binding TodayActivitySlices.Count}">
-              <ItemsControl ItemsSource="{Binding TodayActivitySlices}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1" Padding="6,7">
-                      <Grid ColumnDefinitions="155,*,Auto">
-                        <TextBlock Text="{Binding TimeRangeText}" FontSize="12" FontFamily="Consolas, monospace" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" Text="{Binding WorldName}" FontWeight="Medium" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Grid.Column="2" Text="{Binding DurationMinutes, StringFormat='{}{0} 分钟'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                      </Grid>
-                    </Border>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </StackPanel>
+            <!-- Empty State (1:1 Web DataTableEmpty) -->
+            <TextBlock IsVisible="{Binding ShowInstanceActivityEmptyState}"
+                       Margin="0,72,0,48" HorizontalAlignment="Center"
+                       FontSize="13" Foreground="{DynamicResource TextMutedBrush}"
+                       Text="暂无数据" />
+
+            <!-- Center Dot Separator (1:1 Web) -->
+            <Grid IsVisible="{Binding ShowInstanceActivityDetails}"
+                  ColumnDefinitions="*,Auto,*" Margin="120,8,120,4">
+              <Border Height="1" Background="{DynamicResource AppBorderBrush}" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Text="·" Margin="10,0" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+              <Border Grid.Column="2" Height="1" Background="{DynamicResource AppBorderBrush}" VerticalAlignment="Center" />
+            </Grid>
+
+            <!-- Per-Instance Player Activity Detail Gantt Charts (1:1 Web InstanceActivityDetail.vue) -->
+            <ItemsControl x:Name="InstanceActivityDetailsList"
+                          IsVisible="{Binding ShowInstanceActivityDetails}"
+                          ItemsSource="{Binding FilteredInstanceActivityDetailGroups}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Margin="0,20,0,8" Spacing="4" Tag="{Binding SessionKey}">
+                    <Button Classes="ghost-btn" HorizontalAlignment="Center" Padding="8,2" MinHeight="24"
+                            Click="OnActivityDetailLocationClick" Tag="{Binding}" Cursor="Hand"
+                            ToolTip.Tip="点击房间名称可以查看对应房间的记录">
+                      <TextBlock Text="{Binding DisplayLocationText}" FontSize="13" FontWeight="Medium"
+                                 Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                    </Button>
+                    <ctrl:InstanceDetailTimelineChart DetailGroup="{Binding}"
+                                                      BarWidth="{Binding $parent[UserControl].DataContext.InstanceActivityBarWidth}"
+                                                      Use24HourClock="{Binding $parent[UserControl].DataContext.Use24HourClock}"
+                                                      YAxisPlayerClicked="OnActivityDetailPlayerClicked" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
           </StackPanel>
         </ScrollViewer>
       </DockPanel>
