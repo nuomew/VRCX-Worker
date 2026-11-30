@@ -79,6 +79,31 @@ function applyAuthMeSnapshot(authData) {
     if (authData.trustExpiresAt !== undefined) {
         cloudState.totpTrustExpiresAt = typeof authData.trustExpiresAt === 'string' ? authData.trustExpiresAt : '';
     }
+    if (authData.staticPasscodeGateEnabled !== undefined) {
+        cloudState.staticPasscodeGateEnabled = Boolean(authData.staticPasscodeGateEnabled);
+    }
+    if (authData.staticPasscodeVerified !== undefined) {
+        cloudState.staticPasscodeVerified = Boolean(authData.staticPasscodeVerified);
+    }
+    if (authData.staticPasscodeDefaultTrustSeconds !== undefined) {
+        cloudState.staticPasscodeDefaultTrustSeconds = clamp2faTrustSeconds(authData.staticPasscodeDefaultTrustSeconds);
+    }
+    if (authData.staticPasscodeTrustExpiresAt !== undefined) {
+        cloudState.staticPasscodeTrustExpiresAt =
+            typeof authData.staticPasscodeTrustExpiresAt === 'string' ? authData.staticPasscodeTrustExpiresAt : '';
+    }
+    if (authData.emergencyTokensEnabled !== undefined) {
+        cloudState.emergencyTokensEnabled = Boolean(authData.emergencyTokensEnabled);
+    }
+    if (authData.emergencyTokensAvailable !== undefined) {
+        cloudState.emergencyTokensAvailable = Boolean(authData.emergencyTokensAvailable);
+    }
+    if (typeof authData.emergencyTokensRemaining === 'number') {
+        cloudState.emergencyTokensRemaining = authData.emergencyTokensRemaining;
+    }
+    if (typeof authData.emergencyTokensTotal === 'number') {
+        cloudState.emergencyTokensTotal = authData.emergencyTokensTotal;
+    }
 }
 
 let unauthorizedProbeInFlight = false;
@@ -115,6 +140,8 @@ function handleCloudUnauthorized(probeAuth = false) {
     cloudState.authCheckFailed = false;
     cloudState.authCheckError = '';
     cloudState.hubDialogOpen = false;
+    cloudState.emergencyTokensRemaining = 0;
+    cloudState.emergencyTokensTotal = 0;
     clearCloudStorageDegraded();
     cloudState.agentsOnline = [];
     cloudState.wsAgentsOnline = [];

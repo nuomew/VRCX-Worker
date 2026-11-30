@@ -1,16 +1,23 @@
 import {
     decryptAesGcm,
+    EMERGENCY_TOKEN_COUNT,
+    EMERGENCY_TOKEN_PBKDF2_ITERATIONS,
     encryptAesGcm,
+    generateEmergencyBackupTokens,
     generateTotpSecret,
+    hashEmergencyToken,
     hashPasscodePbkdf2,
     hmacSha256Hex,
+    normalizeEmergencyTokenInput,
     randomHex,
     sha256Hex,
     sign2faTrustCookie,
     signSessionCookie,
+    stretchEmergencyToken,
     timingSafeEqual,
     validateStaticPassphrase,
     verify2faTrustCookie,
+    verifyEmergencyTokenHash,
     verifyPasscode,
     verifySessionCookie,
     verifyTotpStep
@@ -26,6 +33,7 @@ const STATE_KEY_REVOKED_SESSIONS = 'revoked_sessions';
 const STATE_KEY_CLOUD_TOTP = 'cloud_totp_config';
 const STATE_KEY_CLOUD_TOTP_PENDING = 'cloud_totp_pending';
 const STATE_KEY_CLOUD_STATIC_PASSCODE = 'cloud_static_passcode_config';
+const STATE_KEY_CLOUD_EMERGENCY_TOKENS = 'cloud_emergency_tokens_config';
 const MAX_REVOKED_SESSIONS = 50;
 const ALLOWED_PUBLIC_THEME_MODES = new Set(['system', 'light', 'dark', 'midnight', 'lookbook', 'archive']);
 const ALLOWED_PUBLIC_THEME_COLORS = new Set([
@@ -104,10 +112,38 @@ export interface WebAuthResult {
     staticPasscodeVerified: boolean;
     staticPasscodeDefaultTrustSeconds: number;
     staticPasscodeTrustExpiresAt: string;
+    emergencyTokensEnabled: boolean;
+    emergencyTokensAvailable: boolean;
+    emergencyTokensRemaining?: number;
+    emergencyTokensTotal?: number;
     subject: string;
     deviceId?: string;
     deviceName?: string;
 }
+
+interface StoredEmergencyTokenSlot {
+    id: string;
+    salt: string;
+    hash: string;
+    usedAt: string;
+}
+
+interface StoredCloudEmergencyTokensConfig {
+    enabled: boolean;
+    hashVersion: 'pbkdf2_hmac_v1' | 'hmac_v1';
+    keyMode: 'cookie_master_key' | 'salted_local';
+    batchSalt: string;
+    pbkdf2Iterations: number;
+    lastOpId: string;
+    tokens: StoredEmergencyTokenSlot[];
+    generatedAt: string;
+    updatedAt: string;
+}
+
+type LoadedEmergencyTokensState =
+    | { state: 'missing' }
+    | { state: 'corrupted'; rawJson: string }
+    | { state: 'valid'; rawJson: string; config: StoredCloudEmergencyTokensConfig };
 
 interface StoredCloudTotpConfig {
     enabled: boolean;
@@ -638,6 +674,425 @@ async function deleteCloudStaticPasscodeState(env: Env): Promise<void> {
         .run();
 }
 
+function parseStoredEmergencyTokensConfig(rawJson: string): StoredCloudEmergencyTokensConfig | null {
+    try {
+        const parsed = JSON.parse(rawJson) as Partial<StoredCloudEmergencyTokensConfig>;
+        if (!parsed || parsed.enabled !== true || !Array.isArray(parsed.tokens) || parsed.tokens.length === 0) {
+            return null;
+        }
+        const slots: StoredEmergencyTokenSlot[] = [];
+        for (const item of parsed.tokens) {
+            if (
+                !item ||
+                typeof item !== 'object' ||
+                typeof item.id !== 'string' ||
+                !item.id ||
+                typeof item.salt !== 'string' ||
+                !item.salt ||
+                typeof item.hash !== 'string' ||
+                !item.hash
+            ) {
+                return null;
+            }
+            slots.push({
+                id: item.id,
+                salt: item.salt,
+                hash: item.hash,
+                usedAt: typeof item.usedAt === 'string' ? item.usedAt : ''
+            });
+        }
+        const keyMode: 'cookie_master_key' | 'salted_local' =
+            parsed.keyMode === 'cookie_master_key' ? 'cookie_master_key' : 'salted_local';
+        const hashVersion: 'pbkdf2_hmac_v1' | 'hmac_v1' =
+            parsed.hashVersion === 'pbkdf2_hmac_v1' ? 'pbkdf2_hmac_v1' : 'hmac_v1';
+        const batchSalt = typeof parsed.batchSalt === 'string' ? parsed.batchSalt : '';
+        const pbkdf2Iterations =
+            typeof parsed.pbkdf2Iterations === 'number' &&
+            Number.isInteger(parsed.pbkdf2Iterations) &&
+            parsed.pbkdf2Iterations >= 1000 &&
+            parsed.pbkdf2Iterations <= 100_000
+                ? parsed.pbkdf2Iterations
+                : 0;
+        if (hashVersion === 'pbkdf2_hmac_v1' && (!batchSalt || pbkdf2Iterations === 0)) {
+            return null;
+        }
+        return {
+            enabled: true,
+            hashVersion,
+            keyMode,
+            batchSalt,
+            pbkdf2Iterations,
+            lastOpId: typeof parsed.lastOpId === 'string' ? parsed.lastOpId : '',
+            tokens: slots,
+            generatedAt: typeof parsed.generatedAt === 'string' ? parsed.generatedAt : '',
+            updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : ''
+        };
+    } catch {
+        return null;
+    }
+}
+
+const EMERGENCY_TOKEN_LOCAL_DOMAIN_KEY = 'vrcx-cloud-emergency-token-salted-v1';
+
+/**
+ * Resolves the HMAC pepper for emergency backup tokens without coupling to `ADMIN_PASSCODE`,
+ * so adding or rotating `ADMIN_PASSCODE` never invalidates previously printed backup tokens.
+ */
+function resolveEmergencyTokenHmacKey(
+    env: Env,
+    keyMode: 'cookie_master_key' | 'salted_local'
+): string | null {
+    if (keyMode === 'cookie_master_key') {
+        const key = env.COOKIE_MASTER_KEY?.trim();
+        return key ? key : null;
+    }
+    return EMERGENCY_TOKEN_LOCAL_DOMAIN_KEY;
+}
+
+async function loadCloudEmergencyTokensState(env: Env): Promise<LoadedEmergencyTokensState> {
+    if (!env.DB_CORE) return { state: 'missing' };
+    try {
+        const row = await env.DB_CORE.prepare(
+            'SELECT payload_json FROM cloud_bg_sync_state WHERE state_key = ? LIMIT 1'
+        )
+            .bind(STATE_KEY_CLOUD_EMERGENCY_TOKENS)
+            .first<{ payload_json?: string }>();
+        if (!row || typeof row.payload_json !== 'string') {
+            return { state: 'missing' };
+        }
+        const config = parseStoredEmergencyTokensConfig(row.payload_json);
+        if (!config) {
+            return { state: 'corrupted', rawJson: row.payload_json };
+        }
+        return { state: 'valid', rawJson: row.payload_json, config };
+    } catch {
+        return { state: 'missing' };
+    }
+}
+
+function summarizeEmergencyTokens(config: StoredCloudEmergencyTokensConfig | null, env: Env) {
+    if (!config || !config.enabled || config.tokens.length === 0) {
+        return {
+            enabled: false,
+            totalCount: 0,
+            usedCount: 0,
+            remainingCount: 0,
+            canResetWithoutVerification: false,
+            hasUsableTokens: false,
+            keyAvailable: true,
+            generatedAt: '',
+            updatedAt: ''
+        };
+    }
+    const totalCount = config.tokens.length;
+    const remainingCount = config.tokens.filter((slot) => !slot.usedAt).length;
+    const usedCount = totalCount - remainingCount;
+    const keyAvailable = Boolean(resolveEmergencyTokenHmacKey(env, config.keyMode));
+    return {
+        enabled: true,
+        totalCount,
+        usedCount,
+        remainingCount,
+        canResetWithoutVerification: remainingCount === 0,
+        hasUsableTokens: remainingCount > 0 && keyAvailable,
+        keyAvailable,
+        generatedAt: config.generatedAt,
+        updatedAt: config.updatedAt
+    };
+}
+
+async function buildEmergencyTokensConfig(
+    env: Env
+): Promise<{ plainTokens: string[]; config: StoredCloudEmergencyTokensConfig }> {
+    const plainTokens = generateEmergencyBackupTokens(EMERGENCY_TOKEN_COUNT);
+    const keyMode: 'cookie_master_key' | 'salted_local' = env.COOKIE_MASTER_KEY?.trim()
+        ? 'cookie_master_key'
+        : 'salted_local';
+    const hmacKey = resolveEmergencyTokenHmacKey(env, keyMode) ?? EMERGENCY_TOKEN_LOCAL_DOMAIN_KEY;
+    const batchSalt = randomHex(32);
+    const nowIso = new Date().toISOString();
+    const slots: StoredEmergencyTokenSlot[] = [];
+    for (const token of plainTokens) {
+        const stretched = await stretchEmergencyToken(batchSalt, token, EMERGENCY_TOKEN_PBKDF2_ITERATIONS);
+        const salt = randomHex(32);
+        const hash = await hashEmergencyToken(hmacKey, salt, stretched);
+        slots.push({
+            id: randomHex(8),
+            salt,
+            hash,
+            usedAt: ''
+        });
+    }
+    return {
+        plainTokens,
+        config: {
+            enabled: true,
+            hashVersion: 'pbkdf2_hmac_v1',
+            keyMode,
+            batchSalt,
+            pbkdf2Iterations: EMERGENCY_TOKEN_PBKDF2_ITERATIONS,
+            lastOpId: randomHex(8),
+            tokens: slots,
+            generatedAt: nowIso,
+            updatedAt: nowIso
+        }
+    };
+}
+
+async function insertInitialEmergencyTokensConfig(
+    env: Env,
+    config: StoredCloudEmergencyTokensConfig
+): Promise<boolean> {
+    const res = await env.DB_CORE.prepare(
+        `INSERT OR IGNORE INTO cloud_bg_sync_state (state_key, payload_json, updated_at)
+         VALUES (?, ?, ?)`
+    )
+        .bind(STATE_KEY_CLOUD_EMERGENCY_TOKENS, JSON.stringify(config), config.updatedAt)
+        .run();
+    return Number(res.meta?.changes ?? 0) === 1;
+}
+
+async function replaceEmergencyTokensConfigCas(
+    env: Env,
+    expectedRawJson: string,
+    nextConfig: StoredCloudEmergencyTokensConfig
+): Promise<boolean> {
+    const res = await env.DB_CORE.prepare(
+        `UPDATE cloud_bg_sync_state
+         SET payload_json = ?, updated_at = ?
+         WHERE state_key = ? AND payload_json = ?`
+    )
+        .bind(JSON.stringify(nextConfig), nextConfig.updatedAt, STATE_KEY_CLOUD_EMERGENCY_TOKENS, expectedRawJson)
+        .run();
+    return Number(res.meta?.changes ?? 0) === 1;
+}
+
+/**
+ * Atomically replaces the emergency backup token config AND claims the monotonic TOTP step
+ * inside a single D1 transaction so a concurrent CAS conflict never burns the user's TOTP step
+ * while still strictly preventing TOTP replay.
+ */
+async function replaceEmergencyTokensConfigWithTotpClaimCas(
+    env: Env,
+    expectedRawJson: string,
+    nextConfig: StoredCloudEmergencyTokensConfig,
+    totpStepBucketKey: string,
+    matchedTotpStep: number
+): Promise<'ok' | 'totp_reused' | 'conflict'> {
+    const nextJson = JSON.stringify(nextConfig);
+    const nowIso = nextConfig.updatedAt;
+    const results = await env.DB_CORE.batch([
+        env.DB_CORE.prepare(
+            `UPDATE cloud_bg_sync_state
+             SET payload_json = ?, updated_at = ?
+             WHERE state_key = ? AND payload_json = ?
+               AND NOT EXISTS (
+                   SELECT 1 FROM cloud_auth_rate_limits
+                   WHERE bucket_key = ? AND failures >= ?
+               )`
+        ).bind(nextJson, nowIso, STATE_KEY_CLOUD_EMERGENCY_TOKENS, expectedRawJson, totpStepBucketKey, matchedTotpStep),
+        env.DB_CORE.prepare(
+            `INSERT INTO cloud_auth_rate_limits (bucket_key, failures, locked_until, updated_at)
+             SELECT ?, ?, 0, ?
+             WHERE EXISTS (
+                 SELECT 1 FROM cloud_bg_sync_state
+                 WHERE state_key = ? AND payload_json = ?
+             )
+             ON CONFLICT(bucket_key) DO UPDATE SET
+                 failures = excluded.failures,
+                 updated_at = excluded.updated_at
+             WHERE cloud_auth_rate_limits.failures < excluded.failures`
+        ).bind(totpStepBucketKey, matchedTotpStep, nowIso, STATE_KEY_CLOUD_EMERGENCY_TOKENS, nextJson)
+    ]);
+    if (Number(results[0]?.meta?.changes ?? 0) === 1) {
+        return 'ok';
+    }
+    const existingStep = await env.DB_CORE.prepare(
+        'SELECT failures FROM cloud_auth_rate_limits WHERE bucket_key = ? LIMIT 1'
+    )
+        .bind(totpStepBucketKey)
+        .first<{ failures?: number }>();
+    if (Number(existingStep?.failures ?? 0) >= matchedTotpStep) {
+        return 'totp_reused';
+    }
+    return 'conflict';
+}
+
+type ReadMatchEmergencyTokenResult =
+    | { status: 'matched'; rowRawJson: string; config: StoredCloudEmergencyTokensConfig; matchedUnusedIdx: number }
+    | { status: 'invalid' }
+    | { status: 'key_missing' }
+    | { status: 'missing' }
+    | { status: 'corrupted' };
+
+/**
+ * Read-only constant-time evaluation of a candidate emergency backup token against all slots
+ * (never mutates D1, used both for anti-oracle login evaluation and before atomic CAS commit).
+ */
+async function readAndMatchEmergencyToken(
+    env: Env,
+    rawToken: string,
+    options: { constantTimeOnBadFormat?: boolean } = {}
+): Promise<ReadMatchEmergencyTokenResult> {
+    const normalized = normalizeEmergencyTokenInput(rawToken);
+    if (!normalized && !options.constantTimeOnBadFormat) {
+        return { status: 'invalid' };
+    }
+
+    const loaded = await loadCloudEmergencyTokensState(env);
+    if (loaded.state === 'missing') return { status: 'missing' };
+    if (loaded.state === 'corrupted') return { status: 'corrupted' };
+
+    const hmacKey = resolveEmergencyTokenHmacKey(env, loaded.config.keyMode);
+    if (!hmacKey) return { status: 'key_missing' };
+
+    // Use a valid-format dummy candidate when constantTimeOnBadFormat is requested so invalid-format
+    // inputs execute the exact same PBKDF2 + 10-slot HMAC work without ever matching a real slot.
+    const candidate = normalized ?? 'A0!DUMMY';
+    const tokenMaterial =
+        loaded.config.hashVersion === 'pbkdf2_hmac_v1'
+            ? await stretchEmergencyToken(loaded.config.batchSalt, candidate, loaded.config.pbkdf2Iterations)
+            : candidate;
+
+    let matchedUnusedIdx = -1;
+    // Always scan every slot without early exit to eliminate slot-index timing side channels.
+    for (let i = 0; i < loaded.config.tokens.length; i++) {
+        const slot = loaded.config.tokens[i]!;
+        const isMatch = await verifyEmergencyTokenHash(hmacKey, slot.salt, slot.hash, tokenMaterial);
+        if (normalized && isMatch && !slot.usedAt && matchedUnusedIdx === -1) {
+            matchedUnusedIdx = i;
+        }
+    }
+
+    if (!normalized || matchedUnusedIdx === -1) {
+        return { status: 'invalid' };
+    }
+    return {
+        status: 'matched',
+        rowRawJson: loaded.rawJson,
+        config: loaded.config,
+        matchedUnusedIdx
+    };
+}
+
+type ConsumeAndDisableResult =
+    | {
+          ok: true;
+          disabledStaticPasscode: boolean;
+          disabledTotp: boolean;
+          remainingCount: number;
+          totalCount: number;
+          canResetWithoutVerification: boolean;
+      }
+    | { ok: false; reason: 'invalid' | 'key_missing' | 'no_active_gate' | 'conflict' };
+
+/**
+ * Verifies an 8-char emergency backup token in constant time across all slots and, within a
+ * SINGLE atomic D1 batch transaction, marks the matched unused slot consumed ONLY IF at least
+ * one D1 security gate is still enabled, and deletes all active D1 gates together.
+ * Eliminates half-committed lockout, same-token double-spend, and concurrent two-token burn.
+ */
+async function consumeEmergencyTokenAndDisableGatesAtomic(
+    env: Env,
+    rawToken: string
+): Promise<ConsumeAndDisableResult> {
+    const normalized = normalizeEmergencyTokenInput(rawToken);
+    if (!normalized) return { ok: false, reason: 'invalid' };
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+        const match = await readAndMatchEmergencyToken(env, normalized);
+        if (match.status === 'key_missing') return { ok: false, reason: 'key_missing' };
+        if (match.status !== 'matched') return { ok: false, reason: 'invalid' };
+
+        const nowIso = new Date().toISOString();
+        const nextTokens = match.config.tokens.map((slot, idx) =>
+            idx === match.matchedUnusedIdx ? { ...slot, usedAt: nowIso } : slot
+        );
+        const nextConfig: StoredCloudEmergencyTokensConfig = {
+            ...match.config,
+            lastOpId: randomHex(8),
+            tokens: nextTokens,
+            updatedAt: nowIso
+        };
+        const nextJson = JSON.stringify(nextConfig);
+
+        const batchResults = await env.DB_CORE.batch([
+            env.DB_CORE.prepare(
+                `UPDATE cloud_bg_sync_state
+                 SET payload_json = ?, updated_at = ?
+                 WHERE state_key = ? AND payload_json = ?
+                   AND EXISTS (
+                       SELECT 1 FROM cloud_bg_sync_state
+                       WHERE state_key IN (?, ?)
+                   )`
+            ).bind(
+                nextJson,
+                nowIso,
+                STATE_KEY_CLOUD_EMERGENCY_TOKENS,
+                match.rowRawJson,
+                STATE_KEY_CLOUD_STATIC_PASSCODE,
+                STATE_KEY_CLOUD_TOTP
+            ),
+            env.DB_CORE.prepare(
+                `DELETE FROM cloud_bg_sync_state
+                 WHERE state_key = ?
+                   AND EXISTS (
+                       SELECT 1 FROM cloud_bg_sync_state
+                       WHERE state_key = ? AND payload_json = ?
+                   )`
+            ).bind(STATE_KEY_CLOUD_STATIC_PASSCODE, STATE_KEY_CLOUD_EMERGENCY_TOKENS, nextJson),
+            env.DB_CORE.prepare(
+                `DELETE FROM cloud_bg_sync_state
+                 WHERE state_key = ?
+                   AND EXISTS (
+                       SELECT 1 FROM cloud_bg_sync_state
+                       WHERE state_key = ? AND payload_json = ?
+                   )`
+            ).bind(STATE_KEY_CLOUD_TOTP, STATE_KEY_CLOUD_EMERGENCY_TOKENS, nextJson),
+            env.DB_CORE.prepare(
+                `DELETE FROM cloud_bg_sync_state
+                 WHERE state_key = ?
+                   AND EXISTS (
+                       SELECT 1 FROM cloud_bg_sync_state
+                       WHERE state_key = ? AND payload_json = ?
+                   )`
+            ).bind(STATE_KEY_CLOUD_TOTP_PENDING, STATE_KEY_CLOUD_EMERGENCY_TOKENS, nextJson),
+            env.DB_CORE.prepare(
+                `DELETE FROM cloud_auth_rate_limits
+                 WHERE bucket_key = 'totp_gate:last_step'
+                   AND EXISTS (
+                       SELECT 1 FROM cloud_bg_sync_state
+                       WHERE state_key = ? AND payload_json = ?
+                   )`
+            ).bind(STATE_KEY_CLOUD_EMERGENCY_TOKENS, nextJson)
+        ]);
+
+        if (Number(batchResults[0]?.meta?.changes ?? 0) === 1) {
+            const disabledStaticPasscode = Number(batchResults[1]?.meta?.changes ?? 0) > 0;
+            const disabledTotp = Number(batchResults[2]?.meta?.changes ?? 0) > 0;
+            const remainingCount = nextTokens.filter((slot) => !slot.usedAt).length;
+            return {
+                ok: true,
+                disabledStaticPasscode,
+                disabledTotp,
+                remainingCount,
+                totalCount: nextTokens.length,
+                canResetWithoutVerification: remainingCount === 0
+            };
+        }
+
+        // Distinguish "gate already closed by a concurrent request" (never burn token) from benign CAS race.
+        const [staticCfg, totpCfg] = await Promise.all([
+            loadCloudStaticPasscodeConfig(env),
+            loadCloudTotpConfig(env)
+        ]);
+        if (!staticCfg?.enabled && !totpCfg?.enabled) {
+            return { ok: false, reason: 'no_active_gate' };
+        }
+    }
+    return { ok: false, reason: 'conflict' };
+}
+
 function resolve2faCookieSignSecret(env: Env, cfg: { cookieSignKey: string }): string {
     // Mix the instance-unique 256-bit random cookieSignKey with getMasterKey(env) so even
     // zero-env open_setup deploys cannot have their trust cookies forged from source constants.
@@ -939,16 +1394,23 @@ export async function authenticateWeb(
             staticPasscodeVerified: true,
             staticPasscodeDefaultTrustSeconds: DEFAULT_2FA_TRUST_SECONDS,
             staticPasscodeTrustExpiresAt: '',
+            emergencyTokensEnabled: false,
+            emergencyTokensAvailable: false,
             subject: primary.subject,
             ...(primary.deviceId ? { deviceId: primary.deviceId } : {}),
             ...(primary.deviceName ? { deviceName: primary.deviceName } : {})
         };
     }
 
-    const [totpCfg, staticPasscodeCfg] = await Promise.all([
+    const [totpCfg, staticPasscodeCfg, emergencyTokensState] = await Promise.all([
         loadCloudTotpConfig(env),
-        loadCloudStaticPasscodeConfig(env)
+        loadCloudStaticPasscodeConfig(env),
+        loadCloudEmergencyTokensState(env)
     ]);
+    const emergencySummary = summarizeEmergencyTokens(
+        emergencyTokensState.state === 'valid' ? emergencyTokensState.config : null,
+        env
+    );
     const totpGateEnabled = Boolean(totpCfg?.enabled);
     const staticPasscodeGateEnabled = Boolean(staticPasscodeCfg?.enabled);
     const defaultTrustSeconds = totpCfg
@@ -959,8 +1421,9 @@ export async function authenticateWeb(
         : DEFAULT_2FA_TRUST_SECONDS;
 
     if ((!totpGateEnabled && !staticPasscodeGateEnabled) || primary.isBearerOverride) {
+        const authenticated = primary.primaryAuthenticated;
         return {
-            authenticated: primary.primaryAuthenticated,
+            authenticated,
             primaryAuthenticated: primary.primaryAuthenticated,
             authMode: primary.authMode,
             requiresTotp: envTotpConfigured && primary.authMode === 'passcode_session',
@@ -974,6 +1437,14 @@ export async function authenticateWeb(
             staticPasscodeVerified: true,
             staticPasscodeDefaultTrustSeconds,
             staticPasscodeTrustExpiresAt: '',
+            emergencyTokensEnabled: emergencySummary.enabled,
+            emergencyTokensAvailable: emergencySummary.hasUsableTokens,
+            ...(authenticated
+                ? {
+                      emergencyTokensRemaining: emergencySummary.remainingCount,
+                      emergencyTokensTotal: emergencySummary.totalCount
+                  }
+                : {}),
             subject: primary.subject,
             ...(primary.deviceId ? { deviceId: primary.deviceId } : {}),
             ...(primary.deviceName ? { deviceName: primary.deviceName } : {})
@@ -1039,6 +1510,14 @@ export async function authenticateWeb(
         staticPasscodeVerified,
         staticPasscodeDefaultTrustSeconds,
         staticPasscodeTrustExpiresAt,
+        emergencyTokensEnabled: emergencySummary.enabled,
+        emergencyTokensAvailable: emergencySummary.hasUsableTokens,
+        ...(authenticated
+            ? {
+                  emergencyTokensRemaining: emergencySummary.remainingCount,
+                  emergencyTokensTotal: emergencySummary.totalCount
+              }
+            : {}),
         subject: authenticated ? primary.subject : ''
     };
 }
@@ -1307,6 +1786,14 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
                     staticPasscodeVerified: result.staticPasscodeVerified,
                     staticPasscodeDefaultTrustSeconds: result.staticPasscodeDefaultTrustSeconds,
                     staticPasscodeTrustExpiresAt: result.staticPasscodeTrustExpiresAt,
+                    emergencyTokensEnabled: result.emergencyTokensEnabled,
+                    emergencyTokensAvailable: result.emergencyTokensAvailable,
+                    ...(result.authenticated
+                        ? {
+                              emergencyTokensRemaining: result.emergencyTokensRemaining ?? 0,
+                              emergencyTokensTotal: result.emergencyTokensTotal ?? 0
+                          }
+                        : {}),
                     subject: result.subject,
                     ...(result.deviceId ? { deviceId: result.deviceId } : {}),
                     ...(result.deviceName ? { deviceName: result.deviceName } : {}),
@@ -1370,6 +1857,7 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
         const parsedBody = await readBoundedJsonBody<{
             passcode?: string;
             totp?: string;
+            emergencyToken?: string;
             trustSeconds?: unknown;
             trustDays?: unknown;
         }>(request);
@@ -1382,11 +1870,102 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
         const envTotpSecret = env.ADMIN_TOTP_SECRET?.trim();
         const cloudTotpCfg = await loadCloudTotpConfig(env);
         const useCloudTotpInLogin = Boolean(!envTotpSecret && cloudTotpCfg?.enabled);
+        const rawEmergencyToken =
+            typeof body.emergencyToken === 'string' ? body.emergencyToken.trim() : '';
+        const usingEmergencyTokenInLogin = Boolean(useCloudTotpInLogin && rawEmergencyToken.length > 0);
 
         let totpOk = true;
         let matchedTotpStep = 0;
         let stepBucketKey = 'totp:last_step';
-        if (envTotpSecret) {
+        let emergencyRecoveryResult: {
+            remainingCount: number;
+            totalCount: number;
+            canResetWithoutVerification: boolean;
+            disabledStaticPasscode: boolean;
+            disabledTotp: boolean;
+        } | null = null;
+
+        let emergencyRateBucket: string | null = null;
+        if (usingEmergencyTokenInLogin) {
+            emergencyRateBucket = resolveClientRateBucket(request, 'emergency_token_verify');
+            const emergencyRateCheck = await checkAuthRateLimit(env, emergencyRateBucket);
+            if (emergencyRateCheck.blocked) {
+                return Response.json(
+                    {
+                        ok: false,
+                        error: {
+                            code: 'RATE_LIMITED',
+                            // Keep identical message to primary login rate-limit response to avoid passcode oracle.
+                            message: `Too many failed login attempts. Try again in ${emergencyRateCheck.retryAfterSec}s.`
+                        }
+                    },
+                    { status: 429, headers: { 'Retry-After': String(emergencyRateCheck.retryAfterSec) } }
+                );
+            }
+            // Always run read-only constant-time token evaluation regardless of `passcodeOk` so wrong
+            // primary passcodes neither burn a single-use token nor leak via timing/D1 RTT differences.
+            const readMatch = await readAndMatchEmergencyToken(env, rawEmergencyToken, {
+                constantTimeOnBadFormat: true
+            });
+            if (readMatch.status === 'key_missing') {
+                return Response.json(
+                    {
+                        ok: false,
+                        error: {
+                            code: 'EMERGENCY_TOKEN_KEY_MISSING',
+                            message: 'COOKIE_MASTER_KEY is required to verify stored emergency backup tokens'
+                        }
+                    },
+                    { status: 500 }
+                );
+            }
+            if (!passcodeOk || readMatch.status !== 'matched') {
+                totpOk = false;
+            } else {
+                const consumed = await consumeEmergencyTokenAndDisableGatesAtomic(env, rawEmergencyToken);
+                if (!consumed.ok) {
+                    if (consumed.reason === 'key_missing') {
+                        return Response.json(
+                            {
+                                ok: false,
+                                error: {
+                                    code: 'EMERGENCY_TOKEN_KEY_MISSING',
+                                    message: 'COOKIE_MASTER_KEY is required to verify stored emergency backup tokens'
+                                }
+                            },
+                            { status: 500 }
+                        );
+                    }
+                    if (consumed.reason === 'conflict') {
+                        return Response.json(
+                            {
+                                ok: false,
+                                error: {
+                                    code: 'CONCURRENT_MODIFICATION',
+                                    message: 'Emergency backup tokens were updated concurrently; please retry'
+                                }
+                            },
+                            { status: 409 }
+                        );
+                    }
+                    totpOk = false;
+                } else {
+                    await Promise.all([
+                        clearAuthRateLimit(env, emergencyRateBucket),
+                        clearAuthRateLimit(env, resolveClientRateBucket(request, 'totp_verify')),
+                        clearAuthRateLimit(env, resolveClientRateBucket(request, 'static_passcode_verify'))
+                    ]);
+                    emergencyRecoveryResult = {
+                        remainingCount: consumed.remainingCount,
+                        totalCount: consumed.totalCount,
+                        canResetWithoutVerification: consumed.canResetWithoutVerification,
+                        disabledStaticPasscode: consumed.disabledStaticPasscode,
+                        disabledTotp: consumed.disabledTotp
+                    };
+                    totpOk = true;
+                }
+            }
+        } else if (envTotpSecret) {
             const stepCheck =
                 typeof body.totp === 'string'
                     ? await verifyTotpStep(envTotpSecret, body.totp)
@@ -1412,9 +1991,16 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
             }
         }
 
-        // Evaluate both passcode and TOTP before responding with a uniform error to eliminate passcode oracle.
+        // Evaluate both passcode and second factor before responding with a uniform error to eliminate passcode oracle.
         if (!passcodeOk || !totpOk) {
-            await recordAuthFailure(env, rateBucket);
+            if (emergencyRateBucket) {
+                await Promise.all([
+                    recordAuthFailure(env, rateBucket),
+                    recordAuthFailure(env, emergencyRateBucket)
+                ]);
+            } else {
+                await recordAuthFailure(env, rateBucket);
+            }
             return Response.json(
                 { ok: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' } },
                 { status: 401 }
@@ -1422,7 +2008,7 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
         }
 
         // Enforce single-use TOTP replay protection via atomic monotonic step claim in DB_CORE.
-        if ((envTotpSecret || useCloudTotpInLogin) && matchedTotpStep > 0) {
+        if (!emergencyRecoveryResult && (envTotpSecret || useCloudTotpInLogin) && matchedTotpStep > 0) {
             const claimed = await claimMonotonicTotpStep(env, stepBucketKey, matchedTotpStep);
             if (!claimed) {
                 await recordAuthFailure(env, rateBucket);
@@ -1448,13 +2034,16 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
             ...(isSecure ? ['Secure'] : [])
         ].join('; ');
 
-        const headers = new Headers();
+        const headers = new Headers({ 'Cache-Control': 'no-store' });
         headers.append('Set-Cookie', sessionCookie);
 
         let trustExpiresAt: string | null = null;
         let trustSeconds = 0;
         let sessionOnly = false;
-        if (useCloudTotpInLogin && cloudTotpCfg) {
+        if (emergencyRecoveryResult) {
+            headers.append('Set-Cookie', buildClearCookieHeader(TOTP_TRUST_COOKIE_NAME, isSecure));
+            headers.append('Set-Cookie', buildClearCookieHeader(STATIC_PASSCODE_TRUST_COOKIE_NAME, isSecure));
+        } else if (useCloudTotpInLogin && cloudTotpCfg) {
             const requestedSeconds = resolveRequestedTrustSeconds(body, cloudTotpCfg.defaultTrustSeconds);
             const built = await build2faTrustCookieHeader(env, cloudTotpCfg, requestedSeconds, isSecure);
             headers.append('Set-Cookie', built.setCookie);
@@ -1463,10 +2052,12 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
             sessionOnly = built.sessionOnly;
         }
 
-        const existingTrust = await authenticateWeb(request, env);
-        const stillNeedsCloud2fa = Boolean(cloudTotpCfg?.enabled && !useCloudTotpInLogin && !existingTrust.totpVerified);
+        const existingTrust = emergencyRecoveryResult ? null : await authenticateWeb(request, env);
+        const stillNeedsCloud2fa = Boolean(
+            !emergencyRecoveryResult && cloudTotpCfg?.enabled && !useCloudTotpInLogin && !existingTrust?.totpVerified
+        );
         const stillNeedsStaticPasscode = Boolean(
-            existingTrust.staticPasscodeGateEnabled && !existingTrust.staticPasscodeVerified
+            !emergencyRecoveryResult && existingTrust?.staticPasscodeGateEnabled && !existingTrust?.staticPasscodeVerified
         );
         return Response.json(
             {
@@ -1474,11 +2065,23 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
                 data: {
                     authenticated: !stillNeedsCloud2fa && !stillNeedsStaticPasscode,
                     authMode: 'passcode_session',
-                    totpGateEnabled: Boolean(cloudTotpCfg?.enabled),
-                    staticPasscodeGateEnabled: existingTrust.staticPasscodeGateEnabled,
+                    totpGateEnabled: emergencyRecoveryResult ? false : Boolean(cloudTotpCfg?.enabled),
+                    staticPasscodeGateEnabled: emergencyRecoveryResult
+                        ? false
+                        : Boolean(existingTrust?.staticPasscodeGateEnabled),
                     trustSeconds,
                     sessionOnly,
-                    trustExpiresAt
+                    trustExpiresAt,
+                    ...(emergencyRecoveryResult
+                        ? {
+                              usedEmergencyToken: true,
+                              disabledStaticPasscode: emergencyRecoveryResult.disabledStaticPasscode,
+                              disabledTotp: emergencyRecoveryResult.disabledTotp,
+                              remainingCount: emergencyRecoveryResult.remainingCount,
+                              totalCount: emergencyRecoveryResult.totalCount,
+                              canResetWithoutVerification: emergencyRecoveryResult.canResetWithoutVerification
+                          }
+                        : {})
                 }
             },
             { headers }
@@ -1951,6 +2554,92 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
             return Response.json({ ok: true, data: { enabled: false } });
         }
 
+        const parsedBody = await readBoundedJsonBody<{ code?: string; emergencyToken?: string }>(request);
+        if (!parsedBody.ok) {
+            return parsedBody.response;
+        }
+        const rawEmergencyToken =
+            typeof parsedBody.data.emergencyToken === 'string' ? parsedBody.data.emergencyToken.trim() : '';
+
+        if (rawEmergencyToken.length > 0) {
+            const emergencyRateBucket = resolveClientRateBucket(request, 'emergency_token_verify');
+            const emergencyRateCheck = await checkAuthRateLimit(env, emergencyRateBucket);
+            if (emergencyRateCheck.blocked) {
+                return Response.json(
+                    {
+                        ok: false,
+                        error: {
+                            code: 'RATE_LIMITED',
+                            message: `Too many failed emergency token attempts. Try again in ${emergencyRateCheck.retryAfterSec}s.`
+                        }
+                    },
+                    { status: 429, headers: { 'Retry-After': String(emergencyRateCheck.retryAfterSec) } }
+                );
+            }
+            const consumed = await consumeEmergencyTokenAndDisableGatesAtomic(env, rawEmergencyToken);
+            if (!consumed.ok) {
+                if (consumed.reason === 'key_missing') {
+                    return Response.json(
+                        {
+                            ok: false,
+                            error: {
+                                code: 'EMERGENCY_TOKEN_KEY_MISSING',
+                                message: 'COOKIE_MASTER_KEY is required to verify stored emergency backup tokens'
+                            }
+                        },
+                        { status: 500 }
+                    );
+                }
+                if (consumed.reason === 'conflict') {
+                    return Response.json(
+                        {
+                            ok: false,
+                            error: {
+                                code: 'CONCURRENT_MODIFICATION',
+                                message: 'Emergency backup tokens were updated concurrently; please retry'
+                            }
+                        },
+                        { status: 409 }
+                    );
+                }
+                if (consumed.reason === 'no_active_gate') {
+                    return Response.json({ ok: true, data: { enabled: false } });
+                }
+                await recordAuthFailure(env, emergencyRateBucket);
+                return Response.json(
+                    { ok: false, error: { code: 'INVALID_EMERGENCY_TOKEN', message: 'Invalid or already used emergency backup token' } },
+                    { status: 400 }
+                );
+            }
+            await Promise.all([
+                clearAuthRateLimit(env, emergencyRateBucket),
+                clearAuthRateLimit(env, resolveClientRateBucket(request, 'totp_manage')),
+                clearAuthRateLimit(env, resolveClientRateBucket(request, 'totp_verify')),
+                clearAuthRateLimit(env, resolveClientRateBucket(request, 'static_passcode_verify'))
+            ]);
+            const isSecure = url.protocol === 'https:';
+            const headers = new Headers({ 'Cache-Control': 'no-store' });
+            headers.append('Set-Cookie', buildClearCookieHeader(TOTP_TRUST_COOKIE_NAME, isSecure));
+            if (consumed.disabledStaticPasscode) {
+                headers.append('Set-Cookie', buildClearCookieHeader(STATIC_PASSCODE_TRUST_COOKIE_NAME, isSecure));
+            }
+            return Response.json(
+                {
+                    ok: true,
+                    data: {
+                        enabled: false,
+                        usedEmergencyToken: true,
+                        disabledStaticPasscode: consumed.disabledStaticPasscode,
+                        disabledTotp: consumed.disabledTotp,
+                        remainingCount: consumed.remainingCount,
+                        totalCount: consumed.totalCount,
+                        canResetWithoutVerification: consumed.canResetWithoutVerification
+                    }
+                },
+                { headers }
+            );
+        }
+
         const rateBucket = resolveClientRateBucket(request, 'totp_manage');
         const rateCheck = await checkAuthRateLimit(env, rateBucket);
         if (rateCheck.blocked) {
@@ -1964,11 +2653,6 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
                 },
                 { status: 429, headers: { 'Retry-After': String(rateCheck.retryAfterSec) } }
             );
-        }
-
-        const parsedBody = await readBoundedJsonBody<{ code?: string }>(request);
-        if (!parsedBody.ok) {
-            return parsedBody.response;
         }
         const code = typeof parsedBody.data.code === 'string' ? parsedBody.data.code : '';
 
@@ -2575,6 +3259,96 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
             return Response.json({ ok: true, data: { enabled: false } });
         }
 
+        const parsedBody = await readBoundedJsonBody<{
+            passphrase?: string;
+            passcode?: string;
+            emergencyToken?: string;
+        }>(request);
+        if (!parsedBody.ok) {
+            return parsedBody.response;
+        }
+        const rawEmergencyToken =
+            typeof parsedBody.data.emergencyToken === 'string' ? parsedBody.data.emergencyToken.trim() : '';
+
+        if (rawEmergencyToken.length > 0) {
+            const emergencyRateBucket = resolveClientRateBucket(request, 'emergency_token_verify');
+            const emergencyRateCheck = await checkAuthRateLimit(env, emergencyRateBucket);
+            if (emergencyRateCheck.blocked) {
+                return Response.json(
+                    {
+                        ok: false,
+                        error: {
+                            code: 'RATE_LIMITED',
+                            message: `Too many failed emergency token attempts. Try again in ${emergencyRateCheck.retryAfterSec}s.`
+                        }
+                    },
+                    { status: 429, headers: { 'Retry-After': String(emergencyRateCheck.retryAfterSec) } }
+                );
+            }
+            const consumed = await consumeEmergencyTokenAndDisableGatesAtomic(env, rawEmergencyToken);
+            if (!consumed.ok) {
+                if (consumed.reason === 'key_missing') {
+                    return Response.json(
+                        {
+                            ok: false,
+                            error: {
+                                code: 'EMERGENCY_TOKEN_KEY_MISSING',
+                                message: 'COOKIE_MASTER_KEY is required to verify stored emergency backup tokens'
+                            }
+                        },
+                        { status: 500 }
+                    );
+                }
+                if (consumed.reason === 'conflict') {
+                    return Response.json(
+                        {
+                            ok: false,
+                            error: {
+                                code: 'CONCURRENT_MODIFICATION',
+                                message: 'Emergency backup tokens were updated concurrently; please retry'
+                            }
+                        },
+                        { status: 409 }
+                    );
+                }
+                if (consumed.reason === 'no_active_gate') {
+                    return Response.json({ ok: true, data: { enabled: false } });
+                }
+                await recordAuthFailure(env, emergencyRateBucket);
+                return Response.json(
+                    { ok: false, error: { code: 'INVALID_EMERGENCY_TOKEN', message: 'Invalid or already used emergency backup token' } },
+                    { status: 400 }
+                );
+            }
+            await Promise.all([
+                clearAuthRateLimit(env, emergencyRateBucket),
+                clearAuthRateLimit(env, resolveClientRateBucket(request, 'static_passcode_manage')),
+                clearAuthRateLimit(env, resolveClientRateBucket(request, 'static_passcode_verify')),
+                clearAuthRateLimit(env, resolveClientRateBucket(request, 'totp_verify'))
+            ]);
+            const isSecure = url.protocol === 'https:';
+            const headers = new Headers({ 'Cache-Control': 'no-store' });
+            headers.append('Set-Cookie', buildClearCookieHeader(STATIC_PASSCODE_TRUST_COOKIE_NAME, isSecure));
+            if (consumed.disabledTotp) {
+                headers.append('Set-Cookie', buildClearCookieHeader(TOTP_TRUST_COOKIE_NAME, isSecure));
+            }
+            return Response.json(
+                {
+                    ok: true,
+                    data: {
+                        enabled: false,
+                        usedEmergencyToken: true,
+                        disabledStaticPasscode: consumed.disabledStaticPasscode,
+                        disabledTotp: consumed.disabledTotp,
+                        remainingCount: consumed.remainingCount,
+                        totalCount: consumed.totalCount,
+                        canResetWithoutVerification: consumed.canResetWithoutVerification
+                    }
+                },
+                { headers }
+            );
+        }
+
         const rateBucket = resolveClientRateBucket(request, 'static_passcode_manage');
         const rateCheck = await checkAuthRateLimit(env, rateBucket);
         if (rateCheck.blocked) {
@@ -2588,11 +3362,6 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
                 },
                 { status: 429, headers: { 'Retry-After': String(rateCheck.retryAfterSec) } }
             );
-        }
-
-        const parsedBody = await readBoundedJsonBody<{ passphrase?: string; passcode?: string }>(request);
-        if (!parsedBody.ok) {
-            return parsedBody.response;
         }
         const candidate =
             typeof parsedBody.data.passphrase === 'string'
@@ -2680,6 +3449,469 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
                     'Cache-Control': 'no-store'
                 }
             }
+        );
+    }
+
+    // --- Emergency Backup Tokens (/api/auth/emergency-tokens/*) ---
+    if (url.pathname === '/api/auth/emergency-tokens/status' && request.method === 'GET') {
+        const auth = await authenticateWeb(request, env);
+        if (!auth.authenticated) {
+            return Response.json(
+                { ok: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required' } },
+                { status: 401 }
+            );
+        }
+        const loaded = await loadCloudEmergencyTokensState(env);
+        const summary = summarizeEmergencyTokens(loaded.state === 'valid' ? loaded.config : null, env);
+        return Response.json(
+            {
+                ok: true,
+                data: {
+                    ...summary,
+                    staticPasscodeGateEnabled: auth.staticPasscodeGateEnabled,
+                    totpGateEnabled: auth.totpGateEnabled,
+                    envTotpConfigured: auth.envTotpConfigured && auth.authMode === 'passcode_session'
+                }
+            },
+            { headers: { 'Cache-Control': 'no-store' } }
+        );
+    }
+
+    if (url.pathname === '/api/auth/emergency-tokens/generate' && request.method === 'POST') {
+        if (!isSameOriginRequest(request, url)) {
+            return Response.json(
+                {
+                    ok: false,
+                    error: { code: 'FORBIDDEN_ORIGIN', message: 'Cross-origin emergency token request blocked' }
+                },
+                { status: 403 }
+            );
+        }
+        const auth = await authenticateWeb(request, env);
+        if (!auth.authenticated) {
+            return Response.json(
+                { ok: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required' } },
+                { status: 401 }
+            );
+        }
+        const existing = await loadCloudEmergencyTokensState(env);
+        if (existing.state === 'valid') {
+            return Response.json(
+                {
+                    ok: false,
+                    error: {
+                        code: 'EMERGENCY_TOKENS_ALREADY_ENABLED',
+                        message: 'Emergency backup tokens are already enabled; use reset instead'
+                    }
+                },
+                { status: 409 }
+            );
+        }
+        const built = await buildEmergencyTokensConfig(env);
+        // Self-heal a corrupted legacy/malformed row via atomic CAS, or insert fresh row via INSERT OR IGNORE.
+        const stored =
+            existing.state === 'corrupted'
+                ? await replaceEmergencyTokensConfigCas(env, existing.rawJson, built.config)
+                : await insertInitialEmergencyTokensConfig(env, built.config);
+        if (!stored) {
+            return Response.json(
+                {
+                    ok: false,
+                    error: {
+                        code: 'EMERGENCY_TOKENS_ALREADY_ENABLED',
+                        message: 'Emergency backup tokens are already enabled; use reset instead'
+                    }
+                },
+                { status: 409 }
+            );
+        }
+        const summary = summarizeEmergencyTokens(built.config, env);
+        return Response.json(
+            {
+                ok: true,
+                data: {
+                    ...summary,
+                    tokens: built.plainTokens
+                }
+            },
+            { headers: { 'Cache-Control': 'no-store' } }
+        );
+    }
+
+    if (url.pathname === '/api/auth/emergency-tokens/reset' && request.method === 'POST') {
+        if (!isSameOriginRequest(request, url)) {
+            return Response.json(
+                {
+                    ok: false,
+                    error: { code: 'FORBIDDEN_ORIGIN', message: 'Cross-origin emergency token request blocked' }
+                },
+                { status: 403 }
+            );
+        }
+        const auth = await authenticateWeb(request, env);
+        if (!auth.authenticated) {
+            return Response.json(
+                { ok: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required' } },
+                { status: 401 }
+            );
+        }
+        const loaded = await loadCloudEmergencyTokensState(env);
+        if (loaded.state !== 'valid') {
+            return Response.json(
+                {
+                    ok: false,
+                    error: {
+                        code: 'EMERGENCY_TOKENS_NOT_ENABLED',
+                        message: 'Emergency backup tokens are not enabled yet'
+                    }
+                },
+                { status: 404 }
+            );
+        }
+        const currentSummary = summarizeEmergencyTokens(loaded.config, env);
+
+        // Rule: when all 10 tokens have been used (remainingCount === 0), allow reset without verification.
+        if (currentSummary.remainingCount === 0) {
+            const built = await buildEmergencyTokensConfig(env);
+            const swapped = await replaceEmergencyTokensConfigCas(env, loaded.rawJson, built.config);
+            if (!swapped) {
+                return Response.json(
+                    {
+                        ok: false,
+                        error: {
+                            code: 'CONCURRENT_MODIFICATION',
+                            message: 'Emergency backup tokens were updated concurrently; please retry'
+                        }
+                    },
+                    { status: 409 }
+                );
+            }
+            const nextSummary = summarizeEmergencyTokens(built.config, env);
+            return Response.json(
+                {
+                    ok: true,
+                    data: {
+                        ...nextSummary,
+                        tokens: built.plainTokens,
+                        verifiedBy: 'exhausted_free_reset'
+                    }
+                },
+                { headers: { 'Cache-Control': 'no-store' } }
+            );
+        }
+
+        // Rule: when unused tokens remain, verify whichever gate is currently enabled (static passphrase and/or TOTP).
+        const rateBucket = resolveClientRateBucket(request, 'emergency_token_manage');
+        const rateCheck = await checkAuthRateLimit(env, rateBucket);
+        if (rateCheck.blocked) {
+            return Response.json(
+                {
+                    ok: false,
+                    error: {
+                        code: 'RATE_LIMITED',
+                        message: `Too many failed verification attempts. Try again in ${rateCheck.retryAfterSec}s.`
+                    }
+                },
+                { status: 429, headers: { 'Retry-After': String(rateCheck.retryAfterSec) } }
+            );
+        }
+
+        const parsedBody = await readBoundedJsonBody<{
+            passphrase?: string;
+            passcode?: string;
+            code?: string;
+        }>(request);
+        if (!parsedBody.ok) {
+            return parsedBody.response;
+        }
+        const body = parsedBody.data;
+
+        const [staticCfg, totpCfg] = await Promise.all([
+            loadCloudStaticPasscodeConfig(env),
+            loadCloudTotpConfig(env)
+        ]);
+        const envTotpSecret = env.ADMIN_TOTP_SECRET?.trim() ?? '';
+        const needStatic = Boolean(staticCfg?.enabled);
+        const needCloudTotp = Boolean(totpCfg?.enabled);
+        const needEnvTotp = Boolean(!needCloudTotp && envTotpSecret && auth.authMode === 'passcode_session');
+        const needTotp = needCloudTotp || needEnvTotp;
+
+        let staticOk = true;
+        if (needStatic && staticCfg) {
+            const candidate =
+                typeof body.passphrase === 'string'
+                    ? body.passphrase
+                    : typeof body.passcode === 'string'
+                      ? body.passcode
+                      : '';
+            staticOk =
+                candidate.length > 0 &&
+                candidate.length <= 128 &&
+                (await verifyPasscode(staticCfg.passcodeHash, candidate));
+        }
+
+        let totpOk = true;
+        let matchedTotpStep = 0;
+        const totpStepBucketKey = needCloudTotp ? 'totp_gate:last_step' : 'totp:last_step';
+        if (needTotp) {
+            const code = typeof body.code === 'string' ? body.code : '';
+            let secret = envTotpSecret;
+            if (needCloudTotp && totpCfg) {
+                try {
+                    secret = await decryptAesGcm(
+                        getMasterKey(env),
+                        totpCfg.secretEnc.ciphertextB64,
+                        totpCfg.secretEnc.ivB64
+                    );
+                } catch {
+                    return Response.json(
+                        {
+                            ok: false,
+                            error: { code: 'TOTP_DECRYPT_FAILED', message: 'Failed to verify stored 2FA secret' }
+                        },
+                        { status: 500 }
+                    );
+                }
+            }
+            const stepCheck = await verifyTotpStep(secret, code);
+            totpOk = stepCheck.valid;
+            matchedTotpStep = stepCheck.step;
+        }
+
+        if (needStatic && needTotp && (!staticOk || !totpOk)) {
+            await recordAuthFailure(env, rateBucket);
+            return Response.json(
+                { ok: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid static passphrase or 6-digit verification code' } },
+                { status: 400 }
+            );
+        }
+        if (!staticOk) {
+            await recordAuthFailure(env, rateBucket);
+            return Response.json(
+                { ok: false, error: { code: 'INVALID_STATIC_PASSCODE', message: 'Invalid static passphrase' } },
+                { status: 400 }
+            );
+        }
+        if (!totpOk) {
+            await recordAuthFailure(env, rateBucket);
+            return Response.json(
+                { ok: false, error: { code: 'INVALID_TOTP', message: 'Invalid 6-digit verification code' } },
+                { status: 400 }
+            );
+        }
+
+        const built = await buildEmergencyTokensConfig(env);
+        if (needTotp && matchedTotpStep > 0) {
+            // Atomically claim the TOTP step and swap tokens in a single transaction so a CAS conflict
+            // never burns the user's 30s TOTP step while still enforcing single-use replay protection.
+            const outcome = await replaceEmergencyTokensConfigWithTotpClaimCas(
+                env,
+                loaded.rawJson,
+                built.config,
+                totpStepBucketKey,
+                matchedTotpStep
+            );
+            if (outcome === 'totp_reused') {
+                await recordAuthFailure(env, rateBucket);
+                return Response.json(
+                    {
+                        ok: false,
+                        error: {
+                            code: 'TOTP_CODE_REUSED',
+                            message: 'Verification code already used; wait for the next 6-digit code'
+                        }
+                    },
+                    { status: 400 }
+                );
+            }
+            if (outcome === 'conflict') {
+                return Response.json(
+                    {
+                        ok: false,
+                        error: {
+                            code: 'CONCURRENT_MODIFICATION',
+                            message: 'Emergency backup tokens were updated concurrently; please retry'
+                        }
+                    },
+                    { status: 409 }
+                );
+            }
+        } else {
+            const swapped = await replaceEmergencyTokensConfigCas(env, loaded.rawJson, built.config);
+            if (!swapped) {
+                return Response.json(
+                    {
+                        ok: false,
+                        error: {
+                            code: 'CONCURRENT_MODIFICATION',
+                            message: 'Emergency backup tokens were updated concurrently; please retry'
+                        }
+                    },
+                    { status: 409 }
+                );
+            }
+        }
+
+        await clearAuthRateLimit(env, rateBucket);
+        const verifiedBy =
+            needStatic && needTotp
+                ? 'static_and_totp'
+                : needStatic
+                  ? 'static_passcode'
+                  : needTotp
+                    ? 'totp'
+                    : 'authenticated_no_gate';
+        const nextSummary = summarizeEmergencyTokens(built.config, env);
+        return Response.json(
+            {
+                ok: true,
+                data: {
+                    ...nextSummary,
+                    tokens: built.plainTokens,
+                    verifiedBy
+                }
+            },
+            { headers: { 'Cache-Control': 'no-store' } }
+        );
+    }
+
+    if (url.pathname === '/api/auth/emergency-tokens/verify' && request.method === 'POST') {
+        if (!isSameOriginRequest(request, url)) {
+            return Response.json(
+                {
+                    ok: false,
+                    error: { code: 'FORBIDDEN_ORIGIN', message: 'Cross-origin emergency token request blocked' }
+                },
+                { status: 403 }
+            );
+        }
+        const primary = await authenticatePrimaryWeb(request, env);
+        if (!primary.primaryAuthenticated) {
+            return Response.json(
+                { ok: false, error: { code: 'UNAUTHORIZED', message: 'Primary authentication required' } },
+                { status: 401 }
+            );
+        }
+
+        const rateBucket = resolveClientRateBucket(request, 'emergency_token_verify');
+        const rateCheck = await checkAuthRateLimit(env, rateBucket);
+        if (rateCheck.blocked) {
+            return Response.json(
+                {
+                    ok: false,
+                    error: {
+                        code: 'RATE_LIMITED',
+                        message: `Too many failed emergency token attempts. Try again in ${rateCheck.retryAfterSec}s.`
+                    }
+                },
+                { status: 429, headers: { 'Retry-After': String(rateCheck.retryAfterSec) } }
+            );
+        }
+
+        const [staticCfg, totpCfg] = await Promise.all([
+            loadCloudStaticPasscodeConfig(env),
+            loadCloudTotpConfig(env)
+        ]);
+        if (!staticCfg?.enabled && !totpCfg?.enabled) {
+            return Response.json(
+                {
+                    ok: false,
+                    error: {
+                        code: 'NO_ACTIVE_SECURITY_GATE',
+                        message: 'Neither static passphrase nor 2FA gate is currently enabled'
+                    }
+                },
+                { status: 400 }
+            );
+        }
+
+        const parsedBody = await readBoundedJsonBody<{ token?: string; emergencyToken?: string }>(request);
+        if (!parsedBody.ok) {
+            return parsedBody.response;
+        }
+        const rawToken =
+            typeof parsedBody.data.token === 'string'
+                ? parsedBody.data.token
+                : typeof parsedBody.data.emergencyToken === 'string'
+                  ? parsedBody.data.emergencyToken
+                  : '';
+
+        const consumed = await consumeEmergencyTokenAndDisableGatesAtomic(env, rawToken);
+        if (!consumed.ok) {
+            if (consumed.reason === 'key_missing') {
+                return Response.json(
+                    {
+                        ok: false,
+                        error: {
+                            code: 'EMERGENCY_TOKEN_KEY_MISSING',
+                            message: 'COOKIE_MASTER_KEY is required to verify stored emergency backup tokens'
+                        }
+                    },
+                    { status: 500 }
+                );
+            }
+            if (consumed.reason === 'no_active_gate') {
+                return Response.json(
+                    {
+                        ok: false,
+                        error: {
+                            code: 'NO_ACTIVE_SECURITY_GATE',
+                            message: 'Neither static passphrase nor 2FA gate is currently enabled'
+                        }
+                    },
+                    { status: 400 }
+                );
+            }
+            if (consumed.reason === 'conflict') {
+                return Response.json(
+                    {
+                        ok: false,
+                        error: {
+                            code: 'CONCURRENT_MODIFICATION',
+                            message: 'Emergency backup tokens were updated concurrently; please retry'
+                        }
+                    },
+                    { status: 409 }
+                );
+            }
+            await recordAuthFailure(env, rateBucket);
+            return Response.json(
+                {
+                    ok: false,
+                    error: {
+                        code: 'INVALID_EMERGENCY_TOKEN',
+                        message: 'Invalid or already used emergency backup token'
+                    }
+                },
+                { status: 401 }
+            );
+        }
+
+        await Promise.all([
+            clearAuthRateLimit(env, rateBucket),
+            clearAuthRateLimit(env, resolveClientRateBucket(request, 'static_passcode_verify')),
+            clearAuthRateLimit(env, resolveClientRateBucket(request, 'totp_verify'))
+        ]);
+
+        const isSecure = url.protocol === 'https:';
+        const headers = new Headers({ 'Cache-Control': 'no-store' });
+        headers.append('Set-Cookie', buildClearCookieHeader(STATIC_PASSCODE_TRUST_COOKIE_NAME, isSecure));
+        headers.append('Set-Cookie', buildClearCookieHeader(TOTP_TRUST_COOKIE_NAME, isSecure));
+        const nextAuth = await authenticateWeb(request, env);
+
+        return Response.json(
+            {
+                ok: true,
+                data: {
+                    authenticated: nextAuth.authenticated,
+                    disabledStaticPasscode: consumed.disabledStaticPasscode,
+                    disabledTotp: consumed.disabledTotp,
+                    remainingCount: consumed.remainingCount,
+                    totalCount: consumed.totalCount,
+                    canResetWithoutVerification: consumed.canResetWithoutVerification
+                }
+            },
+            { headers }
         );
     }
 

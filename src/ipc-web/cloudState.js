@@ -75,6 +75,23 @@ export function validateStaticPassphraseFormat(raw) {
 }
 
 /**
+ * Normalizes and validates an 8-character cloud emergency backup token
+ * (uppercase letters + digits + copy-safe ASCII symbols).
+ *
+ * @param {unknown} raw
+ * @returns {{ valid: boolean; normalized: string }}
+ */
+export function validateEmergencyTokenFormat(raw) {
+    const normalized = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+    const valid =
+        /^[A-Z0-9!@#$%^&*\-_+=?]{8}$/.test(normalized) &&
+        /[A-Z]/.test(normalized) &&
+        /[0-9]/.test(normalized) &&
+        /[!@#$%^&*\-_+=?]/.test(normalized);
+    return { valid, normalized };
+}
+
+/**
  * Normalizes a user or server-supplied VRCX.Agent sync interval into [30, 3600] seconds (default 60s).
  *
  * @param {unknown} raw
@@ -124,6 +141,10 @@ export const cloudState = reactive({
     staticPasscodeVerified: true,
     staticPasscodeDefaultTrustSeconds: DEFAULT_CLOUD_2FA_TRUST_SECONDS,
     staticPasscodeTrustExpiresAt: '',
+    emergencyTokensEnabled: false,
+    emergencyTokensAvailable: false,
+    emergencyTokensRemaining: 0,
+    emergencyTokensTotal: 0,
     subject: '',
     wsConnected: false,
     r2Enabled: false,

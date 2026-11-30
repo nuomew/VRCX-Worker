@@ -214,24 +214,102 @@
 
             <form
                 v-if="showDisableConfirm"
-                class="space-y-2 border-t border-destructive/30 pt-3"
+                class="space-y-2.5 border-t border-destructive/30 pt-3"
                 @submit.prevent="confirmDisable">
                 <div class="font-medium text-destructive">{{ t('cloud_hub.two_factor.disable_confirm_heading') }}</div>
-                <p class="text-[11px] text-muted-foreground">{{ t('cloud_hub.two_factor.disable_confirm_desc') }}</p>
-                <div class="flex flex-wrap items-center gap-2">
-                    <input
-                        v-model="disableCode"
-                        type="text"
-                        inputmode="numeric"
-                        autocomplete="one-time-code"
-                        maxlength="6"
-                        :placeholder="t('cloud_hub.unlock.totp_placeholder')"
-                        class="w-40 rounded-md border border-input bg-background px-3 py-1.5 text-center font-mono text-sm tracking-widest text-foreground"
-                        required />
+                <p class="text-[11px] text-muted-foreground">
+                    {{
+                        disableWithEmergencyToken
+                            ? t('cloud_hub.emergency_tokens.disable_gate_with_token_desc')
+                            : t('cloud_hub.two_factor.disable_confirm_desc')
+                    }}
+                </p>
+                <div class="flex flex-wrap items-start gap-2">
+                    <div class="w-full space-y-1.5 sm:w-auto">
+                        <template v-if="!disableWithEmergencyToken">
+                            <label for="totp-disable-code-input" class="sr-only">
+                                {{ t('cloud_hub.unlock.totp_placeholder') }}
+                            </label>
+                            <input
+                                id="totp-disable-code-input"
+                                v-model="disableCode"
+                                name="code"
+                                type="text"
+                                inputmode="numeric"
+                                autocomplete="one-time-code"
+                                autocorrect="off"
+                                autocapitalize="none"
+                                spellcheck="false"
+                                maxlength="6"
+                                :aria-invalid="actionError ? 'true' : 'false'"
+                                :aria-describedby="actionError ? 'totp-action-error' : undefined"
+                                :placeholder="t('cloud_hub.unlock.totp_placeholder')"
+                                class="w-full max-w-full rounded-md border border-input bg-background px-3 py-1.5 text-center font-mono text-sm tracking-widest text-foreground aria-[invalid=true]:border-destructive sm:w-40"
+                                required
+                                @input="actionError = ''" />
+                        </template>
+                        <template v-else>
+                            <label for="totp-disable-emergency-token" class="sr-only">
+                                {{ t('cloud_hub.unlock.emergency_token_label') }}
+                            </label>
+                            <input
+                                id="totp-disable-emergency-token"
+                                v-model="disableEmergencyToken"
+                                name="emergencyToken"
+                                type="text"
+                                autocomplete="off"
+                                autocorrect="off"
+                                autocapitalize="characters"
+                                spellcheck="false"
+                                maxlength="16"
+                                :aria-invalid="actionError ? 'true' : 'false'"
+                                :aria-describedby="actionError ? 'totp-action-error' : undefined"
+                                :placeholder="t('cloud_hub.unlock.emergency_token_placeholder')"
+                                class="w-full max-w-full rounded-md border border-input bg-background px-3 py-1.5 text-center font-mono text-sm tracking-widest uppercase text-foreground aria-[invalid=true]:border-destructive sm:w-48"
+                                required
+                                @input="actionError = ''" />
+                        </template>
+                        <div>
+                            <button
+                                v-if="!disableWithEmergencyToken"
+                                type="button"
+                                :disabled="!emergencyTokensUsable"
+                                :title="
+                                    emergencyTokensUsable
+                                        ? t('cloud_hub.unlock.forgot_passcode_hint')
+                                        : !cloudState.emergencyTokensEnabled
+                                          ? t('cloud_hub.unlock.emergency_not_enabled_hint')
+                                          : t('cloud_hub.unlock.emergency_exhausted_hint')
+                                "
+                                class="text-[11px] font-medium transition-colors"
+                                :class="
+                                    emergencyTokensUsable
+                                        ? 'text-primary hover:underline cursor-pointer'
+                                        : 'text-muted-foreground/70 cursor-not-allowed'
+                                "
+                                @click="toggleDisableWithEmergencyToken(true)">
+                                {{
+                                    emergencyTokensUsable
+                                        ? t('cloud_hub.unlock.forgot_passcode_btn')
+                                        : !cloudState.emergencyTokensEnabled
+                                          ? t('cloud_hub.unlock.emergency_not_enabled_btn')
+                                          : t('cloud_hub.unlock.emergency_exhausted_btn')
+                                }}
+                            </button>
+                            <button
+                                v-else
+                                type="button"
+                                class="text-[11px] font-medium text-muted-foreground hover:text-foreground hover:underline cursor-pointer"
+                                @click="toggleDisableWithEmergencyToken(false)">
+                                {{ t('cloud_hub.unlock.back_to_passcode_btn') }}
+                            </button>
+                        </div>
+                    </div>
                     <Button
                         size="sm"
                         type="submit"
                         variant="destructive"
+                        class="whitespace-nowrap"
                         :disabled="submittingDisable">
                         {{
                             submittingDisable
@@ -239,13 +317,15 @@
                                 : t('cloud_hub.two_factor.confirm_disable_btn')
                         }}
                     </Button>
-                    <Button size="sm" type="button" variant="outline" @click="cancelDisable">
+                    <Button size="sm" type="button" variant="outline" class="whitespace-nowrap" @click="cancelDisable">
                         {{ t('cloud_hub.two_factor.cancel_btn') }}
                     </Button>
                 </div>
             </form>
 
-            <p v-if="actionError" class="text-[11px] text-destructive">{{ actionError }}</p>
+            <p v-if="actionError" id="totp-action-error" role="alert" class="text-[11px] text-destructive">
+                {{ actionError }}
+            </p>
         </div>
     </div>
 </template>
@@ -260,7 +340,8 @@
         clamp2faTrustSeconds,
         CLOUD_2FA_TRUST_PRESETS,
         cloudState,
-        MAX_CLOUD_2FA_TRUST_DAYS
+        MAX_CLOUD_2FA_TRUST_DAYS,
+        validateEmergencyTokenFormat
     } from '@/ipc-web/cloudState';
     import SettingsItem from '@/views/Settings/components/SettingsItem.vue';
 
@@ -285,8 +366,13 @@
     const revokingAll = ref(false);
     const showDisableConfirm = ref(false);
     const disableCode = ref('');
+    const disableWithEmergencyToken = ref(false);
+    const disableEmergencyToken = ref('');
     const submittingDisable = ref(false);
     const actionError = ref('');
+    const emergencyTokensUsable = computed(() =>
+        Boolean(cloudState.emergencyTokensEnabled && cloudState.emergencyTokensAvailable)
+    );
 
     const formattedSecret = computed(() => {
         const raw = setupState.value?.secret || '';
@@ -450,12 +536,24 @@
     function openDisableConfirm() {
         showDisableConfirm.value = true;
         disableCode.value = '';
+        disableWithEmergencyToken.value = false;
+        disableEmergencyToken.value = '';
         actionError.value = '';
     }
 
     function cancelDisable() {
         showDisableConfirm.value = false;
         disableCode.value = '';
+        disableWithEmergencyToken.value = false;
+        disableEmergencyToken.value = '';
+        actionError.value = '';
+    }
+
+    function toggleDisableWithEmergencyToken(useEmergency) {
+        if (useEmergency && !emergencyTokensUsable.value) return;
+        disableWithEmergencyToken.value = Boolean(useEmergency);
+        disableCode.value = '';
+        disableEmergencyToken.value = '';
         actionError.value = '';
     }
 
@@ -464,9 +562,20 @@
         submittingDisable.value = true;
         actionError.value = '';
         try {
-            await cloudFetch('/api/auth/2fa/disable', {
+            let payload;
+            if (disableWithEmergencyToken.value) {
+                const checked = validateEmergencyTokenFormat(disableEmergencyToken.value);
+                if (!checked.valid) {
+                    actionError.value = t('cloud_hub.unlock.emergency_invalid_format');
+                    return;
+                }
+                payload = { emergencyToken: checked.normalized };
+            } else {
+                payload = { code: (disableCode.value || '').replace(/\s+/g, '') };
+            }
+            const res = await cloudFetch('/api/auth/2fa/disable', {
                 method: 'POST',
-                json: { code: (disableCode.value || '').replace(/\s+/g, '') }
+                json: payload
             });
             enabled.value = false;
             cloudState.totpGateEnabled = false;
@@ -474,9 +583,30 @@
             cloudState.requiresTotp = Boolean(cloudState.envTotpConfigured);
             trustExpiresAt.value = '';
             cloudState.totpTrustExpiresAt = '';
+            if (res?.disabledStaticPasscode) {
+                cloudState.staticPasscodeGateEnabled = false;
+                cloudState.staticPasscodeVerified = true;
+                cloudState.staticPasscodeTrustExpiresAt = '';
+            }
+            if (typeof res?.remainingCount === 'number') {
+                cloudState.emergencyTokensRemaining = res.remainingCount;
+                cloudState.emergencyTokensAvailable = res.remainingCount > 0;
+            }
+            if (typeof res?.totalCount === 'number') {
+                cloudState.emergencyTokensTotal = res.totalCount;
+            }
             showDisableConfirm.value = false;
             disableCode.value = '';
-            toast.success(t('cloud_hub.two_factor.disabled_toast'));
+            disableWithEmergencyToken.value = false;
+            disableEmergencyToken.value = '';
+            toast.success(
+                res?.usedEmergencyToken
+                    ? t('cloud_hub.unlock.emergency_recovered_toast', {
+                          remaining: Number(res?.remainingCount) || 0,
+                          total: Number(res?.totalCount) || 10
+                      })
+                    : t('cloud_hub.two_factor.disabled_toast')
+            );
         } catch (err) {
             actionError.value = err?.message || String(err);
         } finally {
@@ -508,6 +638,23 @@
     watch(blockedByStaticPasscode, (blocked) => {
         if (blocked && setupState.value) {
             cancelSetup();
+        }
+    });
+
+    watch(
+        () => cloudState.totpGateEnabled,
+        (nextEnabled) => {
+            enabled.value = Boolean(nextEnabled);
+            if (!enabled.value) {
+                trustExpiresAt.value = '';
+                cancelDisable();
+            }
+        }
+    );
+
+    watch(emergencyTokensUsable, (usable) => {
+        if (!usable && disableWithEmergencyToken.value) {
+            toggleDisableWithEmergencyToken(false);
         }
     });
 

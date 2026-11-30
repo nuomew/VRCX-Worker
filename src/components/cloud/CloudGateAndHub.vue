@@ -11,13 +11,15 @@
             <div class="space-y-1">
                 <h2 class="text-lg font-semibold text-foreground">
                     {{
-                        isCombinedSecurityGate
-                            ? t('cloud_hub.unlock.combined_gate_title')
-                            : isStandaloneStaticPasscodeGate
-                              ? t('cloud_hub.unlock.static_passcode_only_title')
-                              : isStandalone2faGate
-                                ? t('cloud_hub.unlock.totp_only_title')
-                                : t('cloud_hub.unlock.title')
+                        useEmergencyTokenMode
+                            ? t('cloud_hub.unlock.emergency_mode_title')
+                            : isCombinedSecurityGate
+                              ? t('cloud_hub.unlock.combined_gate_title')
+                              : isStandaloneStaticPasscodeGate
+                                ? t('cloud_hub.unlock.static_passcode_only_title')
+                                : isStandalone2faGate
+                                  ? t('cloud_hub.unlock.totp_only_title')
+                                  : t('cloud_hub.unlock.title')
                     }}
                 </h2>
                 <p class="text-xs text-muted-foreground">
@@ -26,6 +28,13 @@
                     </template>
                     <template v-else-if="cloudState.authMode === 'cloudflare_access' && !cloudState.primaryAuthenticated">
                         {{ t('cloud_hub.unlock.cf_access_desc') }}
+                    </template>
+                    <template v-else-if="useEmergencyTokenMode">
+                        {{
+                            !isStandaloneSecurityGate
+                                ? t('cloud_hub.unlock.emergency_mode_passcode_session_desc')
+                                : t('cloud_hub.unlock.emergency_mode_desc')
+                        }}
                     </template>
                     <template v-else-if="isCombinedSecurityGate">
                         {{ t('cloud_hub.unlock.combined_gate_desc') }}
@@ -70,39 +79,134 @@
             </div>
 
             <form v-else class="space-y-3" @submit.prevent="submitUnlock">
-                <input
-                    v-if="!isStandaloneSecurityGate"
-                    v-model="passcode"
-                    type="password"
-                    autocomplete="current-password"
-                    :placeholder="t('cloud_hub.unlock.passcode_placeholder')"
-                    class="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
-                    required />
-                <input
-                    v-if="needsStaticPasscodeInput"
-                    v-model="staticPassphraseInput"
-                    type="password"
-                    autocomplete="current-password"
-                    :placeholder="t('cloud_hub.unlock.static_passcode_placeholder')"
-                    class="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
-                    required />
-                <input
-                    v-if="needsTotpInput"
-                    v-model="totpCode"
-                    type="text"
-                    inputmode="numeric"
-                    autocomplete="one-time-code"
-                    maxlength="6"
-                    :placeholder="t('cloud_hub.unlock.totp_placeholder')"
-                    class="w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono tracking-widest text-foreground"
-                    :class="isStandalone2faGate && !needsStaticPasscodeInput ? 'text-center text-base' : ''"
-                    required />
+                <div v-if="!isStandaloneSecurityGate">
+                    <label for="cloud-gate-passcode" class="sr-only">
+                        {{ t('cloud_hub.unlock.passcode_placeholder') }}
+                    </label>
+                    <input
+                        id="cloud-gate-passcode"
+                        v-model="passcode"
+                        name="passcode"
+                        type="password"
+                        autocomplete="current-password"
+                        :aria-invalid="unlockError ? 'true' : 'false'"
+                        :aria-describedby="unlockError ? 'cloud-gate-unlock-error' : undefined"
+                        :placeholder="t('cloud_hub.unlock.passcode_placeholder')"
+                        class="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground aria-[invalid=true]:border-destructive"
+                        required
+                        @input="unlockError = ''" />
+                </div>
+                <template v-if="useEmergencyTokenMode">
+                    <div class="space-y-1.5">
+                        <label
+                            for="cloud-gate-emergency-token"
+                            class="block text-[11px] font-medium text-muted-foreground">
+                            {{ t('cloud_hub.unlock.emergency_token_label') }}
+                        </label>
+                        <input
+                            id="cloud-gate-emergency-token"
+                            v-model="emergencyTokenInput"
+                            name="emergencyToken"
+                            type="text"
+                            autocomplete="off"
+                            autocorrect="off"
+                            autocapitalize="characters"
+                            spellcheck="false"
+                            maxlength="16"
+                            :aria-invalid="unlockError ? 'true' : 'false'"
+                            :aria-describedby="unlockError ? 'cloud-gate-unlock-error' : undefined"
+                            :placeholder="t('cloud_hub.unlock.emergency_token_placeholder')"
+                            class="w-full rounded-md border border-input bg-background px-3 py-2 text-center font-mono text-base tracking-widest uppercase text-foreground aria-[invalid=true]:border-destructive"
+                            required
+                            @input="unlockError = ''" />
+                    </div>
+                </template>
+                <template v-else>
+                    <div v-if="needsStaticPasscodeInput">
+                        <label for="cloud-gate-static-passphrase" class="sr-only">
+                            {{ t('cloud_hub.unlock.static_passcode_placeholder') }}
+                        </label>
+                        <input
+                            id="cloud-gate-static-passphrase"
+                            v-model="staticPassphraseInput"
+                            name="staticPassphrase"
+                            type="password"
+                            autocomplete="current-password"
+                            :aria-invalid="unlockError ? 'true' : 'false'"
+                            :aria-describedby="unlockError ? 'cloud-gate-unlock-error' : undefined"
+                            :placeholder="t('cloud_hub.unlock.static_passcode_placeholder')"
+                            class="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground aria-[invalid=true]:border-destructive"
+                            required
+                            @input="unlockError = ''" />
+                    </div>
+                    <div v-if="needsTotpInput">
+                        <label for="cloud-gate-totp-code" class="sr-only">
+                            {{ t('cloud_hub.unlock.totp_placeholder') }}
+                        </label>
+                        <input
+                            id="cloud-gate-totp-code"
+                            v-model="totpCode"
+                            name="totp"
+                            type="text"
+                            inputmode="numeric"
+                            autocomplete="one-time-code"
+                            autocorrect="off"
+                            autocapitalize="none"
+                            spellcheck="false"
+                            maxlength="6"
+                            :aria-invalid="unlockError ? 'true' : 'false'"
+                            :aria-describedby="unlockError ? 'cloud-gate-unlock-error' : undefined"
+                            :placeholder="t('cloud_hub.unlock.totp_placeholder')"
+                            class="w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono tracking-widest text-foreground aria-[invalid=true]:border-destructive"
+                            :class="isStandalone2faGate && !needsStaticPasscodeInput ? 'text-center text-base' : ''"
+                            required
+                            @input="unlockError = ''" />
+                    </div>
+                </template>
 
-                <div v-if="showTrustDurationPicker" class="space-y-1.5 pt-0.5">
-                    <label class="block text-[11px] font-medium text-muted-foreground">
+                <!-- Emergency backup token toggle directly beneath the verification passcode/TOTP input -->
+                <div v-if="canOfferEmergencyRecovery" class="flex items-center justify-end">
+                    <button
+                        v-if="!useEmergencyTokenMode"
+                        type="button"
+                        :disabled="!emergencyRecoveryUsable"
+                        :title="
+                            emergencyRecoveryUsable
+                                ? t('cloud_hub.unlock.forgot_passcode_hint')
+                                : !cloudState.emergencyTokensEnabled
+                                  ? t('cloud_hub.unlock.emergency_not_enabled_hint')
+                                  : t('cloud_hub.unlock.emergency_exhausted_hint')
+                        "
+                        class="text-xs font-medium transition-colors"
+                        :class="
+                            emergencyRecoveryUsable
+                                ? 'text-primary hover:underline cursor-pointer'
+                                : 'text-muted-foreground/70 cursor-not-allowed'
+                        "
+                        @click="enterEmergencyTokenMode">
+                        {{
+                            emergencyRecoveryUsable
+                                ? t('cloud_hub.unlock.forgot_passcode_btn')
+                                : !cloudState.emergencyTokensEnabled
+                                  ? t('cloud_hub.unlock.emergency_not_enabled_btn')
+                                  : t('cloud_hub.unlock.emergency_exhausted_btn')
+                        }}
+                    </button>
+                    <button
+                        v-else
+                        type="button"
+                        class="text-xs font-medium text-muted-foreground hover:text-foreground hover:underline cursor-pointer"
+                        @click="exitEmergencyTokenMode">
+                        {{ t('cloud_hub.unlock.back_to_passcode_btn') }}
+                    </button>
+                </div>
+
+                <div v-if="showTrustDurationPicker && !useEmergencyTokenMode" class="space-y-1.5 pt-0.5">
+                    <label for="cloud-gate-trust-select" class="block text-[11px] font-medium text-muted-foreground">
                         {{ t('cloud_hub.unlock.trust_duration_label') }}
                     </label>
                     <select
+                        id="cloud-gate-trust-select"
                         v-model="trustPresetSelection"
                         class="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground dark:[color-scheme:dark]">
                         <option class="bg-card text-foreground" value="0">{{ t('cloud_hub.two_factor.trust_session') }}</option>
@@ -130,7 +234,9 @@
                     </p>
                 </div>
 
-                <p v-if="unlockError" class="text-xs text-destructive">{{ unlockError }}</p>
+                <p v-if="unlockError" id="cloud-gate-unlock-error" role="alert" class="text-xs text-destructive">
+                    {{ unlockError }}
+                </p>
                 <button
                     type="submit"
                     :disabled="unlocking"
@@ -138,9 +244,11 @@
                     {{
                         unlocking
                             ? t('cloud_hub.unlock.verifying')
-                            : isStandaloneSecurityGate
-                              ? t('cloud_hub.unlock.totp_submit')
-                              : t('cloud_hub.unlock.submit')
+                            : useEmergencyTokenMode
+                              ? t('cloud_hub.unlock.emergency_submit')
+                              : isStandaloneSecurityGate
+                                ? t('cloud_hub.unlock.totp_submit')
+                                : t('cloud_hub.unlock.submit')
                     }}
                 </button>
             </form>
@@ -494,8 +602,9 @@
 </template>
 
 <script setup>
-    import { computed, onBeforeUnmount, ref, watch } from 'vue';
+    import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
     import { useI18n } from 'vue-i18n';
+    import { toast } from 'vue-sonner';
     import { cloudFetch } from '../../ipc-web/apiClient';
     import { saveCloudSyncIntervalSeconds } from '../../ipc-web/bootstrapCache';
     import { refreshCloudAuthAndBootstrap } from '../../ipc-web/index';
@@ -506,7 +615,8 @@
         cloudState,
         getAgentOnlineWindowMs,
         getOnlineAgentIds,
-        MAX_CLOUD_2FA_TRUST_DAYS
+        MAX_CLOUD_2FA_TRUST_DAYS,
+        validateEmergencyTokenFormat
     } from '../../ipc-web/cloudState';
     import { links } from '../../shared/constants/link';
     import { applyThemeColor, changeAppThemeStyle, changeHtmlLangAttribute } from '../../shared/utils/base/ui';
@@ -555,9 +665,13 @@
         { immediate: true }
     );
 
+    const EMERGENCY_RECOVERY_NOTICE_KEY = 'vrcx_cloud_emergency_recovery_notice';
+
     const passcode = ref('');
     const staticPassphraseInput = ref('');
     const totpCode = ref('');
+    const useEmergencyTokenMode = ref(false);
+    const emergencyTokenInput = ref('');
     const unlockError = ref('');
     const unlocking = ref(false);
     const retryingAuthCheck = ref(false);
@@ -593,11 +707,98 @@
                 (!isStandaloneSecurityGate.value && cloudState.requiresTotp)
         )
     );
+    const canOfferEmergencyRecovery = computed(() =>
+        Boolean(
+            isStandaloneSecurityGate.value ||
+                (!isStandaloneSecurityGate.value &&
+                    cloudState.authMode === 'passcode_session' &&
+                    cloudState.totpGateEnabled &&
+                    !cloudState.envTotpConfigured)
+        )
+    );
+    const emergencyRecoveryUsable = computed(() =>
+        Boolean(cloudState.emergencyTokensEnabled && cloudState.emergencyTokensAvailable)
+    );
     const showTrustDurationPicker = computed(() =>
         Boolean(
             isStandaloneSecurityGate.value ||
                 (cloudState.totpGateEnabled && !cloudState.envTotpConfigured && cloudState.authMode === 'passcode_session')
         )
+    );
+
+    function enterEmergencyTokenMode() {
+        if (!emergencyRecoveryUsable.value) return;
+        useEmergencyTokenMode.value = true;
+        emergencyTokenInput.value = '';
+        staticPassphraseInput.value = '';
+        totpCode.value = '';
+        unlockError.value = '';
+    }
+
+    function exitEmergencyTokenMode() {
+        useEmergencyTokenMode.value = false;
+        emergencyTokenInput.value = '';
+        unlockError.value = '';
+    }
+
+    function saveEmergencyRecoveryNotice(res) {
+        if (typeof sessionStorage === 'undefined') return;
+        try {
+            sessionStorage.setItem(
+                EMERGENCY_RECOVERY_NOTICE_KEY,
+                JSON.stringify({
+                    disabledStaticPasscode: Boolean(res?.disabledStaticPasscode),
+                    disabledTotp: Boolean(res?.disabledTotp),
+                    remainingCount: Number(res?.remainingCount) || 0,
+                    totalCount: Number(res?.totalCount) || 10
+                })
+            );
+        } catch {
+            // Ignore storage quota errors
+        }
+    }
+
+    let reloadingAfterEmergencyRecovery = false;
+
+    function flushEmergencyRecoveryNotice() {
+        if (!isWeb || !cloudState.authenticated || reloadingAfterEmergencyRecovery || typeof sessionStorage === 'undefined') {
+            return;
+        }
+        let raw = null;
+        try {
+            raw = sessionStorage.getItem(EMERGENCY_RECOVERY_NOTICE_KEY);
+            if (raw) {
+                sessionStorage.removeItem(EMERGENCY_RECOVERY_NOTICE_KEY);
+            }
+        } catch {
+            return;
+        }
+        if (!raw) return;
+        try {
+            const notice = JSON.parse(raw);
+            toast.success(
+                t('cloud_hub.unlock.emergency_recovered_toast', {
+                    remaining: Number(notice?.remainingCount) || 0,
+                    total: Number(notice?.totalCount) || 10
+                })
+            );
+        } catch {
+            // Ignore malformed notice
+        }
+    }
+
+    watch(
+        () => [cloudState.authenticated, canOfferEmergencyRecovery.value, emergencyRecoveryUsable.value],
+        ([authed, canOffer, usable]) => {
+            if (authed) {
+                useEmergencyTokenMode.value = false;
+                emergencyTokenInput.value = '';
+                flushEmergencyRecoveryNotice();
+            } else if (!canOffer || !usable) {
+                useEmergencyTokenMode.value = false;
+                emergencyTokenInput.value = '';
+            }
+        }
     );
 
     function syncTrustSelectionFromSeconds(seconds) {
@@ -722,6 +923,85 @@
         unlockError.value = '';
         unlocking.value = true;
         try {
+            if (useEmergencyTokenMode.value) {
+                const checked = validateEmergencyTokenFormat(emergencyTokenInput.value);
+                if (!checked.valid) {
+                    unlockError.value = t('cloud_hub.unlock.emergency_invalid_format');
+                    return;
+                }
+                if (isStandaloneSecurityGate.value) {
+                    const res = await cloudFetch('/api/auth/emergency-tokens/verify', {
+                        method: 'POST',
+                        json: { token: checked.normalized }
+                    });
+                    if (res?.disabledStaticPasscode) {
+                        cloudState.staticPasscodeGateEnabled = false;
+                        cloudState.staticPasscodeVerified = true;
+                        cloudState.staticPasscodeTrustExpiresAt = '';
+                    }
+                    if (res?.disabledTotp) {
+                        cloudState.totpGateEnabled = false;
+                        cloudState.totpVerified = true;
+                        cloudState.requiresTotp = Boolean(cloudState.envTotpConfigured);
+                        cloudState.totpTrustExpiresAt = '';
+                    }
+                    if (typeof res?.remainingCount === 'number') {
+                        cloudState.emergencyTokensRemaining = res.remainingCount;
+                        cloudState.emergencyTokensAvailable = res.remainingCount > 0;
+                    }
+                    if (typeof res?.totalCount === 'number') {
+                        cloudState.emergencyTokensTotal = res.totalCount;
+                    }
+                    emergencyTokenInput.value = '';
+                    useEmergencyTokenMode.value = false;
+                    saveEmergencyRecoveryNotice(res);
+                    if (res?.authenticated === false) {
+                        await refreshCloudAuthAndBootstrap();
+                        return;
+                    }
+                    // Suppress watcher from consuming sessionStorage before reload completes.
+                    reloadingAfterEmergencyRecovery = true;
+                    cloudState.authenticated = true;
+                    window.location.reload();
+                    return;
+                }
+                const res = await cloudFetch('/api/auth/login', {
+                    method: 'POST',
+                    json: {
+                        passcode: passcode.value,
+                        emergencyToken: checked.normalized
+                    }
+                });
+                if (res?.usedEmergencyToken) {
+                    cloudState.staticPasscodeGateEnabled = false;
+                    cloudState.staticPasscodeVerified = true;
+                    cloudState.staticPasscodeTrustExpiresAt = '';
+                    cloudState.totpGateEnabled = false;
+                    cloudState.totpVerified = true;
+                    cloudState.totpTrustExpiresAt = '';
+                    cloudState.requiresTotp = Boolean(cloudState.envTotpConfigured);
+                    if (typeof res?.remainingCount === 'number') {
+                        cloudState.emergencyTokensRemaining = res.remainingCount;
+                        cloudState.emergencyTokensAvailable = res.remainingCount > 0;
+                    }
+                    if (typeof res?.totalCount === 'number') {
+                        cloudState.emergencyTokensTotal = res.totalCount;
+                    }
+                    saveEmergencyRecoveryNotice(res);
+                }
+                emergencyTokenInput.value = '';
+                useEmergencyTokenMode.value = false;
+                if (res?.authenticated === false) {
+                    passcode.value = '';
+                    await refreshCloudAuthAndBootstrap();
+                    return;
+                }
+                reloadingAfterEmergencyRecovery = true;
+                cloudState.authenticated = true;
+                window.location.reload();
+                return;
+            }
+
             const cleanTotp = (totpCode.value || '').replace(/\s+/g, '');
             if (needsStandaloneStaticPasscodeGate.value) {
                 const payload = {
@@ -935,7 +1215,12 @@
         }
     );
 
+    onMounted(() => {
+        flushEmergencyRecoveryNotice();
+    });
+
     onBeforeUnmount(() => {
         stopPresenceTick();
+        emergencyTokenInput.value = '';
     });
 </script>

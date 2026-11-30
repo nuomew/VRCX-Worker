@@ -9,7 +9,7 @@
                     <SystemTab />
                 </template>
                 <template #security>
-                    <SecurityTab v-if="isWeb" />
+                    <SecurityTab v-if="isWeb" :active="activeTab === 'security'" />
                 </template>
                 <template #desktop_migration>
                     <DesktopMigrationTab v-if="isWeb" />

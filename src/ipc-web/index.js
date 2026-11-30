@@ -74,6 +74,12 @@ export async function refreshCloudAuthAndBootstrap() {
         );
         cloudState.staticPasscodeTrustExpiresAt =
             typeof authInfo.staticPasscodeTrustExpiresAt === 'string' ? authInfo.staticPasscodeTrustExpiresAt : '';
+        cloudState.emergencyTokensEnabled = Boolean(authInfo.emergencyTokensEnabled);
+        cloudState.emergencyTokensAvailable = Boolean(authInfo.emergencyTokensAvailable);
+        cloudState.emergencyTokensRemaining =
+            typeof authInfo.emergencyTokensRemaining === 'number' ? authInfo.emergencyTokensRemaining : 0;
+        cloudState.emergencyTokensTotal =
+            typeof authInfo.emergencyTokensTotal === 'number' ? authInfo.emergencyTokensTotal : 0;
         cloudState.subject = authInfo.subject || '';
         if (authInfo.deviceId) {
             cloudState.desktop.deviceId = String(authInfo.deviceId);

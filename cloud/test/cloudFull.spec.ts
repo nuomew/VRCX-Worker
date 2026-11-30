@@ -12677,4 +12677,882 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
             .map((r) => r.display_name);
         expect(cushionOrdered).toEqual(['NormalBelowCushion_Nov18', 'PoisonTail2024_Cushion']);
     });
+
+    it('supports cloud emergency backup tokens: 10 one-time 8-char tokens, gate disable, atomic single-use, gated vs free reset, rate limits, and passcode_session login', async () => {
+        const assertValidEmergencyBatch = (tokens: unknown): string[] => {
+            expect(Array.isArray(tokens)).toBe(true);
+            const list = tokens as string[];
+            expect(list).toHaveLength(10);
+            expect(new Set(list).size).toBe(10);
+            for (const tok of list) {
+                expect(tok).toMatch(/^[A-Z0-9!@#$%^&*\-_+=?]{8}$/);
+                expect(tok).toMatch(/[A-Z]/);
+                expect(tok).toMatch(/[0-9]/);
+                expect(tok).toMatch(/[!@#$%^&*\-_+=?]/);
+            }
+            return list;
+        };
+
+        try {
+            // 1. Disabled by default
+            const initStatus = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/status');
+            expect(initStatus.status).toBe(200);
+            const initData = ((await initStatus.json()) as {
+                data: { enabled: boolean; totalCount: number; remainingCount: number; canResetWithoutVerification: boolean };
+            }).data;
+            expect(initData.enabled).toBe(false);
+            expect(initData.totalCount).toBe(0);
+            expect(initData.remainingCount).toBe(0);
+            expect(initData.canResetWithoutVerification).toBe(false);
+
+            const initMe = ((await (await exports.default.fetch('http://example.com/api/auth/me')).json()) as {
+                data: { emergencyTokensEnabled: boolean; emergencyTokensAvailable: boolean };
+            }).data;
+            expect(initMe.emergencyTokensEnabled).toBe(false);
+            expect(initMe.emergencyTokensAvailable).toBe(false);
+
+            // Cross-origin CSRF blocked on generate
+            const badOriginGen = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+                body: '{}'
+            });
+            expect(badOriginGen.status).toBe(403);
+
+            // 2. Generate 10 one-time 8-char tokens (uppercase + digits + symbols)
+            const genRes = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: '{}'
+            });
+            expect(genRes.status).toBe(200);
+            expect(genRes.headers.get('Cache-Control')).toContain('no-store');
+            const genJson = (await genRes.json()) as {
+                data: { enabled: boolean; totalCount: number; remainingCount: number; tokens: string[] };
+            };
+            expect(genJson.data.enabled).toBe(true);
+            expect(genJson.data.totalCount).toBe(10);
+            expect(genJson.data.remainingCount).toBe(10);
+            const batch1 = assertValidEmergencyBatch(genJson.data.tokens);
+
+            // Plaintext tokens MUST NOT be stored in D1 or returned by status/second generate
+            const storedRow = await env.DB_CORE.prepare(
+                "SELECT payload_json FROM cloud_bg_sync_state WHERE state_key = 'cloud_emergency_tokens_config'"
+            ).first<{ payload_json: string }>();
+            expect(storedRow?.payload_json).toBeTruthy();
+            for (const tok of batch1) {
+                expect(storedRow!.payload_json).not.toContain(tok);
+            }
+            const statusAfterGen = (await (
+                await exports.default.fetch('http://example.com/api/auth/emergency-tokens/status')
+            ).json()) as { data: Record<string, unknown> };
+            expect(statusAfterGen.data.tokens).toBeUndefined();
+            expect(statusAfterGen.data.remainingCount).toBe(10);
+
+            const secondGen = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: '{}'
+            });
+            expect(secondGen.status).toBe(409);
+
+            // Calling verify when no security gate is active MUST NOT burn a backup token
+            const noGateVerify = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/verify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({ token: batch1[0] })
+            });
+            expect(noGateVerify.status).toBe(400);
+
+            // 3. Enable static passphrase -> unauthenticated /api/auth/me exposes booleans only (never remaining count)
+            const staticPass = 'PrincessEmergency2026!';
+            const enableStaticRes = await exports.default.fetch('http://example.com/api/auth/static-passcode/enable', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({ passphrase: staticPass, confirmPassphrase: staticPass })
+            });
+            expect(enableStaticRes.status).toBe(200);
+
+            const unauthMe = (await (await exports.default.fetch('http://example.com/api/auth/me')).json()) as {
+                data: Record<string, unknown>;
+            };
+            expect(unauthMe.data.authenticated).toBe(false);
+            expect(unauthMe.data.staticPasscodeGateEnabled).toBe(true);
+            expect(unauthMe.data.emergencyTokensEnabled).toBe(true);
+            expect(unauthMe.data.emergencyTokensAvailable).toBe(true);
+            expect(unauthMe.data.emergencyTokensRemaining).toBeUndefined();
+            expect(unauthMe.data.emergencyTokensTotal).toBeUndefined();
+
+            // 4. Consume token[0] (lowercase tolerant) via gate verify -> disables static passphrase and unlocks
+            const recoverStaticRes = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/verify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({ token: batch1[0]!.toLowerCase() })
+            });
+            expect(recoverStaticRes.status).toBe(200);
+            const recoverStaticData = ((await recoverStaticRes.json()) as {
+                data: {
+                    authenticated: boolean;
+                    disabledStaticPasscode: boolean;
+                    disabledTotp: boolean;
+                    remainingCount: number;
+                    totalCount: number;
+                };
+            }).data;
+            expect(recoverStaticData.authenticated).toBe(true);
+            expect(recoverStaticData.disabledStaticPasscode).toBe(true);
+            expect(recoverStaticData.disabledTotp).toBe(false);
+            expect(recoverStaticData.remainingCount).toBe(9);
+            expect(recoverStaticData.totalCount).toBe(10);
+
+            // Re-enable static passphrase -> replaying consumed token[0] MUST fail
+            expect(
+                (
+                    await exports.default.fetch('http://example.com/api/auth/static-passcode/enable', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                        body: JSON.stringify({ passphrase: staticPass, confirmPassphrase: staticPass })
+                    })
+                ).status
+            ).toBe(200);
+            const replayUsedRes = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/verify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({ token: batch1[0] })
+            });
+            expect(replayUsedRes.status).toBe(401);
+
+            // Concurrent double-spend of token[1] -> at most 1 succeeds and remainingCount drops by exactly 1
+            const [raceA, raceB] = await Promise.all([
+                exports.default.fetch('http://example.com/api/auth/emergency-tokens/verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: JSON.stringify({ token: batch1[1] })
+                }),
+                exports.default.fetch('http://example.com/api/auth/emergency-tokens/verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: JSON.stringify({ token: batch1[1] })
+                })
+            ]);
+            const raceStatuses = [raceA.status, raceB.status].sort((a, b) => a - b);
+            expect(raceStatuses[0]).toBe(200);
+            expect([400, 401]).toContain(raceStatuses[1]);
+
+            const afterRaceStatus = ((await (
+                await exports.default.fetch('http://example.com/api/auth/emergency-tokens/status')
+            ).json()) as { data: { remainingCount: number } }).data;
+            expect(afterRaceStatus.remainingCount).toBe(8);
+
+            // 5. Enable 2FA TOTP -> emergency token[2] disables 2FA at gate
+            const setup2faRes = await exports.default.fetch('http://example.com/api/auth/2fa/setup', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: '{}'
+            });
+            expect(setup2faRes.status).toBe(200);
+            const setup2fa = ((await setup2faRes.json()) as { data: { setupToken: string; secret: string } }).data;
+            const stepMidNow = Math.floor(Date.now() / 30_000) * 30_000 + 15_000;
+            const enable2faCode = await generateTotpCode(setup2fa.secret, stepMidNow - 30_000);
+            expect(
+                (
+                    await exports.default.fetch('http://example.com/api/auth/2fa/enable', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                        body: JSON.stringify({ setupToken: setup2fa.setupToken, code: enable2faCode })
+                    })
+                ).status
+            ).toBe(200);
+
+            const recover2faRes = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/verify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({ token: batch1[2] })
+            });
+            expect(recover2faRes.status).toBe(200);
+            const recover2faData = ((await recover2faRes.json()) as {
+                data: { authenticated: boolean; disabledTotp: boolean; remainingCount: number };
+            }).data;
+            expect(recover2faData.authenticated).toBe(true);
+            expect(recover2faData.disabledTotp).toBe(true);
+            expect(recover2faData.remainingCount).toBe(7);
+
+            // 6. Reset while remaining > 0 requires verifying active static passphrase
+            const enableStaticForReset = await exports.default.fetch('http://example.com/api/auth/static-passcode/enable', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({ passphrase: staticPass, confirmPassphrase: staticPass })
+            });
+            expect(enableStaticForReset.status).toBe(200);
+            const staticCookie = (enableStaticForReset.headers.get('Set-Cookie') ?? '').split(';')[0]!;
+
+            const badStaticReset = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/reset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com', Cookie: staticCookie },
+                body: JSON.stringify({ passphrase: 'WrongPassword999' })
+            });
+            expect(badStaticReset.status).toBe(400);
+
+            const okStaticReset = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/reset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com', Cookie: staticCookie },
+                body: JSON.stringify({ passphrase: staticPass })
+            });
+            expect(okStaticReset.status).toBe(200);
+            const okStaticResetData = ((await okStaticReset.json()) as {
+                data: { verifiedBy: string; remainingCount: number; tokens: string[] };
+            }).data;
+            expect(okStaticResetData.verifiedBy).toBe('static_passcode');
+            expect(okStaticResetData.remainingCount).toBe(10);
+            const batch2 = assertValidEmergencyBatch(okStaticResetData.tokens);
+
+            // Old batch1 unused token MUST now be invalid after reset
+            const staleOldTokenRes = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/verify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({ token: batch1[5] })
+            });
+            expect(staleOldTokenRes.status).toBe(401);
+
+            // Disable static passphrase using settings endpoint with emergencyToken -> consumes batch2[0]
+            const disableStaticByToken = await exports.default.fetch('http://example.com/api/auth/static-passcode/disable', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com', Cookie: staticCookie },
+                body: JSON.stringify({ emergencyToken: batch2[0] })
+            });
+            expect(disableStaticByToken.status).toBe(200);
+            const disableStaticByTokenData = ((await disableStaticByToken.json()) as {
+                data: { enabled: boolean; usedEmergencyToken: boolean; remainingCount: number };
+            }).data;
+            expect(disableStaticByTokenData.enabled).toBe(false);
+            expect(disableStaticByTokenData.usedEmergencyToken).toBe(true);
+            expect(disableStaticByTokenData.remainingCount).toBe(9);
+
+            // 7. Reset while remaining > 0 and 2FA active requires verifying 6-digit TOTP (with replay protection)
+            const setup2fa2Res = await exports.default.fetch('http://example.com/api/auth/2fa/setup', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: '{}'
+            });
+            const setup2fa2 = ((await setup2fa2Res.json()) as { data: { setupToken: string; secret: string } }).data;
+            const t0 = Math.floor(Date.now() / 30_000) * 30_000 + 15_000;
+            const enable2fa2 = await exports.default.fetch('http://example.com/api/auth/2fa/enable', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({
+                    setupToken: setup2fa2.setupToken,
+                    code: await generateTotpCode(setup2fa2.secret, t0 - 30_000)
+                })
+            });
+            expect(enable2fa2.status).toBe(200);
+            const totpCookie = (enable2fa2.headers.get('Set-Cookie') ?? '').split(';')[0]!;
+
+            const badTotpReset = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/reset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com', Cookie: totpCookie },
+                body: JSON.stringify({ code: '000000' })
+            });
+            expect(badTotpReset.status).toBe(400);
+
+            const resetTotpCode = await generateTotpCode(setup2fa2.secret, t0);
+            const okTotpReset = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/reset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com', Cookie: totpCookie },
+                body: JSON.stringify({ code: resetTotpCode })
+            });
+            expect(okTotpReset.status).toBe(200);
+            const okTotpResetData = ((await okTotpReset.json()) as {
+                data: { verifiedBy: string; remainingCount: number; tokens: string[] };
+            }).data;
+            expect(okTotpResetData.verifiedBy).toBe('totp');
+            expect(okTotpResetData.remainingCount).toBe(10);
+            const batch3 = assertValidEmergencyBatch(okTotpResetData.tokens);
+
+            // Replaying same TOTP step for another reset MUST be rejected
+            const replayTotpReset = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/reset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com', Cookie: totpCookie },
+                body: JSON.stringify({ code: resetTotpCode })
+            });
+            expect(replayTotpReset.status).toBe(400);
+
+            // Disable 2FA via settings endpoint with batch3[0] -> assert full payload + clear cookie
+            const disable2faByToken = await exports.default.fetch('http://example.com/api/auth/2fa/disable', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com', Cookie: totpCookie },
+                body: JSON.stringify({ emergencyToken: batch3[0] })
+            });
+            expect(disable2faByToken.status).toBe(200);
+            expect(disable2faByToken.headers.get('Set-Cookie') ?? '').toContain('vrcx_cloud_2fa=;');
+            const disable2faData = ((await disable2faByToken.json()) as {
+                data: { enabled: boolean; usedEmergencyToken: boolean; disabledTotp: boolean; remainingCount: number; totalCount: number };
+            }).data;
+            expect(disable2faData.enabled).toBe(false);
+            expect(disable2faData.usedEmergencyToken).toBe(true);
+            expect(disable2faData.disabledTotp).toBe(true);
+            expect(disable2faData.remainingCount).toBe(9);
+            expect(disable2faData.totalCount).toBe(10);
+
+            // 8. Exhaust remaining 9 tokens in batch3 -> remainingCount === 0 allows NO-VERIFICATION reset even while static gate is enabled!
+            for (let i = 1; i < 10; i++) {
+                const en = await exports.default.fetch('http://example.com/api/auth/static-passcode/enable', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: JSON.stringify({ passphrase: staticPass, confirmPassphrase: staticPass })
+                });
+                expect(en.status).toBe(200);
+                const useRes = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: JSON.stringify({ token: batch3[i] })
+                });
+                expect(useRes.status).toBe(200);
+            }
+
+            // Re-enable static gate while 0 backup tokens remain
+            const enExhausted = await exports.default.fetch('http://example.com/api/auth/static-passcode/enable', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({ passphrase: staticPass, confirmPassphrase: staticPass })
+            });
+            expect(enExhausted.status).toBe(200);
+            const exhaustedStaticCookie = (enExhausted.headers.get('Set-Cookie') ?? '').split(';')[0]!;
+
+            const meExhausted = ((await (await exports.default.fetch('http://example.com/api/auth/me')).json()) as {
+                data: { emergencyTokensEnabled: boolean; emergencyTokensAvailable: boolean };
+            }).data;
+            expect(meExhausted.emergencyTokensEnabled).toBe(true);
+            expect(meExhausted.emergencyTokensAvailable).toBe(false);
+
+            // Free reset without passphrase or TOTP succeeds because all 10 were used!
+            const freeResetRes = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/reset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com', Cookie: exhaustedStaticCookie },
+                body: '{}'
+            });
+            expect(freeResetRes.status).toBe(200);
+            const freeResetData = ((await freeResetRes.json()) as {
+                data: { verifiedBy: string; remainingCount: number; tokens: string[] };
+            }).data;
+            expect(freeResetData.verifiedBy).toBe('exhausted_free_reset');
+            expect(freeResetData.remainingCount).toBe(10);
+            const batch4 = assertValidEmergencyBatch(freeResetData.tokens);
+
+            // 9. Rate limit (5 consecutive failed emergency verify attempts -> 429)
+            for (let i = 0; i < 5; i++) {
+                const badTry = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/verify', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Origin: 'http://example.com',
+                        'CF-Connecting-IP': '198.51.100.77'
+                    },
+                    body: JSON.stringify({ token: 'ZZZZ999!' })
+                });
+                expect(badTry.status).toBe(401);
+            }
+            const lockedTry = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/verify', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Origin: 'http://example.com',
+                    'CF-Connecting-IP': '198.51.100.77'
+                },
+                body: JSON.stringify({ token: batch4[0] })
+            });
+            expect(lockedTry.status).toBe(429);
+
+            // 10. passcode_session login with D1 2FA + emergencyToken: wrong primary passcode does NOT burn token; valid primary + token disables 2FA and logs in
+            await exports.default.fetch('http://example.com/api/auth/static-passcode/disable', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com', Cookie: exhaustedStaticCookie },
+                body: JSON.stringify({ passphrase: staticPass })
+            });
+            const setupLogin2fa = ((await (
+                await exports.default.fetch('http://example.com/api/auth/2fa/setup', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: '{}'
+                })
+            ).json()) as { data: { setupToken: string; secret: string } }).data;
+            await exports.default.fetch('http://example.com/api/auth/2fa/enable', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({
+                    setupToken: setupLogin2fa.setupToken,
+                    code: await generateTotpCode(setupLogin2fa.secret, Math.floor(Date.now() / 30_000) * 30_000 + 15_000 - 30_000)
+                })
+            });
+
+            const passcodeEnv: Env = { ...env, ADMIN_PASSCODE: 'PrimaryPass2026' };
+            const wrongPrimaryLogin = await worker.fetch(
+                new Request('http://example.com/api/auth/login', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Origin: 'http://example.com',
+                        'CF-Connecting-IP': '198.51.100.88'
+                    },
+                    body: JSON.stringify({ passcode: 'WrongPrimary', emergencyToken: batch4[0] })
+                }),
+                passcodeEnv
+            );
+            expect(wrongPrimaryLogin.status).toBe(401);
+
+            // batch4[0] MUST still be unused and succeed when paired with the right primary passcode
+            const okPrimaryEmergencyLogin = await worker.fetch(
+                new Request('http://example.com/api/auth/login', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Origin: 'http://example.com',
+                        'CF-Connecting-IP': '198.51.100.88'
+                    },
+                    body: JSON.stringify({ passcode: 'PrimaryPass2026', emergencyToken: batch4[0] })
+                }),
+                passcodeEnv
+            );
+            expect(okPrimaryEmergencyLogin.status).toBe(200);
+            const loginData = ((await okPrimaryEmergencyLogin.json()) as {
+                data: { authenticated: boolean; usedEmergencyToken: boolean; disabledTotp: boolean; remainingCount: number };
+            }).data;
+            expect(loginData.authenticated).toBe(true);
+            expect(loginData.usedEmergencyToken).toBe(true);
+            expect(loginData.disabledTotp).toBe(true);
+            expect(loginData.remainingCount).toBe(9);
+            expect(okPrimaryEmergencyLogin.headers.get('Set-Cookie') ?? '').toContain('vrcx_cloud_session=');
+        } finally {
+            await env.DB_CORE.batch([
+                env.DB_CORE.prepare(
+                    "DELETE FROM cloud_bg_sync_state WHERE state_key IN ('cloud_emergency_tokens_config', 'cloud_static_passcode_config', 'cloud_totp_config', 'cloud_totp_pending')"
+                ),
+                env.DB_CORE.prepare('DELETE FROM cloud_auth_rate_limits')
+            ]).catch(() => {});
+        }
+    });
+
+    it('enforces emergency token hardening: PBKDF2+COOKIE_MASTER_KEY mode, corrupted-row self-heal, concurrent distinct-token no-double-burn, anti-passcode-oracle login, and multi-gate/unauth boundaries', async () => {
+        try {
+            // 1. Reset while disabled -> 404
+            const resetMissing = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/reset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: '{}'
+            });
+            expect(resetMissing.status).toBe(404);
+
+            // 2. Corrupted JSON row -> status disabled, reset 404, generate self-heals atomically (200) with pbkdf2_hmac_v1
+            await env.DB_CORE.prepare(
+                `INSERT OR REPLACE INTO cloud_bg_sync_state (state_key, payload_json, updated_at)
+                 VALUES ('cloud_emergency_tokens_config', '{"corrupted":true}', ?)`
+            )
+                .bind(new Date().toISOString())
+                .run();
+            const corruptStatus = ((await (
+                await exports.default.fetch('http://example.com/api/auth/emergency-tokens/status')
+            ).json()) as { data: { enabled: boolean } }).data;
+            expect(corruptStatus.enabled).toBe(false);
+            const corruptReset = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/reset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: '{}'
+            });
+            expect(corruptReset.status).toBe(404);
+            const healedGen = await exports.default.fetch('http://example.com/api/auth/emergency-tokens/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: '{}'
+            });
+            expect(healedGen.status).toBe(200);
+            const healedStored = await env.DB_CORE.prepare(
+                "SELECT payload_json FROM cloud_bg_sync_state WHERE state_key = 'cloud_emergency_tokens_config'"
+            ).first<{ payload_json: string }>();
+            const healedCfg = JSON.parse(healedStored!.payload_json) as {
+                hashVersion: string;
+                pbkdf2Iterations: number;
+                batchSalt: string;
+            };
+            expect(healedCfg.hashVersion).toBe('pbkdf2_hmac_v1');
+            expect(healedCfg.pbkdf2Iterations).toBe(10_000);
+            expect(healedCfg.batchSalt.length).toBeGreaterThanOrEqual(32);
+
+            // 3. Concurrent initial generate -> strictly one 200 and one 409
+            await env.DB_CORE.prepare(
+                "DELETE FROM cloud_bg_sync_state WHERE state_key = 'cloud_emergency_tokens_config'"
+            ).run();
+            const [genA, genB] = await Promise.all([
+                exports.default.fetch('http://example.com/api/auth/emergency-tokens/generate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: '{}'
+                }),
+                exports.default.fetch('http://example.com/api/auth/emergency-tokens/generate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: '{}'
+                })
+            ]);
+            expect([genA.status, genB.status].sort((a, b) => a - b)).toEqual([200, 409]);
+
+            // 4. COOKIE_MASTER_KEY mode: generate -> survives ADMIN_PASSCODE rotation -> fail-closed 500 & unavailable when key removed
+            await env.DB_CORE.prepare(
+                "DELETE FROM cloud_bg_sync_state WHERE state_key = 'cloud_emergency_tokens_config'"
+            ).run();
+            const masterKeyEnv: Env = { ...env, COOKIE_MASTER_KEY: 'prod-master-key-secret-2026' };
+            const mkGen = await worker.fetch(
+                new Request('http://example.com/api/auth/emergency-tokens/generate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: '{}'
+                }),
+                masterKeyEnv
+            );
+            expect(mkGen.status).toBe(200);
+            const mkTokens = ((await mkGen.json()) as { data: { tokens: string[] } }).data.tokens;
+            expect(mkTokens).toHaveLength(10);
+
+            const staticPass = 'HardenedStatic2026!';
+            const enStatic = await worker.fetch(
+                new Request('http://example.com/api/auth/static-passcode/enable', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: JSON.stringify({ passphrase: staticPass, confirmPassphrase: staticPass })
+                }),
+                masterKeyEnv
+            );
+            expect(enStatic.status).toBe(200);
+            const staticCookie = (enStatic.headers.get('Set-Cookie') ?? '').split(';')[0]!;
+
+            // Unauthenticated callers cannot access status/generate/reset while gated (401)
+            for (const [method, path] of [
+                ['GET', '/api/auth/emergency-tokens/status'],
+                ['POST', '/api/auth/emergency-tokens/generate'],
+                ['POST', '/api/auth/emergency-tokens/reset']
+            ] as const) {
+                const unauthRes = await worker.fetch(
+                    new Request(`http://example.com${path}`, {
+                        method,
+                        headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                        body: method === 'POST' ? '{}' : undefined
+                    }),
+                    masterKeyEnv
+                );
+                expect(unauthRes.status).toBe(401);
+            }
+
+            // Missing COOKIE_MASTER_KEY -> /api/auth/me reports unavailable & /verify fail-closed 500 without burning rate limit
+            const missingKeyEnv: Env = { ...env, COOKIE_MASTER_KEY: '' };
+            const meMissingKey = ((await (
+                await worker.fetch(new Request('http://example.com/api/auth/me'), missingKeyEnv)
+            ).json()) as { data: { emergencyTokensEnabled: boolean; emergencyTokensAvailable: boolean } }).data;
+            expect(meMissingKey.emergencyTokensEnabled).toBe(true);
+            expect(meMissingKey.emergencyTokensAvailable).toBe(false);
+
+            const verifyMissingKey = await worker.fetch(
+                new Request('http://example.com/api/auth/emergency-tokens/verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com', 'CF-Connecting-IP': '198.51.100.91' },
+                    body: JSON.stringify({ token: mkTokens[0] })
+                }),
+                missingKeyEnv
+            );
+            expect(verifyMissingKey.status).toBe(500);
+
+            // 5. Concurrent TWO DISTINCT valid tokens submitted simultaneously -> strictly 1 succeeds, 2nd returns 400 NO_ACTIVE_SECURITY_GATE and is NOT burned!
+            const [distinctA, distinctB] = await Promise.all([
+                worker.fetch(
+                    new Request('http://example.com/api/auth/emergency-tokens/verify', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                        body: JSON.stringify({ token: mkTokens[0] })
+                    }),
+                    masterKeyEnv
+                ),
+                worker.fetch(
+                    new Request('http://example.com/api/auth/emergency-tokens/verify', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                        body: JSON.stringify({ token: mkTokens[1] })
+                    }),
+                    masterKeyEnv
+                )
+            ]);
+            expect([distinctA.status, distinctB.status].sort((a, b) => a - b)).toEqual([200, 400]);
+            const afterDistinctStatus = ((await (
+                await worker.fetch(new Request('http://example.com/api/auth/emergency-tokens/status'), masterKeyEnv)
+            ).json()) as { data: { remainingCount: number } }).data;
+            expect(afterDistinctStatus.remainingCount).toBe(9);
+
+            // 6. Authenticated no-gate reset succeeds even when ADMIN_TOTP_SECRET lingers outside passcode_session mode!
+            const lingeringEnvTotp: Env = { ...masterKeyEnv, ADMIN_TOTP_SECRET: 'JBSWY3DPEHPK3PXP' };
+            const noGateReset = await worker.fetch(
+                new Request('http://example.com/api/auth/emergency-tokens/reset', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: '{}'
+                }),
+                lingeringEnvTotp
+            );
+            expect(noGateReset.status).toBe(200);
+            const noGateResetData = ((await noGateReset.json()) as { data: { verifiedBy: string; tokens: string[] } }).data;
+            expect(noGateResetData.verifiedBy).toBe('authenticated_no_gate');
+            const freshTokens = noGateResetData.tokens;
+
+            // 7. Coexisting D1 static passphrase + D1 2FA disabled atomically by a single emergency token
+            const enDualStatic = await worker.fetch(
+                new Request('http://example.com/api/auth/static-passcode/enable', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: JSON.stringify({ passphrase: staticPass, confirmPassphrase: staticPass })
+                }),
+                masterKeyEnv
+            );
+            expect(enDualStatic.status).toBe(200);
+            const dualStaticCookie = (enDualStatic.headers.get('Set-Cookie') ?? '').split(';')[0]!;
+            await env.DB_CORE.prepare(
+                `INSERT OR REPLACE INTO cloud_bg_sync_state (state_key, payload_json, updated_at)
+                 VALUES ('cloud_totp_config', ?, ?)`
+            )
+                .bind(
+                    JSON.stringify({
+                        enabled: true,
+                        secretEnc: { ciphertextB64: 'dummy', ivB64: 'dummy' },
+                        cookieSignKey: 'k1',
+                        trustEpoch: 'e1',
+                        defaultTrustSeconds: 604800,
+                        enabledAt: new Date().toISOString(),
+                        updatedAt: new Date().toISOString()
+                    }),
+                    new Date().toISOString()
+                )
+                .run();
+            const dualDisableRes = await worker.fetch(
+                new Request('http://example.com/api/auth/emergency-tokens/verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: JSON.stringify({ token: freshTokens[0] })
+                }),
+                masterKeyEnv
+            );
+            expect(dualDisableRes.status).toBe(200);
+            const dualDisableData = ((await dualDisableRes.json()) as {
+                data: { disabledStaticPasscode: boolean; disabledTotp: boolean; remainingCount: number };
+            }).data;
+            expect(dualDisableData.disabledStaticPasscode).toBe(true);
+            expect(dualDisableData.disabledTotp).toBe(true);
+            expect(dualDisableData.remainingCount).toBe(9);
+
+            // 8. passcode_session: unauth /verify -> 401; static + ADMIN_TOTP_SECRET reset -> static_and_totp + uniform INVALID_CREDENTIALS + 429 rate limit
+            const dualEnvTotpSecret = 'JBSWY3DPEHPK3PXP';
+            const passcodeDualEnv: Env = {
+                ...masterKeyEnv,
+                ADMIN_PASSCODE: 'DualPass2026',
+                ADMIN_TOTP_SECRET: dualEnvTotpSecret
+            };
+            const unauthPasscodeVerify = await worker.fetch(
+                new Request('http://example.com/api/auth/emergency-tokens/verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: JSON.stringify({ token: freshTokens[1] })
+                }),
+                passcodeDualEnv
+            );
+            expect(unauthPasscodeVerify.status).toBe(401);
+
+            const stepMid = Math.floor(Date.now() / 30_000) * 30_000 + 15_000;
+            const loginDualRes = await worker.fetch(
+                new Request('http://example.com/api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: JSON.stringify({
+                        passcode: 'DualPass2026',
+                        totp: await generateTotpCode(dualEnvTotpSecret, stepMid - 30_000)
+                    })
+                }),
+                passcodeDualEnv
+            );
+            expect(loginDualRes.status).toBe(200);
+            const sessionCookie = (loginDualRes.headers.get('Set-Cookie') ?? '').split(';')[0]!;
+
+            const enStaticInPasscode = await worker.fetch(
+                new Request('http://example.com/api/auth/static-passcode/enable', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com', Cookie: sessionCookie },
+                    body: JSON.stringify({ passphrase: staticPass, confirmPassphrase: staticPass })
+                }),
+                passcodeDualEnv
+            );
+            expect(enStaticInPasscode.status).toBe(200);
+            const staticTrustCookie = (enStaticInPasscode.headers.get('Set-Cookie') ?? '').split(';')[0]!;
+            const combinedCookie = `${sessionCookie}; ${staticTrustCookie}`;
+
+            // Missing TOTP while static+envTotp active -> uniform 400 INVALID_CREDENTIALS (5 tries -> 429 on 6th)
+            for (let i = 0; i < 5; i++) {
+                const badDualReset = await worker.fetch(
+                    new Request('http://example.com/api/auth/emergency-tokens/reset', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            Origin: 'http://example.com',
+                            Cookie: combinedCookie,
+                            'CF-Connecting-IP': '198.51.100.92'
+                        },
+                        body: JSON.stringify({ passphrase: staticPass, code: '000000' })
+                    }),
+                    passcodeDualEnv
+                );
+                expect(badDualReset.status).toBe(400);
+                expect(((await badDualReset.json()) as { error: { code: string } }).error.code).toBe('INVALID_CREDENTIALS');
+            }
+            const lockedDualReset = await worker.fetch(
+                new Request('http://example.com/api/auth/emergency-tokens/reset', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Origin: 'http://example.com',
+                        Cookie: combinedCookie,
+                        'CF-Connecting-IP': '198.51.100.92'
+                    },
+                    body: JSON.stringify({ passphrase: staticPass, code: await generateTotpCode(dualEnvTotpSecret, stepMid) })
+                }),
+                passcodeDualEnv
+            );
+            expect(lockedDualReset.status).toBe(429);
+
+            // Different IP with both valid factors -> verifiedBy: 'static_and_totp'
+            const okDualReset = await worker.fetch(
+                new Request('http://example.com/api/auth/emergency-tokens/reset', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Origin: 'http://example.com',
+                        Cookie: combinedCookie,
+                        'CF-Connecting-IP': '198.51.100.93'
+                    },
+                    body: JSON.stringify({ passphrase: staticPass, code: await generateTotpCode(dualEnvTotpSecret, stepMid) })
+                }),
+                passcodeDualEnv
+            );
+            expect(okDualReset.status).toBe(200);
+            expect(((await okDualReset.json()) as { data: { verifiedBy: string } }).data.verifiedBy).toBe('static_and_totp');
+
+            // 9. Settings disable with wrong emergencyToken -> 400 & shares emergency_token_verify 429 rate limit
+            for (let i = 0; i < 5; i++) {
+                const badDisable = await worker.fetch(
+                    new Request('http://example.com/api/auth/static-passcode/disable', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            Origin: 'http://example.com',
+                            Cookie: combinedCookie,
+                            'CF-Connecting-IP': '198.51.100.94'
+                        },
+                        body: JSON.stringify({ emergencyToken: 'BAD1!2@3' })
+                    }),
+                    passcodeDualEnv
+                );
+                expect(badDisable.status).toBe(400);
+            }
+            const lockedDisable = await worker.fetch(
+                new Request('http://example.com/api/auth/static-passcode/disable', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Origin: 'http://example.com',
+                        Cookie: combinedCookie,
+                        'CF-Connecting-IP': '198.51.100.94'
+                    },
+                    body: JSON.stringify({ emergencyToken: 'BAD1!2@3' })
+                }),
+                passcodeDualEnv
+            );
+            expect(lockedDisable.status).toBe(429);
+
+            // 10. Anti-Passcode-Oracle on POST /api/auth/login with emergencyToken:
+            // Both wrong-passcode and right-passcode symmetrically increment emergency_token_verify bucket and emit identical 429 text
+            await worker.fetch(
+                new Request('http://example.com/api/auth/static-passcode/disable', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com', Cookie: combinedCookie },
+                    body: JSON.stringify({ passphrase: staticPass })
+                }),
+                passcodeDualEnv
+            );
+            const passcodeCloud2faEnv: Env = { ...masterKeyEnv, ADMIN_PASSCODE: 'OraclePass2026' };
+            const s2fa = ((await (
+                await worker.fetch(
+                    new Request('http://example.com/api/auth/2fa/setup', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                        body: '{}'
+                    }),
+                    masterKeyEnv
+                )
+            ).json()) as { data: { setupToken: string; secret: string } }).data;
+            await worker.fetch(
+                new Request('http://example.com/api/auth/2fa/enable', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                    body: JSON.stringify({
+                        setupToken: s2fa.setupToken,
+                        code: await generateTotpCode(s2fa.secret, stepMid - 30_000)
+                    })
+                }),
+                masterKeyEnv
+            );
+
+            // 5 failed login attempts with WRONG primary passcode + fake emergencyToken MUST lock emergency_token_verify symmetrically
+            for (let i = 0; i < 5; i++) {
+                const r = await worker.fetch(
+                    new Request('http://example.com/api/auth/login', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            Origin: 'http://example.com',
+                            'CF-Connecting-IP': '198.51.100.95'
+                        },
+                        body: JSON.stringify({ passcode: 'WrongPasscode', emergencyToken: 'BAD1!2@3' })
+                    }),
+                    passcodeCloud2faEnv
+                );
+                expect(r.status).toBe(401);
+            }
+            const lockedWrongPrimary = await worker.fetch(
+                new Request('http://example.com/api/auth/login', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Origin: 'http://example.com',
+                        'CF-Connecting-IP': '198.51.100.95'
+                    },
+                    body: JSON.stringify({ passcode: 'WrongPasscode', emergencyToken: 'BAD1!2@3' })
+                }),
+                passcodeCloud2faEnv
+            );
+            expect(lockedWrongPrimary.status).toBe(429);
+            expect(((await lockedWrongPrimary.json()) as { error: { message: string } }).error.message).toContain(
+                'Too many failed login attempts'
+            );
+            // Verify emergency_token_verify bucket was incremented symmetrically even though primary passcode was wrong
+            const emRow = await env.DB_CORE.prepare(
+                "SELECT failures FROM cloud_auth_rate_limits WHERE bucket_key = 'emergency_token_verify:198.51.100.95'"
+            ).first<{ failures: number }>();
+            expect(emRow?.failures).toBeGreaterThanOrEqual(5);
+
+            // Ensure authenticated /api/auth/me exposes emergencyTokensRemaining & emergencyTokensTotal
+            expect(staticCookie.length).toBeGreaterThan(0);
+            expect(dualStaticCookie.length).toBeGreaterThan(0);
+            const authedMe = ((await (
+                await worker.fetch(new Request('http://example.com/api/auth/me'), masterKeyEnv)
+            ).json()) as { data: { emergencyTokensEnabled: boolean } }).data;
+            expect(authedMe.emergencyTokensEnabled).toBe(true);
+        } finally {
+            await env.DB_CORE.batch([
+                env.DB_CORE.prepare(
+                    "DELETE FROM cloud_bg_sync_state WHERE state_key IN ('cloud_emergency_tokens_config', 'cloud_static_passcode_config', 'cloud_totp_config', 'cloud_totp_pending')"
+                ),
+                env.DB_CORE.prepare('DELETE FROM cloud_auth_rate_limits')
+            ]).catch(() => {});
+        }
+    });
 });

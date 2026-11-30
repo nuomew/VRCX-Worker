@@ -365,3 +365,144 @@ export async function verify2faTrustCookie(
     }
     return { valid: true, tokenId, expEpochSec: exp };
 }
+
+export const EMERGENCY_TOKEN_COUNT = 10;
+export const EMERGENCY_TOKEN_LENGTH = 8;
+export const EMERGENCY_TOKEN_PBKDF2_ITERATIONS = 10_000;
+const EMERGENCY_TOKEN_UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const EMERGENCY_TOKEN_DIGITS = '0123456789';
+const EMERGENCY_TOKEN_SYMBOLS = '!@#$%^&*-_+=?';
+const EMERGENCY_TOKEN_CHARSET = `${EMERGENCY_TOKEN_UPPER}${EMERGENCY_TOKEN_DIGITS}${EMERGENCY_TOKEN_SYMBOLS}`;
+const EMERGENCY_TOKEN_ALLOWED_RE = /^[A-Z0-9!@#$%^&*\-_+=?]{8}$/;
+const EMERGENCY_TOKEN_HAS_UPPER_RE = /[A-Z]/;
+const EMERGENCY_TOKEN_HAS_DIGIT_RE = /[0-9]/;
+const EMERGENCY_TOKEN_HAS_SYMBOL_RE = /[!@#$%^&*\-_+=?]/;
+
+/**
+ * Generates a cryptographically uniform integer in `[0, maxExclusive)` using rejection sampling
+ * to eliminate modulo bias across non-power-of-two character sets.
+ */
+function randomIndexUnbiased(maxExclusive: number): number {
+    if (!Number.isInteger(maxExclusive) || maxExclusive <= 0 || maxExclusive > 0x10000) {
+        throw new Error('Invalid randomIndexUnbiased range');
+    }
+    const limit = Math.floor(0x10000 / maxExclusive) * maxExclusive;
+    const buf = new Uint16Array(1);
+    while (true) {
+        crypto.getRandomValues(buf);
+        const val = buf[0]!;
+        if (val < limit) {
+            return val % maxExclusive;
+        }
+    }
+}
+
+/**
+ * Generates a single 8-character CSPRNG emergency backup token strictly uniformly distributed
+ * over all valid combinations containing uppercase letters (`A-Z`), digits (`0-9`), and
+ * copy-safe ASCII symbols via full-string rejection sampling (~75.8% accept rate per draw).
+ */
+export function generateEmergencyBackupToken(): string {
+    while (true) {
+        let token = '';
+        for (let i = 0; i < EMERGENCY_TOKEN_LENGTH; i++) {
+            token += EMERGENCY_TOKEN_CHARSET[randomIndexUnbiased(EMERGENCY_TOKEN_CHARSET.length)]!;
+        }
+        if (
+            EMERGENCY_TOKEN_HAS_UPPER_RE.test(token) &&
+            EMERGENCY_TOKEN_HAS_DIGIT_RE.test(token) &&
+            EMERGENCY_TOKEN_HAS_SYMBOL_RE.test(token)
+        ) {
+            return token;
+        }
+    }
+}
+
+/**
+ * Generates `count` (default 10, bounded 1..100) distinct 8-character emergency backup tokens.
+ */
+export function generateEmergencyBackupTokens(count = EMERGENCY_TOKEN_COUNT): string[] {
+    if (!Number.isInteger(count) || count < 1 || count > 100) {
+        throw new Error('Invalid emergency backup token count');
+    }
+    const unique = new Set<string>();
+    while (unique.size < count) {
+        unique.add(generateEmergencyBackupToken());
+    }
+    return Array.from(unique);
+}
+
+/**
+ * Normalizes and validates an 8-character emergency backup token input.
+ * Uppercases ASCII letters (since valid tokens only contain uppercase A-Z) and rejects
+ * invalid lengths, whitespace inside tokens, or characters outside the token alphabet.
+ */
+export function normalizeEmergencyTokenInput(raw: string): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim().toUpperCase();
+    if (!EMERGENCY_TOKEN_ALLOWED_RE.test(trimmed)) return null;
+    if (
+        !EMERGENCY_TOKEN_HAS_UPPER_RE.test(trimmed) ||
+        !EMERGENCY_TOKEN_HAS_DIGIT_RE.test(trimmed) ||
+        !EMERGENCY_TOKEN_HAS_SYMBOL_RE.test(trimmed)
+    ) {
+        return null;
+    }
+    return trimmed;
+}
+
+/**
+ * Stretches an 8-character emergency backup token with PBKDF2-SHA256 using the batch's
+ * 256-bit random salt so offline GPU brute force against a leaked D1 snapshot is slowed by
+ * 10,000x while keeping 10-token generation (= 100k total rounds) and 1-token verification
+ * (= 10k rounds) safely within Cloudflare Workers Free 10ms CPU limits.
+ */
+export async function stretchEmergencyToken(
+    batchSaltHex: string,
+    normalizedToken: string,
+    iterations = EMERGENCY_TOKEN_PBKDF2_ITERATIONS
+): Promise<string> {
+    if (!batchSaltHex || !normalizedToken || !Number.isInteger(iterations) || iterations < 1000 || iterations > 100_000) {
+        throw new Error('Invalid PBKDF2 emergency token stretch parameters');
+    }
+    const keyMaterial = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(normalizedToken),
+        'PBKDF2',
+        false,
+        ['deriveBits']
+    );
+    const derived = await crypto.subtle.deriveBits(
+        {
+            name: 'PBKDF2',
+            salt: new TextEncoder().encode(`vrcx-emergency-batch-v1:${batchSaltHex}`),
+            iterations,
+            hash: 'SHA-256'
+        },
+        keyMaterial,
+        256
+    );
+    return Array.from(new Uint8Array(derived), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Computes a salted server-keyed HMAC-SHA256 digest over a stretched (or legacy raw) emergency token.
+ */
+export async function hashEmergencyToken(
+    masterKey: string,
+    saltHex: string,
+    tokenMaterial: string
+): Promise<string> {
+    return hmacSha256Hex(`${masterKey}:emergency-token-v1:${saltHex}`, tokenMaterial);
+}
+
+export async function verifyEmergencyTokenHash(
+    masterKey: string,
+    saltHex: string,
+    storedHash: string,
+    tokenMaterial: string
+): Promise<boolean> {
+    if (!saltHex || !storedHash || !tokenMaterial) return false;
+    const computed = await hashEmergencyToken(masterKey, saltHex, tokenMaterial);
+    return timingSafeEqual(computed, storedHash);
+}

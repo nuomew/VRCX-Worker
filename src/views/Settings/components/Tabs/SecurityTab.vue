@@ -6,6 +6,9 @@
         <SettingsGroup :title="t('cloud_hub.static_passcode.section_title')">
             <CloudStaticPasscodeSettings />
         </SettingsGroup>
+        <SettingsGroup :title="t('cloud_hub.emergency_tokens.section_title')">
+            <CloudEmergencyTokensSettings :active="active" />
+        </SettingsGroup>
     </div>
 </template>
 
@@ -15,11 +18,21 @@
 
     import SettingsGroup from '../SettingsGroup.vue';
 
+    defineProps({
+        active: {
+            type: Boolean,
+            default: true
+        }
+    });
+
     const { t } = useI18n();
     const CloudTwoFactorSettings = defineAsyncComponent(
         () => import('@/components/cloud/CloudTwoFactorSettings.vue')
     );
     const CloudStaticPasscodeSettings = defineAsyncComponent(
         () => import('@/components/cloud/CloudStaticPasscodeSettings.vue')
+    );
+    const CloudEmergencyTokensSettings = defineAsyncComponent(
+        () => import('@/components/cloud/CloudEmergencyTokensSettings.vue')
     );
 </script>
