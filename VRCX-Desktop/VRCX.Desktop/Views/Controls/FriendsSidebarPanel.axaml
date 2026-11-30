@@ -273,20 +273,16 @@
           <Button Classes="tab-underline" Classes.active="{Binding IsSidebarFriendsTab}"
                   Command="{Binding SetSidebarTabCommand}" CommandParameter="friends"
                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <TextBlock Text="好友" FontSize="12.5" FontWeight="SemiBold" />
-              <TextBlock Text="{Binding OnlineCompactCountText, StringFormat='({0})'}" FontSize="11"
-                         Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-            </StackPanel>
+            <TextBlock VerticalAlignment="Center" FontSize="12.5" LineHeight="16">
+              <Run Text="好友 " FontWeight="SemiBold" /><Run Text="{Binding OnlineCompactCountText, StringFormat='({0})'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+            </TextBlock>
           </Button>
           <Button Grid.Column="1" Classes="tab-underline" Classes.active="{Binding IsSidebarGroupsTab}"
                   Command="{Binding SetSidebarTabCommand}" CommandParameter="groups"
                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <TextBlock Text="群组" FontSize="12.5" FontWeight="SemiBold" />
-              <TextBlock Text="{Binding ActiveGroupInstancesCount, StringFormat='({0})'}" FontSize="11"
-                         Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-            </StackPanel>
+            <TextBlock VerticalAlignment="Center" FontSize="12.5" LineHeight="16">
+              <Run Text="群组 " FontWeight="SemiBold" /><Run Text="{Binding ActiveGroupInstancesCount, StringFormat='({0})'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+            </TextBlock>
           </Button>
         </Grid>
       </Border>

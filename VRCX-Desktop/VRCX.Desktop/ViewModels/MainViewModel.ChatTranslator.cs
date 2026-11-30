@@ -111,6 +111,7 @@ public sealed partial class MainViewModel
     [NotifyPropertyChangedFor(nameof(ChatSendButtonText))]
     [NotifyPropertyChangedFor(nameof(ShowWorkersAiQuotaRing))]
     [NotifyPropertyChangedFor(nameof(WorkersAiEstimatedRemainingMsgsText))]
+    [NotifyPropertyChangedFor(nameof(SettingsTranslationApiEnabled))]
     private CloudTranslationApiConfigDto _cloudTranslationApi = new();
 
     // --- Live Chat Feed, Composer, Preview & Workers AI Quota State ---
@@ -509,6 +510,7 @@ public sealed partial class MainViewModel
             _isApplyingCloudChatConfig = false;
         }
         NotifyChatDeviceDerivedProperties();
+        MergeChatDevicesIntoCloudPresence(ChatAgentDevices);
     }
 
     public void ApplyCloudChatConfig(ChatTranslatorCloudConfigDto? cfg)
@@ -876,16 +878,58 @@ public sealed partial class MainViewModel
         if (IsChatLoadingMessages) return;
 
         int startSaveGen = _chatConfigSaveGeneration;
-        bool wasEmpty = OscMessages.Count == 0;
-        IsChatLoadingMessages = true;
+        long sessionEpoch = CurrentSwrSessionEpoch;
+        string swrScope = CurrentSwrScopeKey;
+        // Capture emptiness BEFORE SWR hydration so remote deletions/clears are never missed as ghost rows
+        bool wasEmptyBeforeHydrate = OscMessages.Count == 0;
+        string? hydratedChatHash = null;
+        if (wasEmptyBeforeHydrate && !string.IsNullOrEmpty(swrScope) &&
+            _swrCache.TryRead<SwrChatMessagesSnapshot>(swrScope, "chat_messages_recent", out var cachedChat, out string cHash) &&
+            cachedChat != null && cachedChat.Messages.Count > 0)
+        {
+            hydratedChatHash = cHash;
+            foreach (var m in cachedChat.Messages) OscMessages.Add(m);
+            HasMoreChatMessages = cachedChat.HasMore;
+            _chatNextBefore = cachedChat.NextBefore;
+            _chatNextBeforeId = cachedChat.NextBeforeId;
+            NotifyChatOscCollectionsState();
+            RequestScrollChatToBottom?.Invoke();
+        }
+        IsChatLoadingMessages = hydratedChatHash == null;
         try
         {
             ChatMessagesPageResult page = await _cloud.FetchChatMessagesPageAsync(
                 _config, limit: ChatMessagesPageSize, heartbeat: true, ct: SnapshotLifeToken());
+            if (CurrentSwrSessionEpoch != sessionEpoch || !IsCloudAuthenticated || Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
 
             List<OscChatMessageItem> ordered = page.Messages.OrderBy(m => m.CreatedAt, StringComparer.Ordinal)
                 .ThenBy(m => m.Id, StringComparer.Ordinal).ToList();
-            if (reset || wasEmpty)
+
+            bool chatChanged = true;
+            if (!string.IsNullOrEmpty(swrScope) && IsSwrContextValid(swrScope, sessionEpoch))
+            {
+                var snap = new SwrChatMessagesSnapshot
+                {
+                    HasMore = page.HasMore,
+                    NextBefore = page.NextBefore,
+                    NextBeforeId = page.NextBeforeId,
+                    Messages = ordered
+                };
+                bool diskChanged = _swrCache.WriteIfChanged(swrScope, "chat_messages_recent", snap, out string newHash);
+                MarkSwrCacheStatsDirty();
+                if (!diskChanged && hydratedChatHash != null &&
+                    string.Equals(hydratedChatHash, newHash, StringComparison.Ordinal) &&
+                    OscMessages.Count == ordered.Count)
+                {
+                    chatChanged = false;
+                }
+            }
+
+            bool shouldFullReplace = reset || wasEmptyBeforeHydrate || hydratedChatHash != null;
+            if (shouldFullReplace && chatChanged)
             {
                 OscMessages.Clear();
                 foreach (var m in ordered) OscMessages.Add(m);
@@ -899,14 +943,44 @@ public sealed partial class MainViewModel
                     _ = MaybeAutoTranslateDesktopMessageAsync(item);
                 }
             }
-            else
+            else if (!shouldFullReplace)
             {
-                foreach (var m in ordered) UpsertChatMessage(m, scrollToBottom: false);
-                if (!HasMoreChatMessages && page.HasMore && OscMessages.Count <= ChatMessagesPageSize)
+                // Reconcile the latest page window so remote deletes/clears are pruned even during background polls
+                if (ordered.Count == 0 && !page.HasMore)
                 {
-                    HasMoreChatMessages = true;
-                    _chatNextBefore = page.NextBefore;
-                    _chatNextBeforeId = page.NextBeforeId;
+                    if (OscMessages.Count > 0)
+                    {
+                        OscMessages.Clear();
+                        HasMoreChatMessages = false;
+                        _chatNextBefore = string.Empty;
+                        _chatNextBeforeId = string.Empty;
+                        NotifyChatOscCollectionsState();
+                    }
+                }
+                else
+                {
+                    var latestIds = new HashSet<string>(ordered.Select(x => x.Id), StringComparer.Ordinal);
+                    string windowFloorTs = ordered.Count > 0 ? ordered[0].CreatedAt : string.Empty;
+                    bool pruned = false;
+                    for (int i = OscMessages.Count - 1; i >= 0; i--)
+                    {
+                        OscChatMessageItem existing = OscMessages[i];
+                        bool inLatestWindow = string.IsNullOrEmpty(windowFloorTs) ||
+                                              string.CompareOrdinal(existing.CreatedAt, windowFloorTs) >= 0;
+                        if (inLatestWindow && !latestIds.Contains(existing.Id))
+                        {
+                            OscMessages.RemoveAt(i);
+                            pruned = true;
+                        }
+                    }
+                    foreach (var m in ordered) UpsertChatMessage(m, scrollToBottom: false);
+                    if (pruned) NotifyChatOscCollectionsState();
+                    if (!HasMoreChatMessages && page.HasMore && OscMessages.Count <= ChatMessagesPageSize)
+                    {
+                        HasMoreChatMessages = true;
+                        _chatNextBefore = page.NextBefore;
+                        _chatNextBeforeId = page.NextBeforeId;
+                    }
                 }
             }
 
@@ -1339,6 +1413,7 @@ public sealed partial class MainViewModel
 
             OscInputText = string.Empty;
             ClearOscPreview();
+            InvalidateSwrCacheKey("chat_messages_recent");
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (OperationCanceledException) { /* ignore */ }
@@ -1412,11 +1487,13 @@ public sealed partial class MainViewModel
                 if (updated != null)
                 {
                     UpsertChatMessage(updated, scrollToBottom: false);
+                    InvalidateSwrCacheKey("chat_messages_recent");
                     return;
                 }
             }
             msg.TranslatedText = res.TranslatedText;
             msg.TargetLang = OscTargetLang;
+            InvalidateSwrCacheKey("chat_messages_recent");
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (OperationCanceledException) { /* ignore */ }
@@ -1467,6 +1544,7 @@ public sealed partial class MainViewModel
         }
         OscMessages.Remove(msg);
         NotifyChatOscCollectionsState();
+        InvalidateSwrCacheKey("chat_messages_recent");
     }
 
     [RelayCommand]
@@ -1502,6 +1580,7 @@ public sealed partial class MainViewModel
             _autoTranslatedChatIds.Clear();
             ClearOscPreview();
             NotifyChatOscCollectionsState();
+            InvalidateSwrCacheKey("chat_messages_recent");
             GlobalStatusMessage = "已清空聊天记录";
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }

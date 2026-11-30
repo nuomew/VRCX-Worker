@@ -210,7 +210,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static string ResolveAssemblyVersion()
     {
         var ver = typeof(MainViewModel).Assembly.GetName().Version;
-        return ver != null ? $"VRCX v{ver.Major}.{ver.Minor}.{ver.Build}" : "VRCX v1.0.4";
+        return ver != null ? $"云VRCXD v{ver.Major}.{ver.Minor}.{ver.Build}" : "云VRCXD v1.0.4";
     }
 
     public static string FormatFriendlyError(Exception ex)
@@ -403,7 +403,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (string.IsNullOrWhiteSpace(CurrentInstanceLocation)) return string.Empty;
             var parsed = VrchatLocationParser.ParseLocation(CurrentInstanceLocation);
             var parts = new List<string>();
-            if (!string.IsNullOrWhiteSpace(parsed.InstanceName)) parts.Add("#" + parsed.InstanceName);
+            if (ShowInstanceIdInLocation && !string.IsNullOrWhiteSpace(parsed.InstanceName)) parts.Add("#" + parsed.InstanceName);
             if (!string.IsNullOrWhiteSpace(parsed.AccessTypeLabelZh)) parts.Add(parsed.AccessTypeLabelZh);
             if (!string.IsNullOrWhiteSpace(parsed.RegionUpper)) parts.Add(parsed.RegionUpper);
             if (!string.IsNullOrWhiteSpace(CurrentInstanceGroupName)) parts.Add(CurrentInstanceGroupName.Trim());
@@ -592,6 +592,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         UpdateClocksAndUptime();
         ProbeLocalHardwareAndPlugin();
+        InitializeCloudPresenceAndSwr();
     }
 
     private void BuildNavItems()
@@ -717,12 +718,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         // 1:1 Web `usePriorityNav.js`: prefer actual measured center-column host width when available;
-        // fallback uses accurate shell chrome reserves (Archive right controls ~372px < Lookbook Salon pill ~416px).
-        double chromeReserve = IsArchiveShell ? 372.0 : 416.0;
+        // fallback accounts for `云VRCXD` brand width + right action cluster with generous breathing margin so `更多 ▾` never touches Search icon.
+        double chromeReserve = IsArchiveShell ? 430.0 : 470.0;
         double availableWidth = measuredNavHostWidth.HasValue && measuredNavHostWidth.Value >= 120
-            ? Math.Max(120.0, measuredNavHostWidth.Value - 16.0)
+            ? Math.Max(120.0, measuredNavHostWidth.Value - 32.0)
             : (_lastMeasuredTopBarNavHostWidth >= 120
-                ? Math.Max(120.0, _lastMeasuredTopBarNavHostWidth - 16.0)
+                ? Math.Max(120.0, _lastMeasuredTopBarNavHostWidth - 32.0)
                 : Math.Max(140.0, effectiveWidth - chromeReserve));
         double[] itemWidths = new double[totalCount];
         double totalWidth = 0;
@@ -774,7 +775,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private static double MeasureTopBarItemWidth(NavItemModel item, bool isArchive)
     {
-        double paddingAndChrome = isArchive ? 46.0 : 40.0;
+        double paddingAndChrome = isArchive ? 56.0 : 40.0;
         if (item.IsFolder) paddingAndChrome += 15.0;
         try
         {
@@ -856,6 +857,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             NotifyChatTypingStopped();
         }
+        if (!string.Equals(value, "settings", StringComparison.OrdinalIgnoreCase))
+        {
+            ClearSensitiveSecurityState();
+        }
     }
 
     partial void OnIsSidebarCollapsedChanged(bool value)
@@ -927,6 +932,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             return;
         }
+        if (string.Equals(DesktopToastCondition, "Game Running", StringComparison.OrdinalIgnoreCase) && !VrcRunning)
+        {
+            return;
+        }
+        if (string.Equals(DesktopToastCondition, "Game Closed", StringComparison.OrdinalIgnoreCase) && VrcRunning)
+        {
+            return;
+        }
         GlobalStatusMessage = message;
         if (NotifySoundEnabled && OperatingSystem.IsWindows())
         {
@@ -949,7 +962,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Id = "local_test_" + Guid.NewGuid().ToString("N")[..8],
             CreatedAt = DateTimeOffset.Now.ToString("O"),
             Type = "announcement",
-            SenderUsername = "VRCX 桌面端",
+            SenderUsername = "云VRCXD",
             Message = msg
         });
         RebuildFilteredNotifications();
@@ -1177,6 +1190,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     partial void OnSelectedLanguageChanged(string value)
     {
         _locale.SetLanguage(value);
+        OnPropertyChanged(nameof(StatusBarCloudLabel));
         if (_isHydratingConfig) return;
         BuildNavItems();
         SaveUiPreferencesQuietly();
@@ -1193,7 +1207,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _cloud.ResetVrchatRoutingState();
         OnPropertyChanged(nameof(IsEffectiveLocalDirect));
         SaveUiPreferencesQuietly();
-        GlobalStatusMessage = value ? "已开启本机直连 VRChat API" : "已切换为云端中转模式";
+        GlobalStatusMessage = value ? "已开启本机直连 VRChat API" : "已切换为云端接口模式";
     }
 
     partial void OnDiscordRpcEnabledChanged(bool value)
@@ -1466,6 +1480,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public async Task RefreshAllInitialDataAsync(bool skipInitialUserFetch = false)
     {
         if (!_config.IsConfigured || !IsCloudAuthenticated) return;
+        long sessionEpoch = CurrentSwrSessionEpoch;
+        // 0ms instant disk SWR hydration before cloud roundtrips return
+        HydrateStartupFromSwrCache();
         IsLoading = true;
         GlobalErrorMessage = string.Empty;
         try
@@ -1478,12 +1495,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 : _cloud.FetchCurrentVrchatUserAsync(_config, _lifeCts.Token);
 
             await Task.WhenAll(rssTask, memoTask, userTask);
+            if (CurrentSwrSessionEpoch != sessionEpoch || !IsCloudAuthenticated || Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
 
             IsCloudConnected = true;
-            _userMemos = memoTask.Result;
-            ApplyRssSnapshot(rssTask.Result);
-            OnPropertyChanged(nameof(IsEffectiveLocalDirect));
-
             if (userTask.Result != null)
             {
                 if (!ReferenceEquals(userTask.Result, CurrentUser))
@@ -1491,6 +1508,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     ApplyCurrentUser(userTask.Result);
                 }
                 IsVrchatLoggedIn = true;
+            }
+
+            _userMemos = memoTask.Result;
+            string memoScope = CurrentSwrScopeKey;
+            if (!string.IsNullOrEmpty(memoScope))
+            {
+                if (_userMemos.Count > 0)
+                {
+                    _swrCache.WriteIfChanged(memoScope, "user_memos", _userMemos, out _);
+                }
+                else
+                {
+                    _swrCache.Invalidate(memoScope, "user_memos");
+                }
+                MarkSwrCacheStatsDirty();
+            }
+            ApplyRssSnapshot(rssTask.Result);
+            OnPropertyChanged(nameof(IsEffectiveLocalDirect));
+
+            if (userTask.Result != null)
+            {
                 // Fetch full online + offline friends + favorites + world names via active route
                 _ = LoadDirectVrchatFriendsWithParityAsync();
             }
@@ -1499,6 +1537,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 await RefreshActivePageAsync();
                 UpdateLocalDiscordFromState();
+                _ = RefreshCloudCorePresenceAsync(hydrateConfigs: true);
+                _ = PulseCloudPresenceAndUptimeAsync(silent: true);
                 _ = EnsureCloudTranslationApiLoadedAsync();
                 _ = TriggerPostLoginPromptsOnceAsync();
             }
@@ -1530,6 +1570,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Interlocked.Exchange(ref _postLoginPromptRan, 0);
         }
         CurrentUser = user;
+        OnPropertyChanged(nameof(IsCurrentUserBusyForNotifWarning));
+        RefreshSwrCacheStats();
         OwnStatusSelection = user.Status;
         OwnStatusDescInput = user.StatusDescription;
         if (!string.IsNullOrWhiteSpace(user.AvatarThumbnailUrl))
@@ -1920,6 +1962,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     break;
                 case "settings":
                     await LoadCloudHubAsync();
+                    OnCloudSettingsTabActivated(ActiveSettingsTab);
                     break;
             }
         }
@@ -2607,12 +2650,41 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     private int _favoritesLoadEpoch;
+    private int _myAvatarsLoadEpoch;
+    private int _friendLogLoadEpoch;
+    private int _moderationLoadEpoch;
+    private int _notificationsLoadEpoch;
+    private int _hotWorldsLoadEpoch;
 
     [RelayCommand]
     public async Task LoadFavoritesAsync()
     {
         int epoch = Interlocked.Increment(ref _favoritesLoadEpoch);
-        IsLoading = true;
+        long sessionEpoch = CurrentSwrSessionEpoch;
+        string swrScope = CurrentSwrScopeKey;
+        string? hydratedHash = null;
+        if (!string.IsNullOrEmpty(swrScope) &&
+            FavoriteItems.Count == 0 &&
+            _swrCache.TryRead<SwrFavoritesOnlineSnapshot>(swrScope, "favorites_online", out var cachedFav, out string cHash) &&
+            cachedFav != null && cachedFav.Items.Count > 0)
+        {
+            hydratedHash = cHash;
+            _onlineFavoriteGroupsCatalog.Clear();
+            _onlineFavoriteGroupsCatalog.AddRange(cachedFav.Groups);
+            FavoriteItems.Clear();
+            foreach (FavoriteCardItem item in cachedFav.Items)
+            {
+                FavoriteItems.Add(item);
+                if (item.IsFriend && !string.IsNullOrWhiteSpace(item.TargetId))
+                {
+                    _friendFavoriteIds[item.TargetId] = item.Id;
+                    if (!string.IsNullOrWhiteSpace(item.GroupName)) _friendFavoriteGroups[item.TargetId] = item.GroupName.Trim();
+                }
+            }
+            RebuildFavoritesSplitView();
+            EnsureActiveFavoriteThumbnailsLoaded();
+        }
+        IsLoading = hydratedHash == null;
         GlobalErrorMessage = string.Empty;
         try
         {
@@ -2622,7 +2694,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 : Task.FromResult(new LocalCloudFavoritesBundle());
 
             await Task.WhenAll(onlineTask, localTask);
-            if (epoch != Volatile.Read(ref _favoritesLoadEpoch) || _lifeCts.IsCancellationRequested)
+            if (epoch != Volatile.Read(ref _favoritesLoadEpoch) ||
+                _lifeCts.IsCancellationRequested ||
+                (!string.IsNullOrEmpty(swrScope) && !IsSwrContextValid(swrScope, sessionEpoch)) ||
+                CurrentSwrSessionEpoch != sessionEpoch)
             {
                 return;
             }
@@ -2704,28 +2779,58 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             if (online.OnlineLoadSucceeded)
             {
-                _onlineFavoriteGroupsCatalog.Clear();
-                _onlineFavoriteGroupsCatalog.AddRange(online.Groups);
-
-                FavoriteItems.Clear();
-                _friendFavoriteIds.Clear();
-                _friendFavoriteGroups.Clear();
+                var enrichedItems = new List<FavoriteCardItem>(online.Items.Count);
                 foreach (FavoriteCardItem item in online.Items)
                 {
                     EnrichCard(item);
-                    FavoriteItems.Add(item);
-                    if (item.IsFriend && !string.IsNullOrWhiteSpace(item.TargetId))
+                    enrichedItems.Add(item);
+                }
+
+                bool needRebuildOnline = true;
+                if (!string.IsNullOrEmpty(swrScope) && IsSwrContextValid(swrScope, sessionEpoch))
+                {
+                    bool diskChanged = _swrCache.WriteIfChanged(swrScope, "favorites_online", new SwrFavoritesOnlineSnapshot
                     {
-                        _friendFavoriteIds[item.TargetId] = item.Id;
-                        if (!string.IsNullOrWhiteSpace(item.GroupName))
-                        {
-                            _friendFavoriteGroups[item.TargetId] = item.GroupName.Trim();
-                        }
+                        Groups = online.Groups.ToList(),
+                        Items = enrichedItems
+                    }, out string newHash);
+                    MarkSwrCacheStatsDirty();
+                    if (!diskChanged && hydratedHash != null &&
+                        string.Equals(hydratedHash, newHash, StringComparison.Ordinal) &&
+                        FavoriteItems.Count == enrichedItems.Count)
+                    {
+                        needRebuildOnline = false;
                     }
                 }
-                _hasLoadedRemoteFavorites = true;
-                ApplyLocalAndRemoteFavoriteFlags(AllFriends);
-                RebuildLocationFriends();
+
+                if (needRebuildOnline)
+                {
+                    _onlineFavoriteGroupsCatalog.Clear();
+                    _onlineFavoriteGroupsCatalog.AddRange(online.Groups);
+
+                    FavoriteItems.Clear();
+                    _friendFavoriteIds.Clear();
+                    _friendFavoriteGroups.Clear();
+                    foreach (FavoriteCardItem item in enrichedItems)
+                    {
+                        FavoriteItems.Add(item);
+                        if (item.IsFriend && !string.IsNullOrWhiteSpace(item.TargetId))
+                        {
+                            _friendFavoriteIds[item.TargetId] = item.Id;
+                            if (!string.IsNullOrWhiteSpace(item.GroupName))
+                            {
+                                _friendFavoriteGroups[item.TargetId] = item.GroupName.Trim();
+                            }
+                        }
+                    }
+                    _hasLoadedRemoteFavorites = true;
+                    ApplyLocalAndRemoteFavoriteFlags(AllFriends);
+                    RebuildLocationFriends();
+                }
+                else
+                {
+                    _hasLoadedRemoteFavorites = true;
+                }
             }
             else if (!string.IsNullOrWhiteSpace(online.ErrorMessage))
             {
@@ -2874,6 +2979,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RebuildFriendSidebarGroups();
         RebuildLocationFriends();
         RebuildFavoritesSplitView();
+        InvalidateSwrCacheKey("favorites_online");
     }
 
     private async Task<LocalCloudFavoritesBundle> FetchLocalFavoritesSafeAsync(CancellationToken ct)
@@ -2893,12 +2999,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task LoadMyAvatarsAsync()
     {
-        IsLoading = true;
-        try
+        int epoch = Interlocked.Increment(ref _myAvatarsLoadEpoch);
+        long sessionEpoch = CurrentSwrSessionEpoch;
+        string swrScope = CurrentSwrScopeKey;
+        string? hydratedHash = null;
+        if (!string.IsNullOrEmpty(swrScope) &&
+            MyAvatars.Count == 0 &&
+            _swrCache.TryRead<List<AvatarCardItem>>(swrScope, "my_avatars", out var cached, out string cHash) &&
+            cached != null && cached.Count > 0)
         {
-            var rows = await _cloud.FetchOwnAvatarsAsync(_config, CurrentUser?.CurrentAvatarId ?? string.Empty, _lifeCts.Token);
-            MyAvatars.Clear();
-            foreach (var a in rows)
+            hydratedHash = cHash;
+            foreach (var a in cached)
             {
                 MyAvatars.Add(a);
                 if (!string.IsNullOrWhiteSpace(a.ThumbnailUrl))
@@ -2909,9 +3020,35 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
             RebuildFilteredMyAvatars();
         }
+        IsLoading = hydratedHash == null;
+        try
+        {
+            var rows = await _cloud.FetchOwnAvatarsAsync(_config, CurrentUser?.CurrentAvatarId ?? string.Empty, _lifeCts.Token);
+            if (epoch != Volatile.Read(ref _myAvatarsLoadEpoch) || CurrentSwrSessionEpoch != sessionEpoch || !IsCloudAuthenticated) return;
+            bool canWrite = !string.IsNullOrEmpty(swrScope) && IsSwrContextValid(swrScope, sessionEpoch);
+            bool changed = !canWrite ||
+                           _swrCache.WriteIfChanged(swrScope, "my_avatars", rows, out string newHash) ||
+                           !string.Equals(hydratedHash, newHash, StringComparison.Ordinal) ||
+                           MyAvatars.Count != rows.Count;
+            if (canWrite) MarkSwrCacheStatsDirty();
+            if (changed)
+            {
+                MyAvatars.Clear();
+                foreach (var a in rows)
+                {
+                    MyAvatars.Add(a);
+                    if (!string.IsNullOrWhiteSpace(a.ThumbnailUrl))
+                    {
+                        AvatarCardItem cap = a;
+                        _imageCache.LoadInto(cap.ThumbnailUrl, _config, bmp => cap.ThumbnailBitmap = bmp);
+                    }
+                }
+                RebuildFilteredMyAvatars();
+            }
+        }
         catch (OperationCanceledException) { /* ignore */ }
         catch (Exception ex) { HandleCloudOrGeneralError(ex); }
-        finally { IsLoading = false; }
+        finally { if (epoch == Volatile.Read(ref _myAvatarsLoadEpoch)) IsLoading = false; }
     }
 
     [RelayCommand]
@@ -2925,6 +3062,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 foreach (var a in MyAvatars) a.IsCurrent = a.Id == avatar.Id;
                 if (CurrentUser != null) CurrentUser.CurrentAvatarId = avatar.Id;
+                InvalidateSwrCacheKey("my_avatars");
                 GlobalStatusMessage = $"已切换模型：{avatar.Name}";
             }
             else
@@ -2939,44 +3077,95 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task LoadFriendLogAsync()
     {
-        IsLoading = true;
+        int epoch = Interlocked.Increment(ref _friendLogLoadEpoch);
+        long sessionEpoch = CurrentSwrSessionEpoch;
+        string swrScope = CurrentSwrScopeKey;
+        string? hydratedHash = null;
+        if (!string.IsNullOrEmpty(swrScope) &&
+            FriendLogEntries.Count == 0 &&
+            _swrCache.TryRead<List<FriendLogRowItem>>(swrScope, "friend_log", out var cached, out string cHash) &&
+            cached != null && cached.Count > 0)
+        {
+            hydratedHash = cHash;
+            foreach (var r in cached) FriendLogEntries.Add(r);
+            RebuildFilteredFriendLog();
+        }
+        IsLoading = hydratedHash == null;
         try
         {
             var rows = await _cloud.FetchFriendLogHistoryAsync(_config, 150, _lifeCts.Token);
-            FriendLogEntries.Clear();
-            foreach (var r in rows) FriendLogEntries.Add(r);
-            RebuildFilteredFriendLog();
+            if (epoch != Volatile.Read(ref _friendLogLoadEpoch) || CurrentSwrSessionEpoch != sessionEpoch || !IsCloudAuthenticated) return;
+            bool canWrite = !string.IsNullOrEmpty(swrScope) && IsSwrContextValid(swrScope, sessionEpoch);
+            bool changed = !canWrite ||
+                           _swrCache.WriteIfChanged(swrScope, "friend_log", rows, out string newHash) ||
+                           !string.Equals(hydratedHash, newHash, StringComparison.Ordinal) ||
+                           FriendLogEntries.Count != rows.Count;
+            if (canWrite) MarkSwrCacheStatsDirty();
+            if (changed)
+            {
+                FriendLogEntries.Clear();
+                foreach (var r in rows) FriendLogEntries.Add(r);
+                RebuildFilteredFriendLog();
+            }
         }
         catch (OperationCanceledException) { /* ignore */ }
         catch (Exception ex) { HandleCloudOrGeneralError(ex); }
-        finally { IsLoading = false; }
+        finally { if (epoch == Volatile.Read(ref _friendLogLoadEpoch)) IsLoading = false; }
     }
 
     [RelayCommand]
     public async Task LoadModerationAsync()
     {
-        IsLoading = true;
+        int epoch = Interlocked.Increment(ref _moderationLoadEpoch);
+        long sessionEpoch = CurrentSwrSessionEpoch;
+        string swrScope = CurrentSwrScopeKey;
+        string? hydratedHash = null;
+        if (!string.IsNullOrEmpty(swrScope) &&
+            ModerationEntries.Count == 0 &&
+            _swrCache.TryRead<List<ModerationRowItem>>(swrScope, "moderation", out var cached, out string cHash) &&
+            cached != null && cached.Count > 0)
+        {
+            hydratedHash = cHash;
+            foreach (var r in cached) ModerationEntries.Add(r);
+            RebuildFilteredModeration();
+        }
+        IsLoading = hydratedHash == null;
         try
         {
             var rows = await _cloud.FetchModerationListAsync(_config, CurrentUser?.UserId, _lifeCts.Token);
-            ModerationEntries.Clear();
-            foreach (var r in rows) ModerationEntries.Add(r);
-            RebuildFilteredModeration();
+            if (epoch != Volatile.Read(ref _moderationLoadEpoch) || CurrentSwrSessionEpoch != sessionEpoch || !IsCloudAuthenticated) return;
+            bool canWrite = !string.IsNullOrEmpty(swrScope) && IsSwrContextValid(swrScope, sessionEpoch);
+            bool changed = !canWrite ||
+                           _swrCache.WriteIfChanged(swrScope, "moderation", rows, out string newHash) ||
+                           !string.Equals(hydratedHash, newHash, StringComparison.Ordinal) ||
+                           ModerationEntries.Count != rows.Count;
+            if (canWrite) MarkSwrCacheStatsDirty();
+            if (changed)
+            {
+                ModerationEntries.Clear();
+                foreach (var r in rows) ModerationEntries.Add(r);
+                RebuildFilteredModeration();
+            }
         }
         catch (OperationCanceledException) { /* ignore */ }
         catch (Exception ex) { HandleCloudOrGeneralError(ex); }
-        finally { IsLoading = false; }
+        finally { if (epoch == Volatile.Read(ref _moderationLoadEpoch)) IsLoading = false; }
     }
 
     [RelayCommand]
     public async Task LoadNotificationsAsync()
     {
-        IsLoading = true;
-        try
+        int epoch = Interlocked.Increment(ref _notificationsLoadEpoch);
+        long sessionEpoch = CurrentSwrSessionEpoch;
+        string swrScope = CurrentSwrScopeKey;
+        string? hydratedHash = null;
+        if (!string.IsNullOrEmpty(swrScope) &&
+            Notifications.Count == 0 &&
+            _swrCache.TryRead<List<NotificationRowItem>>(swrScope, "notifications", out var cached, out string cHash) &&
+            cached != null && cached.Count > 0)
         {
-            var rows = await _cloud.FetchCloudNotificationsAsync(_config, 100, _lifeCts.Token);
-            Notifications.Clear();
-            foreach (var r in rows)
+            hydratedHash = cHash;
+            foreach (var r in cached)
             {
                 Notifications.Add(r);
                 if (!string.IsNullOrWhiteSpace(r.ImageUrl))
@@ -2986,11 +3175,37 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 }
             }
             RebuildFilteredNotifications();
+        }
+        IsLoading = hydratedHash == null;
+        try
+        {
+            var rows = await _cloud.FetchCloudNotificationsAsync(_config, 100, _lifeCts.Token);
+            if (epoch != Volatile.Read(ref _notificationsLoadEpoch) || CurrentSwrSessionEpoch != sessionEpoch || !IsCloudAuthenticated) return;
+            bool canWrite = !string.IsNullOrEmpty(swrScope) && IsSwrContextValid(swrScope, sessionEpoch);
+            bool changed = !canWrite ||
+                           _swrCache.WriteIfChanged(swrScope, "notifications", rows, out string newHash) ||
+                           !string.Equals(hydratedHash, newHash, StringComparison.Ordinal) ||
+                           Notifications.Count != rows.Count;
+            if (canWrite) MarkSwrCacheStatsDirty();
+            if (changed)
+            {
+                Notifications.Clear();
+                foreach (var r in rows)
+                {
+                    Notifications.Add(r);
+                    if (!string.IsNullOrWhiteSpace(r.ImageUrl))
+                    {
+                        NotificationRowItem cap = r;
+                        _imageCache.LoadInto(cap.ImageUrl, _config, bmp => cap.CoverBitmap = bmp);
+                    }
+                }
+                RebuildFilteredNotifications();
+            }
             CheckIncomingRequestNotifications(rows);
         }
         catch (OperationCanceledException) { /* ignore */ }
         catch (Exception ex) { HandleCloudOrGeneralError(ex); }
-        finally { IsLoading = false; }
+        finally { if (epoch == Volatile.Read(ref _notificationsLoadEpoch)) IsLoading = false; }
     }
 
     private void CheckIncomingRequestNotifications(IEnumerable<NotificationRowItem> rows)
@@ -3027,6 +3242,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 Notifications.Remove(notif);
                 RebuildFilteredNotifications();
+                InvalidateSwrCacheKey("notifications");
                 GlobalStatusMessage = $"已通过好友请求：{notif.SenderUsername}";
             }
         }
@@ -3041,20 +3257,44 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         CancellationToken ct = SnapshotLifeToken();
         if (ct.IsCancellationRequested) return;
 
-        IsLoading = true;
+        int hotEpoch = Interlocked.Increment(ref _hotWorldsLoadEpoch);
+        long sessionEpoch = CurrentSwrSessionEpoch;
+        int requestedDays = HotWorldsDays;
+        string swrScope = CurrentSwrScopeKey;
+        string hotKey = $"hot_worlds_{requestedDays}d";
+        string? hydratedHotHash = null;
+        if (!string.IsNullOrEmpty(swrScope) &&
+            HotWorlds.Count == 0 &&
+            _swrCache.TryRead<List<HotWorldStatItem>>(swrScope, hotKey, out var cachedHot, out string cHash) &&
+            cachedHot != null && cachedHot.Count > 0)
+        {
+            hydratedHotHash = cHash;
+            foreach (var h in cachedHot) HotWorlds.Add(h);
+            RebuildChartsDerivedViews();
+        }
+        IsLoading = hydratedHotHash == null;
         try
         {
             // Isolate HotWorlds & InstanceActivity tasks so transient failure in one chart never breaks the other
-            Task<(bool Ok, List<HotWorldStatItem> Worlds, Exception? Err)> hotTask = FetchHotWorldsSafeAsync(ct);
+            Task<(bool Ok, List<HotWorldStatItem> Worlds, Exception? Err)> hotTask = FetchHotWorldsSafeAsync(requestedDays, ct);
             Task<Exception?> actTask = RunActivityLoadSafeAsync(allowAutoJumpToLatest: !_hasLoadedInitialActivityDate);
             await Task.WhenAll(hotTask, actTask);
-            if (ct.IsCancellationRequested) return;
+            if (ct.IsCancellationRequested || hotEpoch != Volatile.Read(ref _hotWorldsLoadEpoch) || CurrentSwrSessionEpoch != sessionEpoch || !IsCloudAuthenticated) return;
 
             var (hotOk, hotWorlds, hotErr) = hotTask.Result;
             if (hotOk)
             {
-                HotWorlds.Clear();
-                foreach (var h in hotWorlds) HotWorlds.Add(h);
+                bool canWrite = !string.IsNullOrEmpty(swrScope) && IsSwrContextValid(swrScope, sessionEpoch);
+                bool hotChanged = !canWrite ||
+                                  _swrCache.WriteIfChanged(swrScope, hotKey, hotWorlds, out string newHash) ||
+                                  !string.Equals(hydratedHotHash, newHash, StringComparison.Ordinal) ||
+                                  HotWorlds.Count != hotWorlds.Count;
+                if (canWrite) MarkSwrCacheStatsDirty();
+                if (hotChanged)
+                {
+                    HotWorlds.Clear();
+                    foreach (var h in hotWorlds) HotWorlds.Add(h);
+                }
             }
             RebuildChartsDerivedViews();
             RebuildMutualFriendStats();
@@ -3063,14 +3303,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException) { /* ignore */ }
         catch (Exception ex) { HandleCloudOrGeneralError(ex); }
-        finally { IsLoading = false; }
+        finally { if (hotEpoch == Volatile.Read(ref _hotWorldsLoadEpoch)) IsLoading = false; }
     }
 
-    private async Task<(bool Ok, List<HotWorldStatItem> Worlds, Exception? Err)> FetchHotWorldsSafeAsync(CancellationToken ct)
+    private async Task<(bool Ok, List<HotWorldStatItem> Worlds, Exception? Err)> FetchHotWorldsSafeAsync(int days, CancellationToken ct)
     {
         try
         {
-            List<HotWorldStatItem> worlds = await _cloud.FetchHotWorldsAsync(_config, HotWorldsDays, ct);
+            List<HotWorldStatItem> worlds = await _cloud.FetchHotWorldsAsync(_config, days, ct);
             return (true, worlds, null);
         }
         catch (OperationCanceledException) { throw; }
@@ -3563,7 +3803,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (DialogHost == null || Interlocked.CompareExchange(ref _postLoginPromptRan, 1, 0) != 0) return;
         try
         {
-            if (!_config.SuppressFreeStoreItemsPrompt &&
+            if (FreeStoreItemNotifications && !_config.SuppressFreeStoreItemsPrompt &&
                 Interlocked.CompareExchange(ref _checkingFreeStoreItems, 1, 0) == 0)
             {
                 try
@@ -3589,7 +3829,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     Interlocked.Exchange(ref _checkingFreeStoreItems, 0);
                 }
             }
-            if (!_config.SuppressInventoryBundlesPrompt && IsMainWorkspaceReady && !_lifeCts.IsCancellationRequested &&
+            if (InventoryBundleNotifications && !_config.SuppressInventoryBundlesPrompt && IsMainWorkspaceReady && !_lifeCts.IsCancellationRequested &&
                 Interlocked.CompareExchange(ref _checkingInventoryBundles, 1, 0) == 0)
             {
                 try
@@ -3790,6 +4030,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             CurrentUser = null;
             CurrentUserAvatarBitmap = null;
             ResetVrchatSessionCollections();
+            ResetCloudPresenceState();
             await _cloud.VrcDirect.ClearCookiesAsync(updated, syncToCloud: false, _lifeCts.Token);
         }
 
@@ -3897,6 +4138,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         await _cloud.SaveUserMemoAsync(_config, friend.UserId, newMemo, _lifeCts.Token);
         friend.Memo = newMemo;
         _userMemos[friend.UserId] = newMemo;
+        string swrScope = CurrentSwrScopeKey;
+        if (!string.IsNullOrEmpty(swrScope))
+        {
+            _swrCache.WriteIfChanged(swrScope, "user_memos", _userMemos, out _);
+            RefreshSwrCacheStats();
+        }
         GlobalStatusMessage = $"已保存 {friend.DisplayName} 的云端备注";
     }
 
@@ -3934,12 +4181,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (Volatile.Read(ref _disposed) != 0) return;
-                    VrcRunning = vrcRunning;
-                    SteamVrRunning = steamRunning;
                     LocalCacheSizeText = cacheSizeText;
                     LocalCacheLocation = cacheLocation;
                     PluginRunning = pluginRunning;
                     PluginAutoStartRegistered = pluginAutoStart;
+                    UpdateLocalHardwarePresence(vrcRunning, steamRunning);
 
                     if (!string.IsNullOrWhiteSpace(pStatus.LastUploadAt))
                     {
@@ -3972,19 +4218,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         bool active = DiscordRpcEnabled && VrcRunning;
         bool isPrivate = string.Equals(CurrentInstanceLocation, "private", StringComparison.OrdinalIgnoreCase);
-        string details = (DiscordHidePrivateWorld && isPrivate)
-            ? "Private World"
+        bool showWorld = DiscordWorldIntegration && !(DiscordHidePrivateWorld && isPrivate);
+        string details = !showWorld
+            ? (isPrivate ? "Private World" : "VRChat")
             : (string.IsNullOrWhiteSpace(CurrentInstanceWorldName) ? "VRChat" : CurrentInstanceWorldName);
         int playerCount = InstancePlayers.Count;
+        string stateText = !DiscordInstance
+            ? "Playing VRChat"
+            : (playerCount > 0 ? $"In Room ({playerCount} players)" : "Playing VRChat");
+        if (DiscordShowPlatform)
+        {
+            stateText += SteamVrRunning ? " · VR" : " · Desktop";
+        }
         var payload = new JObject
         {
             ["active"] = active,
-            ["details"] = details,
-            ["stateText"] = playerCount > 0 ? $"In Room ({playerCount} players)" : "Playing VRChat",
-            ["largeImage"] = "vrcx",
-            ["largeText"] = "VRCX Cloud Desktop",
-            ["partySize"] = playerCount,
-            ["partyMax"] = Math.Max(playerCount, 16)
+            ["details"] = DiscordWorldNameAsStatus ? details : (showWorld ? $"Playing in {details}" : details),
+            ["stateText"] = stateText,
+            ["largeImage"] = DiscordShowImages ? "vrcx" : string.Empty,
+            ["largeText"] = DiscordWorldNameAsStatus ? details : "云VRCXD",
+            ["showJoinButton"] = DiscordJoinButton && DiscordInstance && !isPrivate,
+            ["showMediaImage"] = DiscordShowImages && DiscordMediaImage,
+            ["partySize"] = DiscordInstance ? playerCount : 0,
+            ["partyMax"] = DiscordInstance ? Math.Max(playerCount, 16) : 0
         };
         _ = Task.Run(() =>
         {
@@ -4024,8 +4280,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             totalSecs = (long)session.TotalSeconds;
         }
-        TotalUptimeText = FormatSpan(TimeSpan.FromSeconds(Math.Max(0, totalSecs)));
+        TotalUptimeText = FormatTotalUptime(Math.Max(0, totalSecs));
+        RefreshPresenceDurationTexts();
     }
+
+    public static string FormatTotalUptime(long elapsedSeconds) => CloudWorkerClient.FormatTotalUptimeSeconds(elapsedSeconds);
 
     private static string FormatSpan(TimeSpan ts)
     {
@@ -4044,6 +4303,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try { _clockTimer.Stop(); _clockTimer.Tick -= _clockTickHandler; } catch { /* ignore */ }
         try { _probeTimer.Stop(); _probeTimer.Tick -= _probeTickHandler; } catch { /* ignore */ }
         try { _rssTimer.Stop(); _rssTimer.Tick -= _rssTickHandler; } catch { /* ignore */ }
+        DisposeCloudPresenceTimer();
+        try { _swrCache.Dispose(); } catch { /* ignore */ }
         StopChatPollTimer();
         CancellationTokenSource? pendingSave = Interlocked.Exchange(ref _brightnessSaveCts, null);
         if (pendingSave != null)

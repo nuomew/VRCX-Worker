@@ -78,6 +78,7 @@ public sealed partial class CloudWorkerClient : IDisposable
     public RssJsLocalCache RssCache => _rssCache;
     public bool IsUsingCloudRelayForSession => _preferCloudRelayForSession;
     public event Action<string>? UnauthorizedResponseDetected;
+    public event Action<string, string>? SessionCookieUpdated;
 
     public void ResetVrchatRoutingState()
     {
@@ -1259,6 +1260,16 @@ public sealed partial class CloudWorkerClient : IDisposable
             string msg = LocalizeAuthApiError(code, rawErr, res.StatusCode, isStaticGate: false);
             throw new CloudApiException(res.StatusCode, code, msg, errTok as JObject);
         }
+        // Only merge rotated trust/session cookies on verified 2xx JSON responses in Passcode mode
+        if (cfg.EffectiveCloudAuthMode == DesktopCloudAuthModes.Passcode && res.IsSuccessStatusCode)
+        {
+            string mergedCookies = MergeSetCookies(cfg.CloudSessionCookie, res);
+            if (!string.Equals(mergedCookies, cfg.CloudSessionCookie, StringComparison.Ordinal))
+            {
+                cfg.CloudSessionCookie = mergedCookies;
+                SessionCookieUpdated?.Invoke(baseUrl, mergedCookies);
+            }
+        }
         return root?["data"];
     }
 
@@ -1853,7 +1864,7 @@ public sealed partial class CloudWorkerClient : IDisposable
             Status = VrchatSessionProbeStatus.TransientError,
             ErrorMessage = status > 0
                 ? $"本机直连检测 VRChat 会话失败（HTTP {status}），请检查代理或稍后重试。"
-                : "本机直连 api.vrchat.cloud 失败或超时，请检查代理或切换云端中转模式。"
+                : "本机直连 api.vrchat.cloud 失败或超时，请检查代理或切换云端接口模式。"
         };
     }
 

@@ -491,6 +491,7 @@ public sealed partial class MainViewModel
                 CurrentUser = null;
                 CurrentUserAvatarBitmap = null;
                 ResetVrchatSessionCollections();
+                ResetCloudPresenceState();
                 if (!preserveGatePrompts)
                 {
                     ResetGatePromptState(clearInputs: true);
@@ -527,6 +528,13 @@ public sealed partial class MainViewModel
 
     private void ResetVrchatSessionCollections()
     {
+        // Invalidate all in-flight SWR cloud fetches from previous account/session immediately
+        BumpSwrSessionEpoch();
+        Interlocked.Increment(ref _myAvatarsLoadEpoch);
+        Interlocked.Increment(ref _friendLogLoadEpoch);
+        Interlocked.Increment(ref _moderationLoadEpoch);
+        Interlocked.Increment(ref _notificationsLoadEpoch);
+        Interlocked.Increment(ref _hotWorldsLoadEpoch);
         CloseOverlayMenus();
         IsLookbookSalonOpen = false;
         AllFriends.Clear();
@@ -674,6 +682,7 @@ public sealed partial class MainViewModel
         _sessionInventoryBundleCache.Clear();
         Interlocked.Exchange(ref _postLoginPromptRan, 0);
         ResetVrchatSessionCollections();
+        ResetCloudPresenceState();
         OnPropertyChanged(nameof(IsEffectiveLocalDirect));
         ResetGatePromptState(clearInputs: true);
         LoginBusy = false;
@@ -874,6 +883,7 @@ public sealed partial class MainViewModel
         CurrentUserAvatarBitmap = null;
         Interlocked.Exchange(ref _postLoginPromptRan, 0);
         ResetVrchatSessionCollections();
+        ResetCloudPresenceState();
         OnPropertyChanged(nameof(IsEffectiveLocalDirect));
         IsVrchatLoggedIn = false;
         LoginAwaitingTwoFactor = false;
@@ -889,6 +899,7 @@ public sealed partial class MainViewModel
         _sessionInventoryBundleCache.Clear();
         Interlocked.Exchange(ref _postLoginPromptRan, 0);
         ResetVrchatSessionCollections();
+        ResetCloudPresenceState();
         OnPropertyChanged(nameof(IsEffectiveLocalDirect));
     }
 

@@ -291,6 +291,7 @@ public sealed partial class AvatarDetailViewModel : ObservableObject, IDisposabl
         AlertDialogResult res = await _nav.ShowAlertAsync("删除模型确认", $"高危操作：确定永久删除模型「{Name}」？", "确认删除", true);
         if (!res.Confirmed) return;
         var (ok, msg) = await _main.Cloud.DeleteAvatarAsync(_main.CurrentConfig, AvatarId, GetTokenSafe());
+        if (ok) _main.InvalidateSwrCacheKey("my_avatars");
         _nav.ShowToast(msg, !ok);
     }
 

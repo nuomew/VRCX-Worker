@@ -23,6 +23,7 @@ public sealed partial class CustomNavDialog : Window
         InitializeComponent();
         _vm = vm;
         Icon = App.LoadTrayWindowIcon();
+        Views.Controls.DialogWindowHelper.AttachGlobalBrightnessOverlay(this);
         WindowsDwmHelper.AttachSquareChrome(
             this,
             () => DesktopThemeManager.ResolvePalette(_vm.ThemeMode, _vm.ThemeColor, _vm.ThemeBrightness).IsDark);

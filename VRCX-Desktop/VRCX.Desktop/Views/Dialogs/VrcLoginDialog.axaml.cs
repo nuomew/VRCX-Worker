@@ -24,6 +24,7 @@ public sealed partial class VrcLoginDialog : Window
         InitializeComponent();
         _vm = vm;
         Icon = App.LoadTrayWindowIcon();
+        Views.Controls.DialogWindowHelper.AttachGlobalBrightnessOverlay(this);
         WindowsDwmHelper.AttachSquareChrome(
             this,
             () => DesktopThemeManager.ResolvePalette(_vm.ThemeMode, _vm.ThemeColor, _vm.ThemeBrightness).IsDark);

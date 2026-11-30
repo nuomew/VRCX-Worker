@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Platform;
 using Avalonia.VisualTree;
 using VRCX.Desktop.Services;
@@ -87,6 +88,8 @@ public sealed partial class DialogTitleBar : UserControl
 
 public static class DialogWindowHelper
 {
+    public const string GlobalBrightnessOverlayName = "GlobalThemeDimOverlay";
+
     public static void ConfigureModalWindow(Window window, MainViewModel? main, bool closeOnEscape = true)
     {
         if (window.SystemDecorations != SystemDecorations.None)
@@ -96,6 +99,9 @@ public static class DialogWindowHelper
             window.ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.NoChrome;
             window.ExtendClientAreaTitleBarHeightHint = -1;
         }
+
+        window.Icon ??= App.LoadTrayWindowIcon();
+        AttachGlobalBrightnessOverlay(window);
 
         WindowsDwmHelper.AttachSquareChrome(window, () =>
             main != null
@@ -112,6 +118,37 @@ public static class DialogWindowHelper
                     e.Handled = true;
                 }
             };
+        }
+    }
+
+    /// <summary>
+    /// Idempotently wraps any secondary dialog window's root content with a non-interactive top-level
+    /// ThemeDimOverlayBrush layer so software brightness dimming applies uniformly across the entire app.
+    /// </summary>
+    public static void AttachGlobalBrightnessOverlay(Window window)
+    {
+        if (window == null) return;
+        if (window.Content is Grid existingGrid &&
+            existingGrid.Children.Count >= 2 &&
+            existingGrid.Children[^1] is Border b &&
+            string.Equals(b.Name, GlobalBrightnessOverlayName, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (window.Content is Control rootControl)
+        {
+            window.Content = null;
+            var host = new Grid();
+            host.Children.Add(rootControl);
+            var dimmer = new Border
+            {
+                Name = GlobalBrightnessOverlayName,
+                IsHitTestVisible = false
+            };
+            dimmer.Bind(Border.BackgroundProperty, new DynamicResourceExtension("ThemeDimOverlayBrush"));
+            host.Children.Add(dimmer);
+            window.Content = host;
         }
     }
 }

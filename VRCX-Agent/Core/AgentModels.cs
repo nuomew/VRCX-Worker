@@ -21,15 +21,22 @@ public static class AgentMetadata
         try
         {
             Assembly asm = typeof(AgentMetadata).Assembly;
-            if (string.Equals(asm.GetName().Name, "VRCX.Agent", StringComparison.OrdinalIgnoreCase))
-            {
-                string? info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-                return NormalizeInformationalVersion(info, FallbackVersion);
-            }
+            string? info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            return ResolveVersionFromAssembly(asm.GetName().Name, info);
         }
         catch
         {
             // Fall back to embedded literal
+        }
+        return FallbackVersion;
+    }
+
+    internal static string ResolveVersionFromAssembly(string? assemblyName, string? informationalVersion)
+    {
+        if (string.Equals(assemblyName, "VRCXD", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(assemblyName, "VRCX.Agent", StringComparison.OrdinalIgnoreCase))
+        {
+            return NormalizeInformationalVersion(informationalVersion, FallbackVersion);
         }
         return FallbackVersion;
     }

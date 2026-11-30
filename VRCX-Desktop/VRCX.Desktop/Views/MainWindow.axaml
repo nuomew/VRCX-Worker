@@ -127,12 +127,10 @@
         <Button Classes="nav-sub-btn" Padding="6,6" HorizontalContentAlignment="Left"
                 Click="OnOpenSupportUrlClick" PointerEntered="OnOverlayMenuNonSubmenuEntered" Tag="github">
           <StackPanel Orientation="Horizontal" Spacing="9">
-            <Border Width="24" Height="24" CornerRadius="6" Background="{DynamicResource AccentBrush}">
-              <TextBlock Text="V" FontSize="12" FontWeight="Black" Foreground="{DynamicResource AccentFgBrush}"
-                         HorizontalAlignment="Center" VerticalAlignment="Center" />
-            </Border>
+            <Image Width="24" Height="24" Source="avares://VRCX.Desktop/Assets/AppIcon.png"
+                   RenderOptions.BitmapInterpolationMode="HighQuality" VerticalAlignment="Center" />
             <StackPanel VerticalAlignment="Center" Spacing="1">
-              <TextBlock Text="VRCX" FontSize="13" FontWeight="Bold" />
+              <TextBlock Text="云VRCXD" FontSize="13" FontWeight="Bold" />
               <TextBlock Text="{Binding AppVersionDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
             </StackPanel>
           </StackPanel>
@@ -174,12 +172,10 @@
         <Button Classes="nav-sub-btn" Padding="6,6" HorizontalContentAlignment="Left"
                 Click="OnOpenSupportUrlClick" PointerEntered="OnOverlayMenuNonSubmenuEntered" Tag="github">
           <StackPanel Orientation="Horizontal" Spacing="9">
-            <Border Width="24" Height="24" CornerRadius="6" Background="{DynamicResource AccentBrush}">
-              <TextBlock Text="V" FontSize="12" FontWeight="Black" Foreground="{DynamicResource AccentFgBrush}"
-                         HorizontalAlignment="Center" VerticalAlignment="Center" />
-            </Border>
+            <Image Width="24" Height="24" Source="avares://VRCX.Desktop/Assets/AppIcon.png"
+                   RenderOptions.BitmapInterpolationMode="HighQuality" VerticalAlignment="Center" />
             <StackPanel VerticalAlignment="Center" Spacing="1">
-              <TextBlock Text="VRCX" FontSize="13" FontWeight="Bold" />
+              <TextBlock Text="云VRCXD" FontSize="13" FontWeight="Bold" />
               <TextBlock Text="{Binding AppVersionDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
             </StackPanel>
           </StackPanel>
@@ -241,10 +237,8 @@
         <Grid ColumnDefinitions="Auto,*,Auto">
           <!-- Minimal App Brand -->
           <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center" Margin="11,0,0,0">
-            <Border Width="16" Height="16" CornerRadius="4" Background="{DynamicResource AccentBrush}">
-              <TextBlock Text="V" FontSize="10" FontWeight="Black" Foreground="{DynamicResource AccentFgBrush}"
-                         HorizontalAlignment="Center" VerticalAlignment="Center" />
-            </Border>
+            <Image Width="16" Height="16" Source="avares://VRCX.Desktop/Assets/AppIcon.png"
+                   RenderOptions.BitmapInterpolationMode="HighQuality" VerticalAlignment="Center" />
             <TextBlock Text="{Binding L[app.title]}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
           </StackPanel>
 
@@ -278,41 +272,41 @@
               PointerPressed="OnChromeBarPointerPressed">
         <Grid ColumnDefinitions="*,Auto">
           <StackPanel Orientation="Horizontal" Spacing="0" VerticalAlignment="Center">
-            <Button Classes="status-btn" Padding="6,0" MinHeight="22" Command="{Binding OpenConnectionDialogCommand}">
+            <!-- 1:1 Web StatusBar.vue Cloud Companion Status (云端 · Win / 云端 — NO 桌面·云端中转, NO 代理) -->
+            <Button Classes="status-btn" Padding="6,0" MinHeight="22" Command="{Binding OpenConnectionDialogCommand}"
+                    ToolTip.Tip="{Binding StatusBarCloudTooltip}">
               <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                <Ellipse Width="7" Height="7" Fill="{Binding IsCloudConnected, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
-                <TextBlock FontSize="11" Text="{Binding L[status.direct]}" IsVisible="{Binding IsEffectiveLocalDirect}" VerticalAlignment="Center" />
-                <TextBlock FontSize="11" Text="{Binding L[status.cloud]}" IsVisible="{Binding !IsEffectiveLocalDirect}" VerticalAlignment="Center" />
-              </StackPanel>
-            </Button>
-
-            <Border Width="1" Height="14" Background="{DynamicResource AppBorderBrush}" />
-
-            <Button Classes="status-btn" Padding="6,0" MinHeight="22" Command="{Binding OpenConnectionDialogCommand}">
-              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                <Ellipse Width="7" Height="7" Fill="{Binding ProxyEnabled, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
-                <TextBlock FontSize="11" Text="{Binding ProxyStatusLabel}" MaxWidth="140" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <Ellipse Width="7" Height="7" VerticalAlignment="Center"
+                         Fill="{Binding HasOnlineCloudAgent, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
+                <TextBlock FontSize="11" Text="{Binding StatusBarCloudLabel}" VerticalAlignment="Center" />
               </StackPanel>
             </Button>
 
             <Border Width="1" Height="14" Background="{DynamicResource AppBorderBrush}" />
 
             <StackPanel Orientation="Horizontal" Spacing="5" Margin="7,0" VerticalAlignment="Center">
-              <Ellipse Width="7" Height="7" Fill="{Binding SteamVrRunning, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
+              <Ellipse Width="7" Height="7" VerticalAlignment="Center"
+                       Fill="{Binding SteamVrRunning, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
               <TextBlock FontSize="11" Text="SteamVR" VerticalAlignment="Center" />
+              <TextBlock FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
+                         Text="{Binding SteamVrSessionDurationText}" IsVisible="{Binding ShowSteamVrSessionDuration}" />
             </StackPanel>
 
             <Border Width="1" Height="14" Background="{DynamicResource AppBorderBrush}" />
 
             <StackPanel Orientation="Horizontal" Spacing="5" Margin="7,0" VerticalAlignment="Center">
-              <Ellipse Width="7" Height="7" Fill="{Binding VrcRunning, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
+              <Ellipse Width="7" Height="7" VerticalAlignment="Center"
+                       Fill="{Binding VrcRunning, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
               <TextBlock FontSize="11" Text="VRChat" VerticalAlignment="Center" />
+              <TextBlock FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
+                         Text="{Binding VrcSessionDurationText}" IsVisible="{Binding ShowVrcSessionDuration}" />
             </StackPanel>
 
             <Border Width="1" Height="14" Background="{DynamicResource AppBorderBrush}" />
 
             <StackPanel Orientation="Horizontal" Spacing="5" Margin="7,0" VerticalAlignment="Center">
-              <Ellipse Width="7" Height="7" Fill="{Binding VrcServerStatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+              <Ellipse Width="7" Height="7" VerticalAlignment="Center"
+                       Fill="{Binding VrcServerStatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
               <TextBlock FontSize="11" Text="{Binding VrcServerStatusText}" VerticalAlignment="Center" />
             </StackPanel>
           </StackPanel>
@@ -556,8 +550,8 @@
                 <Button Classes="ghost-btn" Padding="4,2"
                         Command="{Binding ToggleEditorialAuxiliaryCommand}" ToolTip.Tip="展开 / 收起左侧封面">
                   <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                    <TextBlock Text="VRCX" FontFamily="Songti SC, STSong, Georgia, Times New Roman, serif" FontSize="22" FontWeight="Bold"
-                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="云VRCXD" FontFamily="Songti SC, STSong, Georgia, Times New Roman, serif" FontSize="20" FontWeight="Bold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                     <TextBlock Text="高定画册版" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource LookbookGoldInkBrush}" VerticalAlignment="Bottom" Margin="0,0,0,3" />
                   </StackPanel>
                 </Button>
@@ -679,10 +673,11 @@
                   <Button Classes="lb-salon-pill" Classes.active="{Binding IsLookbookSalonOpen}"
                           Command="{Binding ToggleLookbookSalonCommand}" ToolTip.Tip="展开 / 收起好友沙龙">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                      <PathIcon Width="12" Height="12" Foreground="{DynamicResource GoldAccentBrush}"
+                      <PathIcon Classes="lb-salon-star" Width="12" Height="12" VerticalAlignment="Center"
                                 Data="M12 2l1.8 5.2L19 9l-5.2 1.8L12 16l-1.8-5.2L5 9l5.2-1.8L12 2z" />
-                      <TextBlock Text="好友沙龙" FontSize="12.5" FontWeight="SemiBold" />
-                      <TextBlock Text="{Binding OnlineCompactCountText}" FontSize="12.5" FontWeight="Bold" />
+                      <TextBlock VerticalAlignment="Center" FontSize="12.5" LineHeight="16">
+                        <Run Text="好友沙龙 " FontWeight="SemiBold" /><Run Text="{Binding OnlineCompactCountText}" FontWeight="Bold" />
+                      </TextBlock>
                     </StackPanel>
                   </Button>
 
@@ -800,10 +795,9 @@
                     <!-- Complete Categorized Friends Roster inside Cover Folio -->
                     <Border DockPanel.Dock="Top" Padding="0,0,0,6" Margin="0,0,0,4"
                             BorderBrush="{DynamicResource LookbookGoldInnerHairlineBrush}" BorderThickness="0,0,0,1">
-                      <StackPanel Orientation="Horizontal" Spacing="4">
-                        <TextBlock Text="好友" FontSize="12" FontWeight="SemiBold" />
-                        <TextBlock Text="{Binding OnlineCompactCountText, StringFormat='({0})'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
-                      </StackPanel>
+                      <TextBlock VerticalAlignment="Center" FontSize="12" LineHeight="16">
+                        <Run Text="好友 " FontWeight="SemiBold" /><Run Text="{Binding OnlineCompactCountText, StringFormat='({0})'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                      </TextBlock>
                     </Border>
 
                     <ScrollViewer Classes="slim-scroll" AllowAutoHide="False" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
@@ -811,10 +805,9 @@
                         <!-- 收藏好友 -->
                         <Expander Classes="clean-group" IsExpanded="True" IsVisible="{Binding FavoriteOnlineFriends.Count}">
                           <Expander.Header>
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                              <TextBlock FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="收藏好友" />
-                              <TextBlock FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding FavoriteOnlineFriends.Count, StringFormat='— {0}'}" />
-                            </StackPanel>
+                            <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}">
+                              <Run Text="收藏好友 " FontWeight="SemiBold" /><Run Text="{Binding FavoriteOnlineFriends.Count, StringFormat='— {0}'}" FontSize="10.5" />
+                            </TextBlock>
                           </Expander.Header>
                           <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding FavoriteOnlineFriends}">
                             <ItemsControl.ItemTemplate>
@@ -849,10 +842,9 @@
                         <!-- 在线 -->
                         <Expander Classes="clean-group" IsExpanded="True" IsVisible="{Binding OnlineFriends.Count}">
                           <Expander.Header>
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                              <TextBlock FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="在线" />
-                              <TextBlock FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding OnlineFriends.Count, StringFormat='— {0}'}" />
-                            </StackPanel>
+                            <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}">
+                              <Run Text="在线 " FontWeight="SemiBold" /><Run Text="{Binding OnlineFriends.Count, StringFormat='— {0}'}" FontSize="10.5" />
+                            </TextBlock>
                           </Expander.Header>
                           <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding OnlineFriends}">
                             <ItemsControl.ItemTemplate>
@@ -887,10 +879,9 @@
                         <!-- 活跃 -->
                         <Expander Classes="clean-group" IsExpanded="True" IsVisible="{Binding ActiveWebFriends.Count}">
                           <Expander.Header>
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                              <TextBlock FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="活跃" />
-                              <TextBlock FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding ActiveWebFriends.Count, StringFormat='— {0}'}" />
-                            </StackPanel>
+                            <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}">
+                              <Run Text="活跃 " FontWeight="SemiBold" /><Run Text="{Binding ActiveWebFriends.Count, StringFormat='— {0}'}" FontSize="10.5" />
+                            </TextBlock>
                           </Expander.Header>
                           <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding ActiveWebFriends}">
                             <ItemsControl.ItemTemplate>
@@ -925,10 +916,9 @@
                         <!-- 离线 -->
                         <Expander Classes="clean-group" IsExpanded="True" IsVisible="{Binding OfflineFriends.Count}">
                           <Expander.Header>
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                              <TextBlock FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Text="离线" />
-                              <TextBlock FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding OfflineFriends.Count, StringFormat='— {0}'}" />
-                            </StackPanel>
+                            <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}">
+                              <Run Text="离线 " FontWeight="SemiBold" /><Run Text="{Binding OfflineFriends.Count, StringFormat='— {0}'}" FontSize="10.5" />
+                            </TextBlock>
                           </Expander.Header>
                           <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding OfflineFriends}">
                             <ItemsControl.ItemTemplate>
@@ -999,11 +989,9 @@
                     <StackPanel Spacing="1">
                       <TextBlock Text="FRIENDS SALON" FontSize="9.5" FontWeight="SemiBold"
                                  Foreground="{DynamicResource GoldAccentBrush}" LetterSpacing="1.8" />
-                      <StackPanel Orientation="Horizontal" Spacing="6">
-                        <TextBlock Text="{Binding L[nav.salon]}" FontFamily="Songti SC, STSong, Georgia, serif" FontSize="15" FontWeight="Bold" />
-                        <TextBlock Text="{Binding OnlineCompactCountText, StringFormat='({0})'}" FontSize="11.5"
-                                   Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                      </StackPanel>
+                      <TextBlock VerticalAlignment="Center" FontFamily="Songti SC, STSong, Georgia, serif" FontSize="15">
+                        <Run Text="{Binding L[nav.salon]}" FontWeight="Bold" /><Run Text=" " /><Run Text="{Binding OnlineCompactCountText, StringFormat='({0})'}" FontFamily="{DynamicResource AppFontFamily}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                      </TextBlock>
                     </StackPanel>
                     <Button Grid.Column="1" Classes="lb-icon-btn" Command="{Binding CloseLookbookSalonCommand}" ToolTip.Tip="关闭">
                       <PathIcon Width="11" Height="11" Data="M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 1 0 5.7 7.11L10.59 12 5.7 16.89a1 1 0 1 0 1.41 1.41L12 13.41l4.89 4.89a1 1 0 0 0 1.41-1.41L13.41 12l4.89-4.89a1 1 0 0 0 0-1.4z" />
@@ -1043,62 +1031,43 @@
 
           <DockPanel>
             <Border DockPanel.Dock="Top" Height="52"
+                    ClipToBounds="False"
                     Background="{DynamicResource SidebarBgBrush}"
                     BorderBrush="{DynamicResource AppBorderBrush}"
                     BorderThickness="0,0,0,2"
-                    Padding="16,0">
-              <Grid ColumnDefinitions="Auto,*,Auto">
-                <!-- Left Slanted Archive Brand (1:1 Web ArchiveLayout: toggles online friends halo strip) -->
-                <Button Background="{DynamicResource AccentBrush}" Foreground="White" CornerRadius="4" Padding="13,6"
+                    Padding="14,0">
+              <Grid ColumnDefinitions="Auto,*,Auto" ClipToBounds="False">
+                <!-- Left Slanted Archive Brand (Dedicated unclipped SkewChrome: zero corner clipping, crisp non-skewed text) -->
+                <Button Classes="archive-brand-btn" VerticalAlignment="Center"
                         Command="{Binding ToggleEditorialAuxiliaryCommand}" ToolTip.Tip="展开 / 收起顶部在线好友条">
-                  <Button.RenderTransform>
-                    <SkewTransform AngleX="-12" />
-                  </Button.RenderTransform>
-                  <TextBlock Text="VRCX // ARCHIVE" FontSize="12.5" FontWeight="Black">
-                    <TextBlock.RenderTransform>
-                      <SkewTransform AngleX="12" />
-                    </TextBlock.RenderTransform>
-                  </TextBlock>
+                  <TextBlock Text="云VRCXD // ARCHIVE" FontSize="12.5" FontWeight="Black" VerticalAlignment="Center" />
                 </Button>
 
-                <!-- Center 1:1 Web Priority+ Grouped Slanted Navigation (Real Host-Width Measurement + Active Overflow Indicator) -->
-                <Grid Grid.Column="1" HorizontalAlignment="Stretch" Margin="8,0" SizeChanged="OnTopBarNavHostSizeChanged">
-                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="5">
-                  <ItemsControl ItemsSource="{Binding PrimaryTopNavItems}" VerticalAlignment="Center">
+                <!-- Center 1:1 Web Priority+ Grouped Slanted Navigation (Full-chain ClipToBounds=False + internal 4px SkewChrome buffer) -->
+                <Grid Grid.Column="1" HorizontalAlignment="Stretch" Margin="8,0" ClipToBounds="False" SizeChanged="OnTopBarNavHostSizeChanged">
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="1" ClipToBounds="False">
+                  <ItemsControl ItemsSource="{Binding PrimaryTopNavItems}" VerticalAlignment="Center" ClipToBounds="False">
                     <ItemsControl.ItemsPanel>
                       <ItemsPanelTemplate>
-                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" Spacing="1" VerticalAlignment="Center" ClipToBounds="False" />
                       </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                       <DataTemplate>
-                        <Grid>
+                        <Grid ClipToBounds="False">
                           <Button IsVisible="{Binding !IsFolder}" Classes="archive-tab" Classes.active="{Binding IsActive}"
-                                  CornerRadius="4" MinHeight="32" Padding="10,5" Click="OnNavModelClick" Tag="{Binding}">
-                            <Button.RenderTransform>
-                              <SkewTransform AngleX="-12" />
-                            </Button.RenderTransform>
+                                  Click="OnNavModelClick" Tag="{Binding}">
                             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                              <StackPanel.RenderTransform>
-                                <SkewTransform AngleX="12" />
-                              </StackPanel.RenderTransform>
-                              <PathIcon Width="13.5" Height="13.5" Data="{Binding IconGeometry}" />
-                              <TextBlock Text="{Binding Label}" FontSize="12.5" FontWeight="SemiBold" />
+                              <PathIcon Width="13.5" Height="13.5" VerticalAlignment="Center" Data="{Binding IconGeometry}" />
+                              <TextBlock Text="{Binding Label}" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
                           </Button>
 
-                          <Button IsVisible="{Binding IsFolder}" Classes="archive-tab" Classes.active="{Binding HasActiveChild}"
-                                  CornerRadius="4" MinHeight="32" Padding="10,5">
-                            <Button.RenderTransform>
-                              <SkewTransform AngleX="-12" />
-                            </Button.RenderTransform>
+                          <Button IsVisible="{Binding IsFolder}" Classes="archive-tab" Classes.active="{Binding HasActiveChild}">
                             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                              <StackPanel.RenderTransform>
-                                <SkewTransform AngleX="12" />
-                              </StackPanel.RenderTransform>
-                              <PathIcon Width="13.5" Height="13.5" Data="{Binding IconGeometry}" />
-                              <TextBlock Text="{Binding Label}" FontSize="12.5" FontWeight="SemiBold" />
-                              <PathIcon Width="10" Height="10" Opacity="0.75" Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                              <PathIcon Width="13.5" Height="13.5" VerticalAlignment="Center" Data="{Binding IconGeometry}" />
+                              <TextBlock Text="{Binding Label}" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                              <PathIcon Width="10" Height="10" Opacity="0.75" VerticalAlignment="Center" Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
                             </StackPanel>
                             <Button.Flyout>
                               <Flyout Placement="BottomEdgeAlignedLeft">
@@ -1126,17 +1095,10 @@
                   </ItemsControl>
 
                   <!-- Priority+ Overflow "更多 ▾" Slanted Trigger with Active Overflow Highlight -->
-                  <Button IsVisible="{Binding HasOverflowTopNavItems}" Classes="archive-tab" Classes.active="{Binding HasActiveOverflowTopNav}"
-                          CornerRadius="4" MinHeight="32" Padding="10,5">
-                    <Button.RenderTransform>
-                      <SkewTransform AngleX="-12" />
-                    </Button.RenderTransform>
+                  <Button IsVisible="{Binding HasOverflowTopNavItems}" Classes="archive-tab" Classes.active="{Binding HasActiveOverflowTopNav}">
                     <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                      <StackPanel.RenderTransform>
-                        <SkewTransform AngleX="12" />
-                      </StackPanel.RenderTransform>
-                      <TextBlock Text="更多" FontSize="12.5" FontWeight="SemiBold" />
-                      <PathIcon Width="10" Height="10" Opacity="0.75" Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                      <TextBlock Text="更多" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                      <PathIcon Width="10" Height="10" Opacity="0.75" VerticalAlignment="Center" Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
                     </StackPanel>
                     <Button.Flyout>
                       <Flyout Placement="BottomEdgeAlignedRight">
@@ -1184,16 +1146,10 @@
 
                   <Button Classes="arc-friends-pill" Classes.active="{Binding IsFriendsSidebarOpen}"
                           Command="{Binding ToggleFriendsSidebarCommand}" ToolTip.Tip="展开 / 收起好友面板">
-                    <Button.RenderTransform>
-                      <SkewTransform AngleX="-12" />
-                    </Button.RenderTransform>
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                      <StackPanel.RenderTransform>
-                        <SkewTransform AngleX="12" />
-                      </StackPanel.RenderTransform>
-                      <PathIcon Width="12" Height="12"
+                      <PathIcon Width="12" Height="12" VerticalAlignment="Center"
                                 Data="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5z" />
-                      <TextBlock Text="{Binding OnlineCompactCountText}" FontSize="12" FontWeight="Black" />
+                      <TextBlock Text="{Binding OnlineCompactCountText}" FontSize="12" FontWeight="Black" VerticalAlignment="Center" LineHeight="16" />
                     </StackPanel>
                   </Button>
 
@@ -1285,14 +1241,14 @@
                   <Border Width="1" Height="20" Margin="0,0,4,0" Background="{DynamicResource AppBorderBrush}" />
                   <Border CornerRadius="12" Padding="8,3" Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                      <Ellipse Width="6" Height="6" Fill="{Binding VrcRunning, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
-                      <TextBlock Text="{Binding GameRunningStatusText}" FontSize="11" FontWeight="Bold" />
+                      <Ellipse Width="6" Height="6" VerticalAlignment="Center" Fill="{Binding VrcRunning, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
+                      <TextBlock Text="{Binding GameRunningStatusText}" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" />
                     </StackPanel>
                   </Border>
                   <Border CornerRadius="12" Padding="8,3" Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                      <Ellipse Width="6" Height="6" Fill="{Binding VrcServerStatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
-                      <TextBlock Text="{Binding VrcServerShortText}" FontSize="11" FontWeight="Bold" />
+                      <Ellipse Width="6" Height="6" VerticalAlignment="Center" Fill="{Binding VrcServerStatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                      <TextBlock Text="{Binding VrcServerShortText}" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" />
                     </StackPanel>
                   </Border>
                 </StackPanel>

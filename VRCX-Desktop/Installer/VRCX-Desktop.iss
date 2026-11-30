@@ -20,12 +20,12 @@
 
 [Setup]
 AppId={{8D6B4A7E-5D9F-4C2B-9A1E-4E7C1F8A2D91}
-AppName=VRCX Cloud Desktop
+AppName=云VRCXD
 AppVersion={#AppVersion}
 AppPublisher=nuomew (VRCX-Worker)
 AppPublisherURL=https://github.com/nuomew/VRCX-Worker
 DefaultDirName={localappdata}\Programs\VRCX.Desktop
-DefaultGroupName=VRCX Cloud Desktop
+DefaultGroupName=云VRCXD
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -51,8 +51,8 @@ chinesesimplified.AdditionalTasks=后台同步选项：
 english.AdditionalTasks=Background sync options:
 chinesesimplified.TaskBgSync=开机自动启动内置轻量后台同步插件（即使关闭桌面主程序也持续后台同步）
 english.TaskBgSync=Auto-start built-in lightweight background sync plugin with Windows
-chinesesimplified.LaunchAfterInstall=安装完成后立即启动 VRCX Cloud Desktop
-english.LaunchAfterInstall=Launch VRCX Cloud Desktop now
+chinesesimplified.LaunchAfterInstall=安装完成后立即启动 云VRCXD
+english.LaunchAfterInstall=Launch 云VRCXD now
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:TaskDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -62,8 +62,8 @@ Name: "bgsyncautostart"; Description: "{cm:TaskBgSync}"; GroupDescription: "{cm:
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\VRCX Cloud Desktop"; Filename: "{app}\VRCX.Desktop.exe"
-Name: "{autodesktop}\VRCX Cloud Desktop"; Filename: "{app}\VRCX.Desktop.exe"; Tasks: desktopicon
+Name: "{autoprograms}\云VRCXD"; Filename: "{app}\VRCX.Desktop.exe"
+Name: "{autodesktop}\云VRCXD"; Filename: "{app}\VRCX.Desktop.exe"; Tasks: desktopicon
 
 [Registry]
 ; Only register ultra-lightweight built-in plugin auto-start when explicitly checked (can also be toggled anytime inside Desktop UI)

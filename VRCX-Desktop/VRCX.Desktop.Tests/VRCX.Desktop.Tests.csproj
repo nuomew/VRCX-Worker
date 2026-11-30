@@ -32,6 +32,8 @@
     <Compile Include="..\VRCX.Desktop\Services\CloudWorkerClient.Parity.cs" Link="Desktop\CloudWorkerClient.Parity.cs" />
     <Compile Include="..\VRCX.Desktop\Services\CloudWorkerClient.Dialogs.cs" Link="Desktop\CloudWorkerClient.Dialogs.cs" />
     <Compile Include="..\VRCX.Desktop\Services\CloudWorkerClient.DialogsPart2.cs" Link="Desktop\CloudWorkerClient.DialogsPart2.cs" />
+    <Compile Include="..\VRCX.Desktop\Services\CloudWorkerClient.CloudSettings.cs" Link="Desktop\CloudWorkerClient.CloudSettings.cs" />
+    <Compile Include="..\VRCX.Desktop\Services\DesktopSwrCacheService.cs" Link="Desktop\DesktopSwrCacheService.cs" />
     <Compile Include="..\VRCX.Desktop\Services\ImageCacheService.cs" Link="Desktop\ImageCacheService.cs" />
     <Compile Include="..\VRCX.Desktop\DesktopNativeEngine.cs" Link="Desktop\DesktopNativeEngine.cs" />
     <Compile Include="..\VRCX.Desktop\LocalVrcDirectClient.cs" Link="Desktop\LocalVrcDirectClient.cs" />

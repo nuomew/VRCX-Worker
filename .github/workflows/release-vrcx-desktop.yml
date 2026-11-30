@@ -1,4 +1,4 @@
-name: Release VRCX.Desktop (Pure Native Avalonia Windows Client + Sync Plugin)
+name: Release 云VRCXD (Pure Native Avalonia Windows Client + Sync Plugin)
 
 on:
   workflow_dispatch:
@@ -181,10 +181,10 @@ jobs:
 
           $bt = [char]96
           $notesLines = @(
-            "## VRCX Cloud Desktop $tag (Windows 轻量桌面版 + 内置极低占用后台同步插件)",
+            "## 云VRCXD $tag (Windows 轻量桌面版 + 内置极低占用后台同步插件)",
             "",
             "- 基于 100% 纯原生 .NET 10 + Avalonia Direct2D/Skia（零 WebView2、零浏览器内核），1:1 复刻 VRCX-Worker 全部三套主题壳体与 15 个功能页面，所有主数据存放在云端。",
-            "- 通过云端连接地址 + 同步密钥（与 VRCX.Agent 通用）直通全部功能，无需重复过网页门禁。",
+            "- 通过云端连接地址 + 同步密钥（与 VRCXD 伴侣通用）直通全部功能，无需重复过网页门禁。",
             "- 双同步模式一键切换：模式 1「开启软件后同步（关闭即停）」；模式 2「内置轻量同步插件 ${bt}VRCX.SyncPlugin.exe${bt} 注册 Windows 开机自启，关闭桌面仍持续后台同步」。",
             "- 云端数据以严格 ${bt}<10ms${bt} CPU 的 RSS ${bt}.js${bt} 分片文件方式拉取（数据少 1 次拉完、数据多自动分多次），写通道上传与读通道拉取完全分离并发执行。",
             "",
@@ -218,12 +218,12 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $setupExe $portableZip --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
-            gh release edit $tag --latest=false --title "VRCX Cloud Desktop $tag (Windows x64)" --notes-file $notesFile
+            gh release edit $tag --latest=false --title "云VRCXD $tag (Windows x64)" --notes-file $notesFile
             if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with exit code $LASTEXITCODE" }
           } else {
             gh release create $tag $setupExe $portableZip `
               --latest=false `
-              --title "VRCX Cloud Desktop $tag (Windows x64)" `
+              --title "云VRCXD $tag (Windows x64)" `
               --notes-file $notesFile `
               --target "${{ github.sha }}"
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }

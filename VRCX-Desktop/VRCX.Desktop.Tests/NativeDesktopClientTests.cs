@@ -197,13 +197,13 @@ public sealed class NativeDesktopClientTests : IDisposable
         Assert.Equal("#18181B", dark.AccentFg);
 
         var locale = new DesktopLocaleService("zh-CN");
-        Assert.Equal("VRCX", locale["app.title"]);
+        Assert.Equal("云VRCXD", locale["app.title"]);
         Assert.Equal("设置", locale["nav.settings"]);
         locale.SetLanguage("zh-TW");
-        Assert.Equal("VRCX", locale["app.title"]);
+        Assert.Equal("云VRCXD", locale["app.title"]);
         Assert.Equal("設定", locale["nav.settings"]);
         locale.SetLanguage("en-US");
-        Assert.Equal("VRCX", locale["app.title"]);
+        Assert.Equal("云VRCXD", locale["app.title"]);
         Assert.Equal("Settings", locale["nav.settings"]);
     }
 
@@ -299,7 +299,7 @@ public sealed class NativeDesktopClientTests : IDisposable
         foreach (string lang in new[] { "zh-CN", "zh-TW", "en", "ja", "ko" })
         {
             var locale = new DesktopLocaleService(lang);
-            Assert.Equal("VRCX", locale["app.title"]);
+            Assert.Equal("云VRCXD", locale["app.title"]);
             foreach (string key in requiredMenuKeys)
             {
                 string val = locale[key];
@@ -308,7 +308,7 @@ public sealed class NativeDesktopClientTests : IDisposable
             }
         }
         var zh = new DesktopLocaleService("zh-CN");
-        Assert.Equal("VRCX", zh["app.title"]);
+        Assert.Equal("云VRCXD", zh["app.title"]);
         Assert.Equal("工具", zh["nav.gallery_tools"]);
         Assert.Equal("设置", zh["nav.settings"]);
         Assert.Equal("通知", zh["nav.notifications"]);
@@ -3208,5 +3208,595 @@ public sealed class NativeDesktopClientTests : IDisposable
             Assert.NotNull(resB);
             Assert.Equal("Slow Safe World", resB!.Name);
         }
+    }
+
+    [Fact]
+    public void DesktopSwrCacheService_IsolatesScopes_RejectsSecrets_DetectsChanges_AndSelfHealsCorruption()
+    {
+        string cacheRoot = Path.Combine(_tempDir, "swr-cache-unit");
+        var swr = new DesktopSwrCacheService(cacheRoot);
+
+        // 1. Scope isolation & unauthenticated rejection
+        Assert.Equal(string.Empty, DesktopSwrCacheService.BuildScopeKey("", "usr_a"));
+        Assert.Equal(string.Empty, DesktopSwrCacheService.BuildScopeKey("https://a.workers.dev", ""));
+        string scopeA = DesktopSwrCacheService.BuildScopeKey("https://cloud-a.workers.dev", "usr_alice");
+        string scopeB = DesktopSwrCacheService.BuildScopeKey("https://cloud-a.workers.dev", "usr_bob");
+        string scopeOtherOrigin = DesktopSwrCacheService.BuildScopeKey("https://cloud-b.workers.dev", "usr_alice");
+        Assert.NotEqual(scopeA, scopeB);
+        Assert.NotEqual(scopeA, scopeOtherOrigin);
+
+        // 2. Strictly reject credential / secret / auth / token keys and path traversal
+        foreach (string badKey in new[]
+        {
+            "auth_cookie", "cloud_secret", "user_token", "totp_setup", "emergency_codes",
+            "passcode_state", "api_key_list", "../escape", "sub/dir", ""
+        })
+        {
+            Assert.False(DesktopSwrCacheService.IsAllowedCacheKey(badKey), $"Expected forbidden key rejected: {badKey}");
+            Assert.False(swr.WriteIfChanged(scopeA, badKey, new { value = "leak" }, out _));
+        }
+
+        // 3. Safe serialization skips read-only computed props / Bitmap types & detects real content changes
+        var friendsV1 = new List<FriendItem>
+        {
+            new() { UserId = "usr_1", DisplayName = "Mika", State = "online", Location = "wrld_1:100~region(jp)", WorldName = "Sky Plaza" }
+        };
+        Assert.True(swr.WriteIfChanged(scopeA, "friends_full", friendsV1, out string hash1));
+        Assert.False(string.IsNullOrWhiteSpace(hash1));
+        Assert.True(swr.TryRead<List<FriendItem>>(scopeA, "friends_full", out var read1, out string readHash1));
+        Assert.Equal(hash1, readHash1);
+        Assert.Single(read1!);
+        Assert.Equal("Mika", read1![0].DisplayName);
+
+        // Account B cannot read Account A's cache
+        Assert.False(swr.TryRead<List<FriendItem>>(scopeB, "friends_full", out _, out _));
+
+        // Identical payload returns changed=false (no redundant UI rebuild or disk churn)
+        Assert.False(swr.WriteIfChanged(scopeA, "friends_full", friendsV1, out string hash1Repeat));
+        Assert.Equal(hash1, hash1Repeat);
+
+        // Mutated payload returns changed=true and atomically replaces disk entry
+        friendsV1[0].WorldName = "Moonlight Bar";
+        Assert.True(swr.WriteIfChanged(scopeA, "friends_full", friendsV1, out string hash2));
+        Assert.NotEqual(hash1, hash2);
+        Assert.True(swr.TryRead<List<FriendItem>>(scopeA, "friends_full", out var read2, out _));
+        Assert.Equal("Moonlight Bar", read2![0].WorldName);
+
+        // 4. Stats, prefix invalidation, corruption self-heal, and ClearAll
+        Assert.True(swr.WriteIfChanged(scopeA, "gamelog_default_20", new List<string> { "row1" }, out _));
+        Assert.True(swr.WriteIfChanged(scopeA, "gamelog_sessions_default", new List<string> { "sess1" }, out _));
+        SwrCacheStats stats = swr.GetStats(scopeA);
+        Assert.Equal(3, stats.EntryCount);
+        Assert.True(stats.TotalBytes > 0);
+
+        swr.InvalidateByPrefix(scopeA, "gamelog_");
+        Assert.False(swr.TryRead<List<string>>(scopeA, "gamelog_default_20", out _, out _));
+        Assert.False(swr.TryRead<List<string>>(scopeA, "gamelog_sessions_default", out _, out _));
+        Assert.True(swr.TryRead<List<FriendItem>>(scopeA, "friends_full", out _, out _));
+
+        // Corrupt JSON file on disk -> TryRead self-heals and removes file
+        string corruptedFile = Directory.EnumerateFiles(cacheRoot, "friends_full.json", SearchOption.AllDirectories).Single();
+        File.WriteAllText(corruptedFile, "{broken-json");
+        Assert.False(swr.TryRead<List<FriendItem>>(scopeA, "friends_full", out _, out _));
+        Assert.False(File.Exists(corruptedFile));
+
+        Assert.True(swr.WriteIfChanged(scopeB, "my_avatars", new List<string> { "avtr_1" }, out _));
+        swr.ClearAll();
+        Assert.Equal(0, swr.GetStats().EntryCount);
+    }
+
+    [Fact]
+    public void CloudPresenceParsing_AggregatesCloudVrchatAndSteamVrStatesAndSyncInterval()
+    {
+        JObject corePayload = JObject.Parse("""
+        {
+          "syncIntervalSeconds": 60,
+          "webSyncIntervalSeconds": 180,
+          "configs": {
+            "cloud:webSyncIntervalSeconds": "180",
+            "config:vrcx_dtisoformat": "true"
+          },
+          "agentStatus": {
+            "agentsOnline": ["dev_win_main"],
+            "wsAgentsOnline": ["dev_win_main"],
+            "httpAgentsOnline": ["dev_win_main"],
+            "deviceLastSeen": { "dev_win_main": 1796054000000 },
+            "deviceStates": {
+              "dev_win_main": {
+                "updatedAt": "2026-12-01T01:00:00Z",
+                "state": {
+                  "vrcRunning": true,
+                  "steamVrRunning": true,
+                  "vrcStartedAt": "2026-12-01T00:15:00Z",
+                  "steamVrStartedAt": "2026-12-01T00:10:00Z"
+                }
+              }
+            }
+          }
+        }
+        """);
+
+        CloudPresenceSnapshot coreSnap = CloudWorkerClient.ParseCloudCorePresence(corePayload);
+        Assert.Equal(180, coreSnap.WebSyncIntervalSeconds);
+        Assert.Contains("dev_win_main", coreSnap.WsAgentsOnline);
+        Assert.True(coreSnap.DeviceStates.ContainsKey("dev_win_main"));
+        Assert.True(coreSnap.DeviceStates["dev_win_main"].VrcRunning);
+        Assert.True(coreSnap.DeviceStates["dev_win_main"].SteamVrRunning);
+        Assert.Equal("true", coreSnap.Configs["config:vrcx_dtisoformat"]);
+
+        JObject uptimePayload = JObject.Parse("""
+        {
+          "totalUptimeSeconds": 86420,
+          "wsAgentsOnline": ["dev_win_2"],
+          "deviceStates": {
+            "dev_win_2": {
+              "updatedAt": "2026-12-01T01:05:00Z",
+              "state": {
+                "isGameRunning": true,
+                "isVrRunning": false
+              }
+            }
+          }
+        }
+        """);
+        CloudPresenceSnapshot upSnap = CloudWorkerClient.ParseCloudUptimePresence(uptimePayload);
+        Assert.Equal(86420, upSnap.TotalUptimeSeconds);
+        Assert.True(upSnap.DeviceStates["dev_win_2"].VrcRunning);
+        Assert.False(upSnap.DeviceStates["dev_win_2"].SteamVrRunning);
+
+        var zhLocale = new DesktopLocaleService("zh-CN");
+        Assert.Equal("云端 · Win", zhLocale["status.cloud_win"]);
+        Assert.Equal("云端", zhLocale["status.cloud_idle"]);
+        Assert.Equal("安全", zhLocale["settings.tab_security"]);
+        Assert.Equal("桌面迁移", zhLocale["settings.tab_desktop_migration"]);
+    }
+
+    [Fact]
+    public void TransparentAppIcon_AndMultiFrameIco_ExistWithCleanAlphaChannel()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string pngPath = Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Assets", "AppIcon.png");
+        string icoPath = Path.Combine(repoRoot, "images", "VRCX.ico");
+
+        Assert.True(File.Exists(pngPath), $"Missing AppIcon.png at {pngPath}");
+        Assert.True(File.Exists(icoPath), $"Missing VRCX.ico at {icoPath}");
+
+        byte[] png = File.ReadAllBytes(pngPath);
+        Assert.True(png.Length > 4096);
+        // PNG signature + IHDR 256x256 RGBA (colorType == 6)
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, png[..8]);
+        int width = (png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19];
+        int height = (png[20] << 24) | (png[21] << 16) | (png[22] << 8) | png[23];
+        byte colorType = png[25];
+        Assert.Equal(256, width);
+        Assert.Equal(256, height);
+        Assert.Equal(6, colorType); // RGBA truecolor with alpha
+
+        byte[] ico = File.ReadAllBytes(icoPath);
+        Assert.True(ico.Length > 10_000);
+        Assert.Equal(0, ico[0]);
+        Assert.Equal(0, ico[1]);
+        Assert.Equal(1, ico[2]); // ICO type
+        Assert.Equal(0, ico[3]);
+        int frameCount = ico[4] | (ico[5] << 8);
+        Assert.Equal(7, frameCount); // 16, 24, 32, 48, 64, 128, 256
+    }
+
+    [Fact]
+    public void UiContracts_EnforceCloud9TabSettings_CloudStatusBar_UnclippedArchiveSkew_AndGlobalBrightnessCoverage()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string desktopRoot = Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop");
+
+        // 1. Settings view has 1:1 Web 9 tabs and removes hidden `media` tab
+        string settingsXaml = File.ReadAllText(Path.Combine(desktopRoot, "Views", "Pages", "AnalyticsToolsSettingsView.axaml"));
+        foreach (string requiredTab in new[]
+        {
+            "Tag=\"system\"", "Tag=\"security\"", "Tag=\"desktop_migration\"", "Tag=\"storage\"",
+            "Tag=\"interface\"", "Tag=\"social\"", "Tag=\"notifications\"", "Tag=\"integrations\"", "Tag=\"advanced\""
+        })
+        {
+            Assert.Contains(requiredTab, settingsXaml, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain("IsSettingsMediaTab", settingsXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("OpenTranslationApiDialogCommand", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("OpenTranslationApiSettingsCommand", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("Tag=\"skip_verify\"", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("Tag=\"verify\"", settingsXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Tag=\"preferred\"", settingsXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Tag=\"required\"", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("SwrCacheEntryCount", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("CloudTableSizes.Gps", settingsXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("DynamicResource MonoFontFamily", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("DynamicResource AppMonoFontFamily", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("Tag=\"system_ui\"", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("Tag=\"noto_sans\"", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("Tag=\"jetbrains_mono\"", settingsXaml, StringComparison.Ordinal);
+
+        // 2. MainWindow StatusBar matches Web StatusBar (no 桌面·云端中转, no 代理; uses StatusBarCloudLabel + durations + AppIcon.png + 云VRCXD)
+        string mainXaml = File.ReadAllText(Path.Combine(desktopRoot, "Views", "MainWindow.axaml"));
+        Assert.Contains("StatusBarCloudLabel", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("VrcSessionDurationText", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("SteamVrSessionDurationText", mainXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("status.direct", mainXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("ProxyStatusLabel", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("avares://VRCX.Desktop/Assets/AppIcon.png", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("云VRCXD // ARCHIVE", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("Run Text=\"好友沙龙 \"", mainXaml, StringComparison.Ordinal);
+
+        // 3. App.axaml applies ThemeDimOverlayBrush globally to FlyoutPresenter/MenuFlyoutPresenter/ContextMenu/ToolTip/ComboBox and uses unclipped PART_SkewChrome
+        string appXaml = File.ReadAllText(Path.Combine(desktopRoot, "App.axaml"));
+        Assert.Contains("FlyoutThemeDimOverlay", appXaml, StringComparison.Ordinal);
+        Assert.Contains("MenuFlyoutThemeDimOverlay", appXaml, StringComparison.Ordinal);
+        Assert.Contains("ContextMenuThemeDimOverlay", appXaml, StringComparison.Ordinal);
+        Assert.Contains("ToolTipThemeDimOverlay", appXaml, StringComparison.Ordinal);
+        Assert.Contains("ComboPopupThemeDimOverlay", appXaml, StringComparison.Ordinal);
+        Assert.Contains("PART_SkewChrome", appXaml, StringComparison.Ordinal);
+        Assert.Contains("Button.archive-brand-btn", appXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("StaticResource AppFontFamily", appXaml, StringComparison.Ordinal);
+        Assert.Contains("DynamicResource AppFontFamily", appXaml, StringComparison.Ordinal);
+
+        // 4. Every single secondary dialog Window must wire ConfigureModalWindow or AttachGlobalBrightnessOverlay
+        string dialogsDir = Path.Combine(desktopRoot, "Views", "Dialogs");
+        string[] dialogFiles = Directory.GetFiles(dialogsDir, "*.axaml.cs");
+        Assert.True(dialogFiles.Length >= 40);
+        foreach (string df in dialogFiles)
+        {
+            string code = File.ReadAllText(df);
+            bool wired = code.Contains("ConfigureModalWindow", StringComparison.Ordinal) ||
+                         code.Contains("AttachGlobalBrightnessOverlay", StringComparison.Ordinal);
+            Assert.True(wired, $"Dialog missing global brightness overlay hook: {Path.GetFileName(df)}");
+        }
+
+        // 5. VRCX-Agent renamed to VRCXD
+        string agentCsproj = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Agent", "VRCX-Agent.csproj"));
+        Assert.Contains("<AssemblyName>VRCXD</AssemblyName>", agentCsproj, StringComparison.Ordinal);
+        Assert.Contains("<Product>VRCXD</Product>", agentCsproj, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CloudSettingsRealBackendContracts_StorageMigrationMysqlSecuritySetCookie_AndOfflinePresenceGuard()
+    {
+        string tempSub = Path.Combine(_tempDir, "cloud-settings-contracts");
+        var store = new DesktopConfigStore(tempSub);
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud-contract.workers.dev",
+            CloudAuthMode = DesktopCloudAuthModes.Passcode,
+            CloudSessionCookie = "vrcx_session=initial_tok",
+            Language = "zh-CN"
+        };
+        store.SaveConfig(cfg);
+
+        string? capturedMysqlPutBody = null;
+        string? capturedConfigPatchBody = null;
+
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            string path = req.RequestUri!.AbsolutePath;
+            string reqBody = req.Content != null ? await req.Content.ReadAsStringAsync() : string.Empty;
+
+            if (path == "/api/storage/status")
+            {
+                return JsonOk("""
+                {
+                  "ok": true,
+                  "data": {
+                    "r2": { "bound": true, "usedBytes": 123456, "objectCount": 12 },
+                    "b2": { "bound": true, "usedBytes": 987654, "objectCount": 34 },
+                    "externalStorage": {
+                      "enabled": true,
+                      "useWorkerDirectProxy": true,
+                      "endpoint": "https://s3.us-west-004.backblazeb2.com",
+                      "region": "us-west-004",
+                      "bucket": "my-b2-bucket",
+                      "keyPrefix": "vrcx/",
+                      "accessKeyId": "ak_test_1",
+                      "hasSecretKey": true,
+                      "r2OverflowThresholdBytes": 8589934592
+                    },
+                    "overflowActive": true
+                  }
+                }
+                """);
+            }
+            if (path == "/api/migration/state")
+            {
+                return JsonOk("""
+                {
+                  "ok": true,
+                  "data": {
+                    "legacyDbBound": true,
+                    "legacyDbBytes": 104857600,
+                    "legacyDbLimitBytes": 524288000,
+                    "legacyDbPercent": 20.0,
+                    "migrationConcurrency": 4,
+                    "devices": [{ "deviceId": "dev_1", "online": true }],
+                    "inventory": {
+                      "scannedAt": "2026-12-01T01:00:00Z",
+                      "sharedCategories": [
+                        { "key": "memos_notes", "rowCount": 42 },
+                        { "key": "settings", "rowCount": 18 }
+                      ],
+                      "accounts": [{
+                        "prefix": "usr_me",
+                        "categories": [
+                          { "key": "feed", "rowCount": 500 },
+                          { "key": "moderation_profiles", "rowCount": 7 }
+                        ]
+                      }]
+                    },
+                    "importedStats": { "memos_notes": 42, "feed": 250, "moderation_profiles": 7 },
+                    "job": {
+                      "status": "running",
+                      "processedRows": 300,
+                      "totalEstimatedRows": 567,
+                      "errorMessage": ""
+                    }
+                  }
+                }
+                """);
+            }
+            if (path == "/api/storage/mysql/status")
+            {
+                return JsonOk("""
+                {
+                  "ok": true,
+                  "data": {
+                    "config": {
+                      "enabled": true,
+                      "mode": "full_migrate",
+                      "connectionType": "hyperdrive",
+                      "hyperdriveBound": true,
+                      "host": "db.example.com",
+                      "port": 3307,
+                      "database": "vrcx_cloud",
+                      "username": "vrcx",
+                      "sslMode": "verify",
+                      "tablePrefix": "vx_",
+                      "hasPassword": true
+                    },
+                    "mysqlUsage": { "connected": true, "mysqlVersion": "8.0.36", "usedBytes": 4096, "totalLogicalRows": 99 }
+                  }
+                }
+                """);
+            }
+            if (path == "/api/storage/mysql/config" && req.Method == HttpMethod.Put)
+            {
+                capturedMysqlPutBody = reqBody;
+                return JsonOk("""{ "ok": true, "data": { "config": { "enabled": true, "sslMode": "verify", "connectionType": "hyperdrive" } } }""");
+            }
+            if (path == "/api/auth/emergency-tokens/status")
+            {
+                return JsonOk("""
+                {
+                  "ok": true,
+                  "data": {
+                    "enabled": false,
+                    "totalCount": 0,
+                    "usedCount": 0,
+                    "remainingCount": 0,
+                    "canResetWithoutVerification": false,
+                    "hasUsableTokens": false,
+                    "keyAvailable": true,
+                    "staticPasscodeGateEnabled": false,
+                    "totpGateEnabled": false
+                  }
+                }
+                """);
+            }
+            if (path == "/api/auth/2fa/enable")
+            {
+                var res = JsonOk("""{ "ok": true, "data": { "enabled": true, "defaultTrustSeconds": 604800, "trustExpiresAt": "2026-12-08T00:00:00Z" } }""");
+                res.Headers.TryAddWithoutValidation("Set-Cookie", "vrcx_2fa_trust=fresh_epoch_2; Path=/; HttpOnly; Secure");
+                return res;
+            }
+            if (path == "/api/auth/unauthorized-cookie-test")
+            {
+                var res = new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                {
+                    Content = new StringContent("""{"ok":false,"error":{"code":"UNAUTHORIZED","message":"denied"}}""", Encoding.UTF8, "application/json")
+                };
+                res.Headers.TryAddWithoutValidation("Set-Cookie", "vrcx_2fa_trust=poisoned_on_401; Path=/");
+                return res;
+            }
+            if (path == "/api/config/bundle" && req.Method == HttpMethod.Put)
+            {
+                capturedConfigPatchBody = reqBody;
+                return JsonOk("""{ "ok": true, "data": { "updated": 1 } }""");
+            }
+            if (path == "/api/vrc/execute" && req.Method == HttpMethod.Post)
+            {
+                JObject reqObj = JObject.Parse(reqBody ?? "{}");
+                string targetUrl = reqObj.Value<string>("url") ?? string.Empty;
+                if (targetUrl.EndsWith("/api/1/visits", StringComparison.Ordinal))
+                {
+                    return JsonOk("""{ "ok": true, "data": { "status": 200, "data": "48210", "route": "cloud_direct" } }""");
+                }
+                if (targetUrl.EndsWith("/api/1/instances/count", StringComparison.Ordinal))
+                {
+                    return JsonOk("""{ "ok": true, "data": { "status": 200, "data": "{\"instances\":3912}", "route": "cloud_direct" } }""");
+                }
+                if (targetUrl.EndsWith("/api/1/config", StringComparison.Ordinal))
+                {
+                    return JsonOk("""{ "ok": true, "data": { "status": 200, "data": "{\"releaseServerVersionStandalone\":\"2026.4.1\",\"clientApiKey\":\"pub\"}", "route": "cloud_direct" } }""");
+                }
+            }
+            if (path == "/api/chat/messages")
+            {
+                // Cloud returns only msg_2 (msg_1 was deleted remotely)
+                return JsonOk("""
+                {
+                  "ok": true,
+                  "data": {
+                    "messages": [
+                      { "id": "msg_2", "direction": "outgoing", "sourceText": "still here", "createdAt": "2026-12-01T01:02:00Z", "status": "sent" }
+                    ],
+                    "hasMore": false,
+                    "devices": []
+                  }
+                }
+                """);
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using var vrcDirect = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, vrcDirect, new HttpClient(handler));
+
+        string? updatedCookieEvent = null;
+        string? updatedOriginEvent = null;
+        client.SessionCookieUpdated += (origin, c) =>
+        {
+            updatedOriginEvent = origin;
+            updatedCookieEvent = c;
+        };
+
+        // 1. Object storage parses real `externalStorage`, `usedBytes`, `objectCount`, `hasSecretKey`, `r2OverflowThresholdBytes`
+        CloudObjectStorageStatusDto objSt = await client.FetchCloudObjectStorageStatusAsync(cfg);
+        Assert.True(objSt.R2Bound);
+        Assert.Equal(123456, objSt.R2Bytes);
+        Assert.Equal(12, objSt.R2Objects);
+        Assert.True(objSt.B2Enabled);
+        Assert.True(objSt.HasSavedSecret);
+        Assert.Equal(8, objSt.ThresholdGb);
+        Assert.Equal("https://s3.us-west-004.backblazeb2.com", objSt.Endpoint);
+        Assert.Equal("my-b2-bucket", objSt.Bucket);
+        Assert.Equal(987654, objSt.B2Bytes);
+        Assert.Equal(34, objSt.B2Objects);
+        Assert.True(objSt.OverflowActive);
+
+        // 2. Migration state parses real JArray `sharedCategories` + `accounts[0].categories`, all 9 categories, and `processedRows`/`totalEstimatedRows`
+        CloudMigrationStateDto mig = await client.FetchCloudMigrationStateAsync(cfg);
+        Assert.Equal(9, mig.Categories.Count);
+        Assert.Equal(42, mig.Categories.Single(c => c.Key == "memos_notes").LocalRows);
+        Assert.Equal(7, mig.Categories.Single(c => c.Key == "moderation_profiles").LocalRows);
+        Assert.Equal(500, mig.Categories.Single(c => c.Key == "feed").LocalRows);
+        Assert.Contains("300", mig.JobSummary);
+        Assert.Contains("567", mig.JobSummary);
+
+        // 3. MySQL parses `config.hyperdriveBound` and strictly sends valid `verify`/`skip_verify`/`disabled` SSL mode
+        CloudMysqlStatusDto mysql = await client.FetchCloudMysqlStatusAsync(cfg);
+        Assert.True(mysql.HyperdriveBound);
+        Assert.Equal("hyperdrive", mysql.ConnectionType);
+        Assert.Equal("verify", mysql.SslMode);
+        await client.SaveCloudMysqlConfigAsync(cfg, true, "full_migrate", "hyperdrive", "db.example.com", 3307, "vrcx_cloud", "vrcx", null, "verify", "vx_");
+        Assert.NotNull(capturedMysqlPutBody);
+        Assert.Contains("\"sslMode\":\"verify\"", capturedMysqlPutBody);
+        Assert.Contains("\"connectionType\":\"hyperdrive\"", capturedMysqlPutBody);
+        Assert.Equal("verify", CloudWorkerClient.NormalizeExternalMysqlSslMode("required"));
+        Assert.Equal("skip_verify", CloudWorkerClient.NormalizeExternalMysqlSslMode("preferred"));
+
+        // 4. Emergency tokens status uses `keyAvailable` (not missing `available`)
+        CloudEmergencyTokensStatusDto em = await client.FetchCloudEmergencyTokensStatusAsync(cfg);
+        Assert.False(em.Enabled);
+        Assert.True(em.KeyAvailable);
+
+        // 5. Passcode mode `Set-Cookie` rotation from 2FA enable immediately updates cfg.CloudSessionCookie with origin; 401 MUST NOT poison cookie
+        await client.EnableCloudTwoFactorAsync(cfg, "setup_1", "123456", 604800);
+        Assert.Contains("vrcx_2fa_trust=fresh_epoch_2", cfg.CloudSessionCookie);
+        Assert.Contains("vrcx_session=initial_tok", cfg.CloudSessionCookie);
+        Assert.Equal("https://cloud-contract.workers.dev", updatedOriginEvent);
+        Assert.Equal(cfg.CloudSessionCookie, updatedCookieEvent);
+
+        await Assert.ThrowsAsync<CloudUnauthorizedException>(() =>
+            client.CloudRequestAsync(cfg, HttpMethod.Get, "/api/auth/unauthorized-cookie-test"));
+        Assert.DoesNotContain("poisoned_on_401", cfg.CloudSessionCookie);
+
+        // 6. Config key transformation, VIP favorite groups JSON array round-trip, Font enum normalization, & TotalUptime `Xd HH:MM:SS`
+        Assert.Equal("config:vrcx_dtisoformat", CloudWorkerClient.ToCloudConfigKey("VRCX_dtIsoFormat"));
+        Assert.Equal("config:vrcx_datatablestriped", CloudWorkerClient.ToCloudConfigKey("VRCX_dataTableStriped"));
+        Assert.Equal("config:discordworldintegration", CloudWorkerClient.ToCloudConfigKey("discordWorldIntegration"));
+        Assert.Equal("cloud:webSyncIntervalSeconds", CloudWorkerClient.ToCloudConfigKey("cloud:webSyncIntervalSeconds"));
+        Assert.Equal("1d 01:02:05", CloudWorkerClient.FormatTotalUptimeSeconds(90125));
+        Assert.Equal("23:59:59", CloudWorkerClient.FormatTotalUptimeSeconds(86399));
+
+        string vipJson = CloudWorkerClient.SerializeVipFavoriteGroupsJson("group_0, local:常用，group_0\nlocal:核心");
+        var parsedVipArr = JArray.Parse(vipJson); // Must never throw Web JSON.parse SyntaxError
+        Assert.Equal(new[] { "group_0", "local:常用", "local:核心" }, parsedVipArr.Select(t => t.Value<string>()).ToArray());
+        Assert.Equal("group_0, local:常用, local:核心", CloudWorkerClient.ParseVipFavoriteGroupsDisplay(vipJson));
+        Assert.Equal("group_0, local:legacy", CloudWorkerClient.ParseVipFavoriteGroupsDisplay("group_0, local:legacy"));
+        Assert.Equal("[]", CloudWorkerClient.SerializeVipFavoriteGroupsJson("   "));
+
+        // 6b. VRChat Visits / Active Instances / Config JSON unpacks Data (2nd tuple slot), NOT Route (3rd tuple slot)
+        var (visitsCount, instancesCount, vrcStatsWarning) = await client.FetchVrchatVisitsAndInstancesAsync(cfg);
+        Assert.Equal(48210L, visitsCount);
+        Assert.Equal(3912L, instancesCount);
+        Assert.Null(vrcStatsWarning);
+        string vrcConfigPretty = await client.FetchVrchatConfigJsonAsync(cfg);
+        Assert.Contains("\"releaseServerVersionStandalone\": \"2026.4.1\"", vrcConfigPretty);
+        Assert.DoesNotContain("cloud_direct", vrcConfigPretty);
+
+        Assert.Equal("system_ui", CloudWorkerClient.NormalizeCloudFontFamilyKey("system"));
+        Assert.Equal("noto_sans", CloudWorkerClient.NormalizeCloudFontFamilyKey("noto"));
+        Assert.Equal("noto_sans", CloudWorkerClient.NormalizeCloudFontFamilyKey("noto_sans_sc"));
+        Assert.Equal("jetbrains_mono", CloudWorkerClient.NormalizeCloudFontFamilyKey("mono"));
+        Assert.Equal("inter", CloudWorkerClient.NormalizeCloudFontFamilyKey("unknown"));
+
+        // 7. SaveCloudConfigPatchAsync writes exact `config:<lowercase>` wire key
+        await client.SaveCloudConfigPatchAsync(cfg, new Dictionary<string, string>
+        {
+            [CloudWorkerClient.ToCloudConfigKey("VRCX_youtubeAPIKey")] = "yt_demo_key"
+        });
+        Assert.NotNull(capturedConfigPatchBody);
+        Assert.Contains("\"config:vrcx_youtubeapikey\"", capturedConfigPatchBody);
+
+        // 8. GameLogRowItem SWR round-trip preserves millisecond precision & AvatarCardItem preserves AuthorName (not stripped by bare "auth")
+        string swrParentDir = Path.Combine(tempSub, "swr-parent");
+        Directory.CreateDirectory(swrParentDir);
+        string sentinelParentFile = Path.Combine(swrParentDir, "desktop-config.sentinel");
+        File.WriteAllText(sentinelParentFile, "must-survive");
+        using var swr = new DesktopSwrCacheService(Path.Combine(swrParentDir, "swr-ms"));
+        string scope = DesktopSwrCacheService.BuildScopeKey(cfg.CloudUrl, "usr_ms");
+
+        swr.WriteIfChanged(scope, "gamelog_default_20", new List<GameLogRowItem> { new() { Type = "Location", DurationMs = 12_345 } }, out _);
+        Assert.True(swr.TryRead<List<GameLogRowItem>>(scope, "gamelog_default_20", out var glRead, out _));
+        Assert.Equal(12_345L, glRead![0].DurationMs);
+
+        swr.WriteIfChanged(scope, "my_avatars", new List<AvatarCardItem>
+        {
+            new() { Id = "avtr_1", Name = "Kitsune", AuthorName = "AuthorAlice", ReleaseStatus = "private" }
+        }, out _);
+        Assert.True(swr.TryRead<List<AvatarCardItem>>(scope, "my_avatars", out var avRead, out _));
+        Assert.Equal("AuthorAlice", avRead![0].AuthorName);
+        Assert.Equal("private", avRead[0].ReleaseStatus);
+
+        // 9. SwrSafeContractResolver strips true credential-named properties while keeping AuthorName
+        swr.WriteIfChanged(scope, "safe_dto_check", new SwrSecretStripSampleDto
+        {
+            DisplayName = "SafeUser",
+            AuthorName = "SafeAuthor",
+            Password = "never_write_me",
+            ApiSecret = "never_write_me_2",
+            AuthToken = "never_write_me_3"
+        }, out _);
+        string rawCachedFile = File.ReadAllText(Directory.EnumerateFiles(Path.Combine(swrParentDir, "swr-ms"), "safe_dto_check.json", SearchOption.AllDirectories).Single());
+        Assert.Contains("SafeUser", rawCachedFile);
+        Assert.Contains("SafeAuthor", rawCachedFile);
+        Assert.DoesNotContain("never_write_me", rawCachedFile);
+
+        // 10. ScopeKey path traversal protection: "..", ".", "../escape" are strictly rejected and NEVER touch parent directory
+        foreach (string badScope in new[] { "..", ".", "../escape", "a/b", "a\\b", "foo.bar" })
+        {
+            Assert.False(DesktopSwrCacheService.IsAllowedScopeKey(badScope), $"Expected bad scope rejected: {badScope}");
+            Assert.False(swr.WriteIfChanged(badScope, "friends_full", new List<string> { "x" }, out _));
+            Assert.False(swr.TryRead<List<string>>(badScope, "friends_full", out _, out _));
+            swr.Invalidate(badScope, "friends_full");
+            swr.InvalidateByPrefix(badScope, "friends_");
+            swr.ClearScope(badScope);
+        }
+        Assert.True(File.Exists(sentinelParentFile), "ClearScope(\"..\") must NEVER delete parent directory files");
+
+        static HttpResponseMessage JsonOk(string json) =>
+            new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+    }
+
+    private sealed class SwrSecretStripSampleDto
+    {
+        public string DisplayName { get; set; } = string.Empty;
+        public string AuthorName { get; set; } = string.Empty;
+        public string Password { get; set; } = string.Empty;
+        public string ApiSecret { get; set; } = string.Empty;
+        public string AuthToken { get; set; } = string.Empty;
     }
 }

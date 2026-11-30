@@ -700,6 +700,7 @@ public sealed class GameLogRowItem
     public string ResourceUrl { get; set; } = string.Empty;
     public string Detail { get; set; } = string.Empty;
     public long DurationMs { get; set; }
+    [Newtonsoft.Json.JsonIgnore]
     public int DurationSeconds
     {
         get => (int)Math.Clamp(DurationMs / 1000L, 0L, int.MaxValue);

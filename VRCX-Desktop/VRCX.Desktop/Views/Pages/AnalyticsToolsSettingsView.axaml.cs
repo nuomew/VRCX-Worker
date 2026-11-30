@@ -143,4 +143,40 @@ public sealed partial class AnalyticsToolsSettingsView : UserControl
             vm.ActiveSettingsTab = tab;
         }
     }
+
+    private async void OnCopyTwoFactorSecretClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm || string.IsNullOrWhiteSpace(vm.TwoFactorSetupSecret)) return;
+        try
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard != null)
+            {
+                await clipboard.SetTextAsync(vm.TwoFactorSetupSecret);
+                vm.GlobalStatusMessage = "已复制 2FA 密钥到剪贴板";
+            }
+        }
+        catch (Exception ex)
+        {
+            vm.CloudSecurityStatusMessage = $"复制 2FA 密钥失败：{ex.Message}";
+        }
+    }
+
+    private async void OnCopyEmergencyTokensClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm || vm.FreshEmergencyBackupTokens.Count == 0) return;
+        try
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard != null)
+            {
+                await clipboard.SetTextAsync(string.Join(Environment.NewLine, vm.FreshEmergencyBackupTokens));
+                vm.GlobalStatusMessage = $"已复制 {vm.FreshEmergencyBackupTokens.Count} 枚紧急备用令牌到剪贴板";
+            }
+        }
+        catch (Exception ex)
+        {
+            vm.CloudSecurityStatusMessage = $"复制紧急备用令牌失败：{ex.Message}";
+        }
+    }
 }

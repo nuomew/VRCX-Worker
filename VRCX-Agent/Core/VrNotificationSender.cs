@@ -41,7 +41,7 @@ public static class VrNotificationSender
                 content = content ?? string.Empty,
                 useBase64Icon = false,
                 icon = "default",
-                sourceApp = "VRCX.Agent"
+                sourceApp = "VRCXD"
             };
             byte[] bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(payload));
             using var udp = new UdpClient();

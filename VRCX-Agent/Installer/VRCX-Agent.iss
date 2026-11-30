@@ -3,7 +3,7 @@
 ; with default-enabled background auto-start (HKCU Run) and clean upgrade/uninstall.
 
 #ifndef AppVersion
-  #define AppVersion "1.10.8"
+  #define AppVersion "1.14.8"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\build\VRCX-Agent\publish-selfcontained"
@@ -12,7 +12,7 @@
   #define OutputDir "..\..\build\Installer"
 #endif
 #ifndef OutputBaseFilename
-  #define OutputBaseFilename "VRCX.Agent-Setup-win-x64"
+  #define OutputBaseFilename "VRCXD-Setup-win-x64"
 #endif
 #ifndef IconPath
   #define IconPath "..\..\images\VRCX.ico"
@@ -20,15 +20,15 @@
 
 [Setup]
 AppId={{7F4D9C2E-6A38-4D91-9B14-6E2A11C9D8B0}
-AppName=VRCX.Agent
+AppName=VRCXD
 AppVersion={#AppVersion}
-AppVerName=VRCX.Agent {#AppVersion}
+AppVerName=VRCXD {#AppVersion}
 AppPublisher=nuomew (VRCX-Worker)
 AppPublisherURL=https://github.com/nuomew/VRCX-Worker
 AppSupportURL=https://github.com/nuomew/VRCX-Worker/issues
 AppUpdatesURL=https://github.com/nuomew/VRCX-Worker/releases
-DefaultDirName={autopf}\VRCX.Agent
-DefaultGroupName=VRCX.Agent
+DefaultDirName={autopf}\VRCXD
+DefaultGroupName=VRCXD
 DisableProgramGroupPage=yes
 AllowNoIcons=yes
 PrivilegesRequired=lowest
@@ -37,8 +37,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputBaseFilename}
 SetupIconFile={#IconPath}
-UninstallDisplayIcon={app}\VRCX.Agent.exe
-UninstallDisplayName=VRCX.Agent
+UninstallDisplayIcon={app}\VRCXD.exe
+UninstallDisplayName=VRCXD
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -53,36 +53,40 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
 #ifdef ChineseIslPath
-chinesesimplified.AutoStartTask=开机自动在后台启动 VRCX 云端伴侣（驻留系统托盘，推荐）
+chinesesimplified.AutoStartTask=开机自动在后台启动 VRCXD（驻留系统托盘，推荐）
 chinesesimplified.DesktopIconTask=创建桌面快捷方式
 chinesesimplified.AdditionalTasks=附加选项：
-chinesesimplified.LaunchAfterInstall=安装完成后立即启动 VRCX 云端伴侣
-chinesesimplified.UninstallShortcut=卸载 VRCX 云端伴侣
+chinesesimplified.LaunchAfterInstall=安装完成后立即启动 VRCXD
+chinesesimplified.UninstallShortcut=卸载 VRCXD
 #endif
-english.AutoStartTask=Start VRCX Cloud Agent automatically in background with Windows (Recommended)
+english.AutoStartTask=Start VRCXD automatically in background with Windows (Recommended)
 english.DesktopIconTask=Create a desktop shortcut
 english.AdditionalTasks=Additional options:
-english.LaunchAfterInstall=Launch VRCX Cloud Agent now
-english.UninstallShortcut=Uninstall VRCX Cloud Agent
+english.LaunchAfterInstall=Launch VRCXD now
+english.UninstallShortcut=Uninstall VRCXD
 
 [Tasks]
 Name: "autostart"; Description: "{cm:AutoStartTask}"; GroupDescription: "{cm:AdditionalTasks}"; Flags: checkedonce
 Name: "desktopicon"; Description: "{cm:DesktopIconTask}"; GroupDescription: "{cm:AdditionalTasks}"; Flags: unchecked
 
+[InstallDelete]
+; Clean legacy binary when upgrading in-place from VRCX.Agent while keeping %LocalAppData%\VRCX-Agent\ config intact
+Type: files; Name: "{app}\VRCX.Agent.exe"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\VRCX.Agent"; Filename: "{app}\VRCX.Agent.exe"; IconFilename: "{app}\VRCX.ico"
+Name: "{group}\VRCXD"; Filename: "{app}\VRCXD.exe"; IconFilename: "{app}\VRCX.ico"
 Name: "{group}\{cm:UninstallShortcut}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\VRCX.Agent"; Filename: "{app}\VRCX.Agent.exe"; IconFilename: "{app}\VRCX.ico"; Tasks: desktopicon
+Name: "{autodesktop}\VRCXD"; Filename: "{app}\VRCXD.exe"; IconFilename: "{app}\VRCX.ico"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "VRCX.Agent"; ValueData: """{app}\VRCX.Agent.exe"" --autostart"; Tasks: autostart; Check: ShouldWriteAutoStart; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "VRCXD"; ValueData: """{app}\VRCXD.exe"" --autostart"; Tasks: autostart; Check: ShouldWriteAutoStart; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\VRCX.Agent.exe"; Description: "{cm:LaunchAfterInstall}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\VRCX.Agent.exe"; Parameters: "--autostart"; Flags: nowait skipifnotsilent
+Filename: "{app}\VRCXD.exe"; Description: "{cm:LaunchAfterInstall}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\VRCXD.exe"; Parameters: "--autostart"; Flags: nowait skipifnotsilent
 
 [Code]
 var
@@ -92,17 +96,15 @@ var
 function InitializeSetup(): Boolean;
 var
   ExistingRunValue: String;
+  LegacyRunValue: String;
 begin
   WasAlreadyInstalled := RegKeyExists(
     HKEY_CURRENT_USER,
     'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7F4D9C2E-6A38-4D91-9B14-6E2A11C9D8B0}_is1'
   );
-  HadExistingAutoStart := RegQueryStringValue(
-    HKEY_CURRENT_USER,
-    'Software\Microsoft\Windows\CurrentVersion\Run',
-    'VRCX.Agent',
-    ExistingRunValue
-  ) and (Trim(ExistingRunValue) <> '');
+  HadExistingAutoStart :=
+    (RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCXD', ExistingRunValue) and (Trim(ExistingRunValue) <> '')) or
+    (RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCX.Agent', LegacyRunValue) and (Trim(LegacyRunValue) <> ''));
   Result := True;
 end;
 
@@ -124,6 +126,7 @@ var
   ResultCode: Integer;
 begin
   { Tray-only WinForms apps have no top-level window for WM_CLOSE; stop cleanly before overwriting or uninstalling. }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM VRCXD.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM VRCX.Agent.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(400);
 end;
@@ -131,6 +134,8 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopRunningAgent();
+  { Clean legacy VRCX.Agent auto-start key so renamed VRCXD does not double-launch on boot. }
+  RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCX.Agent');
   Result := '';
 end;
 
@@ -144,7 +149,8 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
   begin
-    { Always remove auto-start Run entry even if it was toggled on later from the tray menu. }
+    { Always remove auto-start Run entries even if toggled on later from the tray menu. }
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCXD');
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCX.Agent');
   end;
 end;

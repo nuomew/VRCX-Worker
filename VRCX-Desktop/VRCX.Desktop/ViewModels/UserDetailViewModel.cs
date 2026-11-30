@@ -1477,6 +1477,7 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
             if (ok)
             {
                 IsFriend = false;
+                _main.InvalidateSwrCacheKey("friends_full");
                 SetFeedback("已成功删除好友", false);
                 _ = _main.LoadDirectVrchatFriendsWithParityAsync();
             }
@@ -1498,13 +1499,21 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
             if (IsBlocked)
             {
                 bool ok = await _cloud.DeleteModerationAsync(_config, UserId, "block", ct);
-                if (ok) IsBlocked = false;
+                if (ok)
+                {
+                    IsBlocked = false;
+                    _main.InvalidateSwrCacheKey("moderation");
+                }
                 SetFeedback(ok ? "已取消屏蔽" : "操作失败", !ok);
             }
             else
             {
                 var (ok, msg, _) = await _cloud.AddPlayerModerationAsync(_config, UserId, "block", _main.CurrentUser?.UserId, ct);
-                if (ok) IsBlocked = true;
+                if (ok)
+                {
+                    IsBlocked = true;
+                    _main.InvalidateSwrCacheKey("moderation");
+                }
                 SetFeedback(msg, !ok);
             }
         }
@@ -1521,13 +1530,21 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
             if (IsMuted)
             {
                 bool ok = await _cloud.DeleteModerationAsync(_config, UserId, "mute", ct);
-                if (ok) IsMuted = false;
+                if (ok)
+                {
+                    IsMuted = false;
+                    _main.InvalidateSwrCacheKey("moderation");
+                }
                 SetFeedback(ok ? "已取消静音" : "操作失败", !ok);
             }
             else
             {
                 var (ok, msg, _) = await _cloud.AddPlayerModerationAsync(_config, UserId, "mute", _main.CurrentUser?.UserId, ct);
-                if (ok) IsMuted = true;
+                if (ok)
+                {
+                    IsMuted = true;
+                    _main.InvalidateSwrCacheKey("moderation");
+                }
                 SetFeedback(msg, !ok);
             }
         }

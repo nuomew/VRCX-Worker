@@ -60,9 +60,9 @@ internal sealed class PluginTrayContext : ApplicationContext
     private void InitializeTrayIcon()
     {
         var menu = new ContextMenuStrip();
-        _statusItem = new ToolStripMenuItem("VRCX 后台同步插件：就绪") { Enabled = false };
+        _statusItem = new ToolStripMenuItem("云VRCXD 后台同步插件：就绪") { Enabled = false };
         var syncNowItem = new ToolStripMenuItem("立即同步（并行上传 + RSS 拉取）", null, (_, _) => TriggerWake());
-        var openDesktopItem = new ToolStripMenuItem("打开 VRCX 桌面版", null, (_, _) => LaunchDesktopMainApp());
+        var openDesktopItem = new ToolStripMenuItem("打开 云VRCXD", null, (_, _) => LaunchDesktopMainApp());
         var exitItem = new ToolStripMenuItem("退出后台同步插件", null, (_, _) => RequestExit());
 
         menu.Items.Add(_statusItem);
@@ -76,7 +76,7 @@ internal sealed class PluginTrayContext : ApplicationContext
         _trayIcon = new NotifyIcon
         {
             Icon = icon,
-            Text = "VRCX 轻量后台同步插件",
+            Text = "云VRCXD 轻量后台同步插件",
             ContextMenuStrip = menu,
             Visible = true
         };

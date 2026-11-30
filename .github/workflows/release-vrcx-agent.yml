@@ -1,4 +1,4 @@
-name: Release VRCX.Agent (Windows)
+name: Release VRCXD (Windows)
 
 on:
   workflow_dispatch:
@@ -114,14 +114,14 @@ jobs:
             [System.IO.File]::WriteAllText($cnIslPath, $islText, $utf8Bom)
           }
 
-          $setupBase = "VRCX.Agent-$tag-Setup-win-x64"
+          $setupBase = "VRCXD-$tag-Setup-win-x64"
           $issPath = (Resolve-Path "VRCX-Agent\Installer\VRCX-Agent.iss").Path
           $iconPath = (Resolve-Path "images\VRCX.ico").Path
 
           # Ensure UTF-8 BOM on .iss so Inno Setup parses Chinese [CustomMessages] cleanly on English runners
           $issBytes = [System.IO.File]::ReadAllBytes($issPath)
           if ($issBytes.Length -lt 3 -or $issBytes[0] -ne 0xEF -or $issBytes[1] -ne 0xBB -or $issBytes[2] -ne 0xBF) {
-            $issText = [System.Text.Encoding]::UTF8.GetString($issBytes)
+            $issText = [System.IO.File]::ReadAllText($issPath)
             $utf8Bom = New-Object System.Text.UTF8Encoding($true)
             [System.IO.File]::WriteAllText($issPath, $issText, $utf8Bom)
           }
@@ -143,8 +143,8 @@ jobs:
             throw "Installer output not found: $setupExe"
           }
 
-          $standaloneZip = Join-Path $stage "VRCX.Agent-$tag-win-x64-standalone.zip"
-          $portableZip = Join-Path $stage "VRCX.Agent-$tag-win-x64-portable.zip"
+          $standaloneZip = Join-Path $stage "VRCXD-$tag-win-x64-standalone.zip"
+          $portableZip = Join-Path $stage "VRCXD-$tag-win-x64-portable.zip"
           Compress-Archive -Path "$stage\standalone\*" -DestinationPath $standaloneZip -Force
           Compress-Archive -Path "$stage\portable\*" -DestinationPath $portableZip -Force
 
@@ -154,14 +154,14 @@ jobs:
 
           $bt = [char]96
           $notesLines = @(
-            "## VRCX.Agent $tag (Windows 桌面伴侣安装版 / Companion for VRCX-Worker)",
+            "## VRCXD $tag (Windows 桌面伴侣安装版 / Companion for VRCX-Worker)",
             "",
-            "轻量级 Windows 系统托盘伴侣程序（零 CEF、零 Electron），支持简体中文 / English 自动跟随系统语言，后台静默运行与开机自启动。",
+            "轻量级 Windows 系统托盘伴侣程序 VRCXD（零 CEF、零 Electron），支持简体中文 / English 自动跟随系统语言，后台静默运行与开机自启动。",
             "",
             "### 下载 / Downloads",
-            "- **${bt}VRCX.Agent-$tag-Setup-win-x64.exe${bt}（推荐标准安装版 / Recommended Installer）**：双击安装，内置 .NET 10 运行时，无需管理员权限，默认勾选**开机自动后台启动**并驻留系统托盘，支持一键覆盖升级与系统应用列表卸载。",
-            "- **${bt}VRCX.Agent-$tag-win-x64-standalone.zip${bt}（免安装独立绿色版 / Standalone ZIP）**：内置 .NET 10 运行时，解压后直接双击 ${bt}VRCX.Agent.exe${bt} 运行。",
-            "- **${bt}VRCX.Agent-$tag-win-x64-portable.zip${bt}（轻量版 / Lightweight ZIP）**：体积约 1.5 MB，需电脑已安装 [.NET 10 Windows Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。",
+            "- **${bt}VRCXD-$tag-Setup-win-x64.exe${bt}（推荐标准安装版 / Recommended Installer）**：双击安装，内置 .NET 10 运行时，无需管理员权限，默认勾选**开机自动后台启动**并驻留系统托盘，支持一键覆盖升级与系统应用列表卸载。",
+            "- **${bt}VRCXD-$tag-win-x64-standalone.zip${bt}（免安装独立绿色版 / Standalone ZIP）**：内置 .NET 10 运行时，解压后直接双击 ${bt}VRCXD.exe${bt} 运行。",
+            "- **${bt}VRCXD-$tag-win-x64-portable.zip${bt}（轻量版 / Lightweight ZIP）**：体积约 1.5 MB，需电脑已安装 [.NET 10 Windows Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。",
             "",
             "### 主要功能 / Key Features",
             "- 全界面简体中文 / English 自动适配（中文系统默认全中文界面与托盘菜单）",
@@ -172,14 +172,14 @@ jobs:
             "- VRChat 本地日志增量采集、照片同步开关与可选 WebP 压缩（默认关闭）、Discord RPC 与允许列表远程指令",
             "",
             "### 快速开始 / Quick Setup",
-            "1. 打开你的 VRCX-Worker 网页端 → 点击底部 **云端** 打开 **云端中心 → Windows 伴侣 (HTTP 同步)**，复制 **云端连接地址** 并创建 **同步密钥**。",
-            "2. 下载并运行 ${bt}VRCX.Agent-$tag-Setup-win-x64.exe${bt} 完成安装（默认勾选开机后台自启动）。",
-            "3. 首次启动会自动打开设置窗口，粘贴云端地址与同步密钥，选择海外直连或中国大陆代理，点击 **测试连接并保存** 后即自动最小化到右下角系统托盘后台运行。",
+            "1. 打开你的 VRCX-Worker 网页端 → 点击底部 **云端** 打开 **云端中心 → 同步密钥**，复制 **云端连接地址** 并创建 **同步密钥**。",
+            "2. 下载并运行 ${bt}VRCXD-$tag-Setup-win-x64.exe${bt} 完成安装（默认勾选开机后台自启动）。",
+            "3. 首次启动会自动打开设置窗口，粘贴云端地址与同步密钥，选择海外直连或中国大陆代理，点击 **保存** 后即自动最小化到右下角系统托盘后台运行。",
             "",
             "### SHA-256 Checksums",
-            "- ${bt}VRCX.Agent-$tag-Setup-win-x64.exe${bt}: ${bt}$shaSetup${bt}",
-            "- ${bt}VRCX.Agent-$tag-win-x64-standalone.zip${bt}: ${bt}$shaStandalone${bt}",
-            "- ${bt}VRCX.Agent-$tag-win-x64-portable.zip${bt}: ${bt}$shaPortable${bt}"
+            "- ${bt}VRCXD-$tag-Setup-win-x64.exe${bt}: ${bt}$shaSetup${bt}",
+            "- ${bt}VRCXD-$tag-win-x64-standalone.zip${bt}: ${bt}$shaStandalone${bt}",
+            "- ${bt}VRCXD-$tag-win-x64-portable.zip${bt}: ${bt}$shaPortable${bt}"
           )
           $notesLines -join "`n" | Set-Content -Path "$stage\notes.md" -Encoding UTF8
 
@@ -205,11 +205,11 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $setupExe $standaloneZip $portableZip --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
-            gh release edit $tag --title "VRCX.Agent $tag (Windows x64)" --notes-file $notes
+            gh release edit $tag --title "VRCXD $tag (Windows x64)" --notes-file $notes
             if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with exit code $LASTEXITCODE" }
           } else {
             gh release create $tag $setupExe $standaloneZip $portableZip `
-              --title "VRCX.Agent $tag (Windows x64)" `
+              --title "VRCXD $tag (Windows x64)" `
               --notes-file $notes `
               --target "${{ github.sha }}"
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }

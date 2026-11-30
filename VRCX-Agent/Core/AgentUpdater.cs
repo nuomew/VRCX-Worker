@@ -322,7 +322,7 @@ public sealed class AgentUpdater
         bool bypassCache = false)
     {
         HttpClient http = _httpProvider();
-        string userAgent = $"VRCX.Agent/{currentVersion} (+https://github.com/{RepoOwner}/{RepoName})";
+        string userAgent = $"VRCXD/{currentVersion} (+https://github.com/{RepoOwner}/{RepoName})";
 
         string cachedEtag = string.Empty;
         AgentReleaseInfo? cachedRelease = null;
@@ -407,9 +407,20 @@ public sealed class AgentUpdater
         }
 
         string normalizedTag = tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? tag : "v" + tag;
-        string setupFileName = $"VRCX.Agent-{normalizedTag}-Setup-win-x64.exe";
+        string primaryFileName = $"VRCXD-{normalizedTag}-Setup-win-x64.exe";
+        string legacyFileName = $"VRCX.Agent-{normalizedTag}-Setup-win-x64.exe";
+        string setupFileName = primaryFileName;
+        string sha = ExtractSha256FromText(htmlBody, primaryFileName);
+        if (string.IsNullOrEmpty(sha))
+        {
+            string legacySha = ExtractSha256FromText(htmlBody, legacyFileName);
+            if (!string.IsNullOrEmpty(legacySha))
+            {
+                setupFileName = legacyFileName;
+                sha = legacySha;
+            }
+        }
         string setupUrl = $"https://github.com/{RepoOwner}/{RepoName}/releases/download/{normalizedTag}/{setupFileName}";
-        string sha = ExtractSha256FromText(htmlBody, setupFileName);
 
         return new AgentReleaseInfo
         {
@@ -448,7 +459,7 @@ public sealed class AgentUpdater
         string expectedSha256 = release.ExpectedSha256.Trim().ToLowerInvariant();
 
         string fileName = string.IsNullOrWhiteSpace(release.SetupFileName)
-            ? $"VRCX.Agent-{release.TagName}-Setup-win-x64.exe"
+            ? $"VRCXD-{release.TagName}-Setup-win-x64.exe"
             : Path.GetFileName(release.SetupFileName);
         if (!fileName.EndsWith("-Setup-win-x64.exe", StringComparison.OrdinalIgnoreCase) ||
             !SafeAssetFileNameRegex.IsMatch(fileName))
@@ -468,7 +479,7 @@ public sealed class AgentUpdater
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, release.SetupDownloadUrl);
-            req.Headers.TryAddWithoutValidation("User-Agent", $"VRCX.Agent/{AgentMetadata.Version}");
+            req.Headers.TryAddWithoutValidation("User-Agent", $"VRCXD/{AgentMetadata.Version}");
 
             using HttpResponseMessage res = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!res.IsSuccessStatusCode)

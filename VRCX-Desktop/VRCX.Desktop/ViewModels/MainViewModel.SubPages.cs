@@ -855,8 +855,30 @@ public sealed partial class MainViewModel
             return;
         }
 
-        FeedLoading = true;
-        IsLoading = true;
+        long sessionEpoch = CurrentSwrSessionEpoch;
+        string swrScope = CurrentSwrScopeKey;
+        bool canUseDefaultFeedCache = !isSearch && !FeedVipOnly && _selectedFeedTypes.Count == 0 &&
+                                      !HasFeedDateFilter && string.IsNullOrEmpty(FeedPagination?.ActiveDateFromIso) &&
+                                      string.IsNullOrEmpty(FeedPagination?.ActiveDateToIso);
+        string feedCacheKey = $"feed_default_{pageSize}";
+        string? hydratedFeedHash = null;
+        if (canUseDefaultFeedCache && !string.IsNullOrEmpty(swrScope) && FeedEntries.Count == 0 &&
+            _swrCache.TryRead<SwrFeedPageSnapshot>(swrScope, feedCacheKey, out var cachedFeed, out string cHash) &&
+            cachedFeed != null && cachedFeed.Rows.Count > 0)
+        {
+            hydratedFeedHash = cHash;
+            foreach (FeedEntryItem row in cachedFeed.Rows) FeedEntries.Add(row);
+            _feedLoadedFromCloud = true;
+            _feedLastLookupWasServerSearch = false;
+            _suppressFeedPageSliceRebuild = true;
+            try { FeedPageIndex = 0; }
+            finally { _suppressFeedPageSliceRebuild = false; }
+            FeedHasMore = cachedFeed.HasMore;
+            RebuildFilteredFeed();
+        }
+
+        FeedLoading = hydratedFeedHash == null;
+        IsLoading = hydratedFeedHash == null;
         try
         {
             if (!isSearch && !HasFeedDateFilter && FeedPagination != null && FeedPagination.DateNavEnabled)
@@ -884,20 +906,39 @@ public sealed partial class MainViewModel
             };
 
             List<FeedEntryItem> raw = await _cloud.FetchCloudFeedPageAsync(_config, req, _lifeCts.Token);
-            if (epoch != Volatile.Read(ref _feedLookupEpoch)) return;
+            if (epoch != Volatile.Read(ref _feedLookupEpoch) || CurrentSwrSessionEpoch != sessionEpoch || !IsCloudAuthenticated) return;
 
             bool hasMore = !isSearch && (raw.Count > pageSize || (pageSize >= 200 && raw.Count >= requestLimit));
-            IEnumerable<FeedEntryItem> finalRows = (!isSearch && raw.Count > pageSize) ? raw.Take(pageSize) : raw;
+            List<FeedEntryItem> finalRows = (!isSearch && raw.Count > pageSize) ? raw.Take(pageSize).ToList() : raw;
 
-            FeedEntries.Clear();
-            foreach (FeedEntryItem row in finalRows) FeedEntries.Add(row);
-            _feedLoadedFromCloud = true;
-            _feedLastLookupWasServerSearch = isSearch;
-            _suppressFeedPageSliceRebuild = true;
-            try { FeedPageIndex = 0; }
-            finally { _suppressFeedPageSliceRebuild = false; }
-            FeedHasMore = hasMore;
-            RebuildFilteredFeed();
+            bool isDefaultUnfilteredResult = !isSearch && !FeedVipOnly && _selectedFeedTypes.Count == 0 &&
+                                             string.IsNullOrEmpty(dateFrom) && string.IsNullOrEmpty(dateTo);
+            bool needReplaceUi = true;
+            if (isDefaultUnfilteredResult && !string.IsNullOrEmpty(swrScope) && IsSwrContextValid(swrScope, sessionEpoch))
+            {
+                var snap = new SwrFeedPageSnapshot { HasMore = hasMore, Rows = finalRows };
+                bool changed = _swrCache.WriteIfChanged(swrScope, feedCacheKey, snap, out string newHash);
+                MarkSwrCacheStatsDirty();
+                if (!changed && hydratedFeedHash != null &&
+                    string.Equals(hydratedFeedHash, newHash, StringComparison.Ordinal) &&
+                    FeedEntries.Count == finalRows.Count)
+                {
+                    needReplaceUi = false;
+                }
+            }
+
+            if (needReplaceUi)
+            {
+                FeedEntries.Clear();
+                foreach (FeedEntryItem row in finalRows) FeedEntries.Add(row);
+                _feedLoadedFromCloud = true;
+                _feedLastLookupWasServerSearch = isSearch;
+                _suppressFeedPageSliceRebuild = true;
+                try { FeedPageIndex = 0; }
+                finally { _suppressFeedPageSliceRebuild = false; }
+                FeedHasMore = hasMore;
+                RebuildFilteredFeed();
+            }
         }
         catch (OperationCanceledException) { /* ignore */ }
         catch (Exception ex) { HandleCloudOrGeneralError(ex); }
@@ -1287,11 +1328,30 @@ public sealed partial class MainViewModel
             return;
         }
         int epoch = Interlocked.Increment(ref _gameLogSessionsEpoch);
-        GameLogSessionsLoading = true;
-        IsLoading = true;
+        long sessionEpoch = CurrentSwrSessionEpoch;
+        string swrScope = CurrentSwrScopeKey;
+        string searchQInit = (GameLogSearchQuery ?? string.Empty).Trim();
+        bool isDefaultSessionQuery = string.IsNullOrEmpty(searchQInit) &&
+                                     string.IsNullOrWhiteSpace(GameLogDateFromApplied) &&
+                                     string.IsNullOrWhiteSpace(GameLogDateToApplied);
+        string? hydratedSessHash = null;
+        if (isDefaultSessionQuery && !string.IsNullOrEmpty(swrScope) && _sessionsRawLocations.Count == 0 &&
+            _swrCache.TryRead<SwrGameLogSessionsSnapshot>(swrScope, "gamelog_sessions_default", out var cachedSess, out string cHash) &&
+            cachedSess != null && cachedSess.Locations.Count > 0)
+        {
+            hydratedSessHash = cHash;
+            _sessionsRawLocations.AddRange(cachedSess.Locations);
+            _sessionsRawEvents.AddRange(cachedSess.Events);
+            _sessionsOldestLocationId = cachedSess.OldestLocationId;
+            EnrichSessionsEventsRelationFlags(_sessionsRawEvents);
+            GameLogSessionsHasMore = cachedSess.HasMore;
+            RebuildGameLogSessionsFromRaw();
+        }
+        GameLogSessionsLoading = hydratedSessHash == null;
+        IsLoading = hydratedSessHash == null;
         try
         {
-            string searchQ = (GameLogSearchQuery ?? string.Empty).Trim();
+            string searchQ = searchQInit;
             bool hasSearch = !string.IsNullOrEmpty(searchQ);
             string fromIso = BuildFeedDateIsoBound(GameLogDateFromApplied, isEndOfDay: false);
             string toIso = BuildFeedDateIsoBound(GameLogDateToApplied, isEndOfDay: true);
@@ -1304,9 +1364,9 @@ public sealed partial class MainViewModel
             int maxBatches = hasDateRange ? 12 : (hasSearch ? 3 : 1);
             int fetchCount = batchBudget + 1;
 
-            _sessionsRawLocations.Clear();
-            _sessionsRawEvents.Clear();
-            _sessionsOldestLocationId = 0;
+            var fetchedLocations = new List<Services.Batch1ImageProcessor.GameLogLocationSegmentRaw>();
+            var fetchedEvents = new List<Services.Batch1ImageProcessor.GameLogSessionRawEvent>();
+            long oldestLocationId = 0;
 
             long cursorBeforeId = 0;
             bool hasMore = false;
@@ -1345,25 +1405,62 @@ public sealed partial class MainViewModel
                 {
                     var events = await FetchEventsForSessionLocationsAsync(relevantLocations, _lifeCts.Token);
                     if (epoch != Volatile.Read(ref _gameLogSessionsEpoch)) return;
-                    _sessionsRawLocations.AddRange(relevantLocations);
-                    _sessionsRawEvents.AddRange(events);
+                    fetchedLocations.AddRange(relevantLocations);
+                    fetchedEvents.AddRange(events);
                 }
 
-                _sessionsOldestLocationId = lastId;
+                oldestLocationId = lastId;
                 hasMore = hasExtraTail && !passedDateFrom && lastId > 0;
-                EnrichSessionsEventsRelationFlags(_sessionsRawEvents);
-                GameLogSessionsHasMore = hasMore;
-                RebuildGameLogSessionsFromRaw();
 
-                if (GameLogSessions.Count > 0 || !hasMore || lastId <= 0 || lastId == cursorBeforeId)
+                bool matchedAlready = !hasSearch && fetchedLocations.Count > 0;
+                if (matchedAlready || !hasMore || lastId <= 0 || lastId == cursorBeforeId)
                 {
                     break;
+                }
+                if (hasSearch && fetchedLocations.Count > 0)
+                {
+                    _sessionsRawLocations.Clear();
+                    _sessionsRawLocations.AddRange(fetchedLocations);
+                    _sessionsRawEvents.Clear();
+                    _sessionsRawEvents.AddRange(fetchedEvents);
+                    _sessionsOldestLocationId = oldestLocationId;
+                    EnrichSessionsEventsRelationFlags(_sessionsRawEvents);
+                    GameLogSessionsHasMore = hasMore;
+                    RebuildGameLogSessionsFromRaw();
+                    if (GameLogSessions.Count > 0) break;
                 }
                 cursorBeforeId = lastId;
             }
 
-            if (_sessionsRawLocations.Count == 0)
+            bool needReplaceSessionsUi = true;
+            if (CurrentSwrSessionEpoch != sessionEpoch || !IsCloudAuthenticated) return;
+            if (isDefaultSessionQuery && !string.IsNullOrEmpty(swrScope) && IsSwrContextValid(swrScope, sessionEpoch))
             {
+                var sessSnap = new SwrGameLogSessionsSnapshot
+                {
+                    HasMore = hasMore,
+                    OldestLocationId = oldestLocationId,
+                    Locations = fetchedLocations,
+                    Events = fetchedEvents
+                };
+                bool changed = _swrCache.WriteIfChanged(swrScope, "gamelog_sessions_default", sessSnap, out string newHash);
+                MarkSwrCacheStatsDirty();
+                if (!changed && hydratedSessHash != null &&
+                    string.Equals(hydratedSessHash, newHash, StringComparison.Ordinal) &&
+                    _sessionsRawLocations.Count == fetchedLocations.Count)
+                {
+                    needReplaceSessionsUi = false;
+                }
+            }
+
+            if (needReplaceSessionsUi)
+            {
+                _sessionsRawLocations.Clear();
+                _sessionsRawLocations.AddRange(fetchedLocations);
+                _sessionsRawEvents.Clear();
+                _sessionsRawEvents.AddRange(fetchedEvents);
+                _sessionsOldestLocationId = oldestLocationId;
+                EnrichSessionsEventsRelationFlags(_sessionsRawEvents);
                 GameLogSessionsHasMore = hasMore;
                 RebuildGameLogSessionsFromRaw();
             }
@@ -1505,8 +1602,30 @@ public sealed partial class MainViewModel
             return;
         }
 
-        GameLogLoading = true;
-        IsLoading = true;
+        long sessionEpoch = CurrentSwrSessionEpoch;
+        string swrScope = CurrentSwrScopeKey;
+        bool canUseDefaultGlCache = !isSearch && !GameLogVipOnly && _selectedGameLogTypes.Count == 0 &&
+                                    string.IsNullOrEmpty(GameLogPagination?.ActiveDateFromIso) &&
+                                    string.IsNullOrEmpty(GameLogPagination?.ActiveDateToIso);
+        string glCacheKey = $"gamelog_default_{pageSize}";
+        string? hydratedGlHash = null;
+        if (canUseDefaultGlCache && !string.IsNullOrEmpty(swrScope) && GameLogEntries.Count == 0 &&
+            _swrCache.TryRead<SwrGameLogTableSnapshot>(swrScope, glCacheKey, out var cachedGl, out string cHash) &&
+            cachedGl != null && cachedGl.Rows.Count > 0)
+        {
+            hydratedGlHash = cHash;
+            EnrichGameLogRowRelationFlags(cachedGl.Rows);
+            foreach (GameLogRowItem row in cachedGl.Rows) GameLogEntries.Add(row);
+            _gameLogLastLookupWasServerSearch = false;
+            _suppressGameLogPageSliceRebuild = true;
+            try { GameLogPageIndex = 0; }
+            finally { _suppressGameLogPageSliceRebuild = false; }
+            GameLogHasMore = cachedGl.HasMore;
+            RebuildFilteredGameLogTable();
+        }
+
+        GameLogLoading = hydratedGlHash == null;
+        IsLoading = hydratedGlHash == null;
         try
         {
             if (!isSearch && GameLogPagination != null && GameLogPagination.DateNavEnabled)
@@ -1529,20 +1648,39 @@ public sealed partial class MainViewModel
                 DateFrom = dateFrom,
                 DateTo = dateTo
             }, _lifeCts.Token);
-            if (epoch != Volatile.Read(ref _gameLogLookupEpoch)) return;
+            if (epoch != Volatile.Read(ref _gameLogLookupEpoch) || CurrentSwrSessionEpoch != sessionEpoch || !IsCloudAuthenticated) return;
 
             bool hasMore = !isSearch && (raw.Count > pageSize || (pageSize >= 200 && raw.Count >= requestLimit));
             List<GameLogRowItem> finalRows = (!isSearch && raw.Count > pageSize) ? raw.Take(pageSize).ToList() : raw;
             EnrichGameLogRowRelationFlags(finalRows);
 
-            GameLogEntries.Clear();
-            foreach (GameLogRowItem row in finalRows) GameLogEntries.Add(row);
-            _gameLogLastLookupWasServerSearch = isSearch;
-            _suppressGameLogPageSliceRebuild = true;
-            try { GameLogPageIndex = 0; }
-            finally { _suppressGameLogPageSliceRebuild = false; }
-            GameLogHasMore = hasMore;
-            RebuildFilteredGameLogTable();
+            bool isDefaultUnfilteredGl = !isSearch && !GameLogVipOnly && _selectedGameLogTypes.Count == 0 &&
+                                         string.IsNullOrEmpty(dateFrom) && string.IsNullOrEmpty(dateTo);
+            bool needReplaceGlUi = true;
+            if (isDefaultUnfilteredGl && !string.IsNullOrEmpty(swrScope) && IsSwrContextValid(swrScope, sessionEpoch))
+            {
+                var glSnap = new SwrGameLogTableSnapshot { HasMore = hasMore, Rows = finalRows };
+                bool changed = _swrCache.WriteIfChanged(swrScope, glCacheKey, glSnap, out string newHash);
+                MarkSwrCacheStatsDirty();
+                if (!changed && hydratedGlHash != null &&
+                    string.Equals(hydratedGlHash, newHash, StringComparison.Ordinal) &&
+                    GameLogEntries.Count == finalRows.Count)
+                {
+                    needReplaceGlUi = false;
+                }
+            }
+
+            if (needReplaceGlUi)
+            {
+                GameLogEntries.Clear();
+                foreach (GameLogRowItem row in finalRows) GameLogEntries.Add(row);
+                _gameLogLastLookupWasServerSearch = isSearch;
+                _suppressGameLogPageSliceRebuild = true;
+                try { GameLogPageIndex = 0; }
+                finally { _suppressGameLogPageSliceRebuild = false; }
+                GameLogHasMore = hasMore;
+                RebuildFilteredGameLogTable();
+            }
         }
         catch (OperationCanceledException) { /* ignore */ }
         catch (Exception ex) { HandleCloudOrGeneralError(ex); }
@@ -1873,6 +2011,11 @@ public sealed partial class MainViewModel
             RebuildFriendSidebarGroups();
             RebuildLocationFriends();
             RebuildFavoritesSplitView();
+            if (removed > 0)
+            {
+                InvalidateSwrCacheKey("favorites_online");
+                InvalidateSwrCacheKey("friends_full");
+            }
             GlobalStatusMessage = failed > 0
                 ? $"已取消收藏 {removed} 个项目，{failed} 个同步失败"
                 : $"已取消收藏 {removed} 个项目";
@@ -1917,6 +2060,8 @@ public sealed partial class MainViewModel
                     _friendFavoriteIds.TryRemove(item.TargetId, out _);
                     _friendFavoriteGroups.TryRemove(item.TargetId, out _);
                 }
+                InvalidateSwrCacheKey("favorites_online");
+                if (item.IsFriend) InvalidateSwrCacheKey("friends_full");
             }
             ApplyLocalAndRemoteFavoriteFlags(AllFriends);
             RebuildFriendSidebarGroups();
@@ -2509,15 +2654,16 @@ public sealed partial class MainViewModel
 
     // --- 14. OSC Chat Translator implemented in MainViewModel.ChatTranslator.cs ---
 
-    // --- 15. Settings (1:1 Web Settings.vue Official 8 Tabs) ---
+    // --- 15. Settings (1:1 Web Settings.vue Official 9 Cloud Tabs: system/security/desktop_migration/storage/interface/social/notifications/integrations/advanced) ---
     [ObservableProperty] private string _activeSettingsTab = "system";
     public bool IsSettingsSystemTab => string.Equals(ActiveSettingsTab, "system", StringComparison.OrdinalIgnoreCase);
-    public bool IsSettingsInterfaceTab => string.Equals(ActiveSettingsTab, "interface", StringComparison.OrdinalIgnoreCase) || string.Equals(ActiveSettingsTab, "appearance", StringComparison.OrdinalIgnoreCase);
+    public bool IsSettingsSecurityTab => string.Equals(ActiveSettingsTab, "security", StringComparison.OrdinalIgnoreCase);
+    public bool IsSettingsDesktopMigrationTab => string.Equals(ActiveSettingsTab, "desktop_migration", StringComparison.OrdinalIgnoreCase);
     public bool IsSettingsStorageTab => string.Equals(ActiveSettingsTab, "storage", StringComparison.OrdinalIgnoreCase) || string.Equals(ActiveSettingsTab, "cloud", StringComparison.OrdinalIgnoreCase);
+    public bool IsSettingsInterfaceTab => string.Equals(ActiveSettingsTab, "interface", StringComparison.OrdinalIgnoreCase) || string.Equals(ActiveSettingsTab, "appearance", StringComparison.OrdinalIgnoreCase);
     public bool IsSettingsSocialTab => string.Equals(ActiveSettingsTab, "social", StringComparison.OrdinalIgnoreCase);
     public bool IsSettingsNotificationsTab => string.Equals(ActiveSettingsTab, "notifications", StringComparison.OrdinalIgnoreCase);
     public bool IsSettingsIntegrationsTab => string.Equals(ActiveSettingsTab, "integrations", StringComparison.OrdinalIgnoreCase) || string.Equals(ActiveSettingsTab, "native", StringComparison.OrdinalIgnoreCase);
-    public bool IsSettingsMediaTab => string.Equals(ActiveSettingsTab, "media", StringComparison.OrdinalIgnoreCase);
     public bool IsSettingsAdvancedTab => string.Equals(ActiveSettingsTab, "advanced", StringComparison.OrdinalIgnoreCase);
 
     // --- Property Change Hooks ---
@@ -2846,14 +2992,22 @@ public sealed partial class MainViewModel
 
     partial void OnActiveSettingsTabChanged(string value)
     {
+        if (string.Equals(value, "media", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, "vr", StringComparison.OrdinalIgnoreCase))
+        {
+            ActiveSettingsTab = "system";
+            return;
+        }
         OnPropertyChanged(nameof(IsSettingsSystemTab));
-        OnPropertyChanged(nameof(IsSettingsInterfaceTab));
+        OnPropertyChanged(nameof(IsSettingsSecurityTab));
+        OnPropertyChanged(nameof(IsSettingsDesktopMigrationTab));
         OnPropertyChanged(nameof(IsSettingsStorageTab));
+        OnPropertyChanged(nameof(IsSettingsInterfaceTab));
         OnPropertyChanged(nameof(IsSettingsSocialTab));
         OnPropertyChanged(nameof(IsSettingsNotificationsTab));
         OnPropertyChanged(nameof(IsSettingsIntegrationsTab));
-        OnPropertyChanged(nameof(IsSettingsMediaTab));
         OnPropertyChanged(nameof(IsSettingsAdvancedTab));
+        OnCloudSettingsTabActivated(value);
     }
 
     // --- Derived View Builders ---
@@ -3721,6 +3875,7 @@ public sealed partial class MainViewModel
             }
             RebuildFriendSidebarGroups();
             RebuildFilteredFriendTable();
+            if (removed > 0) InvalidateSwrCacheKey("friends_full");
             GlobalStatusMessage = $"已完成批量处理：成功移出 {removed}/{targets.Count} 位好友";
         });
     }
@@ -3734,6 +3889,7 @@ public sealed partial class MainViewModel
             await _cloud.HideNotificationAsync(_config, notif.Id, _lifeCts.Token);
             Notifications.Remove(notif);
             RebuildFilteredNotifications();
+            InvalidateSwrCacheKey("notifications");
             GlobalStatusMessage = "通知已隐藏";
         }
         catch (OperationCanceledException) { /* ignore */ }
@@ -3751,6 +3907,7 @@ public sealed partial class MainViewModel
             {
                 ModerationEntries.Remove(row);
                 RebuildFilteredModeration();
+                InvalidateSwrCacheKey("moderation");
                 GlobalStatusMessage = $"已撤销对 {row.TargetDisplayName} 的 {row.TypeLabelZh}";
             }
             else
@@ -3786,6 +3943,7 @@ public sealed partial class MainViewModel
                 }
             }
             RebuildFilteredModeration();
+            if (done > 0) InvalidateSwrCacheKey("moderation");
             GlobalStatusMessage = $"已批量撤销 {done}/{targets.Count} 条记录";
         });
     }
@@ -4230,6 +4388,9 @@ public sealed partial class MainViewModel
                 RebuildGameLogSessionsFromRaw();
             }
             RebuildFilteredGameLog();
+            Interlocked.Increment(ref _gameLogLookupEpoch);
+            Interlocked.Increment(ref _gameLogSessionsEpoch);
+            InvalidateSwrCachePrefix("gamelog_");
             GlobalStatusMessage = "已从云端删除该条游戏日志";
         });
     }
@@ -4248,6 +4409,7 @@ public sealed partial class MainViewModel
             }
             FriendLogEntries.Remove(row);
             RebuildFilteredFriendLog();
+            InvalidateSwrCacheKey("friend_log");
             GlobalStatusMessage = "已从云端删除该条好友日志";
         });
     }
@@ -4264,6 +4426,7 @@ public sealed partial class MainViewModel
                 AllFriends.Remove(friend);
                 RebuildFriendSidebarGroups();
                 RebuildFilteredFriendTable();
+                InvalidateSwrCacheKey("friends_full");
                 GlobalStatusMessage = $"已解除好友：{friend.DisplayName}";
             }
             else
@@ -4288,6 +4451,7 @@ public sealed partial class MainViewModel
             ModerationEntries.Insert(0, created);
             BlacklistAddUserId = string.Empty;
             RebuildFilteredModeration();
+            InvalidateSwrCacheKey("moderation");
             GlobalStatusMessage = $"已屏蔽用户：{created.TargetDisplayName}";
         }
         catch (OperationCanceledException) { /* ignore */ }
@@ -4315,6 +4479,7 @@ public sealed partial class MainViewModel
                 }
             }
             RebuildFilteredModeration();
+            InvalidateSwrCacheKey("moderation");
             GlobalStatusMessage = $"已解除 {cleared}/{blocks.Count} 位用户的屏蔽";
         });
     }

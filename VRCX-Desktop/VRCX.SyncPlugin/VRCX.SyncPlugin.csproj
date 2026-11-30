@@ -9,8 +9,8 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>VRCX.SyncPlugin</AssemblyName>
     <RootNamespace>VRCX.SyncPlugin</RootNamespace>
-    <Product>VRCX Cloud Sync Plugin</Product>
-    <Description>Ultra-lightweight background parallel sync plugin for VRCX Cloud Desktop (zero WebView2 / zero browser runtime)</Description>
+    <Product>云VRCXD 后台同步插件</Product>
+    <Description>Ultra-lightweight background parallel sync plugin for 云VRCXD (zero WebView2 / zero browser runtime)</Description>
     <Version>1.0.4</Version>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>

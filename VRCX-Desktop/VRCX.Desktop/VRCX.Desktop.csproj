@@ -8,8 +8,8 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>VRCX.Desktop</AssemblyName>
     <RootNamespace>VRCX.Desktop</RootNamespace>
-    <Product>VRCX Cloud Desktop</Product>
-    <Description>100% Pure Native Windows Desktop Application for VRCX-Worker (Avalonia UI Direct2D/Skia, zero WebView2/browser engine) with built-in background sync plugin</Description>
+    <Product>云VRCXD</Product>
+    <Description>100% Pure Native Windows Desktop Application 云VRCXD for VRCX-Worker (Avalonia UI Direct2D/Skia, zero WebView2/browser engine) with built-in background sync plugin</Description>
     <Version>1.0.4</Version>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
@@ -53,6 +53,7 @@
 
   <ItemGroup>
     <AvaloniaResource Include="..\..\images\VRCX.ico" Link="Assets\VRCX.ico" />
+    <AvaloniaResource Include="Assets\AppIcon.png" />
     <AvaloniaResource Include="Assets\Fonts\*.otf" />
     <Content Include="..\..\images\VRCX.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

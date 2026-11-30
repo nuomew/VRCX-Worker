@@ -37,6 +37,7 @@ public sealed partial class ConnectionDialog : Window
         _existing = vm.ConfigStore.LoadConfig();
         _selectedAuthMode = _existing.EffectiveCloudAuthMode;
         Icon = App.LoadTrayWindowIcon();
+        Views.Controls.DialogWindowHelper.AttachGlobalBrightnessOverlay(this);
 
         WindowsDwmHelper.AttachSquareChrome(
             this,

@@ -16,7 +16,7 @@
 
     <!-- 1:1 Web Typography: Inter + Noto Sans SC everywhere (Window, Dialogs, Flyouts, ContextMenus, ToolTips) -->
     <Style Selector="Window">
-      <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
+      <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
       <Setter Property="FontSize" Value="13.5" />
       <Setter Property="Background" Value="{DynamicResource AppBgBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
@@ -47,17 +47,129 @@
       </Setter>
     </Style>
     <Style Selector="FlyoutPresenter">
-      <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
+      <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
       <Setter Property="Background" Value="{DynamicResource CardBgBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
       <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="8" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="LayoutRoot"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  ClipToBounds="True">
+            <Grid>
+              <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+                            VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
+                <ContentPresenter Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                  Margin="{TemplateBinding Padding}"
+                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+              </ScrollViewer>
+              <Border x:Name="FlyoutThemeDimOverlay"
+                      IsHitTestVisible="False"
+                      CornerRadius="{TemplateBinding CornerRadius}"
+                      Background="{DynamicResource ThemeDimOverlayBrush}" />
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="MenuFlyoutPresenter">
+      <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
+      <Setter Property="Background" Value="{DynamicResource CardBgBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="4" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="LayoutRoot"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  ClipToBounds="True">
+            <Grid>
+              <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <ItemsPresenter Name="PART_ItemsPresenter"
+                                ItemsPanel="{TemplateBinding ItemsPanel}"
+                                Margin="{TemplateBinding Padding}"
+                                KeyboardNavigation.TabNavigation="Continue" />
+              </ScrollViewer>
+              <Border x:Name="MenuFlyoutThemeDimOverlay"
+                      IsHitTestVisible="False"
+                      CornerRadius="{TemplateBinding CornerRadius}"
+                      Background="{DynamicResource ThemeDimOverlayBrush}" />
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter>
     </Style>
     <Style Selector="ContextMenu">
-      <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
+      <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
+      <Setter Property="Background" Value="{DynamicResource CardBgBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="4" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  ClipToBounds="True">
+            <Grid>
+              <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <ItemsPresenter Name="PART_ItemsPresenter"
+                                ItemsPanel="{TemplateBinding ItemsPanel}"
+                                Margin="{TemplateBinding Padding}"
+                                KeyboardNavigation.TabNavigation="Continue" />
+              </ScrollViewer>
+              <Border x:Name="ContextMenuThemeDimOverlay"
+                      IsHitTestVisible="False"
+                      CornerRadius="{TemplateBinding CornerRadius}"
+                      Background="{DynamicResource ThemeDimOverlayBrush}" />
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter>
     </Style>
     <Style Selector="ToolTip">
-      <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
+      <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
+      <Setter Property="Background" Value="{DynamicResource CardBgBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="8,5" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  ClipToBounds="True">
+            <Grid>
+              <ContentPresenter Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                Margin="{TemplateBinding Padding}" />
+              <Border x:Name="ToolTipThemeDimOverlay"
+                      IsHitTestVisible="False"
+                      CornerRadius="{TemplateBinding CornerRadius}"
+                      Background="{DynamicResource ThemeDimOverlayBrush}" />
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter>
     </Style>
 
     <!-- Custom Frameless Window Titlebar Caption Buttons -->
@@ -219,7 +331,7 @@
     </Style>
     <Style Selector="Button.arc-icon-btn.active">
       <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
-      <Setter Property="Foreground" Value="White" />
+      <Setter Property="Foreground" Value="{DynamicResource AccentFgBrush}" />
     </Style>
 
     <!-- Refined Shadcn Outline / Ghost / Primary Buttons -->
@@ -530,7 +642,7 @@
       <Setter Property="FontSize" Value="12.5" />
     </Style>
 
-    <!-- Refined Shadcn ComboBox -->
+    <!-- Refined Shadcn ComboBox (with Global ThemeDimOverlayBrush inside PopupBorder so dropdowns match software brightness) -->
     <Style Selector="ComboBox">
       <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
@@ -540,6 +652,77 @@
       <Setter Property="Padding" Value="10,5" />
       <Setter Property="MinHeight" Value="32" />
       <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Grid ColumnDefinitions="*,30">
+            <Border x:Name="Background"
+                    Grid.Column="0"
+                    Grid.ColumnSpan="2"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="{TemplateBinding CornerRadius}"
+                    MinWidth="{DynamicResource ComboBoxThemeMinWidth}" />
+            <ContentControl x:Name="ContentPresenter"
+                            Grid.Column="0"
+                            Content="{TemplateBinding SelectionBoxItem}"
+                            ContentTemplate="{TemplateBinding ItemTemplate}"
+                            Margin="{TemplateBinding Padding}"
+                            HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+            <TextBlock x:Name="PlaceholderTextBlock"
+                       Grid.Column="0"
+                       HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                       VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                       Margin="{TemplateBinding Padding}"
+                       Text="{TemplateBinding PlaceholderText}"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       IsVisible="{TemplateBinding SelectionBoxItem, Converter={x:Static ObjectConverters.IsNull}}" />
+            <PathIcon x:Name="DropDownGlyph"
+                      Grid.Column="1"
+                      UseLayoutRounding="False"
+                      IsHitTestVisible="False"
+                      Height="10"
+                      Width="10"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center"
+                      Foreground="{DynamicResource TextMutedBrush}"
+                      Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+            <Popup Name="PART_Popup"
+                   WindowManagerAddShadowHint="False"
+                   IsOpen="{TemplateBinding IsDropDownOpen, Mode=TwoWay}"
+                   MinWidth="{Binding Bounds.Width, RelativeSource={RelativeSource TemplatedParent}}"
+                   MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                   PlacementTarget="Background"
+                   IsLightDismissEnabled="True"
+                   InheritsTransform="True">
+              <Border x:Name="PopupBorder"
+                      Background="{DynamicResource CardBgBrush}"
+                      BorderBrush="{DynamicResource AppBorderBrush}"
+                      BorderThickness="1"
+                      CornerRadius="8"
+                      ClipToBounds="True"
+                      HorizontalAlignment="Stretch">
+                <Grid>
+                  <ScrollViewer HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                IsDeferredScrollingEnabled="{TemplateBinding (ScrollViewer.IsDeferredScrollingEnabled)}">
+                    <ItemsPresenter Name="PART_ItemsPresenter"
+                                    Margin="3"
+                                    ItemsPanel="{TemplateBinding ItemsPanel}" />
+                  </ScrollViewer>
+                  <Border x:Name="ComboPopupThemeDimOverlay"
+                          IsHitTestVisible="False"
+                          CornerRadius="8"
+                          Background="{DynamicResource ThemeDimOverlayBrush}" />
+                </Grid>
+              </Border>
+            </Popup>
+          </Grid>
+        </ControlTemplate>
+      </Setter>
     </Style>
 
     <!-- Compact Modern Shadcn ToggleSwitch (replaces bulky default WinUI pill) -->
@@ -627,16 +810,84 @@
       <Setter Property="Opacity" Value="0.88" />
     </Style>
 
-    <!-- Azure Archive Slanted Navigation Tab -->
+    <!-- Azure Archive Slanted Brand & Navigation Tabs (Internal SkewChrome with 4px horizontal buffer: ZERO corner clipping, crisp non-skewed text, preserved on :pressed) -->
+    <Style Selector="Button.archive-brand-btn">
+      <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AccentFgBrush}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="Padding" Value="16,5" />
+      <Setter Property="ClipToBounds" Value="False" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Grid ClipToBounds="False" Background="Transparent">
+            <Border x:Name="PART_SkewChrome"
+                    Margin="4,1"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="{TemplateBinding CornerRadius}">
+              <Border.RenderTransform>
+                <SkewTransform AngleX="-12" />
+              </Border.RenderTransform>
+            </Border>
+            <ContentPresenter x:Name="PART_ContentPresenter"
+                              Margin="{TemplateBinding Padding}"
+                              Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              Foreground="{TemplateBinding Foreground}"
+                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+          </Grid>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.archive-brand-btn:pointerover /template/ Border#PART_SkewChrome">
+      <Setter Property="Opacity" Value="0.92" />
+    </Style>
+
     <Style Selector="Button.archive-tab">
       <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="MinHeight" Value="29" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="Padding" Value="13,5" />
+      <Setter Property="ClipToBounds" Value="False" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Grid ClipToBounds="False" Background="Transparent">
+            <Border x:Name="PART_SkewChrome"
+                    Margin="4,1"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="{TemplateBinding CornerRadius}">
+              <Border.RenderTransform>
+                <SkewTransform AngleX="-12" />
+              </Border.RenderTransform>
+            </Border>
+            <ContentPresenter x:Name="PART_ContentPresenter"
+                              Margin="{TemplateBinding Padding}"
+                              Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              Foreground="{TemplateBinding Foreground}"
+                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+          </Grid>
+        </ControlTemplate>
+      </Setter>
     </Style>
-    <Style Selector="Button.archive-tab:pointerover /template/ ContentPresenter">
+    <Style Selector="Button.archive-tab:pointerover /template/ Border#PART_SkewChrome">
       <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
     </Style>
     <Style Selector="Button.archive-tab.active">
@@ -644,13 +895,23 @@
       <Setter Property="Foreground" Value="{DynamicResource AccentFgBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
     </Style>
+    <Style Selector="Button.archive-tab.active PathIcon">
+      <Setter Property="Foreground" Value="{DynamicResource AccentFgBrush}" />
+    </Style>
+    <Style Selector="Button.archive-tab.active TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource AccentFgBrush}" />
+    </Style>
+    <Style Selector="Button.archive-tab.active:pointerover /template/ Border#PART_SkewChrome">
+      <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="Opacity" Value="0.92" />
+    </Style>
 
-    <!-- Eliminate FluentTheme default Button:pressed scale(0.98) micro-shift on left-aligned nav/menu/toolbar buttons -->
-    <Style Selector="Button.nav-btn:pressed, Button.nav-sub-btn:pressed, Button.nav-icon-btn:pressed, Button.lb-icon-btn:pressed, Button.lb-salon-pill:pressed, Button.arc-icon-btn:pressed, Button.arc-friends-pill:pressed, Button.archive-tab:pressed, Button.ghost-btn:pressed, Button.pill-btn:pressed, Button.friend-row-btn:pressed">
+    <!-- Eliminate FluentTheme default Button:pressed scale(0.98) micro-shift on nav/menu/toolbar buttons (Skew lives on internal PART_SkewChrome so it is NEVER flattened on :pressed) -->
+    <Style Selector="Button.nav-btn:pressed, Button.nav-sub-btn:pressed, Button.nav-icon-btn:pressed, Button.lb-icon-btn:pressed, Button.lb-salon-pill:pressed, Button.arc-icon-btn:pressed, Button.arc-friends-pill:pressed, Button.archive-tab:pressed, Button.archive-brand-btn:pressed, Button.ghost-btn:pressed, Button.pill-btn:pressed, Button.friend-row-btn:pressed">
       <Setter Property="RenderTransform" Value="none" />
     </Style>
 
-    <!-- 1:1 Web Archive Tactical Friends Toggle Pill (Sunny Gold when active; outline control when hidden) -->
+    <!-- 1:1 Web Archive Tactical Friends Toggle Pill (Sunny Gold when active; internal SkewChrome prevents corner clipping) -->
     <Style Selector="Button.arc-friends-pill">
       <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
@@ -659,11 +920,36 @@
       <Setter Property="CornerRadius" Value="4" />
       <Setter Property="Height" Value="32" />
       <Setter Property="MinHeight" Value="32" />
-      <Setter Property="Padding" Value="11,0" />
+      <Setter Property="Padding" Value="14,0" />
+      <Setter Property="ClipToBounds" Value="False" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
       <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Grid ClipToBounds="False" Background="Transparent">
+            <Border x:Name="PART_SkewChrome"
+                    Margin="4,1"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="{TemplateBinding CornerRadius}">
+              <Border.RenderTransform>
+                <SkewTransform AngleX="-12" />
+              </Border.RenderTransform>
+            </Border>
+            <ContentPresenter x:Name="PART_ContentPresenter"
+                              Margin="{TemplateBinding Padding}"
+                              Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              Foreground="{TemplateBinding Foreground}"
+                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+          </Grid>
+        </ControlTemplate>
+      </Setter>
     </Style>
-    <Style Selector="Button.arc-friends-pill:pointerover /template/ ContentPresenter">
+    <Style Selector="Button.arc-friends-pill:pointerover /template/ Border#PART_SkewChrome">
       <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
     </Style>
@@ -672,9 +958,15 @@
       <Setter Property="Foreground" Value="#142238" />
       <Setter Property="BorderBrush" Value="{DynamicResource GoldAccentBrush}" />
     </Style>
-    <Style Selector="Button.arc-friends-pill.active:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource GoldAccentBrush}" />
+    <Style Selector="Button.arc-friends-pill.active PathIcon">
       <Setter Property="Foreground" Value="#142238" />
+    </Style>
+    <Style Selector="Button.arc-friends-pill.active TextBlock">
+      <Setter Property="Foreground" Value="#142238" />
+    </Style>
+    <Style Selector="Button.arc-friends-pill.active:pointerover /template/ Border#PART_SkewChrome">
+      <Setter Property="Background" Value="{DynamicResource GoldAccentBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource GoldAccentBrush}" />
       <Setter Property="Opacity" Value="0.92" />
     </Style>
 
@@ -691,6 +983,9 @@
       <Setter Property="VerticalContentAlignment" Value="Center" />
       <Setter Property="Cursor" Value="Hand" />
     </Style>
+    <Style Selector="Button.lb-salon-pill PathIcon.lb-salon-star">
+      <Setter Property="Foreground" Value="{DynamicResource GoldAccentBrush}" />
+    </Style>
     <Style Selector="Button.lb-salon-pill:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
     </Style>
@@ -698,6 +993,9 @@
       <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource AccentFgBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    </Style>
+    <Style Selector="Button.lb-salon-pill.active PathIcon.lb-salon-star">
+      <Setter Property="Foreground" Value="{DynamicResource AccentFgBrush}" />
     </Style>
     <Style Selector="Button.lb-salon-pill.active:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource AccentBrush}" />

@@ -38,12 +38,12 @@ public static class AgentStrings
 
     public static string UiFontFamily => IsChinese ? "Microsoft YaHei UI" : "Segoe UI";
 
-    public static string AppTitle => IsChinese ? "VRCX 云端伴侣" : "VRCX Cloud Agent";
+    public static string AppTitle => "VRCXD";
 
     // SyncSettingsForm
     public static string SettingsWindowTitle => IsChinese
-        ? "VRCX 云端伴侣 — 同步与代理设置"
-        : "VRCX Cloud Agent — Sync & Proxy Settings";
+        ? "VRCXD — 同步与代理设置"
+        : "VRCXD — Sync & Proxy Settings";
 
     public static string CloudUrlLabel => IsChinese
         ? "云端连接地址："
@@ -220,8 +220,8 @@ public static class AgentStrings
         : "Single-click the tray icon to open settings, or double-click to open the Cloud Web UI.";
 
     public static string BalloonAlreadyRunning => IsChinese
-        ? "VRCX 云端伴侣已在后台托盘运行，已为您打开设置窗口。"
-        : "VRCX Cloud Agent is already running in the system tray.";
+        ? "VRCXD 已在后台托盘运行，已为您打开设置窗口。"
+        : "VRCXD is already running in the system tray.";
 
     public static string FormatBalloonConnected(string deviceName, string netMode, int intervalSeconds, string nextLocal) => IsChinese
         ? $"已连接 · {deviceName} · {netMode} · 每 {intervalSeconds} 秒同步，下次 {nextLocal}。"
@@ -284,8 +284,8 @@ public static class AgentStrings
         : $"Status: {syncText}{nextPart} · {netTag} · {vrc}{queuePart}";
 
     public static string FormatTrayTooltip(string syncText, string netTag, string vrc) => IsChinese
-        ? $"VRCX 云端伴侣 · {syncText}/{netTag} · {vrc}"
-        : $"VRCX Agent · {syncText}/{netTag} · {vrc}";
+        ? $"VRCXD · {syncText}/{netTag} · {vrc}"
+        : $"VRCXD · {syncText}/{netTag} · {vrc}";
 
     // Online updater strings
     public static string AutoCheckUpdatesCheckbox => IsChinese
@@ -349,8 +349,8 @@ public static class AgentStrings
         : $"Update check failed: {reason}";
 
     public static string UpdateDialogTitle => IsChinese
-        ? "VRCX 云端伴侣 — 在线更新"
-        : "VRCX Cloud Agent — Online Update";
+        ? "VRCXD — 在线更新"
+        : "VRCXD — Online Update";
 
     public static string FormatUpdateDialogHeader(string currentVersion, string latestTag) => IsChinese
         ? $"发现新版本 {latestTag}，当前版本 v{currentVersion}"
@@ -423,8 +423,8 @@ public static class AgentStrings
         : "VRCX Database (*.sqlite3)|*.sqlite3";
 
     public static string ExportDialogTitle => IsChinese
-        ? "VRCX 云端伴侣 — 导出数据"
-        : "VRCX Cloud Agent — Export Data";
+        ? "VRCXD — 导出数据"
+        : "VRCXD — Export Data";
 
     public static string ExportDialogHeader => IsChinese
         ? "正在一键导出原版桌面 VRCX 兼容数据库（VRCX.sqlite3）"

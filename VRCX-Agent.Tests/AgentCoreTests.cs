@@ -378,7 +378,7 @@ public sealed class AgentCoreTests
             AgentStrings.LanguageOverride = "zh-CN";
             Assert.True(AgentStrings.IsChinese);
             Assert.Equal("Microsoft YaHei UI", AgentStrings.UiFontFamily);
-            Assert.Equal("VRCX 云端伴侣", AgentStrings.AppTitle);
+            Assert.Equal("VRCXD", AgentStrings.AppTitle);
             Assert.Contains("同步与代理设置", AgentStrings.SettingsWindowTitle);
             Assert.Contains("开机自动后台运行", AgentStrings.AutoStartCheckbox);
             Assert.DoesNotContain("&", AgentStrings.NetworkGroupTitle);
@@ -390,7 +390,7 @@ public sealed class AgentCoreTests
             AgentStrings.LanguageOverride = "en-US";
             Assert.False(AgentStrings.IsChinese);
             Assert.Equal("Segoe UI", AgentStrings.UiFontFamily);
-            Assert.Equal("VRCX Cloud Agent", AgentStrings.AppTitle);
+            Assert.Equal("VRCXD", AgentStrings.AppTitle);
             // WinForms control labels must escape '&' as '&&' so no mnemonic underscore is rendered
             Assert.Contains("&&", AgentStrings.NetworkGroupTitle);
             Assert.Contains("&&", AgentStrings.SettingsDefaultHint);
@@ -3708,6 +3708,71 @@ INSERT INTO {acctPrefix}_friend_log_history (created_at, type, user_id, display_
         {
             AgentStrings.LanguageOverride = prevLang;
         }
+    }
+
+    [Fact]
+    public async Task VrcxdRename_ResolvesVersionFromRenamedAssembly_AndWebFallbackPrefersVrcxdAssetWithLegacyCompat()
+    {
+        // 1. Assembly version resolution must work under renamed `VRCXD` assembly (prevents infinite auto-update loop)
+        Assert.Equal("1.14.8", AgentMetadata.Version);
+        Assert.Equal("1.15.9", AgentMetadata.ResolveVersionFromAssembly("VRCXD", "1.15.9+deadbeef"));
+        Assert.Equal("1.14.9", AgentMetadata.ResolveVersionFromAssembly("VRCX.Agent", "1.14.9+cafebabe"));
+        Assert.Equal(AgentMetadata.FallbackVersion, AgentMetadata.ResolveVersionFromAssembly("VRCX-Agent.Tests", "1.0.0"));
+
+        // 2. Web redirect fallback when GitHub API returns 403 rate limit prefers `VRCXD-<tag>-Setup-win-x64.exe`
+        string newSha = new string('d', 64);
+        string legacySha = new string('e', 64);
+        string? observedUserAgent = null;
+
+        using var httpNew = new HttpClient(new StubHttpHandler(req =>
+        {
+            observedUserAgent ??= req.Headers.UserAgent.ToString();
+            if (req.RequestUri!.AbsoluteUri == AgentUpdater.LatestApiUrl)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+            }
+            var webRes = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                RequestMessage = new HttpRequestMessage(HttpMethod.Get, "https://github.com/nuomew/VRCX-Worker/releases/tag/v1.15.2"),
+                Content = new StringContent(
+                    $"<li><code>VRCXD-v1.15.2-Setup-win-x64.exe</code>: <code>{newSha}</code></li>",
+                    Encoding.UTF8,
+                    "text/html")
+            };
+            return Task.FromResult(webRes);
+        }));
+
+        var updaterNew = new AgentUpdater(httpNew);
+        AgentReleaseInfo relNew = await updaterNew.CheckForUpdateAsync("1.14.8", CancellationToken.None);
+        Assert.True(relNew.UsedFallbackRedirect);
+        Assert.True(relNew.IsUpdateAvailable);
+        Assert.Equal("VRCXD-v1.15.2-Setup-win-x64.exe", relNew.SetupFileName);
+        Assert.EndsWith("/VRCXD-v1.15.2-Setup-win-x64.exe", relNew.SetupDownloadUrl, StringComparison.Ordinal);
+        Assert.Equal(newSha, relNew.ExpectedSha256);
+        Assert.StartsWith("VRCXD/", observedUserAgent, StringComparison.Ordinal);
+
+        // 3. Legacy release fallback compatibility when an older tag HTML only lists `VRCX.Agent-<tag>-Setup-win-x64.exe`
+        using var httpLegacy = new HttpClient(new StubHttpHandler(req =>
+        {
+            if (req.RequestUri!.AbsoluteUri == AgentUpdater.LatestApiUrl)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+            }
+            var webRes = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                RequestMessage = new HttpRequestMessage(HttpMethod.Get, "https://github.com/nuomew/VRCX-Worker/releases/tag/v1.14.9"),
+                Content = new StringContent(
+                    $"<li><code>VRCX.Agent-v1.14.9-Setup-win-x64.exe</code>: <code>{legacySha}</code></li>",
+                    Encoding.UTF8,
+                    "text/html")
+            };
+            return Task.FromResult(webRes);
+        }));
+
+        var updaterLegacy = new AgentUpdater(httpLegacy);
+        AgentReleaseInfo relLegacy = await updaterLegacy.CheckForUpdateAsync("1.14.8", CancellationToken.None);
+        Assert.Equal("VRCX.Agent-v1.14.9-Setup-win-x64.exe", relLegacy.SetupFileName);
+        Assert.Equal(legacySha, relLegacy.ExpectedSha256);
     }
 
     private sealed class StubHttpHandler : HttpMessageHandler

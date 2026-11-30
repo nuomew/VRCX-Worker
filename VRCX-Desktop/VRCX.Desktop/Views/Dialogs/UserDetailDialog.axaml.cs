@@ -23,6 +23,8 @@ public sealed partial class UserDetailDialog : Window
         InitializeComponent();
         _detailVm = new UserDetailViewModel(vm, friend);
         DataContext = _detailVm;
+        Icon = App.LoadTrayWindowIcon();
+        Views.Controls.DialogWindowHelper.AttachGlobalBrightnessOverlay(this);
 
         WindowsDwmHelper.AttachSquareChrome(
             this,

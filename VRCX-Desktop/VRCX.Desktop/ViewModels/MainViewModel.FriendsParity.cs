@@ -169,6 +169,8 @@ public sealed partial class MainViewModel
 
     public async Task LoadDirectVrchatFriendsWithParityAsync()
     {
+        string capturedScope = CurrentSwrScopeKey;
+        long capturedSessionEpoch = CurrentSwrSessionEpoch;
         try
         {
             Task<List<FriendItem>> onlineTask = _cloud.FetchVrchatFriendsDirectAsync(_config, offline: false, _lifeCts.Token);
@@ -176,6 +178,10 @@ public sealed partial class MainViewModel
             Task<Dictionary<string, (string FavoriteId, string GroupTag)>> favTask = _cloud.FetchFriendFavoriteMapAsync(_config, _lifeCts.Token);
 
             await Task.WhenAll(onlineTask, offlineTask, favTask).ConfigureAwait(false);
+            if (CurrentSwrSessionEpoch != capturedSessionEpoch || !IsCloudAuthenticated || Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
 
             _friendFavoriteIds.Clear();
             _friendFavoriteGroups.Clear();
@@ -217,8 +223,29 @@ public sealed partial class MainViewModel
 
             Dispatcher.UIThread.Post(() =>
             {
+                // Guard against cross-account SWR cache poisoning if account/origin switched while request was in flight
+                if (!string.IsNullOrEmpty(capturedScope) && !IsSwrContextValid(capturedScope, capturedSessionEpoch))
+                {
+                    return;
+                }
+                if (CurrentSwrSessionEpoch != capturedSessionEpoch || !IsCloudAuthenticated)
+                {
+                    return;
+                }
                 MergeFriendsList(merged.Values);
                 EnsureMissingFriendAvatarsLoaded();
+                if (!string.IsNullOrEmpty(capturedScope))
+                {
+                    if (merged.Count > 0)
+                    {
+                        _swrCache.WriteIfChanged(capturedScope, "friends_full", merged.Values.ToList(), out _);
+                    }
+                    else
+                    {
+                        _swrCache.Invalidate(capturedScope, "friends_full");
+                    }
+                    MarkSwrCacheStatsDirty();
+                }
                 if (string.Equals(ActiveNavKey, "player_list", StringComparison.OrdinalIgnoreCase) &&
                     Volatile.Read(ref _disposed) == 0)
                 {
@@ -576,6 +603,12 @@ public sealed partial class MainViewModel
             RebuildFriendSidebarGroups();
             RebuildFilteredFriendTable();
         }
+        string memoScope = CurrentSwrScopeKey;
+        if (!string.IsNullOrEmpty(memoScope))
+        {
+            _swrCache.WriteIfChanged(memoScope, "user_memos", _userMemos, out _);
+            InvalidateSwrCacheKey("friends_full");
+        }
         GlobalStatusMessage = "已同步保存个人备注";
     }
 
@@ -604,6 +637,8 @@ public sealed partial class MainViewModel
                 friend.FavoriteGroup = string.Empty;
                 RebuildFriendSidebarGroups();
                 RebuildLocationFriends();
+                InvalidateSwrCacheKey("favorites_online");
+                InvalidateSwrCacheKey("friends_full");
                 GlobalStatusMessage = $"已取消收藏：{friend.DisplayName}";
             }
             else
@@ -629,6 +664,8 @@ public sealed partial class MainViewModel
                 friend.FavoriteGroup = "group_0";
                 RebuildFriendSidebarGroups();
                 RebuildLocationFriends();
+                InvalidateSwrCacheKey("favorites_online");
+                InvalidateSwrCacheKey("friends_full");
                 GlobalStatusMessage = $"{msg}：{friend.DisplayName}";
                 _ = LoadDirectVrchatFriendsWithParityAsync();
             }
