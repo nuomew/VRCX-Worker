@@ -1,0 +1,72 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.GroupEventEditDialog"
+        Width="720"
+        Height="580"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="创建与编辑群组活动">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="创建与编辑群组活动" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+          <Button x:Name="DeleteBtn" Classes="danger-btn" Content="✕ 删除" IsVisible="False" Click="OnDeleteClick" />
+          <TextBlock x:Name="StatusText" Grid.Column="1" Margin="10,0" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+          <Button Grid.Column="2" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="SaveBtn" Grid.Column="3" Classes="primary-btn" Content="保存" Click="OnSaveClick" />
+        </Grid>
+      </Border>
+      <ScrollViewer Padding="18,16">
+        <StackPanel Spacing="10">
+          <Grid ColumnDefinitions="*,10,200">
+            <StackPanel Spacing="4"><TextBlock Text="活动标题" FontSize="12" FontWeight="SemiBold" /><TextBox x:Name="TitleBox" MaxLength="64" /></StackPanel>
+            <StackPanel Grid.Column="2" Spacing="4"><TextBlock Text="活动分类" FontSize="12" FontWeight="SemiBold" />
+              <ComboBox x:Name="CategoryCombo" SelectedIndex="0">
+                <ComboBoxItem Tag="hangout" Content="社交聚会" />
+                <ComboBoxItem Tag="music" Content="音乐派对" />
+                <ComboBoxItem Tag="gaming" Content="游戏联机" />
+                <ComboBoxItem Tag="arts" Content="艺术与创作" />
+              </ComboBox>
+            </StackPanel>
+          </Grid>
+          <Grid ColumnDefinitions="*,10,*,10,160">
+            <StackPanel Spacing="4"><TextBlock Text="开始时间 (本地 ISO)" FontSize="12" FontWeight="SemiBold" /><TextBox x:Name="StartsAtBox" /></StackPanel>
+            <StackPanel Grid.Column="2" Spacing="4"><TextBlock Text="结束时间 (本地 ISO)" FontSize="12" FontWeight="SemiBold" /><TextBox x:Name="EndsAtBox" /></StackPanel>
+            <StackPanel Grid.Column="4" Spacing="4"><TextBlock Text="重复规则" FontSize="12" FontWeight="SemiBold" />
+              <ComboBox x:Name="RepeatCombo" SelectedIndex="0">
+                <ComboBoxItem Tag="" Content="不重复" />
+                <ComboBoxItem Tag="weekly" Content="每周" />
+                <ComboBoxItem Tag="biweekly" Content="每两周" />
+                <ComboBoxItem Tag="monthly" Content="每月" />
+              </ComboBox>
+            </StackPanel>
+          </Grid>
+          <Grid ColumnDefinitions="*,10,*,10,*">
+            <StackPanel Spacing="4"><TextBlock Text="访客提前进入(分)" FontSize="12" FontWeight="SemiBold" /><TextBox x:Name="GuestEarlyBox" Text="5" /></StackPanel>
+            <StackPanel Grid.Column="2" Spacing="4"><TextBlock Text="主持提前进入(分)" FontSize="12" FontWeight="SemiBold" /><TextBox x:Name="HostEarlyBox" Text="15" /></StackPanel>
+            <StackPanel Grid.Column="4" Spacing="4"><TextBlock Text="结束延后关闭(分)" FontSize="12" FontWeight="SemiBold" /><TextBox x:Name="CloseAfterBox" Text="15" /></StackPanel>
+          </Grid>
+          <Grid ColumnDefinitions="200,10,*">
+            <StackPanel Spacing="4"><TextBlock Text="参与权限范围" FontSize="12" FontWeight="SemiBold" />
+              <ComboBox x:Name="AccessTypeCombo" SelectedIndex="0">
+                <ComboBoxItem Tag="group" Content="仅群组成员" />
+                <ComboBoxItem Tag="public" Content="全部玩家公开" />
+              </ComboBox>
+            </StackPanel>
+            <CheckBox Grid.Column="2" x:Name="SendNotifyBox" Content="创建或修改活动后向关注者推送通知" IsChecked="True" VerticalAlignment="Bottom" Margin="8,0,0,6" />
+          </Grid>
+          <TextBlock Text="活动详情说明" FontSize="12" FontWeight="SemiBold" />
+          <TextBox x:Name="DescBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="88" />
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="pill-btn" HorizontalAlignment="Left" Content="从图库选取活动封面" Click="OnPickImageClick" />
+            <TextBlock x:Name="ImageStatusText" FontSize="11.5" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" />
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</Window>

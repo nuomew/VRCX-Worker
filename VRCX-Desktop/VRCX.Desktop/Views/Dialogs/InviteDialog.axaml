@@ -1,0 +1,46 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.InviteDialog"
+        Width="500"
+        Height="440"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="邀请">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="邀请" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,8,0" Content="发送带消息的邀请" Click="OnSendWithMessageClick" />
+          <Button x:Name="InviteBtn" Grid.Column="2" Classes="primary-btn" Content="邀请" Click="OnDirectInviteClick" />
+        </Grid>
+      </Border>
+      <DockPanel Margin="18,14">
+        <Border DockPanel.Dock="Top" Classes="dlg-section" Padding="10,8" Margin="0,0,0,10">
+          <TextBlock x:Name="LocationSummaryText" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+        </Border>
+        <!-- Single-Row 3 Quick-Add Buttons -->
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="0,0,0,10">
+          <Button Classes="pill-btn" MinHeight="26" Padding="9,3" Content="添加自己" Click="OnAddSelfClick" />
+          <Button Classes="pill-btn" MinHeight="26" Padding="9,3" Content="在房间中添加好友" Click="OnAddInRoomFriendsClick" />
+          <Button Classes="pill-btn" MinHeight="26" Padding="9,3" Content="添加星标好友 ▾">
+            <Button.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                <MenuItem Header="添加全部在线好友" Click="OnAddOnlineFriendsClick" />
+                <MenuItem Header="添加全部收藏好友" Click="OnAddFavoriteFriendsClick" />
+              </MenuFlyout>
+            </Button.Flyout>
+          </Button>
+        </StackPanel>
+        <TextBlock DockPanel.Dock="Top" Text="已选受邀好友（点击可移除）：" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6" />
+        <ScrollViewer>
+          <WrapPanel x:Name="SelectedChipsPanel" Orientation="Horizontal" />
+        </ScrollViewer>
+      </DockPanel>
+    </DockPanel>
+  </Border>
+</Window>

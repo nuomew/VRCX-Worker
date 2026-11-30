@@ -1,0 +1,124 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.EditProfileDialog"
+        Width="600"
+        Height="700"
+        CanResize="True"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="编辑个人主页">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar DockPanel.Dock="Top" TitleText="编辑个人主页" SubtitleText="共 11 项个人主页设定（含状态、图像、语言、主题背景与特效）" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock x:Name="SaveStatusText" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+          <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="SaveBtn" Grid.Column="2" Classes="primary-btn" Content="更新" Click="OnSaveClick" />
+        </Grid>
+      </Border>
+      <ScrollViewer Padding="18,14">
+        <StackPanel Spacing="10">
+          <!-- 1. Status -->
+          <Border Classes="dlg-section"><StackPanel Spacing="8">
+            <TextBlock Text="1. 社交状态" FontSize="12.5" FontWeight="Bold" />
+            <Grid ColumnDefinitions="156,8,*">
+              <ComboBox x:Name="StatusCombo" SelectedIndex="0">
+                <ComboBoxItem Tag="active" Content="● 在线" />
+                <ComboBoxItem Tag="join me" Content="★ 欢迎加入" />
+                <ComboBoxItem Tag="ask me" Content="◆ 忙碌" />
+                <ComboBoxItem Tag="busy" Content="○ 请勿打扰" />
+              </ComboBox>
+              <TextBox Grid.Column="2" x:Name="StatusDescBox" MaxLength="32" Watermark="自定义状态描述..." />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Button Classes="pill-btn" MinHeight="24" Padding="8,2" Content="挂机听歌" Click="OnPresetStatusClick" Tag="挂机听歌中" />
+              <Button Classes="pill-btn" MinHeight="24" Padding="8,2" Content="准备休息" Click="OnPresetStatusClick" Tag="准备休息啦" />
+            </StackPanel>
+          </StackPanel></Border>
+
+          <!-- 2. User Icon -->
+          <Border Classes="dlg-section"><StackPanel Spacing="8">
+            <TextBlock Text="2. 个人图标" FontSize="12.5" FontWeight="Bold" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBox x:Name="UserIconBox" Width="340" Watermark="使用图库或默认图标编号..." />
+              <Button Classes="pill-btn" Content="选择图片" Click="OnPickIconClick" />
+              <Button Classes="icon-btn-sm" ToolTip.Tip="清除图标" Content="✕" Click="OnClearIconClick" />
+            </StackPanel>
+          </StackPanel></Border>
+
+          <!-- 3. Banner -->
+          <Border Classes="dlg-section"><StackPanel Spacing="8">
+            <TextBlock Text="3. 个人横幅" FontSize="12.5" FontWeight="Bold" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <ComboBox x:Name="BannerModeCombo" Width="140" SelectedIndex="0" SelectionChanged="OnBannerModeChanged">
+                <ComboBoxItem Tag="customImage" Content="自定义图片" />
+                <ComboBoxItem Tag="color" Content="纯色背景" />
+                <ComboBoxItem Tag="avatarBanner" Content="模型预览图" />
+              </ComboBox>
+              <TextBox x:Name="BannerValueBox" Width="210" Watermark="图片编号 / 颜色值 (#HEX)..." />
+              <Button x:Name="PickBannerBtn" Classes="pill-btn" Content="选择图库图片" Click="OnPickBannerClick" />
+            </StackPanel>
+          </StackPanel></Border>
+
+          <!-- 4. Pronouns -->
+          <Border Classes="dlg-section"><StackPanel Spacing="6">
+            <TextBlock x:Name="PronounsLabel" Text="4. 人称代词 (0 / 32)" FontSize="12.5" FontWeight="Bold" />
+            <TextBox x:Name="PronounsBox" MaxLength="32" TextChanged="OnCountersChanged" Watermark="例如：她 / 她们" />
+          </StackPanel></Border>
+
+          <!-- 5. Bio & Links -->
+          <Border Classes="dlg-section"><StackPanel Spacing="8">
+            <TextBlock x:Name="BioLabel" Text="5. 个人简介 (0 / 512)" FontSize="12.5" FontWeight="Bold" />
+            <TextBox x:Name="BioBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="68" MaxLength="512" TextChanged="OnCountersChanged" />
+            <TextBox x:Name="BioLink1Box" Watermark="社交链接 1（上限 3 条）" />
+            <TextBox x:Name="BioLink2Box" Watermark="社交链接 2（可选）" />
+            <TextBox x:Name="BioLink3Box" Watermark="社交链接 3（可选）" />
+          </StackPanel></Border>
+
+          <!-- 6. Languages -->
+          <Border Classes="dlg-section"><StackPanel Spacing="6">
+            <TextBlock Text="6. 语言标签（逗号分隔，最多 3 项）" FontSize="12.5" FontWeight="Bold" />
+            <TextBox x:Name="LanguagesBox" Watermark="如：zho, jpn, eng" />
+          </StackPanel></Border>
+
+          <!-- 7. Profile Theme -->
+          <Border Classes="dlg-section"><StackPanel Spacing="8">
+            <TextBlock Text="7. 个人主页主题" FontSize="12.5" FontWeight="Bold" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <ComboBox x:Name="ThemeCombo" Width="220" SelectedIndex="0">
+                <ComboBoxItem Tag="default" Content="默认主题" />
+              </ComboBox>
+              <Button Classes="pill-btn" Content="创建主题" Click="OnCreateThemeClick" />
+            </StackPanel>
+          </StackPanel></Border>
+
+          <!-- 8. Profile Background -->
+          <Border Classes="dlg-section"><StackPanel Spacing="8">
+            <TextBlock Text="8. 个人主页背景" FontSize="12.5" FontWeight="Bold" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <ComboBox x:Name="BgTypeCombo" Width="156" SelectedIndex="0">
+                <ComboBoxItem Tag="texture" Content="纹理图片" />
+                <ComboBoxItem Tag="gradient" Content="双色渐变" />
+                <ComboBoxItem Tag="default" Content="无背景" />
+              </ComboBox>
+              <ComboBox x:Name="BgTextureCombo" Width="230" SelectedIndex="0">
+                <ComboBoxItem Tag="" Content="默认纹理" />
+                <ComboBoxItem Tag="starlight" Content="星夜光影纹理" />
+                <ComboBoxItem Tag="aurora" Content="极光磨砂纹理" />
+                <ComboBoxItem Tag="paper" Content="纸墨古典纹理" />
+              </ComboBox>
+            </StackPanel>
+          </StackPanel></Border>
+
+          <!-- 9/10/11. Effects & Frame -->
+          <Border Classes="dlg-section"><Grid ColumnDefinitions="*,Auto"><StackPanel Spacing="4"><TextBlock Text="9. 名牌特效" FontSize="12.5" FontWeight="Bold" /><ComboBox x:Name="NameplateFxCombo" Width="260" SelectedIndex="0"><ComboBoxItem Tag="" Content="无特效" /><ComboBoxItem Tag="sakura" Content="樱花流光" /><ComboBoxItem Tag="stardust" Content="璀璨星尘" /></ComboBox></StackPanel><Button Grid.Column="1" Classes="pill-btn" VerticalAlignment="Bottom" Content="清除" Click="OnClearNameplateFx" /></Grid></Border>
+          <Border Classes="dlg-section"><Grid ColumnDefinitions="*,Auto"><StackPanel Spacing="4"><TextBlock Text="10. 个人主页特效" FontSize="12.5" FontWeight="Bold" /><ComboBox x:Name="ProfileFxCombo" Width="260" SelectedIndex="0"><ComboBoxItem Tag="" Content="无特效" /><ComboBoxItem Tag="winter_stars" Content="冬日星尘" /><ComboBoxItem Tag="petals" Content="飘落花瓣" /></ComboBox></StackPanel><Button Grid.Column="1" Classes="pill-btn" VerticalAlignment="Bottom" Content="清除" Click="OnClearProfileFx" /></Grid></Border>
+          <Border Classes="dlg-section"><Grid ColumnDefinitions="*,Auto"><StackPanel Spacing="4"><TextBlock Text="11. 头像边框" FontSize="12.5" FontWeight="Bold" /><ComboBox x:Name="AvatarFrameCombo" Width="260" SelectedIndex="0"><ComboBoxItem Tag="" Content="默认边框" /><ComboBoxItem Tag="star_ring" Content="星光圆环" /><ComboBoxItem Tag="gold_laurel" Content="金色月桂" /></ComboBox></StackPanel><Button Grid.Column="1" Classes="pill-btn" VerticalAlignment="Bottom" Content="清除" Click="OnClearAvatarFrame" /></Grid></Border>
+        </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</Window>

@@ -1,0 +1,68 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.GroupEditDialog"
+        Width="720"
+        Height="580"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="创建与编辑群组">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="创建与编辑群组" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+          <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="SaveBtn" Grid.Column="2" Classes="primary-btn" Content="保存群组" Click="OnSaveClick" />
+        </Grid>
+      </Border>
+      <ScrollViewer Padding="18,16">
+        <StackPanel Spacing="10">
+          <Grid ColumnDefinitions="*,10,170">
+            <StackPanel Spacing="4"><TextBlock Text="群组名称" FontSize="12" FontWeight="SemiBold" /><TextBox x:Name="NameBox" MaxLength="64" /></StackPanel>
+            <StackPanel Grid.Column="2" Spacing="4"><TextBlock Text="短代码 (3~6 字符)" FontSize="12" FontWeight="SemiBold" /><TextBox x:Name="ShortCodeBox" MaxLength="6" /></StackPanel>
+          </Grid>
+          <Grid ColumnDefinitions="*,10,*">
+            <StackPanel Spacing="4"><TextBlock Text="加入方式" FontSize="12" FontWeight="SemiBold" />
+              <ComboBox x:Name="JoinStateCombo" SelectedIndex="0">
+                <ComboBoxItem Tag="open" Content="自由加入" />
+                <ComboBoxItem Tag="request" Content="需要申请审核" />
+                <ComboBoxItem Tag="invite" Content="仅限邀请" />
+                <ComboBoxItem Tag="closed" Content="暂停加入" />
+              </ComboBox>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Spacing="4"><TextBlock Text="群组主要语言（逗号分隔）" FontSize="12" FontWeight="SemiBold" /><TextBox x:Name="LanguagesBox" Watermark="zho, jpn" /></StackPanel>
+          </Grid>
+          <Grid x:Name="CreateOnlyRow" ColumnDefinitions="*,10,*" IsVisible="False">
+            <StackPanel Spacing="4"><TextBlock Text="权限模板" FontSize="12" FontWeight="SemiBold" />
+              <ComboBox x:Name="RoleTemplateCombo" SelectedIndex="0">
+                <ComboBoxItem Tag="default" Content="默认标准模板" />
+                <ComboBoxItem Tag="managedFree" Content="自主管理模板 (自由)" />
+                <ComboBoxItem Tag="managedInvite" Content="自主管理模板 (邀请)" />
+                <ComboBoxItem Tag="managedRequest" Content="自主管理模板 (申请)" />
+              </ComboBox>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Spacing="4"><TextBlock Text="可见隐私设定" FontSize="12" FontWeight="SemiBold" />
+              <ComboBox x:Name="PrivacyCombo" SelectedIndex="0">
+                <ComboBoxItem Tag="default" Content="默认公开可见" />
+                <ComboBoxItem Tag="private" Content="私有（隐藏群资料）" />
+              </ComboBox>
+            </StackPanel>
+          </Grid>
+          <TextBlock Text="群组简介" FontSize="12" FontWeight="SemiBold" />
+          <TextBox x:Name="DescBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" />
+          <TextBlock Text="群组规则" FontSize="12" FontWeight="SemiBold" />
+          <TextBox x:Name="RulesBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="88" />
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+            <Button Classes="pill-btn" Content="从图库选取群组图标" Click="OnPickIconClick" />
+            <Button Classes="pill-btn" Content="从图库选取群组横幅" Click="OnPickBannerClick" />
+            <TextBlock x:Name="ImageNoteText" FontSize="11.5" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" />
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</Window>

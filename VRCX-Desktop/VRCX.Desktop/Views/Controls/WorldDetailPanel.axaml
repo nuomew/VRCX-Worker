@@ -1,0 +1,195 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:VRCX.Desktop.ViewModels"
+             xmlns:models="using:VRCX.Desktop.Models"
+             x:Class="VRCX.Desktop.Views.Controls.WorldDetailPanel"
+             x:DataType="vm:WorldDetailViewModel">
+  <Panel Margin="14,12,14,14">
+    <Grid ColumnDefinitions="308,12,*" IsVisible="{Binding !HasError}">
+      <!-- LEFT RAIL 308px: Cover, Badges, Quick Actions, Author Stats, Memo, Technical Info -->
+      <ScrollViewer Grid.Column="0" Padding="0,0,8,4">
+        <StackPanel Spacing="10">
+          <Border Classes="card" Padding="0" ClipToBounds="True">
+            <StackPanel>
+              <Button Background="Transparent" BorderThickness="0" Padding="0" HorizontalAlignment="Stretch"
+                      Command="{Binding PreviewCoverCommand}" Cursor="Hand">
+                <Border Height="174" Background="{DynamicResource ControlBgBrush}">
+                  <Panel>
+                    <TextBlock Text="世界预览图" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}"
+                               IsVisible="{Binding CoverBitmap, Converter={x:Static ObjectConverters.IsNull}}" />
+                    <Image Source="{Binding CoverBitmap}" Stretch="UniformToFill" />
+                  </Panel>
+                </Border>
+              </Button>
+              <StackPanel Spacing="8" Margin="14,12">
+                <Grid ColumnDefinitions="*,Auto,Auto">
+                  <StackPanel VerticalAlignment="Center" Spacing="2" Margin="0,0,8,0">
+                    <TextBlock Text="{Binding Name}" FontSize="15.5" FontWeight="Bold" TextWrapping="Wrap" />
+                    <Button Background="Transparent" BorderThickness="0" Padding="0" HorizontalAlignment="Left"
+                            Command="{Binding OpenCreatorUserCommand}" Cursor="Hand">
+                      <TextBlock Text="{Binding AuthorName, StringFormat='作者：{0}'}" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
+                    </Button>
+                  </StackPanel>
+                  <Button Grid.Column="1" Classes="icon-btn" Margin="0,0,6,0" Command="{Binding OpenChooseFavoriteCommand}" ToolTip.Tip="选择收藏夹分组" Content="★" />
+                  <Button Grid.Column="2" Classes="icon-btn" ToolTip.Tip="更多世界操作" Content="…">
+                    <Button.Flyout>
+                      <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuItem Header="刷新世界详情" Command="{Binding RefreshCommand}" />
+                        <MenuItem Header="创建新房间" Command="{Binding OpenNewInstanceCommand}" />
+                        <MenuItem Header="设为主世界（出生点）" Command="{Binding SetAsHomeWorldCommand}" />
+                        <MenuItem Header="查看曾加入的房间记录" Command="{Binding OpenPreviousInstancesCommand}" />
+                        <MenuItem Header="视频播放器域名白名单" IsVisible="{Binding IsOwner}" Command="{Binding OpenAllowedDomainsCommand}" />
+                        <MenuItem Header="设置世界标签" IsVisible="{Binding IsOwner}" Command="{Binding OpenSetWorldTagsCommand}" />
+                        <MenuItem Header="修改名称" IsVisible="{Binding IsOwner}" Command="{Binding RenameWorldCommand}" />
+                        <MenuItem Header="修改描述" IsVisible="{Binding IsOwner}" Command="{Binding EditDescriptionCommand}" />
+                        <MenuItem Header="更换世界封面图" IsVisible="{Binding IsOwner}" Command="{Binding ChangeWorldImageCommand}" />
+                        <MenuItem Header="切换公开 / 私有状态" IsVisible="{Binding IsOwner}" Command="{Binding TogglePublishWorldCommand}" />
+                        <MenuItem Header="删除我的世界持久化数据" Command="{Binding DeletePersistDataCommand}" />
+                        <Separator />
+                        <MenuItem Header="举报世界" Command="{Binding ReportWorldCommand}" />
+                        <MenuItem Header="永久删除世界" IsVisible="{Binding IsOwner}" Command="{Binding DeleteWorldCommand}" />
+                      </MenuFlyout>
+                    </Button.Flyout>
+                  </Button>
+                </Grid>
+
+                <WrapPanel Orientation="Horizontal" ItemHeight="24">
+                  <Border Classes="dlg-badge" Margin="0,0,5,5"><TextBlock Text="{Binding ReleaseStatusZh}" FontSize="11" /></Border>
+                  <Border Classes="dlg-badge" Margin="0,0,5,5"><TextBlock Text="{Binding CapacityText}" FontSize="11" /></Border>
+                  <Border Classes="dlg-badge" Margin="0,0,5,5"><TextBlock Text="{Binding FavoritesText, StringFormat='♥ {0}'}" FontSize="11" /></Border>
+                  <Border Classes="dlg-badge" Margin="0,0,5,5"><TextBlock Text="{Binding VisitsText, StringFormat='访问 {0}'}" FontSize="11" /></Border>
+                </WrapPanel>
+
+                <TextBlock Text="{Binding Description}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <Border Classes="card" Padding="12">
+            <StackPanel Spacing="6">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="个人到访统计与备注" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Classes="ghost-btn" MinHeight="22" Padding="6,2" Command="{Binding OpenEditMemoCommand}" Content="编辑备注" />
+              </Grid>
+              <Grid ColumnDefinitions="*,Auto"><TextBlock Text="我的访问次数" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding MyVisitCountText}" FontSize="11.5" /></Grid>
+              <Grid ColumnDefinitions="*,Auto"><TextBlock Text="累计停留时间" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding MyTimeSpentText}" FontSize="11.5" /></Grid>
+              <Grid ColumnDefinitions="*,Auto"><TextBlock Text="上次访问时间" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding MyLastVisitText}" FontSize="11.5" /></Grid>
+              <TextBlock Text="{Binding MemoText}" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding MemoText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="card" Padding="12">
+            <StackPanel Spacing="6">
+              <TextBlock Text="参数与平台信息" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+              <Grid ColumnDefinitions="*,Auto"><TextBlock Text="当前在线" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding OccupantsText}" FontSize="11.5" /></Grid>
+              <Grid ColumnDefinitions="*,Auto"><TextBlock Text="支持平台" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding PlatformPackagesSummary}" FontSize="11.5" /></Grid>
+              <Grid ColumnDefinitions="*,Auto"><TextBlock Text="版本 / 热度" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" FontSize="11.5" Text="{Binding VersionAndHeatText}" /></Grid>
+              <Grid ColumnDefinitions="*,Auto"><TextBlock Text="发布日期" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding PubDateText}" FontSize="11.5" /></Grid>
+              <Grid ColumnDefinitions="*,Auto"><TextBlock Text="更新日期" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding UpdatedAtText}" FontSize="11.5" /></Grid>
+              <TextBlock Text="{Binding TagsDisplayText, StringFormat='标签：{0}'}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- RIGHT COLUMN: Tabs (房间 / 商店 / 原始数据) -->
+      <DockPanel Grid.Column="2">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+          <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <Button Classes="tab-underline" Classes.active="{Binding IsTabInstances}" Command="{Binding SelectTabCommand}" CommandParameter="instances" Content="房间" />
+              <Button Classes="tab-underline" Classes.active="{Binding IsTabShop}" Command="{Binding SelectTabCommand}" CommandParameter="shop" Content="商店" />
+              <Button Classes="tab-underline" Classes.active="{Binding IsTabJson}" Command="{Binding SelectTabCommand}" CommandParameter="json" Content="原始数据" />
+            </StackPanel>
+          </Border>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="10,0,0,0">
+            <Button Classes="primary-btn" MinHeight="28" Padding="10,4" Command="{Binding OpenNewInstanceCommand}" Content="+ 创建新房间" />
+            <Button Classes="pill-btn" MinHeight="28" Padding="10,4" Command="{Binding OpenPreviousInstancesCommand}" Content="历史记录" />
+          </StackPanel>
+        </Grid>
+
+        <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" Height="2" Margin="0,0,0,8" IsVisible="{Binding IsLoading}" />
+
+        <Panel>
+          <Border Classes="card" IsVisible="{Binding IsTabInstances}">
+            <Panel>
+              <TextBlock Text="当前暂无公开可见的活跃房间，点击右上角「+ 创建新房间」快速开启房间。" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsInstancesEmpty}" />
+              <ScrollViewer IsVisible="{Binding !IsInstancesEmpty}">
+                <ItemsControl ItemsSource="{Binding Instances}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="models:WorldInstanceItem">
+                      <Border Classes="dlg-section" Margin="0,0,0,8">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <StackPanel Spacing="4" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                              <Border Classes="dlg-badge"><TextBlock Text="{Binding AccessTypeLabel}" FontSize="11" /></Border>
+                              <Border Classes="dlg-badge"><TextBlock Text="{Binding RegionLabel}" FontSize="11" /></Border>
+                              <Border Classes="dlg-badge"><TextBlock Text="{Binding SummaryLine}" FontSize="11" /></Border>
+                            </StackPanel>
+                          </StackPanel>
+                          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Button Classes="icon-btn-sm" ToolTip.Tip="启动/加入房间" Content="↗" Click="OnInstLaunchClick" Tag="{Binding}" />
+                            <Button Classes="icon-btn-sm" ToolTip.Tip="邀请自己" Content="✉" Click="OnInstSelfInviteClick" Tag="{Binding}" />
+                            <Button Classes="icon-btn-sm" ToolTip.Tip="发送房间公告" Content="告" Click="OnInstAnnounceClick" Tag="{Binding}" />
+                            <Button Classes="icon-btn-sm" ToolTip.Tip="分配群组活动" Content="历" Click="OnInstCalendarClick" Tag="{Binding}" />
+                            <Button Classes="icon-btn-sm" ToolTip.Tip="重命名房间" Content="✎" Click="OnInstRenameClick" Tag="{Binding}" />
+                            <Button Classes="icon-btn-sm" Foreground="{DynamicResource DangerBrush}" ToolTip.Tip="关闭该房间" Content="关" Click="OnInstCloseClick" Tag="{Binding}" />
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Panel>
+          </Border>
+
+          <Border Classes="card" IsVisible="{Binding IsTabShop}">
+            <Panel>
+              <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8" IsVisible="{Binding !HasUdonProducts}">
+                <TextBlock Text="世界创作者经济（Udon 商品）" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                <TextBlock Text="暂未在当前世界检测到在售商品或创作者商品列表为空。" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+              </StackPanel>
+              <DockPanel IsVisible="{Binding HasUdonProducts}">
+                <TextBlock DockPanel.Dock="Top" Text="世界创作者经济（已绑定的 Udon 商品列表）" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8" />
+                <ScrollViewer>
+                  <ItemsControl ItemsSource="{Binding UdonProducts}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Border Classes="dlg-section" Margin="0,0,0,6">
+                          <TextBlock Text="{Binding}" FontSize="12.5" FontFamily="{StaticResource AppMonoFontFamily}" TextWrapping="Wrap" />
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </DockPanel>
+            </Panel>
+          </Border>
+
+          <Border Classes="card" IsVisible="{Binding IsTabJson}">
+            <DockPanel>
+              <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+                <TextBlock Text="世界原始 JSON 数据" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Classes="pill-btn" Padding="10,4" MinHeight="26" Click="OnCopyWorldJsonClick" Content="复制 JSON" />
+              </Grid>
+              <TextBox Text="{Binding RawJsonText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
+                       FontFamily="{StaticResource AppMonoFontFamily}" FontSize="11.5"
+                       ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+            </DockPanel>
+          </Border>
+        </Panel>
+      </DockPanel>
+    </Grid>
+
+    <!-- Error state -->
+    <Border Classes="card" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="24" IsVisible="{Binding HasError}">
+      <StackPanel Spacing="10" HorizontalAlignment="Center">
+        <TextBlock Text="{Binding ErrorText}" FontSize="13" Foreground="{DynamicResource DangerBannerFgBrush}" TextWrapping="Wrap" MaxWidth="420" HorizontalAlignment="Center" />
+        <Button Classes="primary-btn" HorizontalAlignment="Center" Command="{Binding RefreshCommand}" Content="重新加载世界详情" />
+      </StackPanel>
+    </Border>
+  </Panel>
+</UserControl>

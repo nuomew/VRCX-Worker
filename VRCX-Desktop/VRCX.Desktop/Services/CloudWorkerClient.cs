@@ -1981,6 +1981,11 @@ public sealed partial class CloudWorkerClient : IDisposable
                 }
             }
             if (plats.Count == 0) plats.Add("PC");
+            var tags = o["tags"]?.Values<string>()
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList() ?? new List<string>();
             list.Add(new AvatarCardItem
             {
                 Id = id,
@@ -1988,6 +1993,8 @@ public sealed partial class CloudWorkerClient : IDisposable
                 AuthorName = o.Value<string>("authorName") ?? string.Empty,
                 ReleaseStatus = o.Value<string>("releaseStatus") ?? string.Empty,
                 PlatformsLabel = string.Join(" / ", plats),
+                Tags = tags,
+                TagsLabel = string.Join(", ", tags),
                 UpdatedAt = o.Value<string>("updated_at") ?? o.Value<string>("created_at") ?? string.Empty,
                 Description = o.Value<string>("description") ?? string.Empty,
                 ThumbnailUrl = o.Value<string>("thumbnailImageUrl") ?? o.Value<string>("imageUrl") ?? string.Empty,
@@ -2189,7 +2196,7 @@ public sealed partial class CloudWorkerClient : IDisposable
         string id = (targetUserId ?? string.Empty).Trim();
         if (!id.StartsWith("usr_", StringComparison.OrdinalIgnoreCase) || id.Length < 12)
         {
-            return (false, "请输入有效的 VRChat User ID（usr_ 开头）", null);
+            return (false, "请输入有效的 VRChat 用户编号（usr_ 开头）", null);
         }
         if (!string.IsNullOrWhiteSpace(currentUserId) && string.Equals(id, currentUserId, StringComparison.OrdinalIgnoreCase))
         {
@@ -2237,7 +2244,7 @@ public sealed partial class CloudWorkerClient : IDisposable
         string kind = string.IsNullOrWhiteSpace(row.Type) ? "Event" : row.Type.Trim();
         string path = row.Id > 0
             ? $"/api/gamelog?kind={Uri.EscapeDataString(kind)}&rowId={row.Id}"
-            : $"/api/gamelog?kind={Uri.EscapeDataString(kind)}&createdAt={Uri.EscapeDataString(row.CreatedAt ?? string.Empty)}&location={Uri.EscapeDataString(row.Location ?? string.Empty)}&displayName={Uri.EscapeDataString(row.DisplayName ?? string.Empty)}";
+            : $"/api/gamelog?kind={Uri.EscapeDataString(kind)}&createdAt={Uri.EscapeDataString(row.CreatedAt ?? string.Empty)}&location={Uri.EscapeDataString(row.Location ?? string.Empty)}&userId={Uri.EscapeDataString(row.UserId ?? string.Empty)}&displayName={Uri.EscapeDataString(row.DisplayName ?? string.Empty)}";
         try
         {
             await CloudRequestAsync(cfg, HttpMethod.Delete, path, ct: ct).ConfigureAwait(false);
@@ -2312,15 +2319,21 @@ public sealed partial class CloudWorkerClient : IDisposable
         {
             if (t is not JObject o) continue;
             string fid = o.Value<string>("id") ?? string.Empty;
-            int latestVer = o["versions"] is JArray vers && vers.Count > 0 ? vers.Count - 1 : 1;
+            var vers = o["versions"] as JArray;
+            JToken? lastVerObj = vers != null && vers.Count > 0 ? vers[^1] : null;
+            int latestVer = lastVerObj?["version"]?.Value<int?>() ?? Math.Max(1, vers?.Count ?? 1);
+            string? explicitFileUrl = lastVerObj?["file"]?["url"]?.Value<string>();
+            string imageUrl = !string.IsNullOrWhiteSpace(explicitFileUrl)
+                ? explicitFileUrl
+                : (string.IsNullOrWhiteSpace(fid) ? string.Empty : $"https://api.vrchat.cloud/api/1/file/{fid}/{Math.Max(1, latestVer)}/file");
             list.Add(new VrchatGalleryFileItem
             {
                 Id = fid,
                 Category = cat,
                 Name = o.Value<string>("name") ?? fid,
                 Subtitle = $"{o.Value<string>("mimeType") ?? "image/png"} · {tag}",
-                ImageUrl = string.IsNullOrWhiteSpace(fid) ? string.Empty : $"https://api.vrchat.cloud/api/1/file/{fid}/{Math.Max(1, latestVer)}/file",
-                CreatedAt = o["versions"]?.Last?["created_at"]?.Value<string>() ?? string.Empty
+                ImageUrl = imageUrl,
+                CreatedAt = lastVerObj?["created_at"]?.Value<string>() ?? string.Empty
             });
         }
         return list;
@@ -2675,11 +2688,22 @@ public sealed partial class CloudWorkerClient : IDisposable
 
     public async Task SaveUserMemoAsync(DesktopConfig cfg, string userId, string memo, CancellationToken ct = default)
     {
+        string cleanId = userId?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(cleanId)) return;
+        if (string.IsNullOrWhiteSpace(memo))
+        {
+            await CloudRequestAsync(
+                cfg,
+                HttpMethod.Delete,
+                $"/api/memos?kind=user&id={Uri.EscapeDataString(cleanId)}",
+                ct: ct).ConfigureAwait(false);
+            return;
+        }
         await CloudRequestAsync(cfg, HttpMethod.Put, "/api/memos", new
         {
-            type = "user",
-            targetId = userId,
-            memo = memo ?? string.Empty
+            kind = "user",
+            id = cleanId,
+            memo
         }, ct).ConfigureAwait(false);
     }
 
@@ -2983,7 +3007,13 @@ public sealed partial class CloudWorkerClient : IDisposable
         if (o == null) return null;
         string userId = (o.Value<string>("id") ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(userId)) return null;
-        var (rank, color) = FriendItem.ResolveTrustFromTags(o["tags"]?.Values<string>());
+        var tagList = o["tags"]?.Values<string>()
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s!)
+            .ToList() ?? new List<string>();
+        var (rank, color) = FriendItem.ResolveTrustFromTags(tagList);
+        bool isVrcPlus = o.Value<bool?>("isSupporter") == true ||
+                         tagList.Any(t => string.Equals(t, "system_supporter", StringComparison.OrdinalIgnoreCase));
         string iconUrl = o.Value<string>("iconUrl") ?? string.Empty;
         string userIcon = o.Value<string>("userIcon") ?? string.Empty;
         string thumb = VrchatImageUrlHelper.ResolveUserAvatarThumbUrl(
@@ -3004,6 +3034,7 @@ public sealed partial class CloudWorkerClient : IDisposable
             Bio = o.Value<string>("bio") ?? string.Empty,
             CurrentAvatarId = o.Value<string>("currentAvatar") ?? string.Empty,
             AvatarThumbnailUrl = thumb,
+            IsVrcPlusSupporter = isVrcPlus,
             TrustRank = rank,
             TrustColorHex = color,
             OnlineFriendIds = ParseStringSet(o["onlineFriends"]),

@@ -1,0 +1,61 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.ImageCropDialog"
+        Width="850"
+        Height="560"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="裁剪并上传图片 (4:3)">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="裁剪并上传图片 (4:3)" />
+
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+          <CheckBox x:Name="AutoAdjustBox" Content="自动调整图像" VerticalAlignment="Center" IsChecked="True" FontSize="12" />
+          <TextBlock x:Name="StatusText" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+          <Button Grid.Column="2" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="UploadBtn" Grid.Column="3" Classes="primary-btn" Content="上传图片" Click="OnConfirmClick" />
+        </Grid>
+      </Border>
+
+      <DockPanel Margin="18,14">
+        <!-- Bottom centered single-row 9-control crop toolbar -->
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,12,0,0">
+          <Button Classes="icon-btn-sm" ToolTip.Tip="选择本地图片" Content="+" Click="OnPickLocalFileClick" />
+          <Button Classes="icon-btn-sm" ToolTip.Tip="逆时针旋转 90°" Content="↺" Click="OnRotateLeftClick" />
+          <Button Classes="icon-btn-sm" ToolTip.Tip="顺时针旋转 90°" Content="↻" Click="OnRotateRightClick" />
+          <Button Classes="icon-btn-sm" ToolTip.Tip="水平翻转" Content="⇄" Click="OnFlipHClick" />
+          <Button Classes="icon-btn-sm" ToolTip.Tip="垂直翻转" Content="⇅" Click="OnFlipVClick" />
+          <TextBlock Text="缩放" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+          <Slider x:Name="ZoomSlider" Width="130" Minimum="100" Maximum="300" Value="100" ValueChanged="OnZoomChanged" VerticalAlignment="Center" />
+          <Button x:Name="AspectToggleBtn" Classes="pill-btn" MinHeight="26" Padding="10,3" FontSize="11.5" Content="⤢ 4:3 比例" Click="OnToggleAspectClick" />
+          <Button Classes="icon-btn-sm" ToolTip.Tip="重置变换" Content="⟲" Click="OnResetClick" />
+        </StackPanel>
+
+        <!-- Crop viewport canvas -->
+        <Border Background="#09090B" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="10" ClipToBounds="True">
+          <Panel x:Name="CropViewport"
+                 Background="Transparent"
+                 PointerPressed="OnViewportPointerPressed"
+                 PointerMoved="OnViewportPointerMoved"
+                 PointerReleased="OnViewportPointerReleased"
+                 PointerCaptureLost="OnViewportPointerCaptureLost"
+                 Cursor="Hand">
+            <Image x:Name="SourcePreview" Stretch="Uniform" RenderTransformOrigin="0.5,0.5" />
+            <Border x:Name="CropFrame" Width="400" Height="300" BorderBrush="#FFFFFF" BorderThickness="2" CornerRadius="4"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+              <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Padding="6,2"
+                      CornerRadius="4" Background="#99090B0E">
+                <TextBlock x:Name="CropRatioHint" Text="4:3 裁剪区（拖动图像微调位置）" FontSize="10.5" Foreground="#E4E4E7" />
+              </Border>
+            </Border>
+          </Panel>
+        </Border>
+      </DockPanel>
+    </DockPanel>
+  </Border>
+</Window>

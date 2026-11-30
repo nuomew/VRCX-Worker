@@ -54,7 +54,7 @@ public sealed class AdaptiveHexToBrushConverter : IValueConverter
 
     public static Color EnsureContrastOnLight(Color c)
     {
-        const double lightBgLuminance = 0.92; // Approximate Light/Lookbook/Archive card luminance (~#FAF4EE / #FFFFFF)
+        const double lightBgLuminance = 0.92;
         byte r = c.R, g = c.G, b = c.B;
         for (int i = 0; i < 16; i++)
         {
@@ -89,12 +89,32 @@ public sealed class StringEqualsConverter : IValueConverter
 {
     public static readonly StringEqualsConverter Instance = new();
 
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        return string.Equals(value?.ToString(), parameter?.ToString(), StringComparison.OrdinalIgnoreCase);
-    }
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        string.Equals(value?.ToString(), parameter?.ToString(), StringComparison.OrdinalIgnoreCase);
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+public sealed class StringNotEqualsConverter : IValueConverter
+{
+    public static readonly StringNotEqualsConverter Instance = new();
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        !string.Equals(value?.ToString(), parameter?.ToString(), StringComparison.OrdinalIgnoreCase);
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+public sealed class IntGreaterThanZeroConverter : IValueConverter
+{
+    public static readonly IntGreaterThanZeroConverter Instance = new();
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is int i && i > 0;
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 }
 
@@ -107,7 +127,7 @@ public sealed class BoolToStatusBrushConverter : IValueConverter
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is true ? OnlineBrush : OfflineBrush;
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 }
 
@@ -118,7 +138,7 @@ public sealed class NotEmptyStringToBoolConverter : IValueConverter
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         !string.IsNullOrWhiteSpace(value as string);
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 }
 
@@ -129,7 +149,7 @@ public sealed class BoolToAllowTextConverter : IValueConverter
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is true ? "允许" : "不允许";
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 }
 
@@ -142,6 +162,6 @@ public sealed class BoolToAccentBrushConverter : IValueConverter
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is true ? ActiveGoldBrush : MutedBrush;
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 }

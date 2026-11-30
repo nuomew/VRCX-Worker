@@ -1,0 +1,32 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.GroupModerationImportBansDialog"
+        Width="650"
+        Height="480"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="批量导入封禁列表">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar DockPanel.Dock="Top" TitleText="批量导入封禁列表" SubtitleText="支持粘贴 CSV 或按行分隔的玩家编号 (usr_...)" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="ImportBtn" Grid.Column="2" Classes="danger-btn" Content="导入并封禁" Click="OnImportClick" />
+        </Grid>
+      </Border>
+      <DockPanel Margin="18,14">
+        <Border DockPanel.Dock="Top" Classes="dlg-section" Padding="10,8" Margin="0,0,0,10">
+          <TextBlock Text="注意：为保护官方接口配额与防风控，导入器会按每秒 1 次的限流节奏逐条加入群组封禁名单。" FontSize="12" Foreground="{DynamicResource GoldAccentBrush}" TextWrapping="Wrap" />
+        </Border>
+        <ProgressBar x:Name="ProgressBar" DockPanel.Dock="Bottom" Minimum="0" Maximum="100" Value="0" Height="6" Margin="0,10,0,0" IsVisible="False" />
+        <TextBox x:Name="InputBox" AcceptsReturn="True" FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12"
+                 Watermark="粘贴 usr_xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx 或含 usr_ 列名的 CSV 内容..." />
+      </DockPanel>
+    </DockPanel>
+  </Border>
+</Window>

@@ -776,6 +776,7 @@ public sealed partial class MainViewModel
         catch { /* best-effort clear */ }
         CurrentUser = null;
         CurrentUserAvatarBitmap = null;
+        Interlocked.Exchange(ref _postLoginPromptRan, 0);
         ResetVrchatSessionCollections();
         OnPropertyChanged(nameof(IsEffectiveLocalDirect));
         IsVrchatLoggedIn = false;

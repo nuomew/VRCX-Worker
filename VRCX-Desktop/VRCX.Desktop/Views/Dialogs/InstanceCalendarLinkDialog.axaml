@@ -1,0 +1,37 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.InstanceCalendarLinkDialog"
+        Width="650"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="分配群组事件">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="分配群组事件" SubtitleText="将房间绑定至群组前后 6 小时内的公开/内部日程活动" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button Grid.Column="2" Classes="danger-btn" Margin="0,0,8,0" Content="移除链接" Click="OnUnlinkClick" />
+          <Button x:Name="AssignBtn" Grid.Column="3" Classes="primary-btn" Content="分配" Click="OnAssignClick" />
+        </Grid>
+      </Border>
+      <StackPanel Margin="18,16" Spacing="10">
+        <ComboBox x:Name="EventCombo" SelectionChanged="OnEventSelectionChanged" />
+        <Border x:Name="PreviewCard" Classes="dlg-section">
+          <StackPanel Spacing="6">
+            <TextBlock x:Name="EventTitleText" FontSize="14" FontWeight="Bold" Text="暂无可关联事件" />
+            <TextBlock x:Name="EventMetaText" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+              <Button Classes="pill-btn" MinHeight="26" Padding="10,3" Content="下载日历文件 (.ics)" Click="OnDownloadIcsClick" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </DockPanel>
+  </Border>
+</Window>

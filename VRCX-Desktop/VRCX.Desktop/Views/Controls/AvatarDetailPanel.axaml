@@ -1,0 +1,143 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:VRCX.Desktop.ViewModels"
+             x:Class="VRCX.Desktop.Views.Controls.AvatarDetailPanel"
+             x:DataType="vm:AvatarDetailViewModel">
+  <Panel Margin="14,12,14,14">
+    <Grid ColumnDefinitions="308,12,*" IsVisible="{Binding !HasError}">
+      <!-- LEFT RAIL 308px: Avatar Preview, Title/Author, Single-Row Action Bar, Badges & Info -->
+      <ScrollViewer Grid.Column="0" Padding="0,0,8,4">
+        <StackPanel Spacing="10">
+          <Border Classes="card" Padding="0" ClipToBounds="True">
+            <StackPanel>
+              <Button Background="Transparent" BorderThickness="0" Padding="0" HorizontalAlignment="Stretch"
+                      Command="{Binding PreviewImageCommand}" Cursor="Hand">
+                <Border Height="174" Background="{DynamicResource ControlBgBrush}">
+                  <Panel>
+                    <TextBlock Text="模型预览图" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}"
+                               IsVisible="{Binding PreviewBitmap, Converter={x:Static ObjectConverters.IsNull}}" />
+                    <Image Source="{Binding PreviewBitmap}" Stretch="UniformToFill" />
+                  </Panel>
+                </Border>
+              </Button>
+              <StackPanel Spacing="8" Margin="14,12">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                  <StackPanel VerticalAlignment="Center" Spacing="2" Margin="0,0,6,0">
+                    <TextBlock Text="{Binding Name}" FontSize="15.5" FontWeight="Bold" TextWrapping="Wrap" />
+                    <Button Background="Transparent" BorderThickness="0" Padding="0" HorizontalAlignment="Left"
+                            Command="{Binding OpenCreatorUserCommand}" Cursor="Hand">
+                      <TextBlock Text="{Binding AuthorName, StringFormat='作者：{0}'}" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
+                    </Button>
+                  </StackPanel>
+                  <Button Grid.Column="1" Classes="icon-btn" Margin="0,0,5,0" Command="{Binding OpenChooseFavoriteCommand}" ToolTip.Tip="加入收藏夹分组" Content="★" />
+                  <Button Grid.Column="2" Classes="icon-btn primary-btn" Width="34" Height="34" Padding="0" Margin="0,0,5,0" Background="{DynamicResource AccentBrush}" Foreground="{DynamicResource AccentFgBrush}"
+                          Command="{Binding SelectAvatarCommand}" ToolTip.Tip="穿戴当前模型" Content="✓" />
+                  <Button Grid.Column="3" Classes="icon-btn" ToolTip.Tip="更多模型操作" Content="…">
+                    <Button.Flyout>
+                      <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuItem Header="刷新模型资料" Command="{Binding RefreshCommand}" />
+                        <MenuItem Header="设为备选模型" Command="{Binding SelectFallbackCommand}" />
+                        <MenuItem Header="设置模型风格与作者标签" IsVisible="{Binding IsOwner}" Command="{Binding OpenSetStylesCommand}" />
+                        <MenuItem Header="设置内容警告与本地标签" Command="{Binding OpenSetContentTagsCommand}" />
+                        <MenuItem Header="切换公开 / 私有状态" IsVisible="{Binding IsOwner}" Command="{Binding TogglePublicCommand}" />
+                        <MenuItem Header="生成 / 删除替身" IsVisible="{Binding IsOwner}" Command="{Binding ToggleImpostorCommand}" />
+                        <MenuItem Header="修改模型名称" IsVisible="{Binding IsOwner}" Command="{Binding RenameAvatarCommand}" />
+                        <MenuItem Header="修改模型描述" IsVisible="{Binding IsOwner}" Command="{Binding EditDescriptionCommand}" />
+                        <MenuItem Header="裁剪并更换预览图" IsVisible="{Binding IsOwner}" Command="{Binding ChangeAvatarImageCommand}" />
+                        <Separator />
+                        <MenuItem Header="举报模型" Command="{Binding ReportAvatarCommand}" />
+                        <MenuItem Header="永久删除模型" IsVisible="{Binding IsOwner}" Command="{Binding DeleteAvatarCommand}" />
+                      </MenuFlyout>
+                    </Button.Flyout>
+                  </Button>
+                </Grid>
+
+                <WrapPanel Orientation="Horizontal" ItemHeight="24">
+                  <Border Classes="dlg-badge" Margin="0,0,5,5"><TextBlock Text="{Binding ReleaseStatusZh}" FontSize="11" /></Border>
+                  <Border Classes="dlg-badge" Margin="0,0,5,5"><TextBlock Text="{Binding PerformanceSummary}" FontSize="11" /></Border>
+                  <Border Classes="dlg-badge" Margin="0,0,5,5"><TextBlock Text="{Binding ImpostorStatusText}" FontSize="11" /></Border>
+                </WrapPanel>
+
+                <TextBlock Text="{Binding Description}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- RIGHT COLUMN: Tabs (信息 / 原始数据) -->
+      <DockPanel Grid.Column="2">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+          <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <Button Classes="tab-underline" Classes.active="{Binding IsTabInfo}" Command="{Binding SelectTabCommand}" CommandParameter="info" Content="信息" />
+              <Button Classes="tab-underline" Classes.active="{Binding IsTabJson}" Command="{Binding SelectTabCommand}" CommandParameter="json" Content="原始数据" />
+            </StackPanel>
+          </Border>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="10,0,0,0">
+            <Button Classes="primary-btn" MinHeight="28" Padding="10,4" Command="{Binding SelectAvatarCommand}" Content="✓ 立即穿戴模型" />
+            <Button Classes="pill-btn" MinHeight="28" Padding="10,4" Command="{Binding OpenSetContentTagsCommand}" Content="标签管理" />
+          </StackPanel>
+        </Grid>
+
+        <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" Height="2" Margin="0,0,0,8" IsVisible="{Binding IsLoading}" />
+
+        <Panel>
+          <ScrollViewer IsVisible="{Binding IsTabInfo}">
+            <StackPanel Spacing="10">
+              <Border Classes="card" Padding="12">
+                <StackPanel Spacing="8">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="个人备注（点击弹窗编辑）" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Classes="pill-btn" MinHeight="24" Padding="10,2" Command="{Binding OpenEditMemoCommand}" Content="✎ 编辑备注" />
+                  </Grid>
+                  <TextBlock Text="{Binding MemoText}" FontSize="12.5" TextWrapping="Wrap" IsVisible="{Binding MemoText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  <TextBlock Text="暂无备注" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" IsVisible="{Binding MemoText, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
+                </StackPanel>
+              </Border>
+
+              <Border Classes="card" Padding="12">
+                <StackPanel Spacing="7">
+                  <TextBlock Text="模型风格与内容分级" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                  <Grid ColumnDefinitions="130,*"><TextBlock Text="主要风格 / 次要风格" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding StyleSummaryText}" FontSize="12" /></Grid>
+                  <Grid ColumnDefinitions="130,*"><TextBlock Text="作者自定义标签" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding AuthorTagsText}" FontSize="12" TextWrapping="Wrap" /></Grid>
+                  <Grid ColumnDefinitions="130,*"><TextBlock Text="内容警告标记" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding ContentWarningsText}" FontSize="12" /></Grid>
+                </StackPanel>
+              </Border>
+
+              <Border Classes="card" Padding="12">
+                <StackPanel Spacing="7">
+                  <TextBlock Text="版本、创建时间与平台支持" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                  <Grid ColumnDefinitions="130,*"><TextBlock Text="版本号" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding VersionText}" FontSize="12" /></Grid>
+                  <Grid ColumnDefinitions="130,*"><TextBlock Text="支持平台与 SDK" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding PlatformSummaryText}" FontSize="12" /></Grid>
+                  <Grid ColumnDefinitions="130,*"><TextBlock Text="创建时间" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding CreatedAtText}" FontSize="12" /></Grid>
+                  <Grid ColumnDefinitions="130,*"><TextBlock Text="最后更新时间" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding UpdatedAtText}" FontSize="12" /></Grid>
+                  <Grid ColumnDefinitions="130,*"><TextBlock Text="模型编号" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding AvatarId}" FontSize="11.5" FontFamily="{StaticResource AppMonoFontFamily}" /></Grid>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+
+          <Border Classes="card" IsVisible="{Binding IsTabJson}">
+            <DockPanel>
+              <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+                <TextBlock Text="模型原始 JSON 数据" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Classes="pill-btn" Padding="10,4" MinHeight="26" Click="OnCopyAvatarJsonClick" Content="复制 JSON" />
+              </Grid>
+              <TextBox Text="{Binding RawJsonText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
+                       FontFamily="{StaticResource AppMonoFontFamily}" FontSize="11.5"
+                       ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+            </DockPanel>
+          </Border>
+        </Panel>
+      </DockPanel>
+    </Grid>
+
+    <Border Classes="card" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="24" IsVisible="{Binding HasError}">
+      <StackPanel Spacing="10" HorizontalAlignment="Center">
+        <TextBlock Text="{Binding ErrorText}" FontSize="13" Foreground="{DynamicResource DangerBannerFgBrush}" TextWrapping="Wrap" MaxWidth="420" HorizontalAlignment="Center" />
+        <Button Classes="primary-btn" HorizontalAlignment="Center" Command="{Binding RefreshCommand}" Content="重新加载模型详情" />
+      </StackPanel>
+    </Border>
+  </Panel>
+</UserControl>

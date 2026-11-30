@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
     private readonly CancellationTokenSource _wakeCts = new();
     private readonly WorkspaceHostView _sharedWorkspaceHost = new();
     private readonly FriendsSidebarPanel _sharedFriendsSidebar = new();
+    private readonly DialogCoordinator? _dialogCoordinator;
     private EventWaitHandle? _showWindowEvent;
     private bool _forceExit;
     private bool _isClosed;
@@ -61,6 +62,8 @@ public sealed partial class MainWindow : Window
 
         DataContext = vm;
         Icon = App.LoadTrayWindowIcon();
+        _dialogCoordinator = new DialogCoordinator(this, vm);
+        vm.DialogHost = _dialogCoordinator;
 
         vm.RequestOpenConnectionDialog += () => Dispatcher.UIThread.Post(OpenConnectionDialog);
         vm.RequestOpenVrcLoginDialog += () => Dispatcher.UIThread.Post(OpenVrcLoginDialog);
@@ -154,7 +157,9 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    public async void OpenConnectionDialog()
+    public void OpenConnectionDialog() => _ = OpenConnectionDialogAsync();
+
+    public async Task OpenConnectionDialogAsync()
     {
         if (_vm == null || _vm.IsCloudGateView) return;
         try
@@ -165,7 +170,9 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { _vm.HandleCloudOrGeneralError(ex); }
     }
 
-    public async void OpenVrcLoginDialog()
+    public void OpenVrcLoginDialog() => _ = OpenVrcLoginDialogAsync();
+
+    public async Task OpenVrcLoginDialogAsync()
     {
         if (_vm == null || !_vm.IsMainWorkspaceReady) return;
         try
@@ -176,18 +183,27 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { _vm.HandleCloudOrGeneralError(ex); }
     }
 
-    public async void OpenUserDetailDialog(FriendItem friend)
+    public void OpenUserDetailDialog(FriendItem friend) => _ = OpenUserDetailDialogAsync(friend);
+
+    public async Task OpenUserDetailDialogAsync(FriendItem friend)
     {
         if (_vm == null || !_vm.IsMainWorkspaceReady) return;
         try
         {
+            if (_dialogCoordinator != null)
+            {
+                await _dialogCoordinator.OpenUserAsync(friend, resetStack: false);
+                return;
+            }
             var dlg = new UserDetailDialog(_vm, friend);
             await dlg.ShowDialog(this);
         }
         catch (Exception ex) { _vm.HandleCloudOrGeneralError(ex); }
     }
 
-    public async void OpenCustomNavDialog()
+    public void OpenCustomNavDialog() => _ = OpenCustomNavDialogAsync();
+
+    public async Task OpenCustomNavDialogAsync()
     {
         if (_vm == null || !_vm.IsMainWorkspaceReady) return;
         try
@@ -392,7 +408,8 @@ public sealed partial class MainWindow : Window
     {
         if (sender is Button btn && btn.Tag is FriendItem f)
         {
-            OpenUserDetailDialog(f);
+            if (_vm != null) _vm.OpenUserDetail(f);
+            else OpenUserDetailDialog(f);
         }
     }
 

@@ -1,0 +1,64 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:models="using:VRCX.Desktop.Models"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.SetAvatarTagsDialog"
+        Width="780"
+        Height="580"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="批量设置模型内容标签">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar DockPanel.Dock="Top" TitleText="批量设置模型内容标签" SubtitleText="同时修改内容警告标记并勾选批处理个人模型列表" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="SaveBtn" Grid.Column="2" Classes="primary-btn" Content="保存" Click="OnSaveClick" />
+        </Grid>
+      </Border>
+      <DockPanel Margin="18,14">
+        <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,10">
+          <TextBlock Text="内容警告标签（5 项）" FontSize="12" FontWeight="Bold" />
+          <StackPanel Orientation="Horizontal" Spacing="16">
+            <CheckBox x:Name="HorrorBox" Content="恐怖" />
+            <CheckBox x:Name="GoreBox" Content="血腥" />
+            <CheckBox x:Name="ViolenceBox" Content="暴力" />
+            <CheckBox x:Name="AdultBox" Content="成人内容" />
+            <CheckBox x:Name="SuggestiveBox" Content="性暗示" />
+          </StackPanel>
+          <TextBox x:Name="CustomContentBox" Watermark="附加自定义标签（以逗号分隔）..." />
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="pill-btn" MinHeight="26" Padding="10,3" Content="全选 / 反选" Click="OnToggleAllClick" />
+            <TextBlock x:Name="CountText" Text="0 / 0" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" />
+          </StackPanel>
+        </StackPanel>
+
+        <ScrollViewer>
+          <ItemsControl x:Name="AvatarGrid">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="models:BatchAvatarTagItem">
+                <Border Classes="dlg-section" Width="346" Margin="0,0,8,8" Padding="10,8">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Border Width="38" Height="38" CornerRadius="19" ClipToBounds="True" Margin="0,0,10,0" Background="{DynamicResource ControlBgBrush}">
+                      <Image Source="{Binding ThumbnailBitmap}" Stretch="UniformToFill" />
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding ReleaseStatusLabel}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+                    <CheckBox Grid.Column="2" IsChecked="{Binding IsSelected}" Click="OnRowCheckClick" VerticalAlignment="Center" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </DockPanel>
+    </DockPanel>
+  </Border>
+</Window>

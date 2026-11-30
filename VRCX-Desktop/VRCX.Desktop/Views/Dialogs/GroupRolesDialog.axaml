@@ -1,0 +1,59 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.GroupRolesDialog"
+        Width="1120"
+        Height="700"
+        CanResize="True"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="群组身份组管理">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="群组身份组管理" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+          <Button x:Name="SelfToggleBtn" Classes="pill-btn" Content="获取 / 移除自己该身份组" Click="OnSelfToggleRoleClick" />
+          <TextBlock x:Name="StatusText" Grid.Column="1" Margin="12,0" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="2" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="SaveBtn" Grid.Column="3" Classes="primary-btn" Content="保存" Click="OnSaveClick" />
+        </Grid>
+      </Border>
+      <Grid Margin="18,14" ColumnDefinitions="300,14,*">
+        <!-- Left Role Rail (300px) -->
+        <DockPanel Grid.Column="0">
+          <Button x:Name="NewRoleBtn" DockPanel.Dock="Top" Classes="primary-btn" HorizontalAlignment="Stretch" Margin="0,0,0,8" Content="+ 新增身份组" Click="OnNewRoleClick" />
+          <ScrollViewer>
+            <StackPanel x:Name="RolesListPanel" Spacing="6" />
+          </ScrollViewer>
+        </DockPanel>
+
+        <!-- Right Role Config + Permission Matrix -->
+        <ScrollViewer Grid.Column="2">
+          <StackPanel Spacing="12">
+            <Border Classes="dlg-section"><StackPanel Spacing="8">
+              <TextBlock Text="身份组基础属性与排序" FontSize="12.5" FontWeight="Bold" />
+              <Grid ColumnDefinitions="*,10,Auto,Auto">
+                <TextBox x:Name="RoleNameBox" Watermark="身份组名称" TextChanged="OnRoleTextChanged" />
+                <Button x:Name="MoveUpBtn" Grid.Column="2" Classes="icon-btn-sm" Margin="0,0,4,0" ToolTip.Tip="上移优先级" Content="↑" Click="OnMoveUpClick" />
+                <Button x:Name="MoveDownBtn" Grid.Column="3" Classes="icon-btn-sm" ToolTip.Tip="下移优先级" Content="↓" Click="OnMoveDownClick" />
+              </Grid>
+              <TextBox x:Name="RoleDescBox" AcceptsReturn="True" MinHeight="56" Watermark="身份组说明..." TextChanged="OnRoleTextChanged" />
+              <StackPanel Orientation="Horizontal" Spacing="16">
+                <CheckBox x:Name="SelfAssignBox" Content="允许成员自行领取 / 移除" Click="OnRoleCheckChanged" />
+                <CheckBox x:Name="Require2FaBox" Content="强制开启双因素验证 (2FA)" Click="OnRoleCheckChanged" />
+                <CheckBox x:Name="ManagementBox" Content="管理身份组（服务端只读）" IsEnabled="False" />
+              </StackPanel>
+            </StackPanel></Border>
+
+            <Border Classes="dlg-section"><StackPanel Spacing="8">
+              <TextBlock Text="权限矩阵设定" FontSize="12.5" FontWeight="Bold" />
+              <WrapPanel x:Name="PermissionsPanel" Orientation="Horizontal" />
+            </StackPanel></Border>
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+    </DockPanel>
+  </Border>
+</Window>

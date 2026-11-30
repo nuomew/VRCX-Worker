@@ -18,6 +18,13 @@ public sealed class WorldSummaryInfo
     public int Capacity { get; set; }
     public int Occupants { get; set; }
     public string ReleaseStatus { get; set; } = "public";
+    public string ReleaseStatusDisplay => ReleaseStatus switch
+    {
+        "public" => "公开",
+        "private" => "私有",
+        "hidden" => "隐藏",
+        _ => ReleaseStatus
+    };
     public List<string> Tags { get; set; } = new();
     public DateTimeOffset FetchedAtUtc { get; set; }
 }
@@ -112,6 +119,13 @@ public sealed partial class UserWorldCardItem : ObservableObject
     public string AuthorId { get; set; } = string.Empty;
     public string AuthorName { get; set; } = string.Empty;
     public string ReleaseStatus { get; set; } = "public";
+    public string ReleaseStatusDisplay => ReleaseStatus switch
+    {
+        "public" => "公开",
+        "private" => "私有",
+        "hidden" => "隐藏",
+        _ => ReleaseStatus
+    };
     public int Occupants { get; set; }
     public int Favorites { get; set; }
     public string UpdatedAt { get; set; } = string.Empty;
@@ -138,6 +152,13 @@ public sealed partial class UserAvatarCardItem : ObservableObject
     public string Name { get; set; } = string.Empty;
     public string AuthorName { get; set; } = string.Empty;
     public string ReleaseStatus { get; set; } = "public";
+    public string ReleaseStatusDisplay => ReleaseStatus switch
+    {
+        "public" => "公开",
+        "private" => "私有",
+        "hidden" => "隐藏",
+        _ => ReleaseStatus
+    };
     public string UpdatedAt { get; set; } = string.Empty;
     public string CreatedAt { get; set; } = string.Empty;
     public string ThumbnailUrl { get; set; } = string.Empty;

@@ -28,7 +28,20 @@ public sealed partial class FriendsSidebarPanel : UserControl
     {
         if (sender is Button btn && btn.Tag is string location && DataContext is MainViewModel vm)
         {
-            vm.LaunchWorldLocation(location);
+            var parsed = VRCX.Desktop.Shared.VrchatLocationParser.ParseLocation(location);
+            ActiveGroupInstanceItem? item = btn.DataContext as ActiveGroupInstanceItem;
+            if (!string.IsNullOrWhiteSpace(parsed.WorldId))
+            {
+                vm.OpenWorldDetail(parsed.WorldId, item?.WorldName, location);
+            }
+            else if (item != null && !string.IsNullOrWhiteSpace(item.GroupId))
+            {
+                vm.OpenGroupDetail(item.GroupId, item.GroupName);
+            }
+            else
+            {
+                vm.LaunchWorldLocation(location);
+            }
         }
     }
 
@@ -92,13 +105,42 @@ public sealed partial class FriendsSidebarPanel : UserControl
                     await CopyTextAsync(friend.DisplayName, vm, $"已复制昵称：{friend.DisplayName}");
                     break;
                 case "copy_id":
-                    await CopyTextAsync(friend.UserId, vm, $"已复制 User ID：{friend.UserId}");
+                    await CopyTextAsync(friend.UserId, vm, $"已复制玩家编号：{friend.UserId}");
                     break;
             }
         }
         catch (System.Exception ex)
         {
             vm.HandleCloudOrGeneralError(ex);
+        }
+    }
+
+    private void OnWorldCtxInspectClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem mi && mi.Tag is string location && DataContext is MainViewModel vm)
+        {
+            var parsed = VRCX.Desktop.Shared.VrchatLocationParser.ParseLocation(location);
+            if (!string.IsNullOrWhiteSpace(parsed.WorldId))
+            {
+                string? worldName = (mi.DataContext as WorldLocationGroup)?.WorldName
+                                    ?? (mi.DataContext as ActiveGroupInstanceItem)?.WorldName;
+                vm.OpenWorldDetail(parsed.WorldId, worldName, location);
+            }
+        }
+    }
+
+    private void OnGroupCtxInspectClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem mi && DataContext is MainViewModel vm)
+        {
+            if (mi.Tag is ActiveGroupInstanceItem item && !string.IsNullOrWhiteSpace(item.GroupId))
+            {
+                vm.OpenGroupDetail(item.GroupId, item.GroupName);
+            }
+            else if (mi.Tag is string gid && !string.IsNullOrWhiteSpace(gid))
+            {
+                vm.OpenGroupDetail(gid);
+            }
         }
     }
 

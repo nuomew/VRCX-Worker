@@ -1,0 +1,41 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.SendBoopDialog"
+        Width="512"
+        Height="430"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="发送戳一戳">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="发送戳一戳" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+          <Button Classes="ghost-btn" Content="表情管理" Click="OnManageEmojisClick" />
+          <TextBlock x:Name="StatusText" Grid.Column="1" Margin="8,0" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+          <Button Grid.Column="2" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="SendBtn" Grid.Column="3" Classes="primary-btn" Content="发送" Click="OnSendClick" />
+        </Grid>
+      </Border>
+      <DockPanel Margin="18,14">
+        <ComboBox x:Name="DefaultEmojiCombo" DockPanel.Dock="Top" Margin="0,0,0,12">
+          <ComboBoxItem Tag="" Content="默认（系统随机或无附加表情）" />
+          <ComboBoxItem Tag="default_hand_wave" Content="挥手" />
+          <ComboBoxItem Tag="default_heart" Content="♥ 爱心" />
+          <ComboBoxItem Tag="default_thumbs_up" Content="赞 点赞" />
+          <ComboBoxItem Tag="default_laugh" Content="笑 大笑" />
+          <ComboBoxItem Tag="default_in_love" Content="爱 倾心" />
+          <ComboBoxItem Tag="default_fire" Content="火 热火" />
+          <ComboBoxItem Tag="default_confetti" Content="★ 彩纸庆祝" />
+          <ComboBoxItem Tag="default_music_note" Content="音 音符" />
+        </ComboBox>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <WrapPanel x:Name="EmojiGrid" Orientation="Horizontal" ItemWidth="112" ItemHeight="84" />
+        </ScrollViewer>
+      </DockPanel>
+    </DockPanel>
+  </Border>
+</Window>

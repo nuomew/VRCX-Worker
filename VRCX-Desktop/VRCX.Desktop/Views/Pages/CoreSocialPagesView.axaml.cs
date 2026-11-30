@@ -31,6 +31,14 @@ public sealed partial class CoreSocialPagesView : UserControl
         }
     }
 
+    private void OnSameInstanceWorldClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is WorldLocationGroup grp && DataContext is MainViewModel vm && !string.IsNullOrWhiteSpace(grp.WorldId))
+        {
+            vm.OpenWorldDetail(grp.WorldId, grp.WorldName, grp.Location);
+        }
+    }
+
     private void OnFriendGridDoubleTapped(object? sender, TappedEventArgs e)
     {
         if (FriendsDataGrid.SelectedItem is FriendItem f && DataContext is MainViewModel vm)

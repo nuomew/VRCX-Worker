@@ -147,9 +147,13 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _instanceRegionColorHex = "#64748B";
     [ObservableProperty] private string _instanceUsersCountText = string.Empty;
     [ObservableProperty] private string _currentAvatarTitle = "当前使用模型";
+    [ObservableProperty] private string _currentAvatarId = string.Empty;
+    [ObservableProperty] private string _homeWorldId = string.Empty;
+    [ObservableProperty] private string _instanceGroupId = string.Empty;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasCurrentAvatarCard))]
     private string _currentAvatarSubtitle = string.Empty;
+    [ObservableProperty] private string _representedGroupId = string.Empty;
     [ObservableProperty] private string _representedGroupName = string.Empty;
     [ObservableProperty] private string _representedGroupCountText = string.Empty;
     [ObservableProperty] private bool _hasRepresentedGroup;
@@ -226,6 +230,7 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
 
     public bool CanGoBack => _navHistory.Count > 0;
     public bool HasFeedback => !string.IsNullOrWhiteSpace(FeedbackMessage);
+    public bool ShowInlineFeedback => _navHost == null && HasFeedback;
     public bool HasAtUsername => !string.IsNullOrWhiteSpace(Username) && !string.Equals(Username, DisplayName, StringComparison.OrdinalIgnoreCase);
     public string AtUsernameText => HasAtUsername ? "@" + Username : string.Empty;
     public string BlockMenuHeader => IsBlocked ? "取消屏蔽用户" : "屏蔽用户";
@@ -291,7 +296,11 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
 
     partial void OnBioChanged(string value) => OnPropertyChanged(nameof(BioDisplay));
     partial void OnTranslatedBioChanged(string value) => OnPropertyChanged(nameof(BioDisplay));
-    partial void OnFeedbackMessageChanged(string value) => OnPropertyChanged(nameof(HasFeedback));
+    partial void OnFeedbackMessageChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasFeedback));
+        OnPropertyChanged(nameof(ShowInlineFeedback));
+    }
     partial void OnMutualSearchQueryChanged(string value) => ApplyMutualFilters();
     partial void OnMutualSortIndexChanged(int value) => ApplyMutualFilters();
     partial void OnGroupSearchQueryChanged(string value) => ApplyGroupFilters();
@@ -434,6 +443,10 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
         HasProfileLoadError = false;
         ProfileLoadErrorText = string.Empty;
         BannerFallbackHex = "#27272D";
+        CurrentAvatarId = string.Empty;
+        HomeWorldId = string.Empty;
+        InstanceGroupId = string.Empty;
+        ResetFullMediaUrls();
         BioLinks.Clear();
         Languages.Clear();
         Badges.Clear();
@@ -444,11 +457,12 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
         RepresentedGroupIconBitmap = null;
         RepresentedGroupBannerBitmap = null;
         HasRepresentedGroup = false;
+        RepresentedGroupId = string.Empty;
         RepresentedGroupName = string.Empty;
         RepresentedGroupCountText = string.Empty;
         RepresentedGroupIsOwner = false;
-        DateJoinedText = f.DateJoinedShort;
-        LastLoginText = f.LastLoginShort;
+        DateJoinedText = string.IsNullOrWhiteSpace(f.DateJoinedShort) ? "—" : f.DateJoinedShort;
+        LastLoginText = string.IsNullOrWhiteSpace(f.LastLoginShort) ? "—" : f.LastLoginShort;
         LastActivityText = "—";
         OnlineForText = !string.IsNullOrWhiteSpace(f.OnlineDurationText) ? f.OnlineDurationText : "—";
         OnlineForHeader = f.IsOnline ? "本次在线时长" : "离线时长";
@@ -628,13 +642,20 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasPlatformBadge));
 
         Location = p.Location;
+        HomeWorldId = p.HomeLocation;
+        CurrentAvatarId = p.CurrentAvatarId;
+        var parsedLoc = VrchatLocationParser.ParseLocation(p.Location);
+        InstanceGroupId = parsedLoc.GroupId ?? string.Empty;
         UpdateLocationDerivedFlags(InstanceWorldName);
 
         Bio = p.Bio;
         if (!string.IsNullOrWhiteSpace(p.Note)) NoteText = p.Note;
-        DateJoinedText = VrchatLocationParser.FormatRelativeTimeZh(p.DateJoined);
-        LastActivityText = VrchatLocationParser.FormatRelativeTimeZh(p.LastActivity);
-        LastLoginText = FeedEntryItem.FormatShortTime(p.LastLogin);
+        string formattedJoined = VrchatLocationParser.FormatRelativeTimeZh(p.DateJoined);
+        DateJoinedText = string.IsNullOrWhiteSpace(formattedJoined) ? "—" : formattedJoined;
+        string formattedActivity = VrchatLocationParser.FormatRelativeTimeZh(p.LastActivity);
+        LastActivityText = string.IsNullOrWhiteSpace(formattedActivity) ? "—" : formattedActivity;
+        string formattedLogin = FeedEntryItem.FormatShortTime(p.LastLogin);
+        LastLoginText = string.IsNullOrWhiteSpace(formattedLogin) ? "—" : formattedLogin;
         OnlineForHeader = probeFriend.IsOnline ? "本次在线时长" : "离线时长";
         RawJsonText = p.RawJsonPretty;
 
@@ -667,12 +688,15 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
 
         string thumbUrl = VrchatImageUrlHelper.ResolveUserAvatarThumbUrl(
             p.UserIconUrl, p.ProfilePicOverrideThumbnailUrl, p.ProfilePicOverrideUrl, p.CurrentAvatarThumbnailUrl, p.CurrentAvatarImageUrl, 256);
+        FullAvatarUrl = VrchatImageUrlHelper.ResolveUserAvatarThumbUrl(
+            p.UserIconUrl, p.ProfilePicOverrideThumbnailUrl, p.ProfilePicOverrideUrl, p.CurrentAvatarThumbnailUrl, p.CurrentAvatarImageUrl, 1024);
         if (!string.IsNullOrWhiteSpace(thumbUrl))
         {
             LoadImageForCurrentUser(thumbUrl, expectedUid, 256, bmp => AvatarBitmap = bmp);
         }
 
         string bannerUrl = p.BannerUrl;
+        FullBannerUrl = bannerUrl;
         if (!string.IsNullOrWhiteSpace(bannerUrl))
         {
             LoadImageForCurrentUser(bannerUrl, expectedUid, 720, bmp => BannerBitmap = bmp);
@@ -700,10 +724,12 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
         if (rep == null || string.IsNullOrWhiteSpace(rep.Name))
         {
             HasRepresentedGroup = false;
+            RepresentedGroupId = string.Empty;
             return;
         }
         string expectedUid = UserId;
         HasRepresentedGroup = true;
+        RepresentedGroupId = rep.GroupId;
         RepresentedGroupName = rep.Name;
         RepresentedGroupCountText = $"({rep.MemberCount:N0})";
         RepresentedGroupIsOwner = string.Equals(rep.OwnerId, expectedUid, StringComparison.OrdinalIgnoreCase);
@@ -721,6 +747,7 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
             });
             if (BannerBitmap == null && string.IsNullOrWhiteSpace(_fullPayload?.BannerUrl))
             {
+                FullBannerUrl = rep.BannerUrl;
                 LoadImageForCurrentUser(rep.BannerUrl, expectedUid, 720, bmp => BannerBitmap = bmp);
             }
         }
@@ -746,6 +773,7 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
                 InstanceWorldName = w.Name;
                 if (!string.IsNullOrWhiteSpace(w.ThumbnailImageUrl))
                 {
+                    FullInstanceWorldThumbUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(w.ThumbnailImageUrl, 1024);
                     LoadImageForCurrentUser(w.ThumbnailImageUrl, expectedUid, 256, bmp => InstanceWorldThumbBitmap = bmp);
                 }
             }
@@ -1157,6 +1185,11 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
         {
             return;
         }
+        if (_navHost != null)
+        {
+            await _navHost.OpenUserByIdAsync(targetUserId, targetDisplayName);
+            return;
+        }
         try
         {
             _navHistory.Push(new FriendItem
@@ -1345,7 +1378,7 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
             SetFeedback(msg, !ok);
         }
         catch (OperationCanceledException) { /* ignore */ }
-        catch (Exception ex) { SetFeedback($"发送 Boop 失败：{MainViewModel.FormatFriendlyError(ex)}", true); }
+        catch (Exception ex) { SetFeedback($"发送戳一戳失败：{MainViewModel.FormatFriendlyError(ex)}", true); }
     }
 
     [RelayCommand]
@@ -1593,6 +1626,10 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
     {
         FeedbackMessage = message;
         FeedbackIsError = isError;
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            _navHost?.ShowToast(message, isError);
+        }
     }
 
     public void Dispose()

@@ -1,0 +1,31 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="VRCX.Desktop.Views.Controls.DialogTitleBar"
+             x:Name="RootBar">
+  <Border Height="42"
+          Background="{DynamicResource TitleBarBgBrush}"
+          BorderBrush="{DynamicResource AppBorderBrush}"
+          BorderThickness="0,0,0,1"
+          Padding="14,0,6,0"
+          PointerPressed="OnBarPointerPressed">
+    <Grid ColumnDefinitions="*,Auto">
+      <StackPanel VerticalAlignment="Center" Spacing="1">
+        <TextBlock Text="{Binding #RootBar.TitleText}"
+                   FontSize="13.5" FontWeight="SemiBold"
+                   TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding #RootBar.SubtitleText}"
+                   FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
+                   IsVisible="{Binding #RootBar.HasSubtitle}"
+                   TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+        <ContentPresenter Content="{Binding #RootBar.HeaderRightContent}" VerticalAlignment="Center" />
+        <Button Classes="win-close" Height="34" Width="34" CornerRadius="8"
+                IsVisible="{Binding #RootBar.ShowCloseButton}"
+                Click="OnCloseButtonClick" ToolTip.Tip="关闭">
+          <PathIcon Width="10" Height="10" Data="M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 1 0 5.7 7.11L10.59 12 5.7 16.89a1 1 0 1 0 1.41 1.41L12 13.41l4.89 4.89a1 1 0 0 0 1.41-1.41L13.41 12l4.89-4.89a1 1 0 0 0 0-1.4z" />
+        </Button>
+      </StackPanel>
+    </Grid>
+  </Border>
+</UserControl>

@@ -1,0 +1,120 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:VRCX.Desktop.ViewModels"
+             xmlns:models="using:VRCX.Desktop.Models"
+             x:Class="VRCX.Desktop.Views.Controls.PreviousInstancesPanel"
+             x:DataType="vm:PreviousInstancesViewModel">
+  <DockPanel Margin="14,12,14,14">
+    <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" Height="2" Margin="0,0,0,8" IsVisible="{Binding IsLoading}" />
+
+    <!-- Sub-View 1: PreviousInstancesList (Player / World / Group) -->
+    <DockPanel x:Name="ListModeContainer" IsVisible="True">
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+        <TextBlock Text="{Binding SummaryText}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+        <TextBox Grid.Column="1" Text="{Binding SearchQuery}" Watermark="搜索世界名、房主或群组..." Width="240" />
+      </Grid>
+
+      <Panel>
+        <TextBlock Text="暂无符合条件的曾加入房间记录" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsRowsEmpty}" />
+        <DataGrid ItemsSource="{Binding FilteredRows}" IsVisible="{Binding !IsRowsEmpty}">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="日期时间" Binding="{Binding CreatedAt}" Width="148" />
+            <DataGridTemplateColumn Header="世界 / 房间名称" Width="*">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="models:PreviousInstanceRowItem">
+                  <Button Background="Transparent" BorderThickness="0" Padding="4,2" HorizontalAlignment="Left" Click="OnRowWorldClick" Tag="{Binding}" Cursor="Hand">
+                    <TextBlock Text="{Binding WorldName}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                  </Button>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTemplateColumn Header="房间建立者" Width="170">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="models:PreviousInstanceRowItem">
+                  <Button Background="Transparent" BorderThickness="0" Padding="4,2" HorizontalAlignment="Left" Click="OnRowCreatorClick" Tag="{Binding}" Cursor="Hand">
+                    <TextBlock Text="{Binding CreatorName}" TextTrimming="CharacterEllipsis" />
+                  </Button>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTextColumn Header="停留时长" Binding="{Binding DurationText}" Width="118" />
+            <DataGridTemplateColumn Header="操作" Width="120">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="models:PreviousInstanceRowItem">
+                  <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0">
+                    <Button Classes="icon-btn-sm" ToolTip.Tip="启动/加入房间" Content="↗" Click="OnRowLaunchClick" Tag="{Binding}" />
+                    <Button Classes="icon-btn-sm" ToolTip.Tip="查看访客与时间线" Content="详" Click="OnRowInfoClick" Tag="{Binding}" />
+                    <Button Classes="icon-btn-sm" Foreground="{DynamicResource DangerBrush}" ToolTip.Tip="删除记录（按住 Shift 免确认）" Content="✕" Click="OnRowDeleteClick" Tag="{Binding}" />
+                  </StackPanel>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+          </DataGrid.Columns>
+        </DataGrid>
+      </Panel>
+    </DockPanel>
+
+    <!-- Sub-View 2: PreviousInstancesInfo (Table <-> Gantt Timeline) -->
+    <DockPanel x:Name="InfoModeContainer" IsVisible="False">
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,10">
+        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button Classes="seg-btn" Classes.active="{Binding IsTableView}" Command="{Binding SetInfoViewModeCommand}" CommandParameter="table" Content="☰ 表格视图" />
+          <Button Classes="seg-btn" Classes.active="{Binding IsChartView}" Command="{Binding SetInfoViewModeCommand}" CommandParameter="chart" Content="▸ 图表视图" />
+          <TextBlock Text="{Binding InfoWorldTitle}" FontSize="13.5" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center" />
+        </StackPanel>
+        <TextBox Grid.Column="2" Text="{Binding PlayerSearchQuery}" Watermark="筛选同房玩家..." Width="200" IsVisible="{Binding IsTableView}" />
+      </Grid>
+
+      <Panel>
+        <TextBlock Text="暂无同房访客日志" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsPlayersEmpty}" />
+
+        <Panel IsVisible="{Binding IsTableView}">
+          <DataGrid ItemsSource="{Binding FilteredPlayers}" IsVisible="{Binding !IsPlayersEmpty}">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="首次进房" Binding="{Binding JoinedAt}" Width="148" />
+              <DataGridTemplateColumn Header="玩家昵称" Width="*">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="models:PreviousInstancePlayerItem">
+                    <Button Background="Transparent" BorderThickness="0" Padding="4,2" HorizontalAlignment="Left" Click="OnPlayerRowClick" Tag="{Binding}" Cursor="Hand">
+                      <TextBlock Text="{Binding DisplayName}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
+                    </Button>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTextColumn Header="停留时长" Binding="{Binding StayText}" Width="130" />
+              <DataGridTextColumn Header="进出次数" Binding="{Binding JoinCount}" Width="96" />
+            </DataGrid.Columns>
+          </DataGrid>
+        </Panel>
+
+        <Border Classes="card" Padding="14" IsVisible="{Binding IsChartView}">
+          <DockPanel IsVisible="{Binding !IsPlayersEmpty}">
+            <TextBlock DockPanel.Dock="Top" Text="点击左侧玩家名称跳转到详情；横条起止位置对应房间内首次入场与实际驻留时段"
+                       FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,10" />
+            <ScrollViewer>
+              <ItemsControl ItemsSource="{Binding FilteredPlayers}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:PreviousInstancePlayerItem">
+                    <Grid ColumnDefinitions="160,540,*" Margin="0,0,0,8">
+                      <Button Background="Transparent" BorderThickness="0" Padding="0" HorizontalAlignment="Left" Click="OnPlayerRowClick" Tag="{Binding}" Cursor="Hand">
+                        <TextBlock Text="{Binding DisplayName}" FontSize="12" Foreground="{DynamicResource AccentBrush}" TextTrimming="CharacterEllipsis" MaxWidth="152" />
+                      </Button>
+                      <Border Grid.Column="1" Width="540" Height="12" CornerRadius="6" ClipToBounds="True"
+                              Background="{DynamicResource ControlBgBrush}" VerticalAlignment="Center">
+                        <Border HorizontalAlignment="Left" Margin="{Binding TimelineBarMargin}" Width="{Binding TimelineBarPixelWidth}"
+                                Height="12" CornerRadius="6" Background="{DynamicResource AccentBrush}" />
+                      </Border>
+                      <TextBlock Grid.Column="2" Text="{Binding StayText}" FontSize="11.5" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" Margin="10,0,0,0" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+      </Panel>
+    </DockPanel>
+  </DockPanel>
+</UserControl>

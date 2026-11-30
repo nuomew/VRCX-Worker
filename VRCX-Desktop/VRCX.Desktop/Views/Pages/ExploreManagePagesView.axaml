@@ -448,8 +448,9 @@
           </Button.Flyout>
         </Button>
 
-        <!-- Exact Web Order: Search + Gear + Refresh -->
+        <!-- Exact Web Order: Batch Tag + Search + Gear + Refresh -->
         <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button Classes="pill-btn" Padding="10,4" MinHeight="30" Content="批量内容标签" Command="{Binding OpenBatchSetAvatarTagsCommand}" />
           <TextBox Width="220" MinHeight="30" FontSize="12" Watermark="搜索模型" Text="{Binding AvatarSearchFilter}" />
           <Button Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
                   IsVisible="{Binding IsMyAvatarsGridMode}"
@@ -505,7 +506,13 @@
                           Margin="{Binding $parent[UserControl].DataContext.MyAvatarCardMargin}"
                           Padding="8"
                           BorderBrush="{Binding CurrentBorderColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}"
-                          Click="OnSelectAvatarClick" Tag="{Binding}" ToolTip.Tip="点击穿戴此模型">
+                          Click="OnInspectAvatarClick" Tag="{Binding}" ToolTip.Tip="点击查看模型详情或使用右键穿戴">
+                    <Button.ContextMenu>
+                      <ContextMenu>
+                        <MenuItem Header="查看模型详情与风格标签" Click="OnInspectAvatarClick" Tag="{Binding}" />
+                        <MenuItem Header="立即穿戴此模型" Click="OnSelectAvatarClick" Tag="{Binding}" />
+                      </ContextMenu>
+                    </Button.ContextMenu>
                     <StackPanel Spacing="6">
                       <Border Height="110" CornerRadius="6" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}">
                         <Grid>
@@ -520,7 +527,11 @@
                           </StackPanel>
                         </Grid>
                       </Border>
-                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="ghost-btn" Padding="5,1" MinHeight="22" FontSize="11" Content="穿戴"
+                                Click="OnSelectAvatarClick" Tag="{Binding}" ToolTip.Tip="立即穿戴此模型" />
+                      </Grid>
                     </StackPanel>
                   </Button>
                 </DataTemplate>
@@ -555,11 +566,15 @@
             <DataGridTextColumn Header="版本" Binding="{Binding VersionLabel}" Width="56" />
             <DataGridTextColumn Header="更新时间" Binding="{Binding UpdatedAtText}" Width="118" />
             <DataGridTextColumn Header="创建时间" Binding="{Binding CreatedAtText}" Width="118" />
-            <DataGridTemplateColumn Header="操作" Width="62">
+            <DataGridTemplateColumn Header="操作" Width="108">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
-                  <Button Classes="ghost-btn" Padding="6,2" MinHeight="24" FontSize="11" Content="穿戴"
-                          Click="OnSelectAvatarClick" Tag="{Binding}" HorizontalAlignment="Center" />
+                  <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Button Classes="ghost-btn" Padding="6,2" MinHeight="24" FontSize="11" Content="详情"
+                            Click="OnInspectAvatarClick" Tag="{Binding}" />
+                    <Button Classes="ghost-btn" Padding="6,2" MinHeight="24" FontSize="11" Content="穿戴"
+                            Click="OnSelectAvatarClick" Tag="{Binding}" />
+                  </StackPanel>
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>

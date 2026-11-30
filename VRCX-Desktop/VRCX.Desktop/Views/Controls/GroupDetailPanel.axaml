@@ -1,0 +1,295 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:VRCX.Desktop.ViewModels"
+             xmlns:models="using:VRCX.Desktop.Models"
+             x:Class="VRCX.Desktop.Views.Controls.GroupDetailPanel"
+             x:DataType="vm:GroupDetailViewModel">
+  <Panel Margin="14,12,14,14">
+    <Grid ColumnDefinitions="308,12,*" IsVisible="{Binding !HasError}">
+      <!-- LEFT RAIL 308px: Group Banner/Avatar, Join/Menu, Stats, Owner, Rules -->
+      <ScrollViewer Grid.Column="0" Padding="0,0,8,4">
+        <StackPanel Spacing="10">
+          <Border Classes="card" Padding="0" ClipToBounds="True">
+            <StackPanel>
+              <Panel>
+                <Button Background="Transparent" BorderThickness="0" Padding="0" HorizontalAlignment="Stretch" Command="{Binding PreviewBannerCommand}" Cursor="Hand">
+                  <Border Height="112" Background="{DynamicResource ControlBgBrush}">
+                    <Image Source="{Binding BannerBitmap}" Stretch="UniformToFill" />
+                  </Border>
+                </Button>
+                <Border Width="66" Height="66" CornerRadius="33" Margin="14,74,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                        Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="2" ClipToBounds="True">
+                  <Image Source="{Binding IconBitmap}" Stretch="UniformToFill" />
+                </Border>
+                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,120,12,0">
+                  <Button Classes="pill-btn" MinHeight="30" Padding="10,4" Command="{Binding ToggleJoinOrLeaveCommand}" Content="{Binding MembershipLabel}" />
+                  <Button Classes="icon-btn" Width="32" Height="32" ToolTip.Tip="更多群组操作" Content="…">
+                    <Button.Flyout>
+                      <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuItem Header="刷新群组资料" Command="{Binding RefreshCommand}" />
+                        <MenuItem Header="设为展示 / 取消展示群组" IsVisible="{Binding IsMember}" Command="{Binding ToggleRepresentCommand}" />
+                        <MenuItem Header="邀请好友加入群组" IsVisible="{Binding IsMember}" Command="{Binding OpenInviteGroupCommand}" />
+                        <MenuItem Header="群组历史房间记录" Command="{Binding OpenPreviousInstancesCommand}" />
+                        <Separator />
+                        <MenuItem Header="编辑群组资料" IsVisible="{Binding CanEditGroup}" Command="{Binding OpenEditGroupCommand}" />
+                        <MenuItem Header="管理身份组与权限" IsVisible="{Binding IsMember}" Command="{Binding OpenRolesCommand}" />
+                        <MenuItem Header="打开群组成员管理台" IsVisible="{Binding CanManageMembers}" Command="{Binding OpenModerationCommand}" />
+                        <MenuItem Header="发布新群组帖子" IsVisible="{Binding CanManagePosts}" Command="{Binding OpenCreatePostCommand}" />
+                        <MenuItem Header="创建新群组活动" IsVisible="{Binding CanManageEvents}" Command="{Binding OpenCreateEventCommand}" />
+                        <MenuItem Header="转让群组所有权" IsVisible="{Binding IsOwner}" Command="{Binding OpenTransferCommand}" />
+                        <Separator />
+                        <MenuItem Header="举报群组" Command="{Binding OpenReportGroupCommand}" />
+                      </MenuFlyout>
+                    </Button.Flyout>
+                  </Button>
+                </StackPanel>
+              </Panel>
+              <StackPanel Spacing="8" Margin="14,12">
+                <TextBlock Text="{Binding Name}" FontSize="15.5" FontWeight="Bold" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding ShortCodeTag}" FontSize="11.5" FontFamily="{StaticResource AppMonoFontFamily}" Foreground="{DynamicResource TextMutedBrush}"
+                           IsVisible="{Binding ShortCodeTag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <WrapPanel Orientation="Horizontal" ItemHeight="24">
+                  <Border Classes="dlg-badge" Margin="0,0,5,5"><TextBlock Text="{Binding JoinStateLabel}" FontSize="11" /></Border>
+                  <Border Classes="dlg-badge" Margin="0,0,5,5"><TextBlock Text="{Binding LanguagesSummary}" FontSize="11" /></Border>
+                </WrapPanel>
+                <TextBlock Text="{Binding MemberStatsText}" FontSize="12" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding Description}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <Border Classes="card" Padding="12">
+            <StackPanel Spacing="6">
+              <TextBlock Text="群主与创建信息" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+              <Grid ColumnDefinitions="Auto,*">
+                <TextBlock Text="群组建立者：" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Background="Transparent" BorderThickness="0" Padding="0" HorizontalAlignment="Left" Command="{Binding OpenOwnerUserCommand}" Cursor="Hand">
+                  <TextBlock Text="{Binding OwnerDisplayName}" FontSize="12" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                </Button>
+              </Grid>
+              <Grid ColumnDefinitions="*,Auto"><TextBlock Text="创建日期" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding CreatedAtText}" FontSize="11.5" /></Grid>
+            </StackPanel>
+          </Border>
+
+          <Border Classes="card" Padding="12">
+            <StackPanel Spacing="6">
+              <TextBlock Text="群组规则" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+              <TextBlock Text="{Binding Rules}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- RIGHT COLUMN: 6 Tabs (信息 / 帖子 / 成员 / 相册 / 商店 / 原始数据) -->
+      <DockPanel Grid.Column="2">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+          <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <Button Classes="tab-underline" Classes.active="{Binding IsTabInfo}" Command="{Binding SelectTabCommand}" CommandParameter="info" Content="信息" />
+              <Button Classes="tab-underline" Classes.active="{Binding IsTabPosts}" Command="{Binding SelectTabCommand}" CommandParameter="posts" Content="帖子" />
+              <Button Classes="tab-underline" Classes.active="{Binding IsTabMembers}" Command="{Binding SelectTabCommand}" CommandParameter="members" Content="成员" />
+              <Button Classes="tab-underline" Classes.active="{Binding IsTabPhotos}" Command="{Binding SelectTabCommand}" CommandParameter="photos" Content="相册" />
+              <Button Classes="tab-underline" Classes.active="{Binding IsTabShop}" Command="{Binding SelectTabCommand}" CommandParameter="shop" Content="商店" />
+              <Button Classes="tab-underline" Classes.active="{Binding IsTabJson}" Command="{Binding SelectTabCommand}" CommandParameter="json" Content="原始数据" />
+            </StackPanel>
+          </Border>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="10,0,0,0">
+            <Button Classes="pill-btn" MinHeight="28" Padding="10,4" IsVisible="{Binding IsMember}" Command="{Binding OpenRolesCommand}" Content="身份组" />
+            <Button Classes="primary-btn" MinHeight="28" Padding="10,4" IsVisible="{Binding CanManageMembers}" Command="{Binding OpenModerationCommand}" Content="成员管理台" />
+          </StackPanel>
+        </Grid>
+
+        <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" Height="2" Margin="0,0,0,8" IsVisible="{Binding IsLoading}" />
+
+        <Panel>
+          <!-- TAB 1: INFO -->
+          <ScrollViewer IsVisible="{Binding IsTabInfo}">
+            <StackPanel Spacing="10">
+              <Border Classes="card" Padding="12" IsVisible="{Binding HasAnnouncement}">
+                <StackPanel Spacing="6">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="群组公告" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Classes="ghost-btn" MinHeight="22" Padding="6,2" IsVisible="{Binding CanManagePosts}" Command="{Binding OpenEditPostCommand}" CommandParameter="{Binding Announcement}" Content="✎ 编辑" />
+                  </Grid>
+                  <TextBlock Text="{Binding Announcement.Title}" FontSize="13.5" FontWeight="SemiBold" />
+                  <TextBlock Text="{Binding Announcement.Text}" FontSize="12" TextWrapping="Wrap" />
+                </StackPanel>
+              </Border>
+
+              <Border Classes="card" Padding="12">
+                <StackPanel Spacing="8">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="当前活跃群组房间" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Classes="ghost-btn" MinHeight="22" Padding="6,2" Command="{Binding OpenPreviousInstancesCommand}" Content="查看历史房间" />
+                  </Grid>
+                  <TextBlock Text="当前暂无活跃中的群组公开房间" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" IsVisible="{Binding !ActiveInstances.Count}" />
+                  <ItemsControl ItemsSource="{Binding ActiveInstances}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="models:WorldInstanceItem">
+                        <Border Classes="dlg-section" Margin="0,0,0,6">
+                          <Grid ColumnDefinitions="*,Auto,Auto">
+                            <Button Background="Transparent" BorderThickness="0" Padding="0" HorizontalAlignment="Left" Click="OnGroupInstWorldClick" Tag="{Binding}" Cursor="Hand">
+                              <TextBlock Text="{Binding DisplayName}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                            </Button>
+                            <TextBlock Grid.Column="1" Text="{Binding RegionLabel}" FontSize="11.5" Margin="10,0" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" />
+                            <Button Grid.Column="2" Classes="primary-btn" MinHeight="24" Padding="10,3" Click="OnGroupInstLaunchClick" Tag="{Binding}" Content="启动" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Border>
+
+              <Border Classes="card" Padding="12">
+                <StackPanel Spacing="8">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="近期日程活动" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Classes="pill-btn" MinHeight="24" Padding="10,2" IsVisible="{Binding CanManageEvents}" Command="{Binding OpenCreateEventCommand}" Content="+ 创建活动" />
+                  </Grid>
+                  <TextBlock Text="近期暂无群组日程活动" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" IsVisible="{Binding !UpcomingEvents.Count}" />
+                  <ItemsControl ItemsSource="{Binding UpcomingEvents}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="models:GroupCalendarEventEntry">
+                        <Border Classes="dlg-section" Margin="0,0,0,6">
+                          <Grid ColumnDefinitions="*,Auto,Auto">
+                            <StackPanel Spacing="3">
+                              <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" />
+                              <TextBlock Text="{Binding StartsAtDisplay}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Classes="pill-btn" MinHeight="24" Padding="8,2" Margin="6,0" Click="OnExportEventIcsClick" Tag="{Binding}" Content="导出日历" />
+                            <Button Grid.Column="2" Classes="ghost-btn" MinHeight="24" Padding="8,2"
+                                    IsVisible="{Binding $parent[UserControl].DataContext.CanManageEvents}"
+                                    Click="OnEditGroupEventClick" Tag="{Binding}" Content="✎" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- TAB 2: POSTS -->
+          <Border Classes="card" IsVisible="{Binding IsTabPosts}">
+            <DockPanel>
+              <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,10">
+                <TextBox Text="{Binding PostSearchQuery}" Watermark="搜索群组帖子标题或正文..." Width="240" HorizontalAlignment="Left" />
+                <Button Grid.Column="2" Classes="primary-btn" MinHeight="28" Padding="10,4" IsVisible="{Binding CanManagePosts}" Command="{Binding OpenCreatePostCommand}" Content="+ 发布帖子" />
+              </Grid>
+              <Panel>
+                <TextBlock Text="暂无群组帖子" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !FilteredPosts.Count}" />
+                <ScrollViewer IsVisible="{Binding FilteredPosts.Count}">
+                  <ItemsControl ItemsSource="{Binding FilteredPosts}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="models:GroupPostEntry">
+                        <Border Classes="dlg-section" Margin="0,0,0,8">
+                          <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold" />
+                              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="{Binding CreatedAt}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                <Button Classes="icon-btn-sm"
+                                        IsVisible="{Binding $parent[UserControl].DataContext.CanManagePosts}"
+                                        Click="OnEditGroupPostClick" Tag="{Binding}" ToolTip.Tip="编辑帖子" Content="✎" />
+                              </StackPanel>
+                            </Grid>
+                            <TextBlock Text="{Binding Text}" FontSize="12" TextWrapping="Wrap" />
+                          </StackPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Panel>
+            </DockPanel>
+          </Border>
+
+          <!-- TAB 3: MEMBERS -->
+          <Border Classes="card" IsVisible="{Binding IsTabMembers}">
+            <DockPanel>
+              <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+                <TextBlock Text="群组成员列表（点击玩家查看个人详情）" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Classes="pill-btn" MinHeight="26" Padding="10,3" Command="{Binding ReloadMembersPreviewCommand}" Content="↻ 刷新成员" />
+              </Grid>
+              <ScrollViewer>
+                <ItemsControl ItemsSource="{Binding MembersPreview}">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="models:GroupMemberEntry">
+                      <Button Classes="mini-card-167" Width="190" Margin="0,0,6,6" Click="OnMemberCardClick" Tag="{Binding}">
+                        <Grid ColumnDefinitions="Auto,*">
+                          <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Margin="0,0,8,0" Background="{DynamicResource ControlHoverBrush}">
+                            <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+                          </Border>
+                          <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding JoinedAt}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                          </StackPanel>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </DockPanel>
+          </Border>
+
+          <!-- TAB 4: PHOTOS / GALLERIES -->
+          <Border Classes="card" IsVisible="{Binding IsTabPhotos}">
+            <DockPanel>
+              <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*" Margin="0,0,0,10">
+                <ComboBox ItemsSource="{Binding Galleries}" SelectedIndex="{Binding SelectedGalleryIndex}" Width="220">
+                  <ComboBox.ItemTemplate><DataTemplate x:DataType="models:GroupGalleryEntry"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
+                </ComboBox>
+              </Grid>
+              <Panel>
+                <TextBlock Text="当前相册暂无图片" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !GalleryImages.Count}" />
+                <ScrollViewer IsVisible="{Binding GalleryImages.Count}">
+                  <ItemsControl ItemsSource="{Binding GalleryImages}">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="models:GroupGalleryImageEntry">
+                        <Button Padding="0" Margin="0,0,8,8" Background="Transparent" BorderThickness="0" Click="OnGalleryImgClick" Tag="{Binding}" Cursor="Hand">
+                          <Border Width="140" Height="105" CornerRadius="8" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                            <Image Source="{Binding Bitmap}" Stretch="UniformToFill" />
+                          </Border>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Panel>
+            </DockPanel>
+          </Border>
+
+          <!-- TAB 5: SHOP -->
+          <Border Classes="card" IsVisible="{Binding IsTabShop}">
+            <TextBlock Text="暂未上架群组专属身份商品" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+
+          <!-- TAB 6: JSON -->
+          <Border Classes="card" IsVisible="{Binding IsTabJson}">
+            <DockPanel>
+              <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+                <TextBlock Text="群组原始 JSON 数据" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Classes="pill-btn" Padding="10,4" MinHeight="26" Click="OnCopyGroupJsonClick" Content="复制 JSON" />
+              </Grid>
+              <TextBox Text="{Binding RawJsonText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
+                       FontFamily="{StaticResource AppMonoFontFamily}" FontSize="11.5"
+                       ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+            </DockPanel>
+          </Border>
+        </Panel>
+      </DockPanel>
+    </Grid>
+
+    <Border Classes="card" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="24" IsVisible="{Binding HasError}">
+      <StackPanel Spacing="10" HorizontalAlignment="Center">
+        <TextBlock Text="{Binding ErrorText}" FontSize="13" Foreground="{DynamicResource DangerBannerFgBrush}" TextWrapping="Wrap" MaxWidth="420" HorizontalAlignment="Center" />
+        <Button Classes="primary-btn" HorizontalAlignment="Center" Command="{Binding RefreshCommand}" Content="重新加载群组详情" />
+      </StackPanel>
+    </Border>
+  </Panel>
+</UserControl>

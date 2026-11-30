@@ -595,6 +595,7 @@ public sealed partial class AvatarCardItem : ObservableObject
     public string PerformanceLabel { get; set; } = "Good";
     public string VersionLabel { get; set; } = "v1";
     public string TagsLabel { get; set; } = string.Empty;
+    public List<string> Tags { get; set; } = new();
     public string CreatedAt { get; set; } = string.Empty;
     public string CreatedAtText => FeedEntryItem.FormatShortTime(CreatedAt);
     public string UpdatedAt { get; set; } = string.Empty;
@@ -767,6 +768,7 @@ public sealed class CurrentUserProfile
     public string Bio { get; set; } = string.Empty;
     public string CurrentAvatarId { get; set; } = string.Empty;
     public string AvatarThumbnailUrl { get; set; } = string.Empty;
+    public bool IsVrcPlusSupporter { get; set; }
     public string TrustRank { get; set; } = "User";
     public string TrustColorHex { get; set; } = "#2BCF5C";
     public HashSet<string> OnlineFriendIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);

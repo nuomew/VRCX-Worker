@@ -19,11 +19,17 @@
     <Compile Include="..\VRCX.SyncPlugin\SplitSyncCoordinator.cs" Link="SyncPlugin\SplitSyncCoordinator.cs" />
     <Compile Include="..\VRCX.Desktop\Models\CloudModels.cs" Link="Desktop\CloudModels.cs" />
     <Compile Include="..\VRCX.Desktop\Models\UserDetailModels.cs" Link="Desktop\UserDetailModels.cs" />
+    <Compile Include="..\VRCX.Desktop\Models\Batch1DialogModels.cs" Link="Desktop\Batch1DialogModels.cs" />
     <Compile Include="..\VRCX.Desktop\Shared\VrchatParityHelpers.cs" Link="Desktop\VrchatParityHelpers.cs" />
     <Compile Include="..\VRCX.Desktop\Services\DesktopLocaleService.cs" Link="Desktop\DesktopLocaleService.cs" />
     <Compile Include="..\VRCX.Desktop\Services\DesktopThemeManager.cs" Link="Desktop\DesktopThemeManager.cs" />
+    <Compile Include="..\VRCX.Desktop\Services\DialogNavigationStack.cs" Link="Desktop\DialogNavigationStack.cs" />
+    <Compile Include="..\VRCX.Desktop\Services\IDialogNavigationHost.cs" Link="Desktop\IDialogNavigationHost.cs" />
+    <Compile Include="..\VRCX.Desktop\Services\Batch1ImageProcessor.cs" Link="Desktop\Batch1ImageProcessor.cs" />
     <Compile Include="..\VRCX.Desktop\Services\CloudWorkerClient.cs" Link="Desktop\CloudWorkerClient.cs" />
     <Compile Include="..\VRCX.Desktop\Services\CloudWorkerClient.Parity.cs" Link="Desktop\CloudWorkerClient.Parity.cs" />
+    <Compile Include="..\VRCX.Desktop\Services\CloudWorkerClient.Dialogs.cs" Link="Desktop\CloudWorkerClient.Dialogs.cs" />
+    <Compile Include="..\VRCX.Desktop\Services\CloudWorkerClient.DialogsPart2.cs" Link="Desktop\CloudWorkerClient.DialogsPart2.cs" />
     <Compile Include="..\VRCX.Desktop\Services\ImageCacheService.cs" Link="Desktop\ImageCacheService.cs" />
     <Compile Include="..\VRCX.Desktop\DesktopNativeEngine.cs" Link="Desktop\DesktopNativeEngine.cs" />
     <Compile Include="..\VRCX.Desktop\LocalVrcDirectClient.cs" Link="Desktop\LocalVrcDirectClient.cs" />

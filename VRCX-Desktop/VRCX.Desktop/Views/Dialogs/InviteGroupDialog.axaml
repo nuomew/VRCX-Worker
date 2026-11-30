@@ -1,0 +1,31 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.InviteGroupDialog"
+        Width="450"
+        Height="440"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="邀请加入群组">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar DockPanel.Dock="Top" TitleText="邀请加入群组" SubtitleText="选择目标群组及受邀好友发送群组邀请" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="SendBtn" Grid.Column="2" Classes="primary-btn" Content="邀请" Click="OnInviteClick" />
+        </Grid>
+      </Border>
+      <DockPanel Margin="18,14">
+        <ComboBox x:Name="GroupCombo" DockPanel.Dock="Top" Margin="0,0,0,10" />
+        <TextBlock DockPanel.Dock="Top" Text="勾选受邀好友：" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6" />
+        <ScrollViewer>
+          <StackPanel x:Name="FriendChecksPanel" Spacing="5" />
+        </ScrollViewer>
+      </DockPanel>
+    </DockPanel>
+  </Border>
+</Window>

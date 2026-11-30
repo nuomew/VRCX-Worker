@@ -478,10 +478,10 @@ public sealed class LocalVrcDirectClient : IDisposable
 
     private static void AttachRequestBody(HttpRequestMessage req, JObject options, string methodStr)
     {
-        bool uploadImage = options.Value<bool?>("uploadImage") == true ||
-                           options.Value<bool?>("uploadImageLegacy") == true ||
-                           options.Value<bool?>("uploadImagePrint") == true ||
-                           options.Value<bool?>("uploadPrintImage") == true;
+        bool isLegacy = options.Value<bool?>("uploadImageLegacy") == true;
+        bool isPrintUpload = options.Value<bool?>("uploadImagePrint") == true ||
+                             options.Value<bool?>("uploadPrintImage") == true;
+        bool uploadImage = options.Value<bool?>("uploadImage") == true || isLegacy || isPrintUpload;
         bool uploadFilePut = options.Value<bool?>("uploadFilePUT") == true;
 
         if (uploadImage)
@@ -489,18 +489,40 @@ public sealed class LocalVrcDirectClient : IDisposable
             string? imageData = options.Value<string>("imageData");
             byte[] imgBytes = DecodeBase64DataUrl(imageData);
             var multipart = new MultipartFormDataContent();
-            string fieldName = options.Value<bool?>("uploadImagePrint") == true || options.Value<bool?>("uploadPrintImage") == true
-                ? "image"
-                : "file";
+            string fieldName = (isLegacy || isPrintUpload) ? "image" : "file";
             var fileContent = new ByteArrayContent(imgBytes);
             fileContent.Headers.ContentType = new MediaTypeHeaderValue("image/png");
-            multipart.Add(fileContent, fieldName, "image.png");
+            multipart.Add(fileContent, fieldName, isLegacy ? "image.png" : (isPrintUpload ? "image" : "blob"));
 
-            if (options["postData"] is JObject postObj)
+            JToken? postToken = options["postData"];
+            if (postToken != null)
             {
-                foreach (JProperty p in postObj.Properties())
+                if (isLegacy)
                 {
-                    multipart.Add(new StringContent(p.Value?.ToString() ?? string.Empty, Encoding.UTF8), p.Name);
+                    string jsonText = postToken.Type == JTokenType.String
+                        ? (postToken.Value<string>() ?? "{}")
+                        : postToken.ToString(Newtonsoft.Json.Formatting.None);
+                    multipart.Add(new StringContent(jsonText, Encoding.UTF8), "data");
+                }
+                else
+                {
+                    JObject? postObj = postToken as JObject;
+                    if (postObj == null && postToken.Type == JTokenType.String)
+                    {
+                        try { postObj = JObject.Parse(postToken.Value<string>() ?? "{}"); }
+                        catch { postObj = null; }
+                    }
+                    if (postObj != null)
+                    {
+                        foreach (JProperty p in postObj.Properties())
+                        {
+                            multipart.Add(new StringContent(p.Value?.ToString() ?? string.Empty, Encoding.UTF8), p.Name);
+                        }
+                    }
+                    else if (postToken.Type == JTokenType.String)
+                    {
+                        multipart.Add(new StringContent(postToken.Value<string>() ?? string.Empty, Encoding.UTF8), "data");
+                    }
                 }
             }
             req.Content = multipart;

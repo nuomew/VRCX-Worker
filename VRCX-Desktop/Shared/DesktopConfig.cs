@@ -117,6 +117,8 @@ public sealed class DesktopConfig
     public string HiddenNavKeysJson { get; set; } = string.Empty;
     public string SavedVrchatCredentialsJson { get; set; } = string.Empty;
     public string LocalFavoriteGroupsJson { get; set; } = string.Empty;
+    public bool SuppressFreeStoreItemsPrompt { get; set; }
+    public bool SuppressInventoryBundlesPrompt { get; set; }
 
     [JsonIgnore]
     public string EffectiveCloudAuthMode => DesktopCloudAuthModes.Normalize(CloudAuthMode);
@@ -243,7 +245,9 @@ public sealed class DesktopConfig
         TableDensity = TableDensity,
         HiddenNavKeysJson = HiddenNavKeysJson,
         SavedVrchatCredentialsJson = SavedVrchatCredentialsJson,
-        LocalFavoriteGroupsJson = LocalFavoriteGroupsJson
+        LocalFavoriteGroupsJson = LocalFavoriteGroupsJson,
+        SuppressFreeStoreItemsPrompt = SuppressFreeStoreItemsPrompt,
+        SuppressInventoryBundlesPrompt = SuppressInventoryBundlesPrompt
     };
 
     /// <summary>

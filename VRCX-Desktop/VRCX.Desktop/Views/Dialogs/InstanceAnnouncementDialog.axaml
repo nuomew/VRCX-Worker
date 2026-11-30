@@ -1,0 +1,36 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.InstanceAnnouncementDialog"
+        Width="650"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="发送房间公告">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="发送房间公告" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="SendBtn" Grid.Column="2" Classes="primary-btn" Content="发送房间公告" Click="OnSendClick" />
+        </Grid>
+      </Border>
+      <StackPanel Margin="18,16" Spacing="10">
+        <TextBlock Text="公告标题" FontSize="12" FontWeight="SemiBold" />
+        <TextBox x:Name="TitleBox" Text="房间公告" />
+        <TextBlock Text="公告消息内容" FontSize="12" FontWeight="SemiBold" />
+        <TextBox x:Name="MessageBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96" Watermark="输入广播给房间全体玩家的公告内容..." />
+        <TextBlock Text="配图（可选）" FontSize="12" FontWeight="SemiBold" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Classes="pill-btn" Content="从图库选择图片" Click="OnSelectGalleryClick" />
+          <Button Classes="pill-btn" Content="清除图片" Click="OnClearImageClick" />
+          <TextBlock x:Name="ImageStatusText" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="未附加配图" />
+        </StackPanel>
+      </StackPanel>
+    </DockPanel>
+  </Border>
+</Window>

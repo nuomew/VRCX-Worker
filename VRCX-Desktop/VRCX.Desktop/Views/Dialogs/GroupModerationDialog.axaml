@@ -1,0 +1,88 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:models="using:VRCX.Desktop.Models"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.GroupModerationDialog"
+        Width="1160"
+        Height="740"
+        CanResize="True"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="群组成员管理台">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="群组成员管理台" />
+      <Grid Margin="16,12" ColumnDefinitions="*,14,320">
+        <!-- Left 5-Tab Workspace -->
+        <DockPanel Grid.Column="0">
+          <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1" Margin="0,0,0,10">
+            <StackPanel x:Name="TabsRow" Orientation="Horizontal" Spacing="4">
+              <Button x:Name="TabMembersBtn" Classes="tab-underline active" Tag="members" Content="成员" Click="OnTabClick" />
+              <Button x:Name="TabBansBtn" Classes="tab-underline" Tag="bans" Content="封禁列表" Click="OnTabClick" />
+              <Button x:Name="TabInvitesBtn" Classes="tab-underline" Tag="invites" Content="邀请列表" Click="OnTabClick" />
+              <Button x:Name="TabRequestsBtn" Classes="tab-underline" Tag="requests" Content="入群申请" Click="OnTabClick" />
+              <Button x:Name="TabLogsBtn" Classes="tab-underline" Tag="logs" Content="审核日志" Click="OnTabClick" />
+            </StackPanel>
+          </Border>
+
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,8,Auto,Auto" Margin="0,0,0,10">
+            <TextBox x:Name="SearchBox" Watermark="输入成员名称、编号或事件关键字过滤..." TextChanged="OnSearchChanged" />
+            <Button Grid.Column="2" Classes="pill-btn" Margin="0,0,6,0" Content="全选当前" Click="OnSelectAllClick" />
+            <Button Grid.Column="3" Classes="pill-btn" Content="↻ 刷新" Click="OnRefreshClick" />
+          </Grid>
+
+          <!-- Bottom Single-Row Tool Strip -->
+          <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" Margin="0,10,0,0">
+            <Button x:Name="ExportLogsBtn" Classes="pill-btn" Content="导出群组审核日志" Click="OnExportLogsClick" />
+            <Button x:Name="ExportBansBtn" Classes="pill-btn" Content="导出群组封禁列表" Click="OnExportBansClick" />
+            <Button x:Name="ImportBansBtn" Classes="pill-btn" Content="批量导入封禁列表" Click="OnImportBansClick" />
+          </StackPanel>
+
+          <ProgressBar x:Name="LoadBar" DockPanel.Dock="Top" IsIndeterminate="True" Height="2" Margin="0,0,0,6" IsVisible="False" />
+          <DataGrid x:Name="RowsGrid" AutoGenerateColumns="False" IsReadOnly="False">
+            <DataGrid.Columns>
+              <DataGridCheckBoxColumn Header="选择" Binding="{Binding IsSelected}" Width="56" />
+              <DataGridTextColumn Header="玩家 / 操作者" Binding="{Binding DisplayName}" IsReadOnly="True" Width="*" />
+              <DataGridTextColumn Header="管理员备注 / 详情" Binding="{Binding DisplayDetailNote}" IsReadOnly="True" Width="*" />
+              <DataGridTextColumn Header="时间 / 动作" Binding="{Binding JoinedAt}" IsReadOnly="True" Width="160" />
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+
+        <!-- Right 320px Bulk Actions Sidebar -->
+        <Border Grid.Column="2" Classes="card" Padding="14">
+          <StackPanel Spacing="10">
+            <TextBlock x:Name="SelectedSummaryText" Text="已选择：0 名成员" FontSize="13.5" FontWeight="Bold" />
+            <Button Classes="pill-btn" HorizontalAlignment="Stretch" Content="打开首位成员个人详情" Click="OnOpenSelectedUserClick" />
+            <TextBlock Text="批量分配或移除身份组：" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+            <ComboBox x:Name="RoleCombo" />
+            <Grid ColumnDefinitions="*,8,*">
+              <Button x:Name="AddRoleBtn" Classes="pill-btn" HorizontalAlignment="Stretch" Content="添加身份组" Click="OnAddRoleClick" />
+              <Button x:Name="RemoveRoleBtn" Grid.Column="2" Classes="pill-btn" HorizontalAlignment="Stretch" Content="移除身份组" Click="OnRemoveRoleClick" />
+            </Grid>
+            <TextBlock Text="管理员备注：" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+            <TextBox x:Name="NoteBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" Watermark="为选中成员填写内部管理备注..." />
+            <Button x:Name="SaveNoteBtn" Classes="primary-btn" HorizontalAlignment="Stretch" Content="保存备注" Click="OnSaveNoteClick" />
+            <Border Height="1" Background="{DynamicResource AppBorderBrush}" Margin="0,4" />
+
+            <!-- Requests / Invites tab contextual action bar -->
+            <Grid x:Name="RequestsActionsGrid" ColumnDefinitions="*,8,*" IsVisible="False">
+              <Button x:Name="AcceptReqBtn" Classes="primary-btn" HorizontalAlignment="Stretch" Content="通过申请" Click="OnAcceptRequestsClick" />
+              <Button x:Name="RejectReqBtn" Grid.Column="2" Classes="danger-btn" HorizontalAlignment="Stretch" Content="拒绝申请" Click="OnRejectRequestsClick" />
+            </Grid>
+            <Button x:Name="CancelInviteBtn" Classes="pill-btn" HorizontalAlignment="Stretch" IsVisible="False" Content="撤回已选群邀请" Click="OnCancelInvitesClick" />
+
+            <!-- Strictly single-row 3-button action bar (踢出 | 封禁 | 解除封禁) -->
+            <Grid ColumnDefinitions="*,6,*,6,*">
+              <Button x:Name="KickBtn" Classes="pill-btn" Padding="6,5" Content="踢出" Click="OnKickClick" />
+              <Button x:Name="BanBtn" Grid.Column="2" Classes="danger-btn" Padding="6,5" Content="封禁" Click="OnBanClick" />
+              <Button x:Name="UnbanBtn" Grid.Column="4" Classes="pill-btn" Padding="6,5" Content="解除封禁" Click="OnUnbanClick" />
+            </Grid>
+            <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+      </Grid>
+    </DockPanel>
+  </Border>
+</Window>

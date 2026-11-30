@@ -1,0 +1,693 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:VRCX.Desktop.ViewModels"
+             xmlns:models="using:VRCX.Desktop.Models"
+             xmlns:conv="using:VRCX.Desktop.Views.Converters"
+             x:Class="VRCX.Desktop.Views.Controls.UserDetailPanel"
+             x:DataType="vm:UserDetailViewModel">
+  <DockPanel>
+    <!-- Top Loading / Inline Banners (matched 1:1 from UserDetailDialog) -->
+    <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" Height="2" IsVisible="{Binding IsLoadingProfile}" />
+    <Border DockPanel.Dock="Top" Margin="14,10,14,0" Padding="12,7" CornerRadius="7"
+            IsVisible="{Binding ShowInlineFeedback}"
+            Background="{DynamicResource CardBgBrush}"
+            BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Text="{Binding FeedbackMessage}" FontSize="12" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Classes="ghost-btn" MinHeight="22" Padding="6,2" Content="关闭"
+                Click="OnClearFeedbackClick" />
+      </Grid>
+    </Border>
+    <Border DockPanel.Dock="Top" Margin="14,8,14,0" Padding="12,7" CornerRadius="7"
+            IsVisible="{Binding HasProfileLoadError}"
+            Background="{DynamicResource DangerBannerBgBrush}"
+            BorderBrush="{DynamicResource DangerBannerBorderBrush}" BorderThickness="1">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Text="{Binding ProfileLoadErrorText}" FontSize="12" Foreground="{DynamicResource DangerBannerFgBrush}" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Classes="pill-btn" MinHeight="24" Padding="10,2"
+                Command="{Binding RefreshActiveProfileCommand}" Content="重试" />
+      </Grid>
+    </Border>
+    <Border DockPanel.Dock="Top" Margin="14,8,14,0" Padding="12,8" CornerRadius="7"
+            IsVisible="{Binding HasPendingUnfriendConfirm}"
+            Background="{DynamicResource DangerBannerBgBrush}"
+            BorderBrush="{DynamicResource DangerBannerBorderBrush}" BorderThickness="1">
+      <Grid ColumnDefinitions="*,Auto,Auto">
+        <TextBlock Text="{Binding PendingUnfriendPrompt}" FontSize="12" FontWeight="SemiBold"
+                   Foreground="{DynamicResource DangerBannerFgBrush}" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Classes="pill-btn" MinHeight="24" Padding="10,3" Margin="8,0,6,0"
+                Command="{Binding CancelUnfriendConfirmCommand}" Content="取消" />
+        <Button Grid.Column="2" Classes="primary-btn" MinHeight="24" Padding="10,3"
+                Background="{DynamicResource DangerBrush}" Foreground="#FFFFFF"
+                Command="{Binding ConfirmUnfriendCommand}" Content="确认删除" />
+      </Grid>
+    </Border>
+
+    <Grid Margin="14,12,14,14" ColumnDefinitions="326,10,*">
+    <!-- LEFT COLUMN: 1:1 UserSummaryHeader + Current Avatar + Represented Group -->
+    <ScrollViewer Grid.Column="0" Padding="0,0,10,4">
+      <StackPanel Spacing="10">
+        <Border Background="{DynamicResource CardBgBrush}"
+                BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1"
+                CornerRadius="12" ClipToBounds="True">
+          <StackPanel>
+            <Panel>
+              <Button Background="Transparent" BorderThickness="0" Padding="0"
+                      HorizontalAlignment="Stretch" VerticalAlignment="Top"
+                      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                      Click="OnBannerClick" Cursor="Hand">
+                <Border Height="112" HorizontalAlignment="Stretch" ClipToBounds="True"
+                        Background="{Binding BannerFallbackHex, Converter={x:Static conv:HexToBrushConverter.Instance}}">
+                  <Panel>
+                    <Border Opacity="0.35" Background="{DynamicResource AccentBrush}"
+                            IsVisible="{Binding BannerBitmap, Converter={x:Static ObjectConverters.IsNull}}" />
+                    <Image Stretch="UniformToFill" Source="{Binding BannerBitmap}"
+                           IsVisible="{Binding BannerBitmap, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                  </Panel>
+                </Border>
+              </Button>
+
+              <Button Width="92" Height="92" Padding="0" CornerRadius="46" Margin="14,66,0,0"
+                      HorizontalAlignment="Left" VerticalAlignment="Top"
+                      Background="Transparent" BorderThickness="0" Click="OnAvatarClick" Cursor="Hand"
+                      ToolTip.Tip="点击查看大图">
+                <Grid Width="92" Height="92">
+                  <Border Width="92" Height="92" CornerRadius="46" Padding="3.5"
+                          Background="{DynamicResource CardBgBrush}"
+                          BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                    <Border CornerRadius="43" ClipToBounds="True" Background="{DynamicResource ControlHoverBrush}">
+                      <Panel>
+                        <PathIcon Width="32" Height="32" Opacity="0.45" Foreground="{DynamicResource TextMutedBrush}"
+                                  IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNull}}"
+                                  Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+                        <Image Stretch="UniformToFill" Source="{Binding AvatarBitmap}"
+                               IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                      </Panel>
+                    </Border>
+                  </Border>
+                  <Border Width="20" Height="20" CornerRadius="10"
+                          HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,2,2"
+                          Background="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}"
+                          BorderBrush="{DynamicResource CardBgBrush}" BorderThickness="3" />
+                </Grid>
+              </Button>
+
+              <!-- Single-row Right Action Dropdown (Favorite Star + ... Menu) -->
+              <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,120,12,0">
+                <Button Classes="icon-btn" Width="32" Height="32"
+                        Command="{Binding OpenChooseFavoriteGroupCommand}"
+                        ToolTip.Tip="选择收藏夹分组">
+                  <PathIcon Width="15" Height="15"
+                            Foreground="{Binding IsFavorite, Converter={x:Static conv:BoolToAccentBrushConverter.Instance}}"
+                            Data="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z" />
+                </Button>
+                <Button Classes="icon-btn" Width="32" Height="32" ToolTip.Tip="更多用户操作">
+                  <PathIcon Width="15" Height="15"
+                            Data="M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" />
+                  <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                      <MenuItem Header="刷新用户资料" Command="{Binding RefreshActiveProfileCommand}" />
+                      <MenuItem Header="分享 / 复制个人主页链接" Click="OnCopyProfileUrlClick" />
+                      <MenuItem Header="复制昵称" Click="OnCopyDisplayNameClick" />
+                      <MenuItem Header="复制用户编号" Click="OnCopyUserIdClick" />
+                      <Separator />
+                      <MenuItem Header="编辑个人主页" IsVisible="{Binding IsSelf}" Command="{Binding OpenEditProfileCommand}" />
+                      <MenuItem Header="发送带消息的加入申请" IsVisible="{Binding IsFriend}" Command="{Binding OpenSendInviteRequestDialogCommand}" />
+                      <MenuItem Header="发送带消息的邀请" IsVisible="{Binding IsFriend}" Command="{Binding OpenSendInviteDialogCommand}" />
+                      <MenuItem Header="发送戳一戳" IsVisible="{Binding IsFriend}" Command="{Binding OpenSendBoopDialogCommand}" />
+                      <MenuItem Header="群组管理" Command="{Binding OpenModerateGroupPickerCommand}" />
+                      <MenuItem Header="邀请加入群组" IsVisible="{Binding !IsSelf}" Command="{Binding OpenInviteGroupDialogCommand}" />
+                      <MenuItem Header="曾加入的房间记录" Command="{Binding OpenPreviousInstancesCommand}" />
+                      <MenuItem Header="通过好友申请" IsVisible="{Binding IncomingFriendRequest}" Command="{Binding AcceptIncomingFriendRequestCommand}" />
+                      <MenuItem Header="拒绝好友申请" IsVisible="{Binding IncomingFriendRequest}" Command="{Binding DeclineIncomingFriendRequestCommand}" />
+                      <MenuItem Header="发送好友申请" IsVisible="{Binding CanSendNewFriendRequest}" Command="{Binding SendFriendRequestCommand}" />
+                      <MenuItem Header="取消好友申请" IsVisible="{Binding OutgoingFriendRequest}" Command="{Binding CancelFriendRequestCommand}" />
+                      <Separator IsVisible="{Binding !IsSelf}" />
+                      <MenuItem Header="{Binding BlockMenuHeader}" IsVisible="{Binding !IsSelf}" Command="{Binding ToggleBlockUserCommand}" />
+                      <MenuItem Header="{Binding MuteMenuHeader}" IsVisible="{Binding !IsSelf}" Command="{Binding ToggleMuteUserCommand}" />
+                      <MenuItem Header="举报用户" IsVisible="{Binding !IsSelf}" Command="{Binding OpenModerationReportCommand}" />
+                      <MenuItem Header="删除好友" IsVisible="{Binding IsFriend}" Click="OnRequestUnfriendClick" />
+                    </MenuFlyout>
+                  </Button.Flyout>
+                </Button>
+              </StackPanel>
+            </Panel>
+
+            <StackPanel Spacing="9" Margin="14,12,14,14">
+              <StackPanel Spacing="3">
+                <Button Background="Transparent" BorderThickness="0" Padding="0" Click="OnCopyDisplayNameClick" Cursor="Hand" ToolTip.Tip="点击复制昵称">
+                  <TextBlock Text="{Binding DisplayName}" FontSize="17.5" FontWeight="Bold" TextWrapping="Wrap" MaxWidth="220" />
+                </Button>
+                <TextBlock Text="{Binding AtUsernameText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" IsVisible="{Binding HasAtUsername}" />
+                <TextBlock Text="{Binding Pronouns}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" IsVisible="{Binding HasPronouns}" />
+              </StackPanel>
+
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Ellipse Width="9" Height="9" VerticalAlignment="Center" Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                <TextBlock Text="{Binding StatusLabel}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding StatusDescription}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" MaxWidth="225" VerticalAlignment="Center" />
+              </StackPanel>
+
+              <WrapPanel Orientation="Horizontal" ItemHeight="24">
+                <Border CornerRadius="6" Padding="7,2" Margin="0,0,5,5" Background="{DynamicResource ControlBgBrush}"
+                        BorderBrush="{Binding TrustColorHex, Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" BorderThickness="1">
+                  <TextBlock Text="{Binding TrustRankZh}" FontSize="10.5" FontWeight="SemiBold"
+                             Foreground="{Binding TrustColorHex, Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" VerticalAlignment="Center" />
+                </Border>
+                <Border CornerRadius="6" Padding="7,2" Margin="0,0,5,5" IsVisible="{Binding IsVrcPlus}"
+                        Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource BadgeVrcPlusBrush}" BorderThickness="1">
+                  <TextBlock Text="VRC+" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource BadgeVrcPlusBrush}" VerticalAlignment="Center" />
+                </Border>
+                <Border CornerRadius="6" Padding="7,2" Margin="0,0,5,5" IsVisible="{Binding AgeVerified}"
+                        Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource BadgeSuccessBrush}" BorderThickness="1">
+                  <TextBlock Text="18+ 已认证" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource BadgeSuccessBrush}" VerticalAlignment="Center" />
+                </Border>
+                <Border CornerRadius="6" Padding="7,2" Margin="0,0,5,5" IsVisible="{Binding HasPlatformBadge}"
+                        Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                  <TextBlock Text="{Binding PlatformLabel}" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </Border>
+                <Button Padding="0" Margin="0,0,5,5" Background="Transparent" BorderThickness="0" IsVisible="{Binding HasDiscord}"
+                        Click="OnCopyDiscordClick" Cursor="Hand" ToolTip.Tip="点击复制 Discord 用户名">
+                  <Border CornerRadius="6" Padding="7,2" Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource BadgeDiscordBrush}" BorderThickness="1">
+                    <TextBlock Text="{Binding DiscordHandle, StringFormat='Discord: {0}'}" FontSize="10.5" Foreground="{DynamicResource BadgeDiscordBrush}" VerticalAlignment="Center" />
+                  </Border>
+                </Button>
+                <Border CornerRadius="6" Padding="7,2" Margin="0,0,5,5" IsVisible="{Binding HasMutualCount}"
+                        Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                  <TextBlock Text="{Binding MutualSummaryBadge}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                </Border>
+              </WrapPanel>
+
+              <ItemsControl ItemsSource="{Binding Languages}" IsVisible="{Binding HasLanguages}">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:UserLanguageItem">
+                    <Border CornerRadius="5" Padding="6,2" Margin="0,0,5,5" Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                      <TextBlock Text="{Binding Label}" FontSize="10.5" />
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <ItemsControl ItemsSource="{Binding Badges}" IsVisible="{Binding HasBadges}">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:UserBadgeItem">
+                    <Button Padding="0" Margin="0,0,6,6" Background="Transparent" BorderThickness="0" Click="OnBadgeItemClick" Tag="{Binding}" ToolTip.Tip="{Binding BadgeName}">
+                      <Border Width="30" Height="30" CornerRadius="6" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                        <Image Stretch="UniformToFill" Source="{Binding BadgeBitmap}" />
+                      </Border>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <!-- Self Privacy Toggles -->
+              <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Padding="0,8,0,0" IsVisible="{Binding IsSelf}">
+                <StackPanel Spacing="6">
+                  <Button Background="Transparent" BorderThickness="0" Padding="0,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          Command="{Binding ToggleSelfPrivacyOptionCommand}" CommandParameter="allowAvatarCopying">
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="允许他人克隆模型" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" FontSize="11.5" FontWeight="SemiBold" Text="{Binding AllowAvatarCopying, Converter={x:Static conv:BoolToAllowTextConverter.Instance}}" /></Grid>
+                  </Button>
+                  <Button Background="Transparent" BorderThickness="0" Padding="0,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          Command="{Binding ToggleSelfPrivacyOptionCommand}" CommandParameter="isBoopingEnabled">
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="开启接收戳一戳" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" FontSize="11.5" FontWeight="SemiBold" Text="{Binding IsBoopingEnabled, Converter={x:Static conv:BoolToAllowTextConverter.Instance}}" /></Grid>
+                  </Button>
+                  <Button Background="Transparent" BorderThickness="0" Padding="0,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          Command="{Binding ToggleSelfPrivacyOptionCommand}" CommandParameter="hasSharedConnectionsOptOut">
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="展示共同关系列表" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" FontSize="11.5" FontWeight="SemiBold" Text="{Binding !HasSharedConnectionsOptOut, Converter={x:Static conv:BoolToAllowTextConverter.Instance}}" /></Grid>
+                  </Button>
+                  <Button Background="Transparent" BorderThickness="0" Padding="0,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          Command="{Binding ToggleSelfPrivacyOptionCommand}" CommandParameter="hasDiscordFriendsOptOut">
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="展示 Discord 好友" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" FontSize="11.5" FontWeight="SemiBold" Text="{Binding !HasDiscordFriendsOptOut, Converter={x:Static conv:BoolToAllowTextConverter.Instance}}" /></Grid>
+                  </Button>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- Current Avatar Card (Clickable -> AvatarDetail) -->
+        <Button Padding="0" Background="Transparent" BorderThickness="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                Command="{Binding OpenCurrentAvatarDetailCommand}" Cursor="Hand">
+          <Border Classes="card" Padding="12">
+            <StackPanel Spacing="8">
+              <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,6">
+                <TextBlock Text="正在使用的模型" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+              </Border>
+              <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasCurrentAvatarCard}">
+                <StackPanel VerticalAlignment="Center" Spacing="2" Margin="0,0,8,0">
+                  <TextBlock Text="{Binding CurrentAvatarTitle}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding CurrentAvatarSubtitle}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+                <Border Grid.Column="1" Width="64" Height="48" CornerRadius="8" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}" IsVisible="{Binding HasAvatarThumb}">
+                  <Image Stretch="UniformToFill" Source="{Binding CurrentAvatarThumbBitmap}" />
+                </Border>
+              </Grid>
+              <TextBlock Text="—" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" IsVisible="{Binding !HasCurrentAvatarCard}" />
+            </StackPanel>
+          </Border>
+        </Button>
+
+        <!-- Represented Group Card (Clickable -> GroupDetail) -->
+        <Button Padding="0" Background="Transparent" BorderThickness="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                Command="{Binding OpenRepresentedGroupDetailCommand}" IsEnabled="{Binding HasRepresentedGroup}" Cursor="Hand">
+          <Border Classes="card" Padding="12">
+            <StackPanel Spacing="8">
+              <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,6">
+                <TextBlock Text="展示群组" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+              </Border>
+              <StackPanel Spacing="8" IsVisible="{Binding HasRepresentedGroup}">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel VerticalAlignment="Center" Spacing="2" Margin="0,0,8,0">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                      <TextBlock Text="★" FontSize="11.5" IsVisible="{Binding RepresentedGroupIsOwner}" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding RepresentedGroupName}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="210" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding RepresentedGroupCountText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                  </StackPanel>
+                  <Border Grid.Column="1" Width="40" Height="40" CornerRadius="8" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}">
+                    <Image Stretch="UniformToFill" Source="{Binding RepresentedGroupIconBitmap}" />
+                  </Border>
+                </Grid>
+                <Border Height="72" CornerRadius="8" ClipToBounds="True" IsVisible="{Binding HasRepresentedGroupBanner}">
+                  <Image Stretch="UniformToFill" Source="{Binding RepresentedGroupBannerBitmap}" />
+                </Border>
+              </StackPanel>
+              <TextBlock Text="—" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" IsVisible="{Binding !HasRepresentedGroup}" />
+            </StackPanel>
+          </Border>
+        </Button>
+      </StackPanel>
+    </ScrollViewer>
+
+    <!-- RIGHT COLUMN: 8 Underline Tabs -->
+    <DockPanel Grid.Column="2">
+      <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1" Margin="0,0,0,10">
+        <StackPanel Orientation="Horizontal" Spacing="2">
+          <Button Classes="tab-underline" Classes.active="{Binding IsTabInfo}" Command="{Binding SelectTabCommand}" CommandParameter="info" Content="信息" />
+          <Button Classes="tab-underline" Classes.active="{Binding IsTabMutual}" IsVisible="{Binding !IsSelf}" Command="{Binding SelectTabCommand}" CommandParameter="mutual" Content="共同好友" />
+          <Button Classes="tab-underline" Classes.active="{Binding IsTabGroups}" Command="{Binding SelectTabCommand}" CommandParameter="groups" Content="群组" />
+          <Button Classes="tab-underline" Classes.active="{Binding IsTabWorlds}" Command="{Binding SelectTabCommand}" CommandParameter="worlds" Content="世界" />
+          <Button Classes="tab-underline" Classes.active="{Binding IsTabFavWorlds}" Command="{Binding SelectTabCommand}" CommandParameter="favWorlds" Content="收藏世界" />
+          <Button Classes="tab-underline" Classes.active="{Binding IsTabAvatars}" Command="{Binding SelectTabCommand}" CommandParameter="avatars" Content="模型" />
+          <Button Classes="tab-underline" Classes.active="{Binding IsTabActivity}" Command="{Binding SelectTabCommand}" CommandParameter="activity" Content="活动记录" />
+          <Button Classes="tab-underline" Classes.active="{Binding IsTabJson}" Command="{Binding SelectTabCommand}" CommandParameter="json" Content="原始数据" />
+        </StackPanel>
+      </Border>
+
+      <Panel>
+        <!-- TAB 1: INFO -->
+        <ScrollViewer IsVisible="{Binding IsTabInfo}" Padding="0,0,4,4">
+          <StackPanel Spacing="10">
+            <!-- Current Instance Card with 1:1 Single-Row InstanceActionBar -->
+            <Border Classes="card" Padding="12" IsVisible="{Binding IsOnlineOrInRoom}">
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="当前房间" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" IsVisible="{Binding IsRealWorldInstance}">
+                    <Button Classes="icon-btn-sm" Command="{Binding LaunchFriendWorldCommand}" ToolTip.Tip="启动/加入该房间" Content="↗" />
+                    <Button Classes="icon-btn-sm" Command="{Binding SelfInviteWorldCommand}" ToolTip.Tip="邀请自己" Content="✉" />
+                    <Button Classes="icon-btn-sm" Command="{Binding OpenInstanceAnnouncementCommand}" ToolTip.Tip="发送房间公告" Content="告" />
+                    <Button Classes="icon-btn-sm" Command="{Binding OpenInstanceCalendarLinkCommand}" ToolTip.Tip="分配群组日历活动" Content="历" />
+                    <Button Classes="icon-btn-sm" IsVisible="{Binding IsSelf}" Command="{Binding RenameFriendInstanceCommand}" ToolTip.Tip="重命名房间" Content="✎" />
+                    <Button Classes="icon-btn-sm" IsVisible="{Binding IsSelf}" Command="{Binding CloseFriendInstanceCommand}" Foreground="{DynamicResource DangerBrush}" ToolTip.Tip="关闭该房间" Content="关" />
+                    <Button Classes="icon-btn-sm" Command="{Binding RefreshInstanceCommand}" ToolTip.Tip="刷新房间人数" Content="↻" />
+                  </StackPanel>
+                </Grid>
+                <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Padding="0,8,0,0">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="5" VerticalAlignment="Center" Margin="0,0,10,0">
+                      <Button Background="Transparent" BorderThickness="0" Padding="0" HorizontalAlignment="Left" Command="{Binding OpenInstanceWorldDetailCommand}" Cursor="Hand">
+                        <TextBlock Text="{Binding InstanceWorldName}" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" />
+                      </Button>
+                      <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsRealWorldInstance}">
+                        <Border Classes="dlg-badge"><TextBlock Text="{Binding InstanceAccessLabel}" FontSize="11" /></Border>
+                        <Border CornerRadius="4" Padding="6,2" IsVisible="{Binding InstanceRegionCode, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                Background="{Binding InstanceRegionColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}">
+                          <TextBlock Text="{Binding InstanceRegionCode}" FontSize="10" FontWeight="Bold" Foreground="#FFFFFF" />
+                        </Border>
+                        <Border Classes="dlg-badge" IsVisible="{Binding InstanceUsersCountText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                          <TextBlock Text="{Binding InstanceUsersCountText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                        </Border>
+                        <Button Classes="pill-btn" MinHeight="22" Padding="7,1" FontSize="10.5"
+                                IsVisible="{Binding InstanceGroupId, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                Command="{Binding OpenInstanceGroupDetailCommand}" Content="查看所属群组" />
+                      </StackPanel>
+                    </StackPanel>
+                    <Button Grid.Column="1" Padding="0" Background="Transparent" BorderThickness="0" Click="OnWorldThumbClick"
+                            IsVisible="{Binding InstanceWorldThumbBitmap, Converter={x:Static ObjectConverters.IsNotNull}}" Cursor="Hand">
+                      <Border Width="88" Height="64" CornerRadius="8" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}">
+                        <Image Stretch="UniformToFill" Source="{Binding InstanceWorldThumbBitmap}" />
+                      </Border>
+                    </Button>
+                  </Grid>
+                </Border>
+                <ItemsControl ItemsSource="{Binding InstancePlayers}" IsVisible="{Binding InstancePlayers.Count}">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="models:UserInstancePlayerItem">
+                      <Button Classes="mini-card-167" Margin="0,0,6,6" Click="OnPlayerCardClick" Tag="{Binding UserId}">
+                        <Grid ColumnDefinitions="Auto,*">
+                          <Border Width="32" Height="32" CornerRadius="16" ClipToBounds="True" Margin="0,0,8,0" Background="{DynamicResource ControlHoverBrush}">
+                            <Image Stretch="UniformToFill" Source="{Binding AvatarBitmap}" />
+                          </Border>
+                          <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{Binding TrustColorHex, Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="房主" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" IsVisible="{Binding IsCreator}" />
+                          </StackPanel>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+
+            <!-- 2-Column Sub-Grid: Bio/Notes/Memo | Stats/Details/Home -->
+            <Grid ColumnDefinitions="*,12,236">
+              <StackPanel Grid.Column="0" Spacing="10">
+                <Border Classes="card" Padding="12">
+                  <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                      <TextBlock Text="个人简介" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                      <Button Grid.Column="1" Classes="ghost-btn" MinHeight="24" Padding="6,2" Command="{Binding TranslateBioCommand}" Content="文 翻译" />
+                      <Button Grid.Column="2" Classes="ghost-btn" MinHeight="24" Padding="6,2" IsVisible="{Binding IsSelf}" Command="{Binding OpenEditProfileCommand}" Content="✎ 编辑" />
+                    </Grid>
+                    <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Padding="0,6,0,0">
+                      <StackPanel Spacing="8">
+                        <TextBlock Text="{Binding BioDisplay}" FontSize="12.5" TextWrapping="Wrap" />
+                        <ItemsControl ItemsSource="{Binding BioLinks}" IsVisible="{Binding HasBioLinks}">
+                          <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                              <Button Classes="pill-btn" Padding="8,3" MinHeight="24" Margin="0,0,6,4" Click="OnBioLinkClick" Tag="{Binding}">
+                                <TextBlock Text="{Binding}" FontSize="11" MaxWidth="180" TextTrimming="CharacterEllipsis" />
+                              </Button>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </Border>
+
+                <Border Classes="card" Padding="12" IsVisible="{Binding !IsSelf}">
+                  <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                      <TextBlock Text="线上备注（官方）" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                      <Button Grid.Column="1" Classes="ghost-btn" MinHeight="24" Padding="6,2" Margin="0,0,6,0" Command="{Binding OpenEditNoteAndMemoCommand}" Content="弹窗编辑" />
+                      <Button Grid.Column="2" Classes="pill-btn" MinHeight="24" Padding="10,2" Command="{Binding SaveNoteCommand}" Content="保存线上备注" />
+                    </Grid>
+                    <TextBox Text="{Binding NoteText}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="50" MaxHeight="100" Watermark="输入 VRChat 线上备注..." FontSize="12" />
+                  </StackPanel>
+                </Border>
+
+                <Border Classes="card" Padding="12">
+                  <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                      <TextBlock Text="本地与云端备注" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                      <Button Grid.Column="1" Classes="ghost-btn" MinHeight="24" Padding="6,2" Margin="0,0,6,0" Command="{Binding OpenEditNoteAndMemoCommand}" Content="弹窗编辑" />
+                      <Button Grid.Column="2" Classes="primary-btn" MinHeight="24" Padding="10,2" Command="{Binding SaveMemoCommand}" Content="保存云端备注" />
+                    </Grid>
+                    <TextBox Text="{Binding MemoText}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="56" MaxHeight="110" Watermark="实时同步到个人云端数据库..." FontSize="12" />
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+
+              <StackPanel Grid.Column="2" Spacing="10">
+                <Border Classes="card" Padding="12">
+                  <StackPanel Spacing="6">
+                    <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,5"><TextBlock Text="统计信息" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" /></Border>
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding OnlineForHeader}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding OnlineForText}" FontSize="11.5" /></Grid>
+                    <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding !IsSelf}"><TextBlock Text="最后见面时间" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding LastSeenText}" FontSize="11.5" /></Grid>
+                    <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding !IsSelf}">
+                      <TextBlock Text="见面次数" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                      <Button Grid.Column="1" Classes="ghost-btn" Padding="4,1" MinHeight="20" Command="{Binding OpenPreviousInstancesCommand}" ToolTip.Tip="查看曾加入的房间记录">
+                        <TextBlock Text="{Binding JoinCountText}" FontSize="11.5" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
+                      </Button>
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding !IsSelf}"><TextBlock Text="共同游玩时长" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding TimeTogetherText}" FontSize="11.5" /></Grid>
+                  </StackPanel>
+                </Border>
+
+                <Border Classes="card" Padding="12">
+                  <StackPanel Spacing="6">
+                    <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,5"><TextBlock Text="档案详情" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" /></Border>
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="最后活动时间" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding LastActivityText}" FontSize="11.5" /></Grid>
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="最后登录时间" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding LastLoginText}" FontSize="11.5" /></Grid>
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="账号创建日期" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" Text="{Binding DateJoinedText}" FontSize="11.5" /></Grid>
+                    <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding !IsSelf}"><TextBlock Text="允许克隆模型" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Grid.Column="1" FontSize="11.5" Text="{Binding AllowAvatarCopying, Converter={x:Static conv:BoolToAllowTextConverter.Instance}}" /></Grid>
+                    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="玩家编号" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" /><Button Grid.Column="1" Classes="pill-btn" Padding="8,2" MinHeight="24" Click="OnCopyUserIdClick" Content="复制编号" /></Grid>
+                  </StackPanel>
+                </Border>
+
+                <Border Classes="card" Padding="12" IsVisible="{Binding HasHomeWorld}">
+                  <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Text="出生点" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                      <Button Grid.Column="1" Classes="icon-btn-sm" Width="22" Height="22" IsVisible="{Binding IsSelf}" Foreground="{DynamicResource DangerBrush}" Command="{Binding ResetHomeWorldCommand}" ToolTip.Tip="重置出生点为默认" Content="✕" />
+                    </Grid>
+                    <Button Background="Transparent" BorderThickness="0" Padding="0" HorizontalAlignment="Left" Command="{Binding OpenHomeWorldDetailCommand}" Cursor="Hand">
+                      <TextBlock Text="{Binding HomeWorldName}" FontSize="12" Foreground="{DynamicResource AccentBrush}" TextTrimming="CharacterEllipsis" />
+                    </Button>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </Grid>
+          </StackPanel>
+        </ScrollViewer>
+
+        <!-- TAB 2: MUTUAL FRIENDS -->
+        <Border Classes="card" Padding="12" IsVisible="{Binding IsTabMutual}">
+          <DockPanel>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto,Auto" Margin="0,0,0,8">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" Command="{Binding ReloadMutualTabCommand}"><PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" /></Button>
+                <TextBlock Text="{Binding MutualTotalText}" FontSize="12.5" VerticalAlignment="Center" />
+              </StackPanel>
+              <TextBox Grid.Column="2" Text="{Binding MutualSearchQuery}" Watermark="搜索共同好友" Width="150" MinHeight="28" Padding="8,3" Margin="0,0,8,0" />
+              <ComboBox Grid.Column="3" SelectedIndex="{Binding MutualSortIndex}" Width="116" MinHeight="28" Padding="8,3"><ComboBoxItem Content="字母顺序" /><ComboBoxItem Content="最后活跃" /></ComboBox>
+            </Grid>
+            <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" Height="2" Margin="0,0,0,6" IsVisible="{Binding IsRefreshingTab}" />
+            <Panel>
+              <TextBlock Text="暂无共同好友数据" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsMutualEmpty}" />
+              <ScrollViewer>
+                <ItemsControl ItemsSource="{Binding FilteredMutualFriends}">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="models:UserMutualFriendItem">
+                      <Button Classes="mini-card-167" Margin="0,0,6,6" Click="OnPlayerCardClick" Tag="{Binding UserId}">
+                        <Grid ColumnDefinitions="Auto,*">
+                          <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Margin="0,0,8,0" Background="{DynamicResource ControlHoverBrush}"><Image Stretch="UniformToFill" Source="{Binding AvatarBitmap}" /></Border>
+                          <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding TrustColorHex, Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Panel>
+          </DockPanel>
+        </Border>
+
+        <!-- TAB 3: GROUPS (Clickable cards -> GroupDetail) -->
+        <Border Classes="card" Padding="12" IsVisible="{Binding IsTabGroups}">
+          <DockPanel>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto,Auto" Margin="0,0,0,8">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" Command="{Binding ReloadGroupsTabCommand}"><PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" /></Button>
+                <TextBlock Text="{Binding GroupsTotalText}" FontSize="12.5" VerticalAlignment="Center" />
+              </StackPanel>
+              <TextBox Grid.Column="2" Text="{Binding GroupSearchQuery}" Watermark="搜索群组" Width="150" MinHeight="28" Padding="8,3" Margin="0,0,8,0" />
+              <ComboBox Grid.Column="3" SelectedIndex="{Binding GroupSortIndex}" Width="116" MinHeight="28" Padding="8,3"><ComboBoxItem Content="字母顺序" /><ComboBoxItem Content="成员数" /></ComboBox>
+            </Grid>
+            <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" Height="2" Margin="0,0,0,6" IsVisible="{Binding IsRefreshingTab}" />
+            <Panel>
+              <TextBlock Text="暂无群组数据" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsGroupsEmpty}" />
+              <ScrollViewer>
+                <ItemsControl ItemsSource="{Binding FilteredGroups}">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="models:UserGroupCardItem">
+                      <Button Classes="mini-card-167" Width="184" Margin="0,0,6,6" Click="OnGroupCardClick" Tag="{Binding}">
+                        <Grid ColumnDefinitions="Auto,*">
+                          <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Margin="0,0,8,0" Background="{DynamicResource ControlHoverBrush}"><Image Stretch="UniformToFill" Source="{Binding IconBitmap}" /></Border>
+                          <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                              <TextBlock Text="展示中" FontSize="10" Foreground="{DynamicResource GoldAccentBrush}" IsVisible="{Binding IsRepresenting}" />
+                              <TextBlock Text="{Binding CountText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                            </StackPanel>
+                          </StackPanel>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Panel>
+          </DockPanel>
+        </Border>
+
+        <!-- TAB 4: WORLDS (Clickable -> WorldDetail) -->
+        <Border Classes="card" Padding="12" IsVisible="{Binding IsTabWorlds}">
+          <DockPanel>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="0,0,0,8">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" Command="{Binding ReloadWorldsTabCommand}"><PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" /></Button>
+                <TextBlock Text="{Binding WorldsTotalText}" FontSize="12.5" VerticalAlignment="Center" />
+              </StackPanel>
+              <TextBox Grid.Column="2" Text="{Binding WorldSearchQuery}" Watermark="搜索世界" Width="128" MinHeight="28" Padding="8,3" Margin="0,0,6,0" />
+              <ComboBox Grid.Column="3" SelectedIndex="{Binding WorldSortIndex}" Width="106" MinHeight="28" Padding="8,3" Margin="0,0,6,0"><ComboBoxItem Content="热门程度" /><ComboBoxItem Content="世界名称" /><ComboBoxItem Content="更新时间" /><ComboBoxItem Content="创建时间" /><ComboBoxItem Content="收藏次数" /></ComboBox>
+              <ComboBox Grid.Column="4" SelectedIndex="{Binding WorldOrderIndex}" Width="86" MinHeight="28" Padding="8,3"><ComboBoxItem Content="倒序" /><ComboBoxItem Content="顺序" /></ComboBox>
+            </Grid>
+            <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" Height="2" Margin="0,0,0,6" IsVisible="{Binding IsRefreshingTab}" />
+            <Panel>
+              <TextBlock Text="暂无公开世界数据" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsWorldsEmpty}" />
+              <ScrollViewer>
+                <ItemsControl ItemsSource="{Binding FilteredWorlds}">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="models:UserWorldCardItem">
+                      <Button Classes="mini-card-167" Width="184" Margin="0,0,6,6" Click="OnLaunchWorldCardClick" Tag="{Binding WorldId}">
+                        <Grid ColumnDefinitions="Auto,*">
+                          <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Margin="0,0,8,0" Background="{DynamicResource ControlHoverBrush}"><Image Stretch="UniformToFill" Source="{Binding ThumbnailBitmap}" /></Border>
+                          <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding OccupantsText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                          </StackPanel>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Panel>
+          </DockPanel>
+        </Border>
+
+        <!-- TAB 5: FAVORITE WORLDS -->
+        <Border Classes="card" Padding="12" IsVisible="{Binding IsTabFavWorlds}">
+          <DockPanel>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,8">
+              <TextBox Text="{Binding FavWorldSearchQuery}" Watermark="搜索收藏世界" Width="168" MinHeight="28" Padding="8,3" />
+              <Button Grid.Column="2" Classes="ghost-btn" Width="28" Height="28" Padding="0" Command="{Binding ReloadFavWorldsTabCommand}"><PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" /></Button>
+            </Grid>
+            <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" Height="2" Margin="0,0,0,6" IsVisible="{Binding IsRefreshingTab}" />
+            <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding FavoriteWorldGroups}" Margin="0,0,0,10">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="models:UserFavoriteWorldGroupItem">
+                  <Button Classes="seg-btn" Classes.active="{Binding IsSelected}" Margin="0,0,6,6" Padding="10,4" Click="OnSelectFavWorldGroupClick" Tag="{Binding GroupName}">
+                    <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="SemiBold" /><TextBlock Text="{Binding CountBadge}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" /></StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Panel>
+              <TextBlock Text="暂无收藏世界" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsFavWorldsEmpty}" />
+              <ScrollViewer>
+                <ItemsControl ItemsSource="{Binding ActiveFavGroupWorlds}">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="models:UserWorldCardItem">
+                      <Button Classes="mini-card-167" Width="184" Margin="0,0,6,6" Click="OnLaunchWorldCardClick" Tag="{Binding WorldId}">
+                        <Grid ColumnDefinitions="Auto,*">
+                          <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Margin="0,0,8,0" Background="{DynamicResource ControlHoverBrush}"><Image Stretch="UniformToFill" Source="{Binding ThumbnailBitmap}" /></Border>
+                          <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" /><TextBlock Text="{Binding OccupantsText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" /></StackPanel>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Panel>
+          </DockPanel>
+        </Border>
+
+        <!-- TAB 6: AVATARS (Clickable -> AvatarDetail) -->
+        <Border Classes="card" Padding="12" IsVisible="{Binding IsTabAvatars}">
+          <DockPanel>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="0,0,0,8">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" Command="{Binding ReloadAvatarsTabCommand}"><PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" /></Button>
+                <TextBlock Text="{Binding AvatarsTotalText}" FontSize="12.5" VerticalAlignment="Center" />
+              </StackPanel>
+              <TextBox Grid.Column="2" Text="{Binding AvatarSearchQuery}" Watermark="搜索模型" Width="138" MinHeight="28" Padding="8,3" Margin="0,0,6,0" />
+              <ComboBox Grid.Column="3" SelectedIndex="{Binding AvatarSortIndex}" IsVisible="{Binding IsSelf}" Width="96" MinHeight="28" Padding="8,3" Margin="0,0,6,0"><ComboBoxItem Content="名称" /><ComboBoxItem Content="更新时间" /><ComboBoxItem Content="上传时间" /></ComboBox>
+              <ComboBox Grid.Column="4" SelectedIndex="{Binding AvatarReleaseFilterIndex}" IsVisible="{Binding IsSelf}" Width="84" MinHeight="28" Padding="8,3"><ComboBoxItem Content="所有" /><ComboBoxItem Content="公开" /><ComboBoxItem Content="私人" /></ComboBox>
+            </Grid>
+            <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" Height="2" Margin="0,0,0,6" IsVisible="{Binding IsRefreshingTab}" />
+            <Panel>
+              <TextBlock Text="暂无公开模型数据" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsAvatarsEmpty}" />
+              <ScrollViewer>
+                <ItemsControl ItemsSource="{Binding FilteredAvatars}">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="models:UserAvatarCardItem">
+                      <Button Classes="mini-card-167" Width="184" Margin="0,0,6,6" Click="OnAvatarCardClick" Tag="{Binding}">
+                        <Grid ColumnDefinitions="Auto,*">
+                          <Border Width="34" Height="34" CornerRadius="17" ClipToBounds="True" Margin="0,0,8,0" Background="{DynamicResource ControlHoverBrush}"><Image Stretch="UniformToFill" Source="{Binding ThumbnailBitmap}" /></Border>
+                          <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" /><TextBlock Text="{Binding ReleaseStatusDisplay}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" /></StackPanel>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Panel>
+          </DockPanel>
+        </Border>
+
+        <!-- TAB 7: ACTIVITY -->
+        <Border Classes="card" Padding="12" IsVisible="{Binding IsTabActivity}">
+          <DockPanel>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,8">
+              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" Command="{Binding ReloadActivityTabCommand}"><PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" /></Button>
+                <TextBlock Text="{Binding ActivitySummary.TotalEvents, StringFormat='{}{0} 个在线事件'}" FontSize="12.5" VerticalAlignment="Center" />
+              </StackPanel>
+              <ComboBox Grid.Column="2" SelectedIndex="{Binding ActivityDaysIndex}" Width="126" MinHeight="28" Padding="8,3"><ComboBoxItem Content="最近 7 天" /><ComboBoxItem Content="最近 30 天" /><ComboBoxItem Content="最近 90 天" /><ComboBoxItem Content="所有时间" /></ComboBox>
+            </Grid>
+            <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" Height="2" Margin="0,0,0,6" IsVisible="{Binding IsRefreshingTab}" />
+            <Panel>
+              <TextBlock Text="暂无活动统计记录" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsActivityEmpty}" />
+              <ScrollViewer IsVisible="{Binding !IsActivityEmpty}">
+                <StackPanel Spacing="12">
+                  <StackPanel Orientation="Horizontal" Spacing="20">
+                    <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="最活跃的一天：" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Text="{Binding ActivitySummary.PeakDayLabel}" FontSize="12" FontWeight="SemiBold" /></StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="高峰时段：" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Text="{Binding ActivitySummary.PeakHourLabel}" FontSize="12" FontWeight="SemiBold" /></StackPanel>
+                  </StackPanel>
+                  <TextBlock Text="周活跃分布" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                  <ItemsControl ItemsSource="{Binding ActivitySummary.DailyBars}">
+                    <ItemsControl.ItemTemplate><DataTemplate x:DataType="models:ActivityBarItem"><Grid ColumnDefinitions="56,*,44" Margin="0,0,0,6"><TextBlock Text="{Binding Label}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" /><ProgressBar Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding Ratio}" Height="8" CornerRadius="4" Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource ControlBgBrush}" VerticalAlignment="Center" /><TextBlock Grid.Column="2" Text="{Binding Count}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center" /></Grid></DataTemplate></ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <TextBlock Text="24 小时时段分布" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                  <ItemsControl ItemsSource="{Binding ActivitySummary.HourlyBars}">
+                    <ItemsControl.ItemTemplate><DataTemplate x:DataType="models:ActivityBarItem"><Grid ColumnDefinitions="56,*,44" Margin="0,0,0,5"><TextBlock Text="{Binding Label}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" /><ProgressBar Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding Ratio}" Height="7" CornerRadius="3.5" Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource ControlBgBrush}" VerticalAlignment="Center" /><TextBlock Grid.Column="2" Text="{Binding Count}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center" /></Grid></DataTemplate></ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </ScrollViewer>
+            </Panel>
+          </DockPanel>
+        </Border>
+
+        <!-- TAB 8: JSON -->
+        <Border Classes="card" Padding="12" IsVisible="{Binding IsTabJson}">
+          <DockPanel>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+              <TextBlock Text="原始 JSON 信息" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Classes="pill-btn" Padding="10,4" MinHeight="26" Click="OnCopyRawJsonClick" Content="复制 JSON" />
+            </Grid>
+            <TextBox Text="{Binding RawJsonText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
+                     FontFamily="{StaticResource AppMonoFontFamily}" FontSize="11.5"
+                     ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+          </DockPanel>
+        </Border>
+      </Panel>
+    </DockPanel>
+    </Grid>
+  </DockPanel>
+</UserControl>

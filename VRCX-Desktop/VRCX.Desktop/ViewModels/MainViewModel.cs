@@ -64,6 +64,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ImageCacheService ImageCache => _imageCache;
     public DesktopConfig CurrentConfig => _config;
 
+    public IDialogNavigationHost? DialogHost { get; set; }
+
     public event Action? RequestOpenConnectionDialog;
     public event Action? RequestOpenVrcLoginDialog;
     public event Action<FriendItem>? RequestOpenUserDetail;
@@ -1197,6 +1199,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 await RefreshActivePageAsync();
                 UpdateLocalDiscordFromState();
+                _ = TriggerPostLoginPromptsOnceAsync();
             }
         }
         catch (OperationCanceledException) when (_lifeCts.IsCancellationRequested) { /* ignore */ }
@@ -2146,7 +2149,199 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void OpenUserDetail(FriendItem? friend)
     {
-        if (friend != null) RequestOpenUserDetail?.Invoke(friend);
+        if (friend == null) return;
+        if (DialogHost != null)
+        {
+            _ = DispatchDialogTaskAsync(() => DialogHost.OpenUserAsync(friend, resetStack: false));
+            return;
+        }
+        RequestOpenUserDetail?.Invoke(friend);
+    }
+
+    public void OpenUserById(string? userId, string? displayName = null)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return;
+        string cleanId = userId.Trim();
+        if (DialogHost != null)
+        {
+            _ = DispatchDialogTaskAsync(() => DialogHost.OpenUserByIdAsync(cleanId, displayName, resetStack: false));
+            return;
+        }
+        OpenUserDetail(new FriendItem { UserId = cleanId, DisplayName = string.IsNullOrWhiteSpace(displayName) ? cleanId : displayName.Trim() });
+    }
+
+    public void OpenWorldDetail(string? worldId, string? worldName = null, string? priorityLocation = null)
+    {
+        if (string.IsNullOrWhiteSpace(worldId)) return;
+        string cleanId = worldId.Trim();
+        if (DialogHost != null)
+        {
+            _ = DispatchDialogTaskAsync(() => DialogHost.OpenWorldAsync(cleanId, worldName, priorityLocation, resetStack: false));
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(priorityLocation))
+        {
+            LaunchWorldLocation(priorityLocation);
+        }
+        else
+        {
+            JoinLocationInVrchat(cleanId);
+        }
+    }
+
+    public void OpenAvatarDetail(string? avatarId, string? avatarName = null)
+    {
+        if (string.IsNullOrWhiteSpace(avatarId)) return;
+        string cleanId = avatarId.Trim();
+        if (DialogHost != null)
+        {
+            _ = DispatchDialogTaskAsync(() => DialogHost.OpenAvatarAsync(cleanId, avatarName, resetStack: false));
+            return;
+        }
+        GlobalStatusMessage = $"已选中模型：{avatarName ?? cleanId}";
+    }
+
+    public void OpenGroupDetail(string? groupId, string? groupName = null)
+    {
+        if (string.IsNullOrWhiteSpace(groupId)) return;
+        string cleanId = groupId.Trim();
+        if (DialogHost != null)
+        {
+            _ = DispatchDialogTaskAsync(() => DialogHost.OpenGroupAsync(cleanId, groupName, resetStack: false));
+            return;
+        }
+        GlobalStatusMessage = $"已选中群组：{groupName ?? cleanId}";
+    }
+
+    private int _postLoginPromptRan;
+
+    private async Task TriggerPostLoginPromptsOnceAsync()
+    {
+        if (DialogHost == null || Interlocked.CompareExchange(ref _postLoginPromptRan, 1, 0) != 0) return;
+        try
+        {
+            if (!_config.SuppressFreeStoreItemsPrompt)
+            {
+                var freeItems = await _cloud.FetchFreeStoreItemsAsync(
+            _config,
+            isVrcPlusSupporter: CurrentUser?.IsVrcPlusSupporter == true,
+            ct: _lifeCts.Token);
+                if (freeItems.Count > 0 && !_lifeCts.IsCancellationRequested)
+                {
+                    await Dispatcher.UIThread.InvokeAsync(() => DialogHost.OpenFreeStoreItemsAsync());
+                }
+            }
+            if (!_config.SuppressInventoryBundlesPrompt && !_lifeCts.IsCancellationRequested)
+            {
+                var bundles = await _cloud.FetchUnopenedInventoryBundlesAsync(_config, _lifeCts.Token);
+                if (bundles.Count > 0 && !_lifeCts.IsCancellationRequested)
+                {
+                    await Dispatcher.UIThread.InvokeAsync(() => DialogHost.OpenInventoryBundlesAsync());
+                }
+            }
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch { /* non-fatal startup check */ }
+    }
+
+    public void OpenLaunchDialog(string? location, string? worldName = null)
+    {
+        if (string.IsNullOrWhiteSpace(location)) return;
+        string clean = location.Trim();
+        if (DialogHost != null)
+        {
+            _ = DispatchDialogTaskAsync(() => DialogHost.OpenLaunchAsync(clean, string.IsNullOrWhiteSpace(worldName) ? clean : worldName.Trim()));
+            return;
+        }
+        LaunchWorldLocation(clean);
+    }
+
+    public void OpenListingDetail(SearchResultCard? card)
+    {
+        if (card == null || string.IsNullOrWhiteSpace(card.Id)) return;
+        string id = card.Id.Trim();
+        if (id.StartsWith("avtr_", StringComparison.OrdinalIgnoreCase))
+        {
+            OpenAvatarDetail(id, card.Name);
+            return;
+        }
+        if (id.StartsWith("wrld_", StringComparison.OrdinalIgnoreCase))
+        {
+            OpenWorldDetail(id, card.Name);
+            return;
+        }
+        if (id.StartsWith("grp_", StringComparison.OrdinalIgnoreCase))
+        {
+            OpenGroupDetail(id, card.Name);
+            return;
+        }
+        string url = $"https://vrchat.com/home/marketplace/listing/{Uri.EscapeDataString(id)}";
+        if (DialogHost != null)
+        {
+            _ = DispatchDialogTaskAsync(() => DialogHost.OpenExternalLinkAsync(url));
+        }
+    }
+
+    [RelayCommand]
+    public void OpenCurrentInstanceWorldDetail()
+    {
+        var parsed = VrchatLocationParser.ParseLocation(CurrentInstanceLocation);
+        if (!string.IsNullOrWhiteSpace(parsed.WorldId))
+        {
+            OpenWorldDetail(parsed.WorldId, CurrentInstanceWorldName, CurrentInstanceLocation);
+        }
+    }
+
+    [RelayCommand]
+    public Task InspectGameLogLocationAsync(GameLogRowItem? row)
+    {
+        if (row == null || string.IsNullOrWhiteSpace(row.Location)) return Task.CompletedTask;
+        if (DialogHost != null)
+        {
+            return DispatchDialogTaskAsync(() => DialogHost.OpenPreviousInstanceInfoAsync(row.Location, row.WorldName));
+        }
+        var parsed = VrchatLocationParser.ParseLocation(row.Location);
+        if (!string.IsNullOrWhiteSpace(parsed.WorldId))
+        {
+            OpenWorldDetail(parsed.WorldId, row.WorldName, row.Location);
+        }
+        return Task.CompletedTask;
+    }
+
+    [RelayCommand]
+    public Task OpenBatchSetAvatarTagsAsync()
+    {
+        if (DialogHost == null) return Task.CompletedTask;
+        if (FilteredMyAvatars.Count == 0)
+        {
+            GlobalErrorMessage = "当前模型列表为空，暂无可批量管理的模型";
+            return Task.CompletedTask;
+        }
+        var items = FilteredMyAvatars.Select(a => new BatchAvatarTagItem
+        {
+            AvatarId = a.Id,
+            Name = a.Name,
+            ReleaseStatus = a.ReleaseStatus,
+            ThumbnailUrl = a.ThumbnailUrl,
+            ExistingTags = a.Tags.Count > 0
+                ? a.Tags.ToList()
+                : a.TagsLabel.Split(new[] { ',', '·', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
+            IsSelected = false
+        }).ToList();
+        return DispatchDialogTaskAsync(() => DialogHost.OpenSetAvatarTagsAsync(items, () => _ = LoadMyAvatarsAsync()));
+    }
+
+    private async Task DispatchDialogTaskAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex)
+        {
+            HandleCloudOrGeneralError(ex);
+        }
     }
 
     [RelayCommand]
@@ -2187,6 +2382,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         GlobalStatusMessage = IsBackgroundSyncMode
             ? "已切换为模式 2：后台同步插件开机自启"
             : "已切换为模式 1：仅开启软件后同步";
+    }
+
+    public void UpdatePromptSuppression(bool? suppressFreeStore = null, bool? suppressInventoryBundles = null)
+    {
+        lock (_configSaveLock)
+        {
+            DesktopConfig cfg = _configStore.LoadConfig();
+            if (suppressFreeStore.HasValue) cfg.SuppressFreeStoreItemsPrompt = suppressFreeStore.Value;
+            if (suppressInventoryBundles.HasValue) cfg.SuppressInventoryBundlesPrompt = suppressInventoryBundles.Value;
+            _configStore.SaveConfig(cfg);
+            _config = cfg.Clone();
+        }
     }
 
     public async Task<bool> ApplySavedConnectionConfigAsync(DesktopConfig updated, bool deferInitialRefresh = false)

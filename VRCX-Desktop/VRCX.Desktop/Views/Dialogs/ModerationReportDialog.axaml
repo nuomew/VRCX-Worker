@@ -1,0 +1,38 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.ModerationReportDialog"
+        Width="512"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="举报">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="举报" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock x:Name="ErrorText" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="SubmitBtn" Grid.Column="2" Classes="danger-btn" Content="提交举报" Click="OnSubmitClick" />
+        </Grid>
+      </Border>
+      <StackPanel Margin="18,16" Spacing="10">
+        <TextBlock Text="分类" FontSize="12" FontWeight="SemiBold" />
+        <ComboBox x:Name="CategoryCombo" SelectionChanged="OnCategoryChanged">
+          <ComboBoxItem Tag="harassment" Content="骚扰或仇恨言论" />
+          <ComboBoxItem Tag="nsfw" Content="未标记的成人或不适宜内容" />
+          <ComboBoxItem Tag="spam" Content="恶意刷屏、诈骗或盗取模型" />
+        </ComboBox>
+        <TextBlock x:Name="CategoryHintText" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                   Text="仅当存在语言辱骂、人身攻击或仇恨歧视时选择此分类。" />
+        <TextBlock Text="具体理由" FontSize="12" FontWeight="SemiBold" />
+        <ComboBox x:Name="ReasonCombo" />
+        <TextBlock Text="补充描述（可选）" FontSize="12" FontWeight="SemiBold" />
+        <TextBox x:Name="DescriptionBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="84" Watermark="描述具体发生了什么情况（可选）..." />
+      </StackPanel>
+    </DockPanel>
+  </Border>
+</Window>

@@ -1,0 +1,35 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.GroupTransferDialog"
+        Width="450"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="转让群组所有权">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="转让群组所有权" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="TransferBtn" Grid.Column="2" Classes="danger-btn" Content="确认转让" IsEnabled="False" Click="OnTransferClick" />
+        </Grid>
+      </Border>
+      <StackPanel Margin="18,16" Spacing="10">
+        <Border Classes="dlg-section" Padding="10,8">
+          <TextBlock Text="请先检索并选定群组成员（需满足 5 项 VRChat 所有权前置资格：群组配额未满、开启 2FA、无封禁处罚等）。" FontSize="12" TextWrapping="Wrap" />
+        </Border>
+        <Grid ColumnDefinitions="*,8,Auto">
+          <TextBox x:Name="SearchBox" Watermark="至少输入 3 个字符搜索群组成员..." />
+          <Button Grid.Column="2" Classes="pill-btn" Content="检索与核验" Click="OnSearchClick" />
+        </Grid>
+        <StackPanel x:Name="CandidatesPanel" Spacing="6" />
+        <TextBlock x:Name="CheckSummaryText" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+      </StackPanel>
+    </DockPanel>
+  </Border>
+</Window>

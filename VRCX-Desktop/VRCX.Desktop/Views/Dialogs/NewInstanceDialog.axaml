@@ -1,0 +1,99 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.NewInstanceDialog"
+        Width="672"
+        Height="560"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="新房间">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="新房间" />
+
+      <!-- Single-Row 5-Button Footer matching approved design spec -->
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+          <Button Classes="pill-btn" Content="复制链接" Click="OnCopyLinkClick" />
+          <Button Classes="pill-btn" Content="邀请自己" Click="OnSelfInviteClick" />
+          <Button Classes="pill-btn" Content="邀请" Click="OnOpenInviteClick" />
+          <Button Classes="pill-btn" Content="启动" Click="OnOpenLaunchClick" />
+          <Button x:Name="CreateOpenBtn" Classes="primary-btn" Content="在客户端中打开" Click="OnCreateAndLaunchClick" />
+        </StackPanel>
+      </Border>
+
+      <DockPanel Margin="18,12">
+        <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1" Margin="0,0,0,12">
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <Button x:Name="NormalTabBtn" Classes="tab-underline active" Content="普通" Click="OnSelectNormalTab" />
+            <Button x:Name="LegacyTabBtn" Classes="tab-underline" Content="传统" Click="OnSelectLegacyTab" />
+          </StackPanel>
+        </Border>
+
+        <ScrollViewer>
+          <StackPanel Spacing="12">
+            <!-- Single-row 6-button segmented instance type bar -->
+            <StackPanel Spacing="6">
+              <TextBlock Text="房间类型" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+              <StackPanel x:Name="TypeSegRow" Orientation="Horizontal" Spacing="4">
+                <Button Classes="seg-btn active" Tag="public" Content="公开" Click="OnTypeSegClick" />
+                <Button Classes="seg-btn" Tag="group" Content="群组" Click="OnTypeSegClick" />
+                <Button Classes="seg-btn" Tag="hidden" Content="好友+" Click="OnTypeSegClick" />
+                <Button Classes="seg-btn" Tag="friends" Content="仅限好友" Click="OnTypeSegClick" />
+                <Button Classes="seg-btn" Tag="private_plus" Content="邀请+" Click="OnTypeSegClick" />
+                <Button Classes="seg-btn" Tag="private" Content="仅限邀请" Click="OnTypeSegClick" />
+              </StackPanel>
+            </StackPanel>
+
+            <!-- Single-row 4-button region segmented bar -->
+            <StackPanel Spacing="6">
+              <TextBlock Text="服务器位置" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+              <StackPanel x:Name="RegionSegRow" Orientation="Horizontal" Spacing="4">
+                <Button Classes="seg-btn" Tag="usw" Content="美国西部" Click="OnRegionSegClick" />
+                <Button Classes="seg-btn" Tag="use" Content="美国东部" Click="OnRegionSegClick" />
+                <Button Classes="seg-btn" Tag="eu" Content="欧洲" Click="OnRegionSegClick" />
+                <Button Classes="seg-btn active" Tag="jp" Content="日本" Click="OnRegionSegClick" />
+              </StackPanel>
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Spacing="20">
+              <CheckBox x:Name="QueueBox" Content="允许排队加入" IsChecked="True" FontSize="12.5" />
+              <CheckBox x:Name="AgeGateBox" Content="启用年龄限制 (18+)" FontSize="12.5" />
+            </StackPanel>
+
+            <StackPanel x:Name="NormalExtrasPanel" Spacing="10">
+              <Grid ColumnDefinitions="*,10,200">
+                <TextBox x:Name="CustomNameBox" MaxLength="128" Watermark="自定义房间名称（上限 128 字）" />
+                <ComboBox Grid.Column="2" x:Name="CategoryCombo" SelectedIndex="0">
+                  <ComboBoxItem Tag="" Content="分类：不指定" />
+                  <ComboBoxItem Tag="music" Content="分类：音乐 / 社交" />
+                  <ComboBoxItem Tag="gaming" Content="分类：游戏" />
+                  <ComboBoxItem Tag="roleplay" Content="分类：角色扮演" />
+                </ComboBox>
+              </Grid>
+              <TextBox x:Name="DescBox" MaxLength="256" AcceptsReturn="True" MinHeight="56" Watermark="描述（上限 256 字）" />
+              <Grid ColumnDefinitions="*,10,*,10,*">
+                <ComboBox x:Name="VibesCombo" SelectedIndex="0"><ComboBoxItem Tag="" Content="氛围标签（不限）" /><ComboBoxItem Tag="chill" Content="放松音乐" /><ComboBoxItem Tag="party" Content="热闹派对" /><ComboBoxItem Tag="social" Content="轻松聊天" /></ComboBox>
+                <ComboBox Grid.Column="2" x:Name="LangCombo" SelectedIndex="0"><ComboBoxItem Tag="" Content="语言（不限）" /><ComboBoxItem Tag="zho" Content="简体中文" /><ComboBoxItem Tag="jpn" Content="日语" /><ComboBoxItem Tag="eng" Content="英文" /></ComboBox>
+                <ComboBox Grid.Column="4" x:Name="PerfLimitCombo" SelectedIndex="0"><ComboBoxItem Tag="None" Content="性能限制：无" /><ComboBoxItem Tag="Poor" Content="最低 较差" /><ComboBoxItem Tag="Medium" Content="最低 中等" /><ComboBoxItem Tag="Good" Content="最低 良好" /></ComboBox>
+              </Grid>
+            </StackPanel>
+
+            <Grid x:Name="GroupOptionsGrid" ColumnDefinitions="*,10,*" IsVisible="False">
+              <TextBox x:Name="GroupIdBox" Watermark="目标群组编号 (grp_...)" />
+              <ComboBox Grid.Column="2" x:Name="GroupAccessModeCombo" SelectedIndex="0">
+                <ComboBoxItem Tag="public" Content="群组公开" />
+                <ComboBoxItem Tag="plus" Content="群组+" />
+                <ComboBoxItem Tag="members" Content="仅限群成员" />
+              </ComboBox>
+            </Grid>
+
+            <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </DockPanel>
+  </Border>
+</Window>

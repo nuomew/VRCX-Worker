@@ -1,0 +1,31 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.ChooseFavoriteGroupDialog"
+        Width="512"
+        Height="480"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="选择收藏夹（分组）">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="选择收藏夹（分组）" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="primary-btn" Content="完成" Click="OnCloseClick" />
+        </Grid>
+      </Border>
+      <ScrollViewer Padding="18,14">
+        <StackPanel Spacing="12">
+          <TextBlock Text="在线收藏夹（官方配额限制）" FontSize="12.5" FontWeight="Bold" HorizontalAlignment="Center" />
+          <StackPanel x:Name="OnlineGroupsPanel" Spacing="6" />
+          <TextBlock Text="本地云端收藏夹（多分组自由勾选）" FontSize="12.5" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,6,0,0" />
+          <StackPanel x:Name="LocalGroupsPanel" Spacing="6" />
+        </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</Window>

@@ -152,4 +152,14 @@ public sealed partial class ToolsWorkspaceView : UserControl
         }
         catch (Exception ex) { Vm.GlobalErrorMessage = MainViewModel.FormatFriendlyError(ex); }
     }
+
+    private void OnStoreListingCardClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null || sender is not Button btn || btn.Tag is not StoreListingItem item) return;
+        Vm.OpenListingDetail(new SearchResultCard
+        {
+            Id = item.ListingId,
+            Name = item.DisplayName
+        });
+    }
 }

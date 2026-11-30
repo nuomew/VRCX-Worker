@@ -1,0 +1,36 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.GroupModerationExportDialog"
+        Width="650"
+        Height="520"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="导出群组 CSV 列表">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="导出群组列表 (CSV)" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,8,0" Content="复制 CSV" Click="OnCopyClick" />
+          <Button Grid.Column="2" Classes="pill-btn" Margin="0,0,8,0" Content="保存文件" Click="OnSaveFileClick" />
+          <Button Grid.Column="3" Classes="primary-btn" Content="关闭" Click="OnCloseClick" />
+        </Grid>
+      </Border>
+      <DockPanel Margin="18,14">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="16" Margin="0,0,0,10">
+          <CheckBox x:Name="ColIdBox" Content="玩家编号 / 时间" IsChecked="True" IsCheckedChanged="OnColumnsChanged" />
+          <CheckBox x:Name="ColNameBox" Content="玩家昵称" IsChecked="True" IsCheckedChanged="OnColumnsChanged" />
+          <CheckBox x:Name="ColNoteBox" Content="管理员备注" IsChecked="True" IsCheckedChanged="OnColumnsChanged" />
+          <CheckBox x:Name="ColExtraBox" Content="动作与时间细节" IsChecked="True" IsCheckedChanged="OnColumnsChanged" />
+        </StackPanel>
+        <TextBox x:Name="CsvPreviewBox" IsReadOnly="True" AcceptsReturn="True"
+                 FontFamily="{StaticResource AppMonoFontFamily}" FontSize="11.5"
+                 ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+      </DockPanel>
+    </DockPanel>
+  </Border>
+</Window>

@@ -1,0 +1,56 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.LaunchDialog"
+        Width="576"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="启动">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="启动" />
+
+      <!-- Single-Row Launch Footer matching approved spec -->
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+          <Button Classes="pill-btn" Content="邀请" Click="OnInviteClick" />
+          <Button Classes="pill-btn" Content="在客户端中打开" Click="OnSelfInviteClick" />
+          <StackPanel Orientation="Horizontal" Spacing="0">
+            <Button Classes="primary-btn" CornerRadius="7,0,0,7" Content="启动（桌面模式）" Click="OnLaunchDesktopClick" />
+            <Button Classes="primary-btn" CornerRadius="0,7,7,0" Padding="8,6" Content="▾" ToolTip.Tip="选择启动模式">
+              <Button.Flyout>
+                <MenuFlyout Placement="TopEdgeAlignedRight">
+                  <MenuItem Header="启动（VR 模式）" Click="OnLaunchVrClick" />
+                  <MenuItem Header="启动（桌面模式）" Click="OnLaunchDesktopClick" />
+                  <MenuItem Header="启动第二个客户端（需确认）" Click="OnLaunchSecondClientClick" />
+                </MenuFlyout>
+              </Button.Flyout>
+            </Button>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <StackPanel Margin="18,16" Spacing="10">
+        <Grid ColumnDefinitions="72,*,Auto">
+          <TextBlock Text="链接" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <TextBox Grid.Column="1" x:Name="LinkBox" IsReadOnly="True" />
+          <Button Grid.Column="2" Classes="pill-btn" MinHeight="28" Padding="10,2" Margin="6,0,0,0" ToolTip.Tip="复制链接" Content="复制" Click="OnCopyLinkClick" />
+        </Grid>
+        <Grid ColumnDefinitions="72,*,Auto">
+          <TextBlock Text="短链接" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <TextBox Grid.Column="1" x:Name="ShortLinkBox" IsReadOnly="True" Watermark="正在向服务器申请短链..." />
+          <Button Grid.Column="2" Classes="pill-btn" MinHeight="28" Padding="10,2" Margin="6,0,0,0" ToolTip.Tip="复制短链接" Content="复制" Click="OnCopyShortClick" />
+        </Grid>
+        <Grid ColumnDefinitions="72,*,Auto">
+          <TextBlock Text="地点" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <TextBox Grid.Column="1" x:Name="LocationBox" IsReadOnly="True" />
+          <Button Grid.Column="2" Classes="pill-btn" MinHeight="28" Padding="10,2" Margin="6,0,0,0" ToolTip.Tip="复制地点标识" Content="复制" Click="OnCopyLocClick" />
+        </Grid>
+        <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" IsVisible="False" />
+      </StackPanel>
+    </DockPanel>
+  </Border>
+</Window>

@@ -1,0 +1,1367 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using VRCX.Desktop.Models;
+using VRCX.Desktop.Services;
+using VRCX.Desktop.Shared;
+using Xunit;
+
+namespace VRCX.Desktop.Tests;
+
+public sealed class Batch1DialogsTests : IDisposable
+{
+    private readonly string _tempDir;
+
+    public Batch1DialogsTests()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), "vrcx-batch1-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_tempDir);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_tempDir, recursive: true); } catch { /* ignore */ }
+    }
+
+    [Fact]
+    public void DialogNavigationStack_SupportsMultiTypeOverflowAndReverseCascadeClosing()
+    {
+        var stack = new DialogNavigationStack();
+        int changeEvents = 0;
+        stack.StackChanged += () => changeEvents++;
+
+        // Push 7 distinct entities across all 6 multi-type dialog kinds
+        stack.ResetWith(new DialogNavEntry(DialogNavKind.User, "usr_1", "玩家一"));
+        stack.PushOrActivate(new DialogNavEntry(DialogNavKind.World, "wrld_1", "樱花神社"));
+        stack.PushOrActivate(new DialogNavEntry(DialogNavKind.Avatar, "avtr_1", "初号模型"));
+        stack.PushOrActivate(new DialogNavEntry(DialogNavKind.Group, "grp_1", "测试群组"));
+        stack.PushOrActivate(new DialogNavEntry(DialogNavKind.PreviousInstancesList, "usr_1", "曾加入", HistoryMode: PreviousInstancesMode.User));
+        stack.PushOrActivate(new DialogNavEntry(DialogNavKind.PreviousInstancesInfo, "wrld_1:100~public", "房间详情"));
+        stack.PushOrActivate(new DialogNavEntry(DialogNavKind.World, "wrld_2", "月下庭院"));
+
+        // Duplicate head updates payload without growing depth
+        stack.PushOrActivate(new DialogNavEntry(DialogNavKind.World, "wrld_2", "月下庭院 · 新"));
+        Assert.Equal(7, stack.Entries.Count);
+        Assert.Equal("月下庭院 · 新", stack.Current?.Label);
+        Assert.True(stack.CanGoBack);
+        Assert.True(stack.HasOverflowBreadcrumbs);
+
+        // > 5 items splits into 3 overflow + 4 trailing inline chips
+        var (overflow, inline) = stack.GetBreadcrumbs();
+        Assert.Equal(3, overflow.Count);
+        Assert.Equal(new[] { 0, 1, 2 }, overflow.Select(x => x.StackIndex).ToArray());
+        Assert.Equal(4, inline.Count);
+        Assert.Equal(new[] { 3, 4, 5, 6 }, inline.Select(x => x.StackIndex).ToArray());
+        Assert.False(inline[0].IsCurrent);
+        Assert.True(inline[^1].IsCurrent);
+
+        // Jump back to Group (index 3 -> 4 total entries -> no overflow)
+        Assert.True(stack.JumpToIndex(3));
+        Assert.Equal(4, stack.Entries.Count);
+        Assert.Equal(DialogNavKind.Group, stack.Current?.Kind);
+        var (ovAfter, inAfter) = stack.GetBreadcrumbs();
+        Assert.Empty(ovAfter);
+        Assert.Equal(4, inAfter.Count);
+
+        // GoBack until root
+        Assert.True(stack.GoBack());
+        Assert.True(stack.GoBack());
+        Assert.True(stack.GoBack());
+        Assert.False(stack.GoBack());
+        Assert.Single(stack.Entries);
+        Assert.True(changeEvents > 0);
+
+        // Cascade close must execute in reverse LIFO order and clear registrations
+        var closedOrder = new List<int>();
+        using var r1 = stack.RegisterCascadeMember("invite-flow", () => closedOrder.Add(1));
+        stack.RegisterCascadeMember("invite-flow", () => closedOrder.Add(2));
+        stack.RegisterCascadeMember("invite-flow", () => closedOrder.Add(3));
+        stack.RegisterCascadeMember("invite-flow", () => closedOrder.Add(4));
+
+        int closed = stack.CloseCascadeGroup("invite-flow");
+        Assert.Equal(4, closed);
+        Assert.Equal(new[] { 4, 3, 2, 1 }, closedOrder);
+        Assert.Equal(0, stack.CloseCascadeGroup("invite-flow"));
+    }
+
+    [Fact]
+    public void Batch1ImageProcessor_RotatesFlipsCropsDownscales_ResolvesVrcdn_AndGuardsCsv()
+    {
+        // 4x2 BGRA image where pixel(x,y) has B = (byte)(x*10+y), A = 255
+        int w = 4, h = 2, stride = w * 4;
+        var src = new byte[stride * h];
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int off = y * stride + x * 4;
+                src[off] = (byte)(x * 10 + y);
+                src[off + 1] = 128;
+                src[off + 2] = 64;
+                src[off + 3] = 255;
+            }
+        }
+
+        // 1. 90-deg clockwise turn: size 2x4; old (0,0) -> (1,0), old (0,1) -> (0,0)
+        byte[] rot90 = Batch1ImageProcessor.TransformRawBgra(src, w, h, stride, 1, false, false, 0, 0, 1, 1, out int rw, out int rh, maxOutputEdge: 0);
+        Assert.Equal(2, rw);
+        Assert.Equal(4, rh);
+        Assert.Equal(1, rot90[0]);     // (x=0,y=0) in rotated = old (0,1) => 0*10+1
+        Assert.Equal(0, rot90[4]);     // (x=1,y=0) in rotated = old (0,0) => 0
+        Assert.Equal(30, rot90[(3 * rw + 1) * 4]); // old (3,0) => (1,3)
+
+        // 2. Horizontal + vertical flip without rotation preserves dims and flips (0,0) <-> (3,1)
+        byte[] flipped = Batch1ImageProcessor.TransformRawBgra(src, w, h, stride, 0, true, true, 0, 0, 1, 1, out int fw, out int fh, maxOutputEdge: 0);
+        Assert.Equal(4, fw);
+        Assert.Equal(2, fh);
+        Assert.Equal(31, flipped[0]); // old (3,1) = 31
+
+        // 3. Crop right half [0.5..1.0, 0..1.0] (2x2) and downscale to maxOutputEdge = 1 => 1x1
+        byte[] cropped = Batch1ImageProcessor.TransformRawBgra(src, w, h, stride, 0, false, false, 0.5, 0, 0.5, 1, out int cw, out int ch, maxOutputEdge: 1);
+        Assert.Equal(1, cw);
+        Assert.Equal(1, ch);
+        Assert.Equal(20, cropped[0]); // top-left of right half = old (2,0) = 20
+
+        // 4. Data URL helper
+        string dataUrl = Batch1ImageProcessor.ToPngDataUrl(new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+        Assert.StartsWith("data:image/png;base64,", dataUrl, StringComparison.Ordinal);
+
+        // 5. VRCDN stream resolver whitelist
+        Assert.Equal("https://panel.vrcdn.live/preview/demo_room_1", Batch1ImageProcessor.ResolveVrcdnPreviewUrl("https://stream.vrcdn.live/live/demo_room_1.live.flv?t=1"));
+        Assert.Null(Batch1ImageProcessor.ResolveVrcdnPreviewUrl("https://attacker.example/live/demo"));
+        Assert.Null(Batch1ImageProcessor.ResolveVrcdnPreviewUrl("javascript:alert(1)"));
+
+        // 6. ICS calendar content formatting
+        string ics = Batch1ImageProcessor.BuildEventIcsContent(new GroupCalendarEventEntry
+        {
+            EventId = "cal_001",
+            Title = "周五歌会;测试",
+            Description = "第一行\n第二行,欢迎",
+            StartsAt = "2026-12-01T12:00:00Z",
+            EndsAt = "2026-12-01T14:00:00Z"
+        }, "wrld_abc:123~public");
+        Assert.Contains("BEGIN:VCALENDAR", ics);
+        Assert.Contains("SUMMARY:周五歌会\\;测试", ics);
+        Assert.Contains("DESCRIPTION:第一行\\n第二行\\,欢迎", ics);
+        Assert.Contains("LOCATION:wrld_abc:123~public", ics);
+        Assert.Contains("DTSTART:20261201T120000Z", ics);
+        Assert.Contains("END:VCALENDAR", ics);
+
+        // 7. RFC 4180 CSV escaping + CWE-1236 formula injection guard
+        string csv = Batch1ImageProcessor.BuildCsv(
+            new[]
+            {
+                ("usr_1", "Alice, \"Wonder\"", "=CMD|' /C calc'!A0", "-42.5"),
+                ("usr_2", "@Admin", "+HYPERLINK()", "-evil")
+            },
+            new (string Header, Func<(string, string, string, string), string?> Selector)[]
+            {
+                ("编号", x => x.Item1),
+                ("名称", x => x.Item2),
+                ("备注", x => x.Item3),
+                ("分值", x => x.Item4)
+            });
+        Assert.Contains("\"Alice, \"\"Wonder\"\"\"", csv);
+        Assert.Contains("'=CMD|' /C calc'!A0", csv);
+        Assert.Contains("'@Admin", csv);
+        Assert.Contains("'+HYPERLINK()", csv);
+        Assert.Contains("'-evil", csv);
+        Assert.Contains("-42.5", csv); // negative numeric values stay numeric
+    }
+
+    [Fact]
+    public async Task CloudWorkerClient_Batch1CloudAndVrchatContracts_MatchRoutesAndErrorParsing()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "batch1-contracts"));
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.com",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            LocalDirectVrcApi = false
+        };
+        store.SaveConfig(cfg);
+
+        var recordedCloud = new List<(string Method, string PathAndQuery, string Body)>();
+        var recordedVrc = new List<(string Method, string Url, string Body, bool UploadImage, bool UploadImageLegacy, string PostData)>();
+        bool forceBoopError = false;
+
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            string body = req.Content != null ? await req.Content.ReadAsStringAsync().ConfigureAwait(false) : string.Empty;
+            string pathAndQuery = req.RequestUri!.PathAndQuery;
+            string path = req.RequestUri.AbsolutePath;
+
+            if (path == "/api/vrc/execute")
+            {
+                JObject reqJson = JObject.Parse(body);
+                string targetUrl = reqJson.Value<string>("url") ?? string.Empty;
+                string vrcMethod = reqJson.Value<string>("method") ?? "GET";
+                string vrcBody = reqJson.Value<string>("body") ?? string.Empty;
+                bool uploadImage = reqJson.Value<bool?>("uploadImage") == true;
+                bool uploadImageLegacy = reqJson.Value<bool?>("uploadImageLegacy") == true;
+                string postData = reqJson.Value<string>("postData") ?? string.Empty;
+                recordedVrc.Add((vrcMethod, targetUrl, vrcBody, uploadImage, uploadImageLegacy, postData));
+
+                if (forceBoopError && targetUrl.Contains("/boop"))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 400,
+                            route = "cloud_direct",
+                            data = JsonConvert.SerializeObject(new { error = new { message = "Invalid Boop Target", status_code = 400 } })
+                        }
+                    });
+                }
+
+                if (uploadImage || uploadImageLegacy)
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            route = "cloud_direct",
+                            data = JsonConvert.SerializeObject(new { id = "file_uploaded_99", versions = new[] { new { file = new { url = "https://api.vrchat.cloud/api/1/file/file_uploaded_99/1/file" } } } })
+                        }
+                    });
+                }
+
+                if (vrcMethod == "GET" && targetUrl.EndsWith("/worlds/wrld_demo_01", StringComparison.Ordinal))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            route = "cloud_direct",
+                            data = JsonConvert.SerializeObject(new
+                            {
+                                id = "wrld_demo_01",
+                                name = "Demo World",
+                                description = "A peaceful world",
+                                authorId = "usr_author_1",
+                                authorName = "Author1",
+                                capacity = 40,
+                                recommendedCapacity = 20,
+                                occupants = 12,
+                                releaseStatus = "public",
+                                tags = new[] { "author_tag_relax", "system_approved" },
+                                urlList = new[] { "https://youtube.com" },
+                                instances = new[] { new object[] { "12345~region(jp)", 12 } }
+                            })
+                        }
+                    });
+                }
+
+                if (vrcMethod == "GET" && targetUrl.Contains("/groups/grp_demo_01?includeRoles=true"))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            route = "cloud_direct",
+                            data = JsonConvert.SerializeObject(new
+                            {
+                                id = "grp_demo_01",
+                                name = "Demo Group",
+                                shortCode = "DEMO",
+                                discriminator = "1234",
+                                ownerId = "usr_me",
+                                memberCount = 42,
+                                myMember = new { membershipStatus = "member", isRepresenting = true, permissions = new[] { "group-roles-manage" }, roleIds = new[] { "role_admin" } },
+                                roles = new[] { new { id = "role_admin", name = "Admin", order = 1, permissions = new[] { "*" } } },
+                                galleries = new[] { new { id = "gal_1", name = "Main Gallery" } }
+                            })
+                        }
+                    });
+                }
+
+                if (vrcMethod == "GET" && targetUrl.Contains("/transfer?transferTargetId="))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            route = "cloud_direct",
+                            data = JsonConvert.SerializeObject(new { allowed = true, reasons = Array.Empty<string>() })
+                        }
+                    });
+                }
+
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        status = 200,
+                        route = "cloud_direct",
+                        data = "{}"
+                    }
+                });
+            }
+
+            recordedCloud.Add((req.Method.Method, pathAndQuery, body));
+
+            if (path == "/api/bootstrap" && pathAndQuery.Contains("part=memos"))
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        memos = new[] { new { user_id = "usr_1", memo = "u_memo" } },
+                        worldMemos = new[] { new { world_id = "wrld_1", memo = "w_memo" } },
+                        avatarMemos = new[] { new { avatar_id = "avtr_1", memo = "a_memo" } },
+                        notes = new[] { new { user_id = "usr_1", note = "u_note" } }
+                    }
+                });
+            }
+
+            if (path == "/api/gamelog/stats")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        joinCount = 3,
+                        timeSpent = 3600000L,
+                        instances = new[]
+                        {
+                            new { location = "wrld_demo_01:100~group(grp_demo_01)~region(jp)", worldId = "wrld_demo_01", worldName = "Demo World", groupName = "Demo Group", created_at = "2026-11-30T01:00:00Z", time = 1800000L }
+                        }
+                    }
+                });
+            }
+
+            if (path == "/api/gamelog/by-location")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new[]
+                    {
+                        new { type = "OnPlayerJoined", userId = "usr_v1", displayName = "VisitorA", created_at = "2026-11-30T01:00:00Z", time = 300000L },
+                        new { type = "OnPlayerJoined", userId = "usr_v1", displayName = "VisitorA", created_at = "2026-11-30T01:15:00Z", time = 200000L },
+                        new { type = "Location", userId = "usr_ignore", displayName = "IgnoreMe", created_at = "2026-11-30T01:20:00Z", time = 100000L }
+                    }
+                });
+            }
+
+            return JsonOk(new { ok = true, data = new { } });
+        });
+
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        // 1. Fixed SaveUserMemoAsync sends PUT /api/memos { kind: "user", id, memo } (no legacy type/targetId!)
+        await client.SaveUserMemoAsync(cfg, "usr_42", "好友测试备注");
+        await client.SaveUserMemoAsync(cfg, "usr_42", "   ");
+        await client.SaveEntityMemoAsync(cfg, "world", "wrld_42", "世界备注");
+        await client.SaveEntityMemoAsync(cfg, "avatar", "avtr_42", "模型备注");
+        await client.SaveCloudNoteSnapshotAsync(cfg, "usr_42", "用户42", "线上快照");
+        await client.ToggleLocalFavoriteAsync(cfg, "world", "wrld_42", "常用世界", true);
+        await client.SetCloudAvatarTagAsync(cfg, "avtr_42", "可爱系", true);
+
+        Assert.Contains(recordedCloud, r => r.Method == "PUT" && r.PathAndQuery == "/api/memos" && r.Body.Contains("\"kind\":\"user\"") && r.Body.Contains("\"id\":\"usr_42\"") && !r.Body.Contains("targetId"));
+        Assert.Contains(recordedCloud, r => r.Method == "DELETE" && r.PathAndQuery == "/api/memos?kind=user&id=usr_42");
+        Assert.Contains(recordedCloud, r => r.Method == "PUT" && r.PathAndQuery == "/api/memos" && r.Body.Contains("\"kind\":\"world\""));
+        Assert.Contains(recordedCloud, r => r.Method == "PUT" && r.PathAndQuery == "/api/memos" && r.Body.Contains("\"kind\":\"avatar\""));
+        Assert.Contains(recordedCloud, r => r.Method == "PUT" && r.PathAndQuery == "/api/notes" && r.Body.Contains("\"userId\":\"usr_42\""));
+        Assert.Contains(recordedCloud, r => r.Method == "POST" && r.PathAndQuery == "/api/favorites" && r.Body.Contains("\"groupName\":\"常用世界\""));
+        Assert.Contains(recordedCloud, r => r.Method == "POST" && r.PathAndQuery == "/api/avatar-tags" && r.Body.Contains("\"avatarId\":\"avtr_42\""));
+
+        // 2. Bootstrap memos + gamelog stats + by-location visitors
+        var bundle = await client.FetchBootstrapMemosBundleAsync(cfg);
+        Assert.Equal("u_memo", bundle.UserMemos["usr_1"]);
+        Assert.Equal("w_memo", bundle.WorldMemos["wrld_1"]);
+        Assert.Equal("a_memo", bundle.AvatarMemos["avtr_1"]);
+        Assert.Equal("u_note", bundle.SavedNotes["usr_1"]);
+
+        var prevWorld = await client.FetchPreviousInstancesAsync(cfg, PreviousInstancesMode.World, "wrld_demo_01");
+        Assert.Equal(3, prevWorld.TotalVisits);
+        Assert.Single(prevWorld.Rows);
+        Assert.Equal(1800, prevWorld.Rows[0].DurationSeconds);
+        Assert.Equal("2026-11-30T01:00:00Z", prevWorld.Rows[0].RawCreatedAt);
+        Assert.Contains(recordedCloud, r => r.PathAndQuery.StartsWith("/api/gamelog/stats?kind=world", StringComparison.Ordinal));
+
+        var visitors = await client.FetchPreviousInstanceVisitorsAsync(cfg, "wrld_demo_01:100~region(jp)");
+        var v1 = Assert.Single(visitors);
+        Assert.Equal("VisitorA", v1.DisplayName);
+        Assert.Equal(2, v1.JoinCount);
+        Assert.Equal(500, v1.StaySeconds);
+
+        // 3. VRChat Batch 1 API contracts
+        var worldRes = await client.FetchWorldFullAsync(cfg, "wrld_demo_01", "wrld_demo_01:999~region(us)");
+        Assert.True(worldRes.Ok);
+        Assert.NotNull(worldRes.World);
+        Assert.Equal(2, worldRes.World!.Instances.Count); // fetched + priorityLocation injected
+
+        var grpRes = await client.FetchGroupFullAsync(cfg, "grp_demo_01", "usr_me");
+        Assert.True(grpRes.Ok);
+        Assert.True(grpRes.Group!.IsOwner("usr_me"));
+        Assert.True(grpRes.Group.HasAnyPermission("group-roles-manage"));
+
+        var (invPhotoOk, _) = await client.SendInviteWithOptionalPhotoAsync(
+            cfg, "usr_target", "wrld_demo_01:100~region(jp)", "Demo World", 2, false, "data:image/png;base64,AAAA");
+        Assert.True(invPhotoOk);
+        Assert.Contains(recordedVrc, r => r.UploadImageLegacy && !r.UploadImage && r.Url.EndsWith("/invite/usr_target/photo") && r.PostData.Contains("messageSlot"));
+
+        var (calOk, _) = await client.UpdateInstanceCalendarLinkAsync(cfg, "wrld_demo_01:100~region(jp)", "cal_99");
+        Assert.True(calOk);
+        Assert.Contains(recordedVrc, r => r.Method == "PUT" && r.Url.Contains("/instances/wrld_demo_01") && r.Body.Contains("\"calendarEntryId\":\"cal_99\""));
+
+        var (eligOk, _, _) = await client.CheckGroupTransferEligibilityAsync(cfg, "grp_demo_01", "usr_next");
+        Assert.True(eligOk);
+        var (xferOk, _) = await client.ExecuteGroupTransferAsync(cfg, "grp_demo_01", "usr_next");
+        Assert.True(xferOk);
+        Assert.Contains(recordedVrc, r => r.Method == "POST" && r.Url.EndsWith("/groups/grp_demo_01/transfer") && r.Body.Contains("\"transferTargetId\":\"usr_next\""));
+
+        // 4. Regression check: failed VRChat call MUST return ExtractVrcErrorMessage, NOT "cloud_direct"
+        forceBoopError = true;
+        var (boopErrOk, boopErrMsg) = await client.SendBoopAsync(cfg, "usr_bad");
+        Assert.False(boopErrOk);
+        Assert.Contains("Invalid Boop Target", boopErrMsg);
+        Assert.DoesNotContain("cloud_direct", boopErrMsg);
+    }
+
+    [Fact]
+    public void PureNativeArchitecture_HasZeroWebViewArtifactsAndCompleteBatch1Models()
+    {
+        // Locate VRCX-Desktop root from test execution path
+        string? dir = AppContext.BaseDirectory;
+        string? desktopRoot = null;
+        while (!string.IsNullOrEmpty(dir))
+        {
+            string probe = Path.Combine(dir, "VRCX.Desktop", "VRCX.Desktop.csproj");
+            if (File.Exists(probe))
+            {
+                desktopRoot = dir;
+                break;
+            }
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+        Assert.NotNull(desktopRoot);
+
+        string csprojText = File.ReadAllText(Path.Combine(desktopRoot!, "VRCX.Desktop", "VRCX.Desktop.csproj"));
+        Assert.DoesNotContain("<PackageReference Include=\"Microsoft.Web.WebView2", csprojText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<PackageReference Include=\"CefSharp", csprojText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<PackageReference Include=\"Photino", csprojText, StringComparison.OrdinalIgnoreCase);
+        Assert.False(Directory.Exists(Path.Combine(desktopRoot, "web")));
+        Assert.False(File.Exists(Path.Combine(desktopRoot, "VRCX.Desktop", "WebView2Loader.dll")));
+
+        // Verify all 6 multi-type dialog kinds & helper formatting
+        Assert.Equal(6, Enum.GetValues<DialogNavKind>().Length);
+        Assert.Equal("0 分钟 45 秒", PreviousInstanceRowItem.FormatDuration(45));
+        Assert.Equal("12 分钟 00 秒", PreviousInstanceRowItem.FormatDuration(720));
+        Assert.Equal("02:05:00", PreviousInstanceRowItem.FormatDuration(7500));
+    }
+
+    [Fact]
+    public void Batch1ImageProcessor_TransformGuardsAndSecuritySanitizers_EnforceExactContracts()
+    {
+        int w = 4, h = 2, stride = w * 4;
+        var src = new byte[stride * h];
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int off = y * stride + x * 4;
+                src[off] = (byte)(x * 10 + y);
+                src[off + 1] = 128;
+                src[off + 2] = 64;
+                src[off + 3] = 255;
+            }
+        }
+
+        // Combined Flip-H + Rotate-90CW MUST match step-by-step Flip-H then Rotate-90CW
+        byte[] stepFlip = Batch1ImageProcessor.TransformRawBgra(src, w, h, stride, 0, true, false, 0, 0, 1, 1, out int fw, out int fh, maxOutputEdge: 0);
+        byte[] stepThenRot = Batch1ImageProcessor.TransformRawBgra(stepFlip, fw, fh, fw * 4, 1, false, false, 0, 0, 1, 1, out int sw, out int sh, maxOutputEdge: 0);
+        byte[] combined = Batch1ImageProcessor.TransformRawBgra(src, w, h, stride, 1, true, false, 0, 0, 1, 1, out int cw, out int ch, maxOutputEdge: 0);
+        Assert.Equal(sw, cw);
+        Assert.Equal(sh, ch);
+        Assert.Equal(stepThenRot, combined);
+
+        // Guard invalid non-finite crop & insufficient stride/buffer arguments, while finite out-of-range crop is clamped safely
+        Assert.ThrowsAny<ArgumentException>(() =>
+            Batch1ImageProcessor.TransformRawBgra(src, w, h, stride, 0, false, false, double.NaN, 0, 1, 1, out _, out _, maxOutputEdge: 0));
+        Assert.ThrowsAny<ArgumentException>(() =>
+            Batch1ImageProcessor.TransformRawBgra(src, w, h, stride - 4, 0, false, false, 0, 0, 1, 1, out _, out _, maxOutputEdge: 0));
+        byte[] clamped = Batch1ImageProcessor.TransformRawBgra(src, w, h, stride, 0, false, false, -0.5, -0.5, 2.0, 2.0, out int clW, out int clH, maxOutputEdge: 0);
+        Assert.Equal(w, clW);
+        Assert.Equal(h, clH);
+        Assert.Equal(src.Length, clamped.Length);
+
+        // ICS CR stripping & escaped folding + CSV CWE-1236 leading-space protection + BOM + filename sanitization
+        string ics = Batch1ImageProcessor.BuildEventIcsContent(new GroupCalendarEventEntry
+        {
+            EventId = "cal_cr",
+            Title = "歌会\r\n副标题;测试",
+            Description = "第一行\r\n第二行\\结束,欢迎",
+            StartsAt = "2026-12-01T12:00:00Z",
+            EndsAt = "2026-12-01T14:00:00Z"
+        }, "wrld_abc:1~public");
+        Assert.DoesNotContain("副标题\r\nSUMMARY", ics);
+        Assert.Contains("SUMMARY:歌会\\n副标题\\;测试\r\n", ics);
+        Assert.Contains("DESCRIPTION:第一行\\n第二行\\\\结束\\,欢迎\r\n", ics);
+
+        string csv = Batch1ImageProcessor.BuildCsv(
+            new[] { ("  =HYPERLINK(\"http://x\")", " \t\n=CMD()", "-19.5") },
+            new (string Header, Func<(string, string, string), string?> Selector)[]
+            {
+                ("C1", x => x.Item1),
+                ("C2", x => x.Item2),
+                ("C3", x => x.Item3)
+            });
+        Assert.Contains("'  =HYPERLINK(", csv);
+        Assert.Contains("' \t\n=CMD()", csv);
+        Assert.Contains("-19.5", csv);
+
+        byte[] bomBytes = Batch1ImageProcessor.ToUtf8WithBomBytes("编号,名称\r\n");
+        Assert.True(bomBytes.Length > 3);
+        Assert.Equal(0xEF, bomBytes[0]);
+        Assert.Equal(0xBB, bomBytes[1]);
+        Assert.Equal(0xBF, bomBytes[2]);
+
+        string safeName = Batch1ImageProcessor.SanitizeFileNameSegment("..\\/bad:group*name?|<x>");
+        Assert.DoesNotContain("/", safeName);
+        Assert.DoesNotContain("\\", safeName);
+        Assert.DoesNotContain(":", safeName);
+        Assert.DoesNotContain("*", safeName);
+        Assert.DoesNotContain("?", safeName);
+        Assert.DoesNotContain("<", safeName);
+        Assert.DoesNotContain("..", safeName);
+    }
+
+    [Fact]
+    public async Task CloudWorkerClient_FreeStoreInventoryAndTransfer_FollowOfficialContracts()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "store-inv-xfer"));
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.com",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            LocalDirectVrcApi = false
+        };
+        store.SaveConfig(cfg);
+
+        var recordedUrls = new List<(string Method, string Url, string Body)>();
+        bool transferAllOk = false;
+
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            string body = req.Content != null ? await req.Content.ReadAsStringAsync().ConfigureAwait(false) : string.Empty;
+            if (req.RequestUri!.AbsolutePath == "/api/vrc/execute")
+            {
+                JObject reqJson = JObject.Parse(body);
+                string url = reqJson.Value<string>("url") ?? string.Empty;
+                string method = reqJson.Value<string>("method") ?? "GET";
+                string vrcBody = reqJson.Value<string>("body") ?? string.Empty;
+                recordedUrls.Add((method, url, vrcBody));
+
+                if (url.Contains("economy/purchases"))
+                {
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "[]" } });
+                }
+                if (url.Contains("economy/store/shelves"))
+                {
+                    if (url.Contains("storeId=esto_00000000-0000-0000-0000-000000000000"))
+                    {
+                        return JsonOk(new
+                        {
+                            ok = true,
+                            data = new
+                            {
+                                status = 200,
+                                data = JsonConvert.SerializeObject(new[]
+                                {
+                                    new
+                                    {
+                                        listings = new object[]
+                                        {
+                                            new { id = "lst_free", displayName = "免费贴纸包", priceTokens = 0, vrcPlusDiscountPrice = (int?)null, active = true },
+                                            new { id = "lst_vrcp", displayName = "会员免费头像框", priceTokens = 300, vrcPlusDiscountPrice = (int?)0, active = true },
+                                            new { id = "lst_paid", displayName = "付费道具", priceTokens = 500, vrcPlusDiscountPrice = (int?)400, active = true }
+                                        }
+                                    }
+                                })
+                            }
+                        });
+                    }
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "[]" } });
+                }
+                if (url.Contains("inventory?"))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            data = JsonConvert.SerializeObject(new[]
+                            {
+                                new { id = "inv_bnd_1", name = "新手欢迎礼包", description = "内含表情" }
+                            })
+                        }
+                    });
+                }
+                if (url.Contains("economy/purchase/listing"))
+                {
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "{\"id\":\"pur_1\"}" } });
+                }
+                if (url.Contains("/groups/grp_demo/transfer"))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            data = JsonConvert.SerializeObject(new
+                            {
+                                allowed = transferAllOk,
+                                requirements = new
+                                {
+                                    groupNotMonetized = true,
+                                    hasVRCPlus = transferAllOk,
+                                    hasVerifiedEmail = true,
+                                    targetCanOwnMoreGroups = true,
+                                    targetIsGroupMember = transferAllOk
+                                }
+                            })
+                        }
+                    });
+                }
+            }
+            return JsonOk(new { ok = true, data = new { } });
+        });
+
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        // 1. Free store items: non-VRC+ sees lst_free only; VRC+ also sees lst_vrcp; traverses all 3 official stores
+        var freeNormal = await client.FetchFreeStoreItemsAsync(cfg, isVrcPlusSupporter: false);
+        Assert.Single(freeNormal);
+        Assert.Equal("lst_free", freeNormal[0].ListingId);
+        Assert.Contains(recordedUrls, u => u.Url.Contains("storeId=esto_00000000-0000-0000-0000-000000000000"));
+        Assert.Contains(recordedUrls, u => u.Url.Contains("storeId=esto_00000000-0000-0000-0000-000000000001"));
+        Assert.Contains(recordedUrls, u => u.Url.Contains("storeId=esto_00000000-0000-0000-0000-000000000002"));
+
+        var freeVrcPlus = await client.FetchFreeStoreItemsAsync(cfg, isVrcPlusSupporter: true);
+        Assert.Equal(2, freeVrcPlus.Count);
+
+        var (claimOk, _) = await client.ClaimFreeStoreItemAsync(cfg, "lst_free");
+        Assert.True(claimOk);
+        Assert.Contains(recordedUrls, u =>
+            u.Method == "POST" &&
+            u.Url.EndsWith("economy/purchase/listing") &&
+            u.Body.Contains("\"listingId\":\"lst_free\"") &&
+            u.Body.Contains("\"totalPrice\":0") &&
+            u.Body.Contains("\"quantity\":1"));
+
+        // 2. Inventory bundles MUST NOT attach invalid flags=unconsumed
+        var bundles = await client.FetchUnopenedInventoryBundlesAsync(cfg);
+        Assert.Single(bundles);
+        Assert.DoesNotContain(recordedUrls, u => u.Url.Contains("flags=unconsumed", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(recordedUrls, u => u.Url.EndsWith("inventory?n=100&offset=0&types=bundle&order=newest"));
+
+        // 3. Group transfer 5-flag requirements
+        var (eligFailOk, _, failWarnings) = await client.CheckGroupTransferEligibilityAsync(cfg, "grp_demo", "usr_next");
+        Assert.False(eligFailOk);
+        Assert.Equal(2, failWarnings.Count);
+        Assert.Contains(failWarnings, w => w.Contains("接收方账号未订阅有效的 VRChat+ 会员"));
+        Assert.Contains(failWarnings, w => w.Contains("成员"));
+
+        transferAllOk = true;
+        var (eligPassOk, _, passWarnings) = await client.CheckGroupTransferEligibilityAsync(cfg, "grp_demo", "usr_next");
+        Assert.True(eligPassOk);
+        Assert.Empty(passWarnings);
+    }
+
+    [Fact]
+    public async Task CloudWorkerClient_GanttTimelineAvatarStylesRenameAndOnlineFavs_WorkAccurately()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "gantt-styles-fav"));
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.com",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            LocalDirectVrcApi = false
+        };
+        store.SaveConfig(cfg);
+
+        var recordedVrc = new List<(string Method, string Url, string Body)>();
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            string body = req.Content != null ? await req.Content.ReadAsStringAsync().ConfigureAwait(false) : string.Empty;
+            string path = req.RequestUri!.AbsolutePath;
+            if (path == "/api/gamelog/by-location")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new[]
+                    {
+                        new { type = "OnPlayerJoined", userId = "usr_early", displayName = "早到玩家", created_at = "2026-11-30T01:00:00Z", time = 100000L },
+                        new { type = "OnPlayerJoined", userId = "usr_late", displayName = "晚到玩家", created_at = "2026-11-30T01:05:00Z", time = 120000L }
+                    }
+                });
+            }
+            if (path == "/api/vrc/execute")
+            {
+                JObject reqJson = JObject.Parse(body);
+                string url = reqJson.Value<string>("url") ?? string.Empty;
+                string method = reqJson.Value<string>("method") ?? "GET";
+                string vrcBody = reqJson.Value<string>("body") ?? string.Empty;
+                recordedVrc.Add((method, url, vrcBody));
+
+                if (url.EndsWith("/avatarStyles"))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            data = JsonConvert.SerializeObject(new[]
+                            {
+                                new { id = "ast_anime", styleName = "二次元" },
+                                new { id = "ast_scifi", styleName = "科幻" }
+                            })
+                        }
+                    });
+                }
+                if (url.Contains("favorite/groups?"))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            data = JsonConvert.SerializeObject(new object[]
+                            {
+                                new { name = "worlds1", displayName = "常用在线世界" },
+                                new { name = "worlds2", displayName = "备用世界夹", numFavorites = 7 }
+                            })
+                        }
+                    });
+                }
+                if (url.Contains("favorites?"))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            data = JsonConvert.SerializeObject(new[]
+                            {
+                                new { id = "fv_rec_1", favoriteId = "wrld_target", tags = new[] { "worlds1" } },
+                                new { id = "fv_rec_2", favoriteId = "wrld_other", tags = new[] { "worlds1" } }
+                            })
+                        }
+                    });
+                }
+                if (url.EndsWith("/favorites") && method == "POST")
+                {
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "{\"id\":\"fv_new_9\"}" } });
+                }
+                return JsonOk(new { ok = true, data = new { status = 200, data = "{}" } });
+            }
+            return JsonOk(new { ok = true, data = new { } });
+        });
+
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        // 1. Real Gantt timestamps (01:00:00Z + 100s vs 01:05:00Z + 120s -> span = 420s -> offset ~0.714, width ~0.286)
+        var visitors = await client.FetchPreviousInstanceVisitorsAsync(cfg, "wrld_1:100~public");
+        Assert.Equal(2, visitors.Count);
+        var early = Assert.Single(visitors, v => v.UserId == "usr_early");
+        var late = Assert.Single(visitors, v => v.UserId == "usr_late");
+        Assert.Equal(0.0, early.TimelineStartRatio, precision: 3);
+        Assert.InRange(late.TimelineStartRatio, 0.70, 0.73);
+        Assert.InRange(late.TimelineWidthRatio, 0.27, 0.30);
+        Assert.True(late.TimelineBarMargin.Left > 360);
+
+        // 2. Avatar styles preserve ID -> StyleName
+        var styles = await client.FetchAvatarStylesAsync(cfg);
+        Assert.Equal(2, styles.Count);
+        Assert.Equal("ast_anime", styles[0].Id);
+        Assert.Equal("二次元", styles[0].StyleName);
+
+        // 3. Instance rename PUT endpoint
+        var (badRenameOk, _) = await client.RenameInstanceDisplayNameAsync(cfg, "wrld_1:100~public", "   ");
+        Assert.False(badRenameOk);
+        var (renameOk, _) = await client.RenameInstanceDisplayNameAsync(cfg, "wrld_1:100~public", "周末茶话会");
+        Assert.True(renameOk);
+        Assert.Contains(recordedVrc, r => r.Method == "PUT" && r.Url.Contains("/instances/wrld_1:100") && r.Body.Contains("\"displayName\":\"周末茶话会\""));
+
+        // 4. Online favorite groups pre-check, count & add
+        var (favOk, _, groups) = await client.FetchOnlineFavoriteGroupsAsync(cfg, "world", "wrld_target");
+        Assert.True(favOk);
+        Assert.Equal(2, groups.Count);
+        var g1 = Assert.Single(groups, g => g.GroupKey == "worlds1");
+        Assert.True(g1.IsChecked);
+        Assert.Equal("fv_rec_1", g1.FavoriteRecordId);
+        Assert.Equal(2, g1.CurrentCount);
+
+        var (addOk, _, newFavId) = await client.AddOnlineFavoriteAsync(cfg, "world", "wrld_target", "worlds2");
+        Assert.True(addOk);
+        Assert.Equal("fv_new_9", newFavId);
+    }
+
+    [Fact]
+    public void LocalVrcDirectClient_UploadImageLegacy_EncodesImageAndDataMultipartParts()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "direct-legacy"));
+        using var direct = new LocalVrcDirectClient(store);
+        MethodInfo? buildMethod = typeof(LocalVrcDirectClient).GetMethod("BuildDirectRequest", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(buildMethod);
+
+        var options = new JObject
+        {
+            ["uploadImageLegacy"] = true,
+            ["imageData"] = "data:image/png;base64,iVBORw0KGgo=",
+            ["postData"] = "{\"messageSlot\":2}"
+        };
+        var req = (HttpRequestMessage)buildMethod!.Invoke(
+            direct,
+            new object[] { new Uri("https://api.vrchat.cloud/api/1/invite/usr_1/photo"), "POST", options, false, false })!;
+
+        var multipart = Assert.IsType<MultipartFormDataContent>(req.Content);
+        var partNames = multipart.Select(p => p.Headers.ContentDisposition?.Name?.Trim('"')).ToList();
+        Assert.Contains("image", partNames);
+        Assert.Contains("data", partNames);
+        Assert.DoesNotContain("file", partNames);
+    }
+
+    [Fact]
+    public async Task CloudWorkerClient_Round2DeepRegressions_AuditCreatedAt_GanttTimeZero_Pagination_UserDelete_AvatarTags_AndSupporter()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "r2-regressions"));
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.com",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            LocalDirectVrcApi = false
+        };
+        store.SaveConfig(cfg);
+
+        var deletedUrls = new List<string>();
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            string body = req.Content != null ? await req.Content.ReadAsStringAsync().ConfigureAwait(false) : string.Empty;
+            string path = req.RequestUri!.AbsolutePath;
+            string pq = req.RequestUri.PathAndQuery;
+
+            if (req.Method == HttpMethod.Delete && path == "/api/gamelog")
+            {
+                deletedUrls.Add(pq);
+                return JsonOk(new { ok = true, data = new { deleted = 1 } });
+            }
+
+            if (path == "/api/gamelog/by-location")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new[]
+                    {
+                        new { type = "OnPlayerJoined", userId = "usr_pair", displayName = "配对玩家", created_at = "2026-11-30T10:00:00Z", time = 0L },
+                        new { type = "OnPlayerLeft", userId = "usr_pair", displayName = "配对玩家", created_at = "2026-11-30T10:10:00Z", time = 0L }
+                    }
+                });
+            }
+
+            if (path == "/api/vrc/execute")
+            {
+                JObject reqJson = JObject.Parse(body);
+                string url = reqJson.Value<string>("url") ?? string.Empty;
+
+                if (url.EndsWith("/auth/user", StringComparison.Ordinal))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            data = JsonConvert.SerializeObject(new
+                            {
+                                id = "usr_vrcp",
+                                displayName = "会员玩家",
+                                tags = new[] { "system_supporter", "system_trust_known" }
+                            })
+                        }
+                    });
+                }
+                if (url.Contains("/auditLogs", StringComparison.Ordinal))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            data = JsonConvert.SerializeObject(new
+                            {
+                                results = new[]
+                                {
+                                    new { id = "aud_1", actorId = "usr_admin", actorDisplayName = "管理喵", eventType = "group.member.kick", description = "踢出成员", created_at = "2026-11-30T10:00:00Z" }
+                                }
+                            })
+                        }
+                    });
+                }
+                if (url.Contains("/avatars?", StringComparison.Ordinal))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            data = JsonConvert.SerializeObject(new[]
+                            {
+                                new { id = "avtr_keep", name = "保留标签模型", releaseStatus = "private", tags = new[] { "author_tag_cute", "content_horror" } }
+                            })
+                        }
+                    });
+                }
+                if (url.Contains("favorite/groups", StringComparison.Ordinal))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            data = JsonConvert.SerializeObject(new[]
+                            {
+                                new { name = "worlds1", displayName = "分页收藏夹" }
+                            })
+                        }
+                    });
+                }
+                if (url.Contains("favorites?type=world&n=100&offset=0", StringComparison.Ordinal))
+                {
+                    var page1 = Enumerable.Range(0, 100)
+                        .Select(i => new { id = $"fv_p1_{i}", favoriteId = $"wrld_p1_{i}", tags = new[] { "worlds1" } })
+                        .ToArray();
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(page1) } });
+                }
+                if (url.Contains("favorites?type=world&n=100&offset=100", StringComparison.Ordinal))
+                {
+                    var page2 = Enumerable.Range(0, 5)
+                        .Select(i => new { id = $"fv_p2_{i}", favoriteId = i == 3 ? "wrld_page2_target" : $"wrld_p2_{i}", tags = new[] { "worlds1" } })
+                        .ToArray();
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(page2) } });
+                }
+                return JsonOk(new { ok = true, data = new { status = 200, data = "{}" } });
+            }
+            return JsonOk(new { ok = true, data = new { } });
+        });
+
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        // 1. ParseCurrentUser resolves system_supporter -> IsVrcPlusSupporter
+        var probe = await client.ProbeCurrentVrchatSessionAsync(cfg);
+        Assert.NotNull(probe.User);
+        Assert.True(probe.User!.IsVrcPlusSupporter);
+
+        // 2. Audit logs parse snake_case created_at
+        var logs = await client.FetchGroupModerationListAsync(cfg, "grp_1", "logs");
+        var logItem = Assert.Single(logs);
+        Assert.False(string.IsNullOrWhiteSpace(logItem.CreatedAt));
+        Assert.NotEqual("—", logItem.CreatedAt);
+
+        // 3. Pair OnPlayerJoined / OnPlayerLeft when time=0
+        var pairedVisitors = await client.FetchPreviousInstanceVisitorsAsync(cfg, "wrld_pair:100~public");
+        var p = Assert.Single(pairedVisitors);
+        Assert.Equal(600, p.StaySeconds);
+        Assert.Equal(1.0, p.TimelineWidthRatio, precision: 3);
+
+        // 4. DeleteCloudGameLogRowAsync passes userId for user_instance
+        var (delOk, _) = await client.DeleteCloudGameLogRowAsync(cfg, new GameLogRowItem
+        {
+            Type = "user_instance",
+            CreatedAt = "2026-11-30T01:00:00Z",
+            Location = "wrld_demo:1~public",
+            UserId = "usr_u1",
+            DisplayName = "测试玩家"
+        });
+        Assert.True(delOk);
+        Assert.Contains(deletedUrls, u => u.Contains("userId=usr_u1") && u.Contains("kind=user_instance"));
+
+        // 5. FetchOwnAvatarsAsync preserves full Tags list so SetAvatarTagsDialog does not wipe author tags
+        var avatars = await client.FetchOwnAvatarsAsync(cfg, "avtr_keep");
+        var av = Assert.Single(avatars);
+        Assert.Contains("author_tag_cute", av.Tags);
+        Assert.Contains("content_horror", av.Tags);
+
+        // 6. FetchOnlineFavoriteGroupsAsync aggregates multi-page favorites (> 100 items)
+        var (favOk, _, groups) = await client.FetchOnlineFavoriteGroupsAsync(cfg, "world", "wrld_page2_target");
+        Assert.True(favOk);
+        var grp = Assert.Single(groups);
+        Assert.Equal(105, grp.CurrentCount);
+        Assert.True(grp.IsChecked);
+        Assert.Equal("fv_p2_3", grp.FavoriteRecordId);
+    }
+
+    [Fact]
+    public void Batch1RegressionGuards_ZeroResidualTokensAndPureChineseUi()
+    {
+        string? dir = AppContext.BaseDirectory;
+        string? desktopProjectDir = null;
+        while (!string.IsNullOrEmpty(dir))
+        {
+            string candidate = Path.Combine(dir, "VRCX.Desktop", "VRCX.Desktop.csproj");
+            if (File.Exists(candidate))
+            {
+                desktopProjectDir = Path.Combine(dir, "VRCX.Desktop");
+                break;
+            }
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+        Assert.NotNull(desktopProjectDir);
+
+        string[] forbiddenTokens =
+        {
+            "btn-pri", "flags=unconsumed", "\"role_only\"", "(Boop)", "复制 User ID",
+            "(Join Me)", "(Active)", "(Ask Me)", "(Busy)",
+            "\"emo_", "发送 Boop 失败", "VRChat User ID", "当前账号未订阅有效的 VRChat+ 会员"
+        };
+        foreach (string file in Directory.EnumerateFiles(desktopProjectDir!, "*.*", SearchOption.AllDirectories))
+        {
+            if (file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}") ||
+                file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"))
+            {
+                continue;
+            }
+            if (!file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) &&
+                !file.EndsWith(".axaml", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string text = File.ReadAllText(file);
+            foreach (string token in forbiddenTokens)
+            {
+                Assert.False(text.Contains(token, StringComparison.Ordinal), $"Forbidden token '{token}' found in {Path.GetFileName(file)}");
+            }
+            if (!file.EndsWith("SetWorldTagsDialog.axaml.cs", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.False(text.Contains("content_sexually_suggestive", StringComparison.Ordinal), $"Legacy world tag found in {Path.GetFileName(file)}");
+            }
+            for (int idx = 0; idx < text.Length - 1; idx++)
+            {
+                Assert.False(char.IsSurrogatePair(text, idx), $"Non-BMP Emoji surrogate pair found in {Path.GetFileName(file)} at index {idx} (breaks NotoSansSC font fallback in Skia)");
+            }
+            if (file.Contains($"{Path.DirectorySeparatorChar}Views{Path.DirectorySeparatorChar}") &&
+                file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
+                    text,
+                    @"async\s+void\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("))
+                {
+                    string methodName = m.Groups[1].Value;
+                    bool isEventStyle = methodName.StartsWith("On", StringComparison.Ordinal) &&
+                                        (methodName.EndsWith("Click", StringComparison.Ordinal) ||
+                                         methodName.EndsWith("Changed", StringComparison.Ordinal) ||
+                                         methodName.EndsWith("Opened", StringComparison.Ordinal) ||
+                                         methodName.EndsWith("Pressed", StringComparison.Ordinal) ||
+                                         methodName.EndsWith("Moved", StringComparison.Ordinal) ||
+                                         methodName.EndsWith("Released", StringComparison.Ordinal) ||
+                                         methodName.EndsWith("KeyDown", StringComparison.Ordinal));
+                    Assert.True(isEventStyle, $"Non-event async void method '{methodName}' found in {Path.GetFileName(file)}");
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task CloudWorkerClient_Round3Contracts_UploadRelay_FreeStorePagination_GalleryUrl_AndGanttNoDoubleCount()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "r3-contracts"));
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.com",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            LocalDirectVrcApi = true
+        };
+        store.SaveConfig(cfg);
+
+        int directStatus = 200;
+        int relayCalls = 0;
+        bool returnCloudUnauthorized = false;
+
+        var directHandler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (directStatus == 200)
+            {
+                return Task.FromResult(JsonOk(new
+                {
+                    id = "file_direct_ok",
+                    versions = new[] { new { version = 1, file = new { url = "https://api.vrchat.cloud/api/1/file/file_direct_ok/1/file" } } }
+                }));
+            }
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)directStatus)
+            {
+                Content = new StringContent("{\"error\":{\"message\":\"Missing Credentials\"}}", Encoding.UTF8, "application/json")
+            });
+        });
+
+        var cloudHandler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            string body = req.Content != null ? await req.Content.ReadAsStringAsync().ConfigureAwait(false) : string.Empty;
+            string path = req.RequestUri!.AbsolutePath;
+            if (path == "/api/vrc/sync/cookies" || path == "/api/vrc/sync/status")
+            {
+                return JsonOk(new { ok = true, data = new { hasCookie = false } });
+            }
+            if (path == "/api/gamelog/by-location")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new[]
+                    {
+                        new { type = "OnPlayerJoined", userId = "usr_mix", displayName = "混合日志玩家", created_at = "2026-11-30T10:00:00Z", time = 600000L },
+                        new { type = "OnPlayerLeft", userId = "usr_mix", displayName = "混合日志玩家", created_at = "2026-11-30T10:10:00Z", time = 0L }
+                    }
+                });
+            }
+            if (path == "/api/vrc/execute")
+            {
+                relayCalls++;
+                if (returnCloudUnauthorized)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                    {
+                        Content = new StringContent("{\"ok\":false,\"error\":\"Sync key invalid\"}", Encoding.UTF8, "application/json")
+                    };
+                }
+                JObject reqJson = JObject.Parse(body);
+                string url = reqJson.Value<string>("url") ?? string.Empty;
+                if (url.Contains("/file/image"))
+                {
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            status = 200,
+                            data = JsonConvert.SerializeObject(new
+                            {
+                                id = "file_relay_ok",
+                                versions = new[] { new { version = 1, file = new { url = "https://api.vrchat.cloud/api/1/file/file_relay_ok/1/file" } } }
+                            })
+                        }
+                    });
+                }
+                if (url.Contains("economy/purchases?n=100&offset=0"))
+                {
+                    var p1 = Enumerable.Range(0, 100).Select(i => new { id = $"pur_{i}", listingId = $"lst_owned_{i}" }).ToArray();
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(p1) } });
+                }
+                if (url.Contains("economy/purchases?n=100&offset=100"))
+                {
+                    var p2 = new[] { new { id = "pur_100", listingId = "lst_owned_page2" } };
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(p2) } });
+                }
+                if (url.Contains("economy/store/shelves"))
+                {
+                    if (!url.Contains("esto_00000000-0000-0000-0000-000000000000"))
+                    {
+                        return JsonOk(new { ok = true, data = new { status = 200, data = "[]" } });
+                    }
+                    var shelves = new[]
+                    {
+                        new
+                        {
+                            listings = new object[]
+                            {
+                                new { id = "lst_owned_page2", displayName = "二页已领应跳过", priceTokens = 0, imageId = "file_skip" },
+                                new { id = "lst_supporter_free", displayName = "会员零币空图串回退", priceTokens = 500, vrcPlusDiscountPrice = 0, imageUrl = "", imageId = "file_abc123" }
+                            }
+                        }
+                    };
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(shelves) } });
+                }
+                if (url.Contains("/files?tag=emoji"))
+                {
+                    var emojis = new[]
+                    {
+                        new
+                        {
+                            id = "file_single_ver",
+                            name = "单版本表情",
+                            mimeType = "image/png",
+                            versions = new[] { new { version = 3, created_at = "2026-11-30T00:00:00Z", file = new { url = "https://api.vrchat.cloud/api/1/file/file_single_ver/3/file" } } }
+                        }
+                    };
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(emojis) } });
+                }
+                return JsonOk(new { ok = true, data = new { status = 200, data = "{}" } });
+            }
+            return JsonOk(new { ok = true, data = new { } });
+        });
+
+        string tinyPngDataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+        using var direct = new LocalVrcDirectClient(store, new HttpClient(directHandler), new HttpClient(cloudHandler));
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(cloudHandler));
+
+        // 1. Direct local upload succeeds with 0 cloud relay calls
+        var (dOk, _, dUrl, dId) = await client.UploadVrchatImageViaRelayAsync(cfg, "file/image", "gallery", tinyPngDataUrl);
+        Assert.True(dOk);
+        Assert.Equal("file_direct_ok", dId);
+        Assert.Equal("https://api.vrchat.cloud/api/1/file/file_direct_ok/1/file", dUrl);
+        Assert.Equal(0, relayCalls);
+
+        // 2. Direct 401 automatically falls back to cloud relay
+        directStatus = 401;
+        var (rOk, _, rUrl, rId) = await client.UploadVrchatImageViaRelayAsync(cfg, "file/image", "gallery", tinyPngDataUrl);
+        Assert.True(rOk);
+        Assert.Equal("file_relay_ok", rId);
+        Assert.Contains("file_relay_ok", rUrl);
+        Assert.Equal(1, relayCalls);
+
+        // 3. Cloud 401 unauthorized propagates CloudUnauthorizedException cleanly
+        returnCloudUnauthorized = true;
+        await Assert.ThrowsAsync<CloudUnauthorizedException>(() =>
+            client.UploadVrchatImageViaRelayAsync(cfg, "file/image", "gallery", tinyPngDataUrl));
+        returnCloudUnauthorized = false;
+
+        var cloudOnlyCfg = new DesktopConfig
+        {
+            CloudUrl = cfg.CloudUrl,
+            SyncSecret = cfg.SyncSecret,
+            LocalDirectVrcApi = false
+        };
+
+        // 4. FetchFreeStoreItemsAsync paginates >100 purchases, skips page2 owned item, honors VRC+ discount, falls back empty imageUrl
+        var freeItems = await client.FetchFreeStoreItemsAsync(cloudOnlyCfg, isVrcPlusSupporter: true);
+        var free = Assert.Single(freeItems);
+        Assert.Equal("lst_supporter_free", free.ListingId);
+        Assert.Equal("https://api.vrchat.cloud/api/1/image/file_abc123/1/128", free.ImageUrl);
+
+        // 5. FetchVrchatGalleryFilesAsync preserves explicit single-element version/file url (never /0/file)
+        var emojiFiles = await client.FetchVrchatGalleryFilesAsync(cloudOnlyCfg, "emojis");
+        var em = Assert.Single(emojiFiles);
+        Assert.Equal("https://api.vrchat.cloud/api/1/file/file_single_ver/3/file", em.ImageUrl);
+
+        // 6. Mixed positive stayMs OnPlayerJoined + zero-time OnPlayerLeft does NOT double-count stay duration
+        var ganttMixed = await client.FetchPreviousInstanceVisitorsAsync(cloudOnlyCfg, "wrld_mix:1~public");
+        var mixUser = Assert.Single(ganttMixed);
+        Assert.Equal(600, mixUser.StaySeconds);
+    }
+
+    [Fact]
+    public void Batch1Logic_Round3Contracts_Payloads_LocalFavorites_AndCsvImport()
+    {
+        // 1. EditProfileDialog.BuildProfilePatch: "none" vs "default" produces zero diff; avatarBanner clears customUrl & color
+        var initial = new UserProfileEditDraft
+        {
+            Bio = "简介",
+            BannerMode = "customImage",
+            BannerCustomUrl = "https://img.example.com/b.png",
+            BannerColor = "#112233",
+            ActiveThemeId = "default",
+            BackgroundType = "none"
+        };
+        var unchanged = new UserProfileEditDraft
+        {
+            Bio = "简介",
+            BannerMode = "customImage",
+            BannerCustomUrl = "https://img.example.com/b.png",
+            BannerColor = "#112233",
+            ActiveThemeId = "default",
+            BackgroundType = "default"
+        };
+        Assert.Empty(Batch1ImageProcessor.BuildProfilePatch(initial, unchanged));
+
+        var avatarBannerMode = new UserProfileEditDraft
+        {
+            Bio = "简介",
+            BannerMode = "avatarBanner",
+            ActiveThemeId = "default",
+            BackgroundType = "default"
+        };
+        var patchBanner = Batch1ImageProcessor.BuildProfilePatch(initial, avatarBannerMode);
+        Assert.Equal("avatarBanner", patchBanner["bannerType"]);
+        Assert.Equal(string.Empty, patchBanner["bannerCustomUrl"]);
+        Assert.Equal(string.Empty, patchBanner["bannerColor"]);
+
+        // 2. GroupEventEditDialog: clearing cover emits explicit "imageId": null
+        var evCleared = Batch1ImageProcessor.BuildEventSaveBody(
+            "冬季歌会", "活动简介", "music", "group", false,
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(2),
+            5, 15, 15, isCreate: false, repeatTag: "", imageId: "", imageChanged: true);
+        Assert.True(evCleared.ContainsKey("imageId"));
+        Assert.Null(evCleared["imageId"]);
+
+        // 3. GroupModerationImportBansDialog: multi-column CSV extracts ONLY userId column (ignores actorId)
+        string multiColCsv = "actorId,userId,reason\nusr_aaaa0000-0000-0000-0000-000000000001,usr_bbbb1111-1111-1111-1111-111111111111,spam\nusr_cccc2222-2222-2222-2222-222222222222,usr_target_legacy_99,bot\n";
+        var importedIds = Batch1ImageProcessor.ParseTargetUserIdsForBanImport(multiColCsv, out bool timedOut);
+        Assert.False(timedOut);
+        Assert.Equal(new[] { "usr_bbbb1111-1111-1111-1111-111111111111", "usr_target_legacy_99" }, importedIds);
+
+        // 4. SetAvatarTagsDialog & SetWorldTagsDialog: retain author_tag_/system_ & strip redundant author_tag_
+        var mergedAvatarTags = Batch1ImageProcessor.BuildMergedAvatarTags(
+            new[] { "author_tag_kemono", "system_approved", "content_gore" },
+            new[] { "content_horror", "custom_tag_ignored" });
+        Assert.Contains("author_tag_kemono", mergedAvatarTags);
+        Assert.Contains("system_approved", mergedAvatarTags);
+        Assert.Contains("content_horror", mergedAvatarTags);
+        Assert.DoesNotContain("content_gore", mergedAvatarTags);
+        Assert.DoesNotContain("custom_tag_ignored", mergedAvatarTags);
+        Assert.Equal(new[] { "author_tag_tea", "author_tag_jp" }, Batch1ImageProcessor.ParseWorldAuthorTags("author_tag_tea, jp"));
+
+        // 5. Shared local:friend: bucket contract & cascade fallback independence
+        var buckets = new Dictionary<string, List<FavoriteCardItem>>(StringComparer.OrdinalIgnoreCase)
+        {
+            [Batch1ImageProcessor.BuildLocalFavoriteBucketKey("friend", "常联挚友")] = new()
+            {
+                new FavoriteCardItem { Id = "usr_fav_1", TargetId = "usr_fav_1", Name = "挚友一号" }
+            }
+        };
+        var friendFavs = Batch1ImageProcessor.CollectLocalFavoriteTargetIds(buckets, "friend");
+        Assert.Contains("usr_fav_1", friendFavs);
+        Assert.True(Batch1ImageProcessor.RemoveTargetFromLocalFavoriteBuckets(buckets, "friend", "usr_fav_1"));
+        Assert.Empty(Batch1ImageProcessor.CollectLocalFavoriteTargetIds(buckets, "friend"));
+
+        var cascade = new DialogNavigationStack();
+        int closedCalls = 0;
+        using var keepAliveReg = cascade.RegisterCascadeMember("invite-flow", () => closedCalls++);
+        var reg2 = cascade.RegisterCascadeMember("invite-flow", () => closedCalls++);
+        reg2.Dispose();
+        Assert.Equal(1, cascade.CloseCascadeGroup("invite-flow"));
+        Assert.Equal(1, closedCalls);
+    }
+
+    private static HttpResponseMessage JsonOk(object obj) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(JsonConvert.SerializeObject(obj), Encoding.UTF8, "application/json")
+    };
+}

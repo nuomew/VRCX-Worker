@@ -19,11 +19,11 @@
             <MenuItem Header="邀请自己前往该房间" IsVisible="{Binding CanInviteSelfToInstance}" Click="OnFriendCtxActionClick" Tag="self_invite" />
             <MenuItem Header="发送加入申请" IsVisible="{Binding IsOnline}" Click="OnFriendCtxActionClick" Tag="request_invite" />
             <MenuItem Header="发送邀请到当前房间" Click="OnFriendCtxActionClick" Tag="invite" />
-            <MenuItem Header="发送戳一戳 (Boop)" Click="OnFriendCtxActionClick" Tag="boop" />
+            <MenuItem Header="发送戳一戳" Click="OnFriendCtxActionClick" Tag="boop" />
             <Separator />
             <MenuItem Header="收藏 / 取消收藏" Click="OnFriendCtxActionClick" Tag="toggle_fav" />
             <MenuItem Header="复制昵称" Click="OnFriendCtxActionClick" Tag="copy_name" />
-            <MenuItem Header="复制 User ID" Click="OnFriendCtxActionClick" Tag="copy_id" />
+            <MenuItem Header="复制玩家编号" Click="OnFriendCtxActionClick" Tag="copy_id" />
           </ContextMenu>
         </Button.ContextMenu>
         <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
@@ -93,11 +93,11 @@
             <MenuItem Header="邀请自己前往该房间" IsVisible="{Binding CanInviteSelfToInstance}" Click="OnFriendCtxActionClick" Tag="self_invite" />
             <MenuItem Header="发送加入申请" IsVisible="{Binding IsOnline}" Click="OnFriendCtxActionClick" Tag="request_invite" />
             <MenuItem Header="发送邀请到当前房间" Click="OnFriendCtxActionClick" Tag="invite" />
-            <MenuItem Header="发送戳一戳 (Boop)" Click="OnFriendCtxActionClick" Tag="boop" />
+            <MenuItem Header="发送戳一戳" Click="OnFriendCtxActionClick" Tag="boop" />
             <Separator />
             <MenuItem Header="收藏 / 取消收藏" Click="OnFriendCtxActionClick" Tag="toggle_fav" />
             <MenuItem Header="复制昵称" Click="OnFriendCtxActionClick" Tag="copy_name" />
-            <MenuItem Header="复制 User ID" Click="OnFriendCtxActionClick" Tag="copy_id" />
+            <MenuItem Header="复制玩家编号" Click="OnFriendCtxActionClick" Tag="copy_id" />
           </ContextMenu>
         </Button.ContextMenu>
         <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
@@ -156,6 +156,7 @@
           <Grid ColumnDefinitions="*,Auto" Margin="0,0,2,0">
             <Grid.ContextMenu>
               <ContextMenu>
+                <MenuItem Header="查看世界详情" Click="OnWorldCtxInspectClick" Tag="{Binding Location}" />
                 <MenuItem Header="在 VRChat 中加入房间" Click="OnWorldCtxJoinClick" Tag="{Binding Location}" />
                 <MenuItem Header="邀请自己前往" Click="OnWorldCtxSelfInviteClick" Tag="{Binding Location}" />
                 <MenuItem Header="复制房间位置" Click="OnWorldCtxCopyClick" Tag="{Binding Location}" />
@@ -307,10 +308,10 @@
                 <ContextMenu>
                   <MenuItem Header="查看我的详细资料" Command="{Binding OpenCurrentUserDetailCommand}" />
                   <Separator />
-                  <MenuItem Header="状态：欢迎加入 (Join Me)" Command="{Binding ChangeOwnStatusCommand}" CommandParameter="join me" />
-                  <MenuItem Header="状态：在线 (Active)" Command="{Binding ChangeOwnStatusCommand}" CommandParameter="active" />
-                  <MenuItem Header="状态：请求加入 (Ask Me)" Command="{Binding ChangeOwnStatusCommand}" CommandParameter="ask me" />
-                  <MenuItem Header="状态：忙碌 (Busy)" Command="{Binding ChangeOwnStatusCommand}" CommandParameter="busy" />
+                  <MenuItem Header="状态：欢迎加入" Command="{Binding ChangeOwnStatusCommand}" CommandParameter="join me" />
+                  <MenuItem Header="状态：在线" Command="{Binding ChangeOwnStatusCommand}" CommandParameter="active" />
+                  <MenuItem Header="状态：请求加入" Command="{Binding ChangeOwnStatusCommand}" CommandParameter="ask me" />
+                  <MenuItem Header="状态：忙碌" Command="{Binding ChangeOwnStatusCommand}" CommandParameter="busy" />
                 </ContextMenu>
               </Button.ContextMenu>
               <Grid ColumnDefinitions="Auto,*">
@@ -424,6 +425,9 @@
                         Click="OnGroupRowClick" Tag="{Binding Location}">
                   <Button.ContextMenu>
                     <ContextMenu>
+                      <MenuItem Header="查看群组详情" Click="OnGroupCtxInspectClick" Tag="{Binding}" />
+                      <MenuItem Header="查看世界详情" Click="OnWorldCtxInspectClick" Tag="{Binding Location}" />
+                      <Separator />
                       <MenuItem Header="在 VRChat 中加入群组房间" Click="OnWorldCtxJoinClick" Tag="{Binding Location}" />
                       <MenuItem Header="邀请自己前往" Click="OnWorldCtxSelfInviteClick" Tag="{Binding Location}" />
                       <MenuItem Header="复制房间位置" Click="OnWorldCtxCopyClick" Tag="{Binding Location}" />

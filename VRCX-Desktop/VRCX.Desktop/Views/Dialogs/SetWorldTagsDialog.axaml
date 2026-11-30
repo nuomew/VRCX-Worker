@@ -1,0 +1,52 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.SetWorldTagsDialog"
+        Width="400"
+        Height="560"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="设置世界标签">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="设置世界标签" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock x:Name="ErrorText" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="SaveBtn" Grid.Column="2" Classes="primary-btn" Content="保存" Click="OnSaveClick" />
+        </Grid>
+      </Border>
+      <ScrollViewer Padding="18,14">
+        <StackPanel Spacing="10">
+          <TextBlock Text="常规功能设置" FontSize="12" FontWeight="Bold" />
+          <CheckBox x:Name="ScaleDisableBox" Content="关闭模型缩放功能" />
+          <CheckBox x:Name="FocusDisableBox" Content="禁用焦点视图" />
+          <CheckBox x:Name="DebugMenuBox" Content="启用世界调试菜单" />
+
+          <TextBlock Text="自定义标签（以逗号分隔）" FontSize="12" FontWeight="Bold" Margin="0,4,0,0" />
+          <TextBox x:Name="CustomTagsBox" AcceptsReturn="True" MinHeight="56" Watermark="如：music, chill, shader" />
+
+          <TextBlock Text="内容警告标签（5 项）" FontSize="12" FontWeight="Bold" Margin="0,4,0,0" />
+          <CheckBox x:Name="WarnHorrorBox" Content="恐怖内容" />
+          <CheckBox x:Name="WarnGoreBox" Content="血腥画面" />
+          <CheckBox x:Name="WarnViolenceBox" Content="暴力表现" />
+          <CheckBox x:Name="WarnAdultBox" Content="成人内容" />
+          <CheckBox x:Name="WarnSuggestiveBox" Content="性暗示内容" />
+
+          <TextBlock Text="默认内容权限设置（8 项）" FontSize="12" FontWeight="Bold" Margin="0,4,0,0" />
+          <CheckBox x:Name="AllowEmojiBox" Content="允许表情" IsChecked="True" />
+          <CheckBox x:Name="AllowStickersBox" Content="允许贴纸" IsChecked="True" />
+          <CheckBox x:Name="AllowPedestalsBox" Content="允许分享浮标 / 基座" IsChecked="True" />
+          <CheckBox x:Name="AllowPrintsBox" Content="允许拍立得打印照片" IsChecked="True" />
+          <CheckBox x:Name="AllowDronesBox" Content="允许摄影无人机" IsChecked="True" />
+          <CheckBox x:Name="AllowPropsBox" Content="允许道具" IsChecked="True" />
+          <CheckBox x:Name="AllowThirdPersonBox" Content="允许第三人称视角" IsChecked="True" />
+          <CheckBox x:Name="AllowLoadingBox" Content="允许自定义加载背景" IsChecked="True" />
+        </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</Window>

@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Newtonsoft.Json;
 using VRCX.Desktop.Models;
+using VRCX.Desktop.Services;
 using VRCX.Desktop.Shared;
 
 namespace VRCX.Desktop.ViewModels;
@@ -26,7 +27,8 @@ public sealed partial class MainViewModel
 {
     private static readonly Regex DiscordHandleRegex = new(
         @"(?:discord(?:\.gg/|\s*[:：\-]?\s*@?)|dc\s*[:：\-]\s*@?)([A-Za-z0-9_.#]{2,37})",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        RegexOptions.Compiled | RegexOptions.IgnoreCase,
+        TimeSpan.FromMilliseconds(200));
 
     // --- Active Tool Sub-View Visibility (17 dedicated native panels) ---
     public bool IsToolsAvatarSearchTab => string.Equals(ActiveToolsTab, "avatar_search", StringComparison.OrdinalIgnoreCase);
@@ -193,6 +195,35 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(ActiveExportKindTitle));
             ActiveToolsTab = "export_center";
             BuildExportPreview();
+            return;
+        }
+
+        if (key == "free_store_items")
+        {
+            if (DialogHost != null) await DialogHost.OpenFreeStoreItemsAsync();
+            return;
+        }
+        if (key == "inventory_bundles")
+        {
+            if (DialogHost != null) await DialogHost.OpenInventoryBundlesAsync();
+            return;
+        }
+        if (key == "verify_2fa")
+        {
+            if (DialogHost != null)
+            {
+                try
+                {
+                    OtpDialogResult otp = await DialogHost.ShowOtpAsync("totp");
+                    if (otp.Confirmed && !string.IsNullOrWhiteSpace(otp.Code))
+                    {
+                        var (ok, _, msg) = await _cloud.VerifyVrchatTwoFactorAsync(_config, otp.Mode, otp.Code, _lifeCts.Token);
+                        DialogHost.ShowToast(ok ? "两步验证码校验成功，当前登录态有效" : (string.IsNullOrWhiteSpace(msg) ? "两步验证码校验失败" : msg), !ok);
+                    }
+                }
+                catch (OperationCanceledException) { /* ignore */ }
+                catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+            }
             return;
         }
 
@@ -666,5 +697,5 @@ public sealed partial class MainViewModel
         }
     }
 
-    private static string CsvEscape(string? s) => $"\"{(s ?? string.Empty).Replace("\"", "\"\"")}\"";
+    private static string CsvEscape(string? s) => Batch1ImageProcessor.EscapeCsvCell(s);
 }

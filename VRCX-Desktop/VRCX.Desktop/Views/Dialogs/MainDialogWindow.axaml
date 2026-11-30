@@ -1,0 +1,88 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:VRCX.Desktop.ViewModels"
+        xmlns:models="using:VRCX.Desktop.Models"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        xmlns:conv="using:VRCX.Desktop.Views.Converters"
+        x:Class="VRCX.Desktop.Views.Dialogs.MainDialogWindow"
+        x:DataType="vm:MainDialogViewModel"
+        Width="{Binding ActiveWindowWidth}"
+        Height="740"
+        MinWidth="880"
+        MinHeight="600"
+        CanResize="True"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="{Binding WindowTitle}">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+    <DockPanel>
+      <!-- 1:1 Global Multi-Type Breadcrumb TitleBar (collapse middle items > 5 into ... menu) -->
+      <Border DockPanel.Dock="Top" Height="42" Background="{DynamicResource TitleBarBgBrush}"
+              BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1"
+              Padding="12,0,6,0" PointerPressed="OnTitleBarPointerPressed">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <Button Classes="icon-btn-sm" Command="{Binding GoBackCommand}" IsVisible="{Binding CanGoBack}" ToolTip.Tip="返回上一级" Content="←" />
+            <Button x:Name="OverflowBreadcrumbsBtn" Classes="icon-btn-sm" IsVisible="{Binding HasOverflowBreadcrumbs}" ToolTip.Tip="展开折叠的历史路径" Content="…">
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedLeft">
+                  <ItemsControl ItemsSource="{Binding OverflowBreadcrumbs}" MinWidth="180">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="models:BreadcrumbChipItem">
+                        <Button Classes="nav-sub-btn" HorizontalContentAlignment="Left" Click="OnBreadcrumbClick" Tag="{Binding}">
+                          <TextBlock Text="{Binding Label}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+            <ItemsControl ItemsSource="{Binding InlineBreadcrumbs}">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="3" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="models:BreadcrumbChipItem">
+                  <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                    <TextBlock Text="›" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
+                               IsVisible="{Binding StackIndex, Converter={x:Static conv:IntGreaterThanZeroConverter.Instance}}" />
+                    <Button Classes="ghost-btn" Padding="7,3" MinHeight="24" Click="OnBreadcrumbClick" Tag="{Binding}">
+                      <TextBlock Text="{Binding Label}" FontSize="12.5" FontWeight="SemiBold" MaxWidth="180" TextTrimming="CharacterEllipsis" />
+                    </Button>
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <Button Classes="icon-btn-sm" Command="{Binding RefreshActiveCommand}" ToolTip.Tip="刷新当前详情" Content="↻" />
+            <Button Classes="win-close" Height="34" Width="34" CornerRadius="8" Click="OnCloseClick" ToolTip.Tip="关闭">
+              <PathIcon Width="10" Height="10" Data="M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 1 0 5.7 7.11L10.59 12 5.7 16.89a1 1 0 1 0 1.41 1.41L12 13.41l4.89 4.89a1 1 0 0 0 1.41-1.41L13.41 12l4.89-4.89a1 1 0 0 0 0-1.4z" />
+            </Button>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- Global Feedback Banner -->
+      <Border DockPanel.Dock="Top" Margin="14,8,14,0" Padding="12,6" CornerRadius="7"
+              IsVisible="{Binding HasToast}" Background="{DynamicResource CardBgBrush}"
+              BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Text="{Binding ToastMessage}" FontSize="12" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="ghost-btn" MinHeight="22" Padding="6,2" Command="{Binding DismissToastCommand}" Content="关闭" />
+        </Grid>
+      </Border>
+
+      <!-- 6 Multi-Type Hosted Views (clean DataContext wrappers) -->
+      <Panel>
+        <Panel IsVisible="{Binding IsUserView}"><ctrl:UserDetailPanel DataContext="{Binding UserVm}" /></Panel>
+        <Panel IsVisible="{Binding IsWorldView}"><ctrl:WorldDetailPanel DataContext="{Binding WorldVm}" /></Panel>
+        <Panel IsVisible="{Binding IsAvatarView}"><ctrl:AvatarDetailPanel DataContext="{Binding AvatarVm}" /></Panel>
+        <Panel IsVisible="{Binding IsGroupView}"><ctrl:GroupDetailPanel DataContext="{Binding GroupVm}" /></Panel>
+        <Panel IsVisible="{Binding IsPrevListView}"><ctrl:PreviousInstancesPanel DataContext="{Binding PrevVm}" IsInfoMode="False" /></Panel>
+        <Panel IsVisible="{Binding IsPrevInfoView}"><ctrl:PreviousInstancesPanel DataContext="{Binding PrevVm}" IsInfoMode="True" /></Panel>
+      </Panel>
+    </DockPanel>
+  </Border>
+</Window>

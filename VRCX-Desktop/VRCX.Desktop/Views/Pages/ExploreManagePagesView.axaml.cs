@@ -53,11 +53,19 @@ public sealed partial class ExploreManagePagesView : UserControl
             }
             else if (card.IsWorld && card.Id.StartsWith("wrld_", StringComparison.OrdinalIgnoreCase))
             {
-                vm.JoinLocationInVrchat(card.Id);
+                vm.OpenWorldDetail(card.Id, card.Name);
             }
             else if (card.IsAvatar && card.Id.StartsWith("avtr_", StringComparison.OrdinalIgnoreCase))
             {
-                vm.RequestSelectAvatarWithConfirm(new AvatarCardItem { Id = card.Id, Name = card.Name });
+                vm.OpenAvatarDetail(card.Id, card.Name);
+            }
+            else if (card.IsGroup || card.Id.StartsWith("grp_", StringComparison.OrdinalIgnoreCase))
+            {
+                vm.OpenGroupDetail(card.Id, card.Name);
+            }
+            else if (card.IsListing)
+            {
+                vm.OpenListingDetail(card);
             }
             else
             {
@@ -80,16 +88,20 @@ public sealed partial class ExploreManagePagesView : UserControl
         {
             if (item.IsWorld && item.TargetId.StartsWith("wrld_", StringComparison.OrdinalIgnoreCase))
             {
-                vm.JoinLocationInVrchat(item.TargetId);
+                vm.OpenWorldDetail(item.TargetId, item.Name);
             }
             else if (item.IsAvatar && item.TargetId.StartsWith("avtr_", StringComparison.OrdinalIgnoreCase))
             {
-                vm.RequestSelectAvatarWithConfirm(new AvatarCardItem { Id = item.TargetId, Name = item.Name });
+                vm.OpenAvatarDetail(item.TargetId, item.Name);
             }
             else if (item.IsFriend)
             {
                 FriendItem? match = vm.AllFriends.FirstOrDefault(f => string.Equals(f.UserId, item.TargetId, StringComparison.OrdinalIgnoreCase));
                 vm.OpenUserDetail(match ?? new FriendItem { UserId = item.TargetId, DisplayName = item.Name });
+            }
+            else if (item.TargetId.StartsWith("grp_", StringComparison.OrdinalIgnoreCase))
+            {
+                vm.OpenGroupDetail(item.TargetId, item.Name);
             }
         }
     }
@@ -118,10 +130,29 @@ public sealed partial class ExploreManagePagesView : UserControl
         }
     }
 
-    private void OnSelectAvatarClick(object? sender, RoutedEventArgs e)
+    private void OnInspectAvatarClick(object? sender, RoutedEventArgs e)
     {
+        if (sender is MenuItem mi && mi.Tag is AvatarCardItem avMenu && DataContext is MainViewModel vmMenu)
+        {
+            vmMenu.OpenAvatarDetail(avMenu.Id, avMenu.Name);
+            return;
+        }
         if (sender is Button btn && btn.Tag is AvatarCardItem av && DataContext is MainViewModel vm)
         {
+            vm.OpenAvatarDetail(av.Id, av.Name);
+        }
+    }
+
+    private void OnSelectAvatarClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem mi && mi.Tag is AvatarCardItem avMenu && DataContext is MainViewModel vmMenu)
+        {
+            vmMenu.RequestSelectAvatarWithConfirm(avMenu);
+            return;
+        }
+        if (sender is Button btn && btn.Tag is AvatarCardItem av && DataContext is MainViewModel vm)
+        {
+            e.Handled = true;
             vm.RequestSelectAvatarWithConfirm(av);
         }
     }
@@ -136,7 +167,7 @@ public sealed partial class ExploreManagePagesView : UserControl
                 if (top?.Clipboard != null)
                 {
                     await top.Clipboard.SetTextAsync(userId);
-                    if (DataContext is MainViewModel vm) vm.GlobalStatusMessage = $"已复制用户 ID：{userId}";
+                    if (DataContext is MainViewModel vm) vm.GlobalStatusMessage = $"已复制玩家编号：{userId}";
                 }
             }
             catch (Exception ex)

@@ -1,0 +1,30 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.GallerySelectDialog"
+        Width="1060"
+        Height="680"
+        CanResize="True"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="选择图库图片">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="选择图库图片 (0 / 64)">
+        <ctrl:DialogTitleBar.HeaderRightContent>
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,8,0">
+            <Button Classes="pill-btn" MinHeight="26" Padding="10,3" Content="✕ 无" Click="OnSelectNoneClick" />
+            <Button Classes="pill-btn" MinHeight="26" Padding="10,3" Content="↻ 刷新" Click="OnRefreshClick" />
+            <Button Classes="primary-btn" MinHeight="26" Padding="10,3" Content="↑ 上传 (100MB内)" Click="OnUploadClick" />
+          </StackPanel>
+        </ctrl:DialogTitleBar.HeaderRightContent>
+      </ctrl:DialogTitleBar>
+      <ProgressBar x:Name="LoadBar" DockPanel.Dock="Top" IsIndeterminate="True" Height="2" IsVisible="False" />
+      <TextBlock x:Name="StatusText" DockPanel.Dock="Bottom" Margin="18,6,18,10" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+      <ScrollViewer Padding="18,14">
+        <WrapPanel x:Name="GridPanel" Orientation="Horizontal" />
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</Window>

@@ -1,0 +1,34 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.EditNoteAndMemoDialog"
+        Width="500"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="编辑线上与本地备注">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="编辑线上与本地备注" />
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock x:Name="ErrorText" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,8,0" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="ConfirmBtn" Grid.Column="2" Classes="primary-btn" Content="确定" Click="OnConfirmClick" />
+        </Grid>
+      </Border>
+      <StackPanel Margin="18,16" Spacing="10">
+        <StackPanel x:Name="OnlineNotePanel" Spacing="5">
+          <TextBlock x:Name="NoteCounterText" Text="线上备注（官方 VRChat，0 / 256）" FontSize="12" FontWeight="SemiBold" />
+          <TextBox x:Name="NoteBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="82" MaxLength="256" TextChanged="OnNoteChanged" Watermark="输入线上备注..." />
+        </StackPanel>
+        <StackPanel Spacing="5">
+          <TextBlock Text="本地与云端数据库备注" FontSize="12" FontWeight="SemiBold" />
+          <TextBox x:Name="MemoBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96" Watermark="输入本地持久化备忘..." />
+        </StackPanel>
+      </StackPanel>
+    </DockPanel>
+  </Border>
+</Window>

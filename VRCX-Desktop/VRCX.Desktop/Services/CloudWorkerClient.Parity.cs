@@ -915,7 +915,7 @@ public sealed partial class CloudWorkerClient
 
     public async Task<(bool Ok, string Message)> SaveVrchatUserNoteAsync(DesktopConfig cfg, string targetUserId, string note, CancellationToken ct = default)
     {
-        var (code, data, err) = await ExecuteVrchatApiAsync(
+        var (code, data, _) = await ExecuteVrchatApiAsync(
             cfg,
             "https://api.vrchat.cloud/api/1/userNotes",
             "POST",
@@ -923,12 +923,12 @@ public sealed partial class CloudWorkerClient
             ct: ct).ConfigureAwait(false);
         return code >= 200 && code < 300
             ? (true, "线上备注已保存")
-            : (false, !string.IsNullOrWhiteSpace(err) ? err : ExtractVrcErrorMessage(data, code));
+            : (false, ExtractVrcErrorMessage(data, code));
     }
 
     public async Task<(bool Ok, string Message)> SendFriendRequestAsync(DesktopConfig cfg, string userId, CancellationToken ct = default)
     {
-        var (code, data, err) = await ExecuteVrchatApiAsync(
+        var (code, data, _) = await ExecuteVrchatApiAsync(
             cfg,
             $"https://api.vrchat.cloud/api/1/user/{Uri.EscapeDataString(userId)}/friendRequest",
             "POST",
@@ -936,19 +936,19 @@ public sealed partial class CloudWorkerClient
             ct: ct).ConfigureAwait(false);
         return code >= 200 && code < 300
             ? (true, "已发送好友申请")
-            : (false, !string.IsNullOrWhiteSpace(err) ? err : ExtractVrcErrorMessage(data, code));
+            : (false, ExtractVrcErrorMessage(data, code));
     }
 
     public async Task<(bool Ok, string Message)> CancelFriendRequestAsync(DesktopConfig cfg, string userId, CancellationToken ct = default)
     {
-        var (code, data, err) = await ExecuteVrchatApiAsync(
+        var (code, data, _) = await ExecuteVrchatApiAsync(
             cfg,
             $"https://api.vrchat.cloud/api/1/user/{Uri.EscapeDataString(userId)}/friendRequest",
             "DELETE",
             ct: ct).ConfigureAwait(false);
         return code >= 200 && code < 300
             ? (true, "已取消好友申请")
-            : (false, !string.IsNullOrWhiteSpace(err) ? err : ExtractVrcErrorMessage(data, code));
+            : (false, ExtractVrcErrorMessage(data, code));
     }
 
     public async Task<(bool Ok, string Message)> InviteUserToInstanceAsync(
@@ -966,7 +966,7 @@ public sealed partial class CloudWorkerClient
         var body = new Dictionary<string, object> { ["instanceId"] = instanceLocation };
         if (!string.IsNullOrWhiteSpace(worldName)) body["worldName"] = worldName;
         if (messageSlot.HasValue) body["messageSlot"] = messageSlot.Value;
-        var (code, data, err) = await ExecuteVrchatApiAsync(
+        var (code, data, _) = await ExecuteVrchatApiAsync(
             cfg,
             $"https://api.vrchat.cloud/api/1/invite/{Uri.EscapeDataString(userId)}",
             "POST",
@@ -974,7 +974,7 @@ public sealed partial class CloudWorkerClient
             ct: ct).ConfigureAwait(false);
         return code >= 200 && code < 300
             ? (true, "邀请已发送")
-            : (false, !string.IsNullOrWhiteSpace(err) ? err : ExtractVrcErrorMessage(data, code));
+            : (false, ExtractVrcErrorMessage(data, code));
     }
 
     public async Task<(bool Ok, string Message)> RequestInviteFromUserAsync(
@@ -985,7 +985,7 @@ public sealed partial class CloudWorkerClient
     {
         var body = new Dictionary<string, object>();
         if (requestSlot.HasValue) body["requestSlot"] = requestSlot.Value;
-        var (code, data, err) = await ExecuteVrchatApiAsync(
+        var (code, data, _) = await ExecuteVrchatApiAsync(
             cfg,
             $"https://api.vrchat.cloud/api/1/requestInvite/{Uri.EscapeDataString(userId)}",
             "POST",
@@ -993,7 +993,7 @@ public sealed partial class CloudWorkerClient
             ct: ct).ConfigureAwait(false);
         return code >= 200 && code < 300
             ? (true, "已发送加入申请")
-            : (false, !string.IsNullOrWhiteSpace(err) ? err : ExtractVrcErrorMessage(data, code));
+            : (false, ExtractVrcErrorMessage(data, code));
     }
 
     public async Task<(bool Ok, string Message)> SelfInviteToInstanceAsync(DesktopConfig cfg, string location, CancellationToken ct = default)
@@ -1003,7 +1003,7 @@ public sealed partial class CloudWorkerClient
         {
             return (false, "当前位置不支持邀请自己前往");
         }
-        var (code, data, err) = await ExecuteVrchatApiAsync(
+        var (code, data, _) = await ExecuteVrchatApiAsync(
             cfg,
             $"https://api.vrchat.cloud/api/1/invite/myself/to/{Uri.EscapeDataString(L.WorldId)}:{Uri.EscapeDataString(L.InstanceId)}",
             "POST",
@@ -1011,7 +1011,7 @@ public sealed partial class CloudWorkerClient
             ct: ct).ConfigureAwait(false);
         return code >= 200 && code < 300
             ? (true, "已发送房间邀请至自己")
-            : (false, !string.IsNullOrWhiteSpace(err) ? err : ExtractVrcErrorMessage(data, code));
+            : (false, ExtractVrcErrorMessage(data, code));
     }
 
     public async Task<(bool Ok, string Message)> SendBoopAsync(
@@ -1025,15 +1025,15 @@ public sealed partial class CloudWorkerClient
         {
             body["emojiId"] = emojiId.Trim();
         }
-        var (code, data, err) = await ExecuteVrchatApiAsync(
+        var (code, data, _) = await ExecuteVrchatApiAsync(
             cfg,
             $"https://api.vrchat.cloud/api/1/users/{Uri.EscapeDataString(userId)}/boop",
             "POST",
             body,
             ct: ct).ConfigureAwait(false);
         return code >= 200 && code < 300
-            ? (true, "已发送戳一戳 (Boop)")
-            : (false, !string.IsNullOrWhiteSpace(err) ? err : ExtractVrcErrorMessage(data, code));
+            ? (true, "已发送戳一戳")
+            : (false, ExtractVrcErrorMessage(data, code));
     }
 
     public async Task<(bool Ok, string Message, string FavoriteId)> AddFriendFavoriteAsync(
@@ -1042,7 +1042,7 @@ public sealed partial class CloudWorkerClient
         string groupTag = "group_0",
         CancellationToken ct = default)
     {
-        var (code, data, err) = await ExecuteVrchatApiAsync(
+        var (code, data, _) = await ExecuteVrchatApiAsync(
             cfg,
             "https://api.vrchat.cloud/api/1/favorites",
             "POST",
@@ -1054,7 +1054,7 @@ public sealed partial class CloudWorkerClient
             string favId = created?.Value<string>("id") ?? string.Empty;
             return (true, "已将好友加入收藏分组", favId);
         }
-        return (false, !string.IsNullOrWhiteSpace(err) ? err : ExtractVrcErrorMessage(data, code), string.Empty);
+        return (false, ExtractVrcErrorMessage(data, code), string.Empty);
     }
 
     public async Task<(bool Ok, string Message)> UpdateCurrentUserAsync(
@@ -1063,7 +1063,7 @@ public sealed partial class CloudWorkerClient
         object patch,
         CancellationToken ct = default)
     {
-        var (code, data, err) = await ExecuteVrchatApiAsync(
+        var (code, data, _) = await ExecuteVrchatApiAsync(
             cfg,
             $"https://api.vrchat.cloud/api/1/users/{Uri.EscapeDataString(userId)}",
             "PUT",
@@ -1071,7 +1071,7 @@ public sealed partial class CloudWorkerClient
             ct: ct).ConfigureAwait(false);
         return code >= 200 && code < 300
             ? (true, "个人设置已更新")
-            : (false, !string.IsNullOrWhiteSpace(err) ? err : ExtractVrcErrorMessage(data, code));
+            : (false, ExtractVrcErrorMessage(data, code));
     }
 
     private static WorldSummaryInfo ParseWorldSummary(JObject o, string fallbackWorldId)

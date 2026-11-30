@@ -222,33 +222,12 @@ public sealed partial class MainViewModel
         }
     }
 
-    private HashSet<string> CollectLocalFavoriteFriendIds()
-    {
-        var localFavIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var kv in _localFavoriteBuckets)
-        {
-            if (!kv.Key.StartsWith("friend:", StringComparison.OrdinalIgnoreCase)) continue;
-            foreach (FavoriteCardItem card in kv.Value)
-            {
-                if (!string.IsNullOrWhiteSpace(card.TargetId)) localFavIds.Add(card.TargetId);
-                if (!string.IsNullOrWhiteSpace(card.Id)) localFavIds.Add(card.Id);
-            }
-        }
-        return localFavIds;
-    }
+    private HashSet<string> CollectLocalFavoriteFriendIds() =>
+        Services.Batch1ImageProcessor.CollectLocalFavoriteTargetIds(_localFavoriteBuckets, "friend");
 
     private void RemoveFriendFromLocalFavoriteBuckets(string userId)
     {
-        bool changed = false;
-        foreach (var kv in _localFavoriteBuckets)
-        {
-            if (!kv.Key.StartsWith("friend:", StringComparison.OrdinalIgnoreCase)) continue;
-            int removed = kv.Value.RemoveAll(c =>
-                string.Equals(c.TargetId, userId, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(c.Id, userId, StringComparison.OrdinalIgnoreCase));
-            if (removed > 0) changed = true;
-        }
-        if (changed)
+        if (Services.Batch1ImageProcessor.RemoveTargetFromLocalFavoriteBuckets(_localFavoriteBuckets, "friend", userId))
         {
             SaveUiPreferencesQuietly();
         }
@@ -440,14 +419,34 @@ public sealed partial class MainViewModel
     }
 
     [RelayCommand]
-    public void LaunchWorldLocation(string? location)
+    public void LaunchWorldLocation(string? location) => LaunchWorldLocationWithMode(location, desktopMode: false);
+
+    public void LaunchWorldLocationWithMode(string? location, bool desktopMode)
     {
         if (!VrchatLocationParser.CanInviteSelf(location))
         {
             GlobalErrorMessage = "好友处于私有房间或离线状态，无法直接加入。";
             return;
         }
-        JoinLocationInVrchat(location);
+        if (desktopMode) JoinLocationDesktopMode(location);
+        else JoinLocationInVrchat(location);
+    }
+
+    public void LaunchSecondClientLocation(string? location)
+    {
+        if (!VrchatLocationParser.CanInviteSelf(location))
+        {
+            GlobalErrorMessage = "当前位置不支持启动第二个客户端加入。";
+            return;
+        }
+        string uri = VrchatLocationParser.BuildLaunchUrl(location, attach: false);
+        if (string.IsNullOrEmpty(uri))
+        {
+            GlobalErrorMessage = "无法解析当前位置启动链接。";
+            return;
+        }
+        var (ok, msg) = _nativeEngine.LaunchVrchat(uri, desktopMode: false, extraLaunchArgs: _config.VrchatLaunchOptions);
+        GlobalStatusMessage = ok ? $"已启动第二个客户端：{msg}" : $"启动第二个客户端失败：{msg}";
     }
 
     [RelayCommand]

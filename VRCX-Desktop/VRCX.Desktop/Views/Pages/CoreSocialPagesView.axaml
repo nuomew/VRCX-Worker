@@ -126,7 +126,9 @@
               <DataTemplate>
                 <StackPanel Spacing="6" Margin="0,0,0,12">
                   <StackPanel Orientation="Horizontal" Spacing="6">
-                    <TextBlock Text="{Binding WorldName}" FontSize="13" FontWeight="SemiBold" />
+                    <Button Background="Transparent" BorderThickness="0" Padding="0" Click="OnSameInstanceWorldClick" Tag="{Binding}" Cursor="Hand">
+                      <TextBlock Text="{Binding WorldName}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                    </Button>
                     <TextBlock Text="{Binding InstanceLabel}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding FriendCount, StringFormat='({0})'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                   </StackPanel>
@@ -421,8 +423,8 @@
                     <Button Classes="ghost-btn" Width="26" Height="26" Padding="0"
                             IsVisible="{Binding IsLocationRow}"
                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                            Command="{Binding $parent[UserControl].DataContext.JoinLocationInVrchatCommand}" CommandParameter="{Binding Location}"
-                            ToolTip.Tip="查看 / 前往该房间实例">
+                            Command="{Binding $parent[UserControl].DataContext.InspectGameLogLocationCommand}" CommandParameter="{Binding}"
+                            ToolTip.Tip="查看该房间历史访客与世界详情">
                       <PathIcon Width="13" Height="13" Data="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z" />
                     </Button>
                     <Button Classes="ghost-btn" Width="26" Height="26" Padding="0"
@@ -457,7 +459,10 @@
         </Border>
 
         <StackPanel Grid.Column="1" Margin="14,2,12,2" VerticalAlignment="Center" Spacing="4">
-          <TextBlock Text="{Binding CurrentInstanceWorldName}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <Button Background="Transparent" BorderThickness="0" Padding="0" HorizontalAlignment="Left"
+                  Command="{Binding OpenCurrentInstanceWorldDetailCommand}" Cursor="Hand" ToolTip.Tip="点击查看当前世界详情">
+            <TextBlock Text="{Binding CurrentInstanceWorldName}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" TextTrimming="CharacterEllipsis" />
+          </Button>
           <StackPanel Orientation="Horizontal" Spacing="8">
             <TextBlock Text="{Binding CurrentInstanceAuthorName, StringFormat='作者：{0}'}" FontSize="11.5"
                        Foreground="{DynamicResource TextMutedBrush}"

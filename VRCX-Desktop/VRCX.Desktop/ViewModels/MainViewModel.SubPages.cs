@@ -336,7 +336,7 @@ public sealed partial class MainViewModel
         string name = (NewLocalFavoriteGroupName ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(name)) return;
         string cat = (FavoriteCategoryFilter ?? "friend").ToLowerInvariant();
-        string bucketKey = $"local:{cat}:{name}";
+        string bucketKey = Services.Batch1ImageProcessor.BuildLocalFavoriteBucketKey(cat, name);
         if (!_localFavoriteBuckets.ContainsKey(bucketKey))
         {
             _localFavoriteBuckets[bucketKey] = new List<FavoriteCardItem>();
@@ -1094,7 +1094,7 @@ public sealed partial class MainViewModel
             }
         }
 
-        string localPrefix = $"local:{cat}:";
+        string localPrefix = Services.Batch1ImageProcessor.GetLocalFavoriteBucketPrefix(cat);
         foreach (var kv in _localFavoriteBuckets.Where(k => k.Key.StartsWith(localPrefix, StringComparison.OrdinalIgnoreCase)).OrderBy(k => k.Key))
         {
             LocalFavoriteGroups.Add(new FavoriteGroupSummary
@@ -1750,5 +1750,86 @@ public sealed partial class MainViewModel
         if (string.IsNullOrWhiteSpace(toolKey)) return;
         ActiveNavKey = "gallery_tools";
         _ = OpenToolByKeyAsync(toolKey);
+    }
+
+    public List<FavoriteGroupChoiceItem> GetLocalFavoriteGroupsForTarget(string kind, string targetId)
+    {
+        string cat = kind is "world" or "avatar" ? kind : "friend";
+        string localPrefix = Services.Batch1ImageProcessor.GetLocalFavoriteBucketPrefix(cat);
+        var result = new List<FavoriteGroupChoiceItem>();
+        foreach (var kv in _localFavoriteBuckets
+            .Where(k => k.Key.StartsWith(localPrefix, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(k => k.Key))
+        {
+            string grpName = kv.Key[localPrefix.Length..];
+            bool hasTarget = !string.IsNullOrWhiteSpace(targetId) &&
+                             kv.Value.Any(x => string.Equals(x.TargetId, targetId, StringComparison.OrdinalIgnoreCase) ||
+                                               string.Equals(x.Id, targetId, StringComparison.OrdinalIgnoreCase));
+            result.Add(new FavoriteGroupChoiceItem
+            {
+                GroupKey = grpName,
+                DisplayName = grpName,
+                IsLocal = true,
+                MaxCount = 999,
+                CurrentCount = kv.Value.Count,
+                IsChecked = hasTarget
+            });
+        }
+
+        if (result.Count == 0)
+        {
+            string defaultName = cat switch
+            {
+                "world" => "常用世界",
+                "avatar" => "常用模型",
+                _ => "常用好友"
+            };
+            result.Add(new FavoriteGroupChoiceItem
+            {
+                GroupKey = defaultName,
+                DisplayName = defaultName,
+                IsLocal = true,
+                MaxCount = 999,
+                CurrentCount = 0,
+                IsChecked = false
+            });
+        }
+        return result;
+    }
+
+    public void UpdateLocalFavoriteBucketItem(string kind, string targetId, string displayName, string groupName, bool add)
+    {
+        string cat = Services.Batch1ImageProcessor.NormalizeLocalFavoriteCategory(kind);
+        string cleanGroup = string.IsNullOrWhiteSpace(groupName) ? "默认分组" : groupName.Trim();
+        string bucketKey = Services.Batch1ImageProcessor.BuildLocalFavoriteBucketKey(cat, cleanGroup);
+        if (!_localFavoriteBuckets.TryGetValue(bucketKey, out var list))
+        {
+            if (!add) return;
+            list = new List<FavoriteCardItem>();
+            _localFavoriteBuckets[bucketKey] = list;
+        }
+        if (add)
+        {
+            if (!list.Any(x => string.Equals(x.TargetId, targetId, StringComparison.OrdinalIgnoreCase) ||
+                               string.Equals(x.Id, targetId, StringComparison.OrdinalIgnoreCase)))
+            {
+                list.Add(new FavoriteCardItem
+                {
+                    Id = targetId,
+                    TargetId = targetId,
+                    Category = cat,
+                    GroupName = cleanGroup,
+                    IsLocal = true,
+                    Name = string.IsNullOrWhiteSpace(displayName) ? targetId : displayName
+                });
+            }
+        }
+        else
+        {
+            list.RemoveAll(x => string.Equals(x.TargetId, targetId, StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(x.Id, targetId, StringComparison.OrdinalIgnoreCase));
+        }
+        SaveUiPreferencesQuietly();
+        RebuildFavoritesSplitView();
     }
 }
