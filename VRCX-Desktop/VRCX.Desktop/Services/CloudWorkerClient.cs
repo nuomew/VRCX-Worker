@@ -26,11 +26,13 @@ public sealed class CloudApiException : InvalidOperationException
 {
     public HttpStatusCode StatusCode { get; }
     public string ErrorCode { get; }
+    public JObject? ErrorBody { get; }
 
-    public CloudApiException(HttpStatusCode statusCode, string? errorCode, string message) : base(message)
+    public CloudApiException(HttpStatusCode statusCode, string? errorCode, string message, JObject? errorBody = null) : base(message)
     {
         StatusCode = statusCode;
         ErrorCode = (errorCode ?? string.Empty).Trim();
+        ErrorBody = errorBody;
     }
 }
 
@@ -1152,6 +1154,18 @@ public sealed partial class CloudWorkerClient : IDisposable
             r.Contains("static passphrase", StringComparison.OrdinalIgnoreCase) ||
             (isStaticGate && status == HttpStatusCode.Unauthorized))
             return "静态安全口令不正确，请核对后重试。";
+        if (c == "WORKERS_AI_QUOTA_EXHAUSTED")
+            return "Cloudflare Workers AI 今日免费额度（10,000 Neurons）已用尽，将于每日 00:00 UTC（北京时间 08:00）自动重置。";
+        if (c == "WORKERS_AI_PLAN_OR_QUOTA")
+            return "当前所选模型需要 Cloudflare Workers Paid 付费计划或额度不足，请切换免费推荐模型（如 GLM-4.7-Flash）。";
+        if (c == "WORKERS_AI_UNBOUND")
+            return "当前云端 Worker 尚未绑定 Cloudflare Workers AI（AI binding），请检查 wrangler.jsonc 配置后重新部署。";
+        if (c == "INVALID_MODEL")
+            return "无效的 Workers AI 模型 ID，格式须类似 @cf/zai-org/glm-4.7-flash。";
+        if (c == "INVALID_CONFIG")
+            return string.IsNullOrWhiteSpace(r) ? "云端 OSC 配置参数无效（请检查端口范围 1024-65535 及端口冲突）。" : $"云端 OSC 配置无效：{r}";
+        if (c == "FORBIDDEN_TARGET")
+            return "目标地址被云端安全策略拦截：自定义翻译接口仅支持公网 https:// 地址（禁止 http://、本地或私网地址），且测试接口须指向 /chat/completions 或 /models。";
         if (c == "RATE_LIMITED" || r.Contains("Too many failed", StringComparison.OrdinalIgnoreCase) || status == HttpStatusCode.TooManyRequests)
             return "失败次数过多，请稍后再试。";
         if (c == "PASSCODE_LOGIN_DISABLED" || r.Contains("Passcode login is unavailable", StringComparison.OrdinalIgnoreCase))
@@ -1243,7 +1257,7 @@ public sealed partial class CloudWorkerClient : IDisposable
             string? code = errTok is JObject errObj ? errObj["code"]?.Value<string>() : null;
             string? rawErr = errTok is JObject errObj2 ? errObj2["message"]?.Value<string>() : errTok?.Value<string>();
             string msg = LocalizeAuthApiError(code, rawErr, res.StatusCode, isStaticGate: false);
-            throw new CloudApiException(res.StatusCode, code, msg);
+            throw new CloudApiException(res.StatusCode, code, msg, errTok as JObject);
         }
         return root?["data"];
     }
@@ -3911,17 +3925,698 @@ public sealed partial class CloudWorkerClient : IDisposable
         return list;
     }
 
-    public async Task<string> TranslateTextViaWorkersAiAsync(DesktopConfig cfg, string text, string targetLang, string sourceLang = "auto", CancellationToken ct = default)
+    public async Task<CloudTranslationResult> TranslateTextViaWorkersAiDetailedAsync(
+        DesktopConfig cfg,
+        string text,
+        string targetLang,
+        string sourceLang = "auto",
+        string? model = null,
+        string? customPrompt = null,
+        CancellationToken ct = default)
     {
-        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/chat/translate/workers-ai", new
+        try
         {
-            text,
-            sourceLang = string.IsNullOrWhiteSpace(sourceLang) ? "auto" : sourceLang,
+            var payload = new Dictionary<string, object?>
+            {
+                ["text"] = text,
+                ["sourceLang"] = string.IsNullOrWhiteSpace(sourceLang) ? "auto" : sourceLang.Trim(),
+                ["targetLang"] = targetLang.Trim(),
+                ["model"] = string.IsNullOrWhiteSpace(model) ? Batch1ImageProcessor.DefaultCloudflareAiModel : model.Trim()
+            };
+            if (!string.IsNullOrWhiteSpace(customPrompt))
+            {
+                payload["prompt"] = customPrompt.Trim();
+            }
+
+            JToken? data = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/chat/translate/workers-ai", payload, ct).ConfigureAwait(false);
+            string translated = data?["translatedText"]?.Value<string>()?.Trim()
+                ?? data?["translation"]?.Value<string>()?.Trim()
+                ?? string.Empty;
+            WorkersAiDailyQuotaDto? quota = ParseWorkersAiQuota(data?["quota"] as JObject);
+            if (string.IsNullOrEmpty(translated))
+            {
+                return new CloudTranslationResult { Ok = false, ErrorMessage = "Workers AI 返回了空译文。", Quota = quota };
+            }
+            return new CloudTranslationResult { Ok = true, TranslatedText = translated, Quota = quota };
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch (CloudApiException apiEx)
+        {
+            bool exhausted = string.Equals(apiEx.ErrorCode, "WORKERS_AI_QUOTA_EXHAUSTED", StringComparison.OrdinalIgnoreCase);
+            WorkersAiDailyQuotaDto? serverQuota = ParseWorkersAiQuota(apiEx.ErrorBody?["quota"] as JObject);
+            if (exhausted && serverQuota != null)
+            {
+                serverQuota.Exhausted = true;
+            }
+            return new CloudTranslationResult
+            {
+                Ok = false,
+                ErrorMessage = apiEx.Message,
+                QuotaExhausted = exhausted,
+                Quota = serverQuota ?? (exhausted
+                    ? new WorkersAiDailyQuotaDto
+                    {
+                        DailyFreeNeurons = 10_000,
+                        UsedNeurons = 10_000,
+                        RemainingNeurons = 0,
+                        RemainingPercent = 0,
+                        Exhausted = true
+                    }
+                    : null)
+            };
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            return new CloudTranslationResult { Ok = false, ErrorMessage = TranslateNetworkException(ex) };
+        }
+    }
+
+    /// <summary>
+    /// 1:1 Web `advanced.js:translateText` supporting Cloudflare Workers AI, Google Translate, and OpenAI-compatible APIs.
+    /// </summary>
+    public async Task<CloudTranslationResult> TranslateTextUnifiedAsync(
+        DesktopConfig cfg,
+        CloudTranslationApiConfigDto apiCfg,
+        string text,
+        string targetLang,
+        string sourceLang = "auto",
+        string? promptOverride = null,
+        bool allowWhenDisabled = false,
+        bool isTestEndpoint = false,
+        CancellationToken ct = default)
+    {
+        string trimmed = (text ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return new CloudTranslationResult { Ok = false, ErrorMessage = "待翻译文本不能为空。" };
+        }
+        if (!apiCfg.TranslationApiEnabled && !allowWhenDisabled)
+        {
+            return new CloudTranslationResult { Ok = false, ErrorMessage = "翻译 API 未开启。" };
+        }
+
+        string provider = (apiCfg.TranslationApiType ?? "cloudflare").Trim().ToLowerInvariant();
+        if (provider == "cloudflare")
+        {
+            string model = string.IsNullOrWhiteSpace(apiCfg.TranslationCloudflareModel)
+                ? Batch1ImageProcessor.DefaultCloudflareAiModel
+                : apiCfg.TranslationCloudflareModel.Trim();
+            string prompt = !string.IsNullOrWhiteSpace(promptOverride)
+                ? promptOverride.Trim()
+                : (apiCfg.TranslationCloudflarePrompt ?? string.Empty).Trim();
+            return await TranslateTextViaWorkersAiDetailedAsync(cfg, trimmed, targetLang, sourceLang, model, prompt, ct).ConfigureAwait(false);
+        }
+
+        if (provider == "google")
+        {
+            string key = (apiCfg.TranslationGoogleApiKey ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(key))
+            {
+                return new CloudTranslationResult { Ok = false, ErrorMessage = "尚未配置 Google 翻译 API 密钥。" };
+            }
+            try
+            {
+                string url = $"https://translation.googleapis.com/language/translate/v2?key={Uri.EscapeDataString(key)}";
+                var opts = new JObject
+                {
+                    ["url"] = url,
+                    ["method"] = "POST",
+                    ["headers"] = new JObject
+                    {
+                        ["Content-Type"] = "application/json",
+                        ["Referer"] = "https://vrcx.app"
+                    },
+                    ["body"] = JsonConvert.SerializeObject(new
+                    {
+                        q = trimmed,
+                        target = targetLang.Trim(),
+                        format = "text"
+                    })
+                };
+                var (status, rawData, _) = await ExecuteViaCloudRelayAsync(cfg, opts, forceCloudDirect: true, ct).ConfigureAwait(false);
+                if (status != 200)
+                {
+                    return new CloudTranslationResult { Ok = false, ErrorMessage = $"Google 翻译请求失败（HTTP {status}）。" };
+                }
+                JObject? root = TryParseJsonNoDateMutation(rawData);
+                string translated = root?["data"]?["translations"]?[0]?["translatedText"]?.Value<string>()?.Trim() ?? string.Empty;
+                return string.IsNullOrEmpty(translated)
+                    ? new CloudTranslationResult { Ok = false, ErrorMessage = "Google 翻译返回了空结果。" }
+                    : new CloudTranslationResult { Ok = true, TranslatedText = translated };
+            }
+            catch (CloudUnauthorizedException) { throw; }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                return new CloudTranslationResult { Ok = false, ErrorMessage = $"Google 翻译失败：{TranslateNetworkException(ex)}" };
+            }
+        }
+
+        // OpenAI-compatible provider
+        string endpoint = string.IsNullOrWhiteSpace(apiCfg.TranslationApiEndpoint)
+            ? Batch1ImageProcessor.DefaultOpenAiEndpoint
+            : apiCfg.TranslationApiEndpoint.Trim();
+        string oaModel = (apiCfg.TranslationApiModel ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(endpoint) || string.IsNullOrEmpty(oaModel))
+        {
+            return new CloudTranslationResult { Ok = false, ErrorMessage = "请填写 OpenAI API 端点和模型名称。" };
+        }
+        if (!Batch1ImageProcessor.IsValidPublicHttpsUrl(endpoint))
+        {
+            return new CloudTranslationResult { Ok = false, ErrorMessage = "API 端点必须是公网 https:// 地址（禁止 http://、本地或私网地址）。" };
+        }
+
+        string sysPrompt = !string.IsNullOrWhiteSpace(promptOverride)
+            ? promptOverride.Trim()
+            : (!string.IsNullOrWhiteSpace(apiCfg.TranslationApiPrompt)
+                ? apiCfg.TranslationApiPrompt.Trim()
+                : $"You are a translation assistant. Translate the user message into {targetLang}. Only return the translated text.");
+
+        try
+        {
+            var headers = new JObject
+            {
+                ["Content-Type"] = "application/json",
+                ["Referer"] = "https://vrcx.app",
+                ["HTTP-Referer"] = "https://vrcx.app",
+                ["X-Title"] = "VRCX"
+            };
+            if (!string.IsNullOrWhiteSpace(apiCfg.TranslationApiKey))
+            {
+                headers["Authorization"] = "Bearer " + apiCfg.TranslationApiKey.Trim();
+            }
+
+            var opts = new JObject
+            {
+                ["url"] = endpoint,
+                ["method"] = "POST",
+                ["headers"] = headers,
+                ["body"] = JsonConvert.SerializeObject(new
+                {
+                    model = oaModel,
+                    messages = new[]
+                    {
+                        new { role = "system", content = sysPrompt },
+                        new { role = "user", content = trimmed }
+                    }
+                })
+            };
+            if (isTestEndpoint)
+            {
+                opts["translationTestEndpoint"] = true;
+            }
+            var (status, rawData, _) = await ExecuteViaCloudRelayAsync(cfg, opts, forceCloudDirect: true, ct).ConfigureAwait(false);
+            if (status != 200)
+            {
+                return new CloudTranslationResult { Ok = false, ErrorMessage = $"OpenAI 翻译请求失败（HTTP {status}）。" };
+            }
+            JObject? root = TryParseJsonNoDateMutation(rawData);
+            string translated = root?["choices"]?[0]?["message"]?["content"]?.Value<string>()?.Trim() ?? string.Empty;
+            return string.IsNullOrEmpty(translated)
+                ? new CloudTranslationResult { Ok = false, ErrorMessage = "OpenAI 返回了空译文。" }
+                : new CloudTranslationResult { Ok = true, TranslatedText = translated };
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            return new CloudTranslationResult { Ok = false, ErrorMessage = $"OpenAI 翻译失败：{TranslateNetworkException(ex)}" };
+        }
+    }
+
+    public async Task<(bool Ok, List<string> Models, string Error)> FetchOpenAiTranslationModelsAsync(
+        DesktopConfig cfg,
+        string endpoint,
+        string? apiKey,
+        CancellationToken ct = default)
+    {
+        string modelsUrl = Batch1ImageProcessor.ResolveOpenAiModelsUrl(endpoint);
+        if (string.IsNullOrEmpty(modelsUrl))
+        {
+            return (false, new List<string>(), "API 端点必须是公网 https:// 地址（禁止 http://、本地或私网地址）。");
+        }
+        try
+        {
+            var headers = new JObject();
+            if (!string.IsNullOrWhiteSpace(apiKey))
+            {
+                headers["Authorization"] = "Bearer " + apiKey.Trim();
+            }
+            var opts = new JObject
+            {
+                ["url"] = modelsUrl,
+                ["method"] = "GET",
+                ["headers"] = headers,
+                ["translationTestEndpoint"] = true
+            };
+            var (status, rawData, _) = await ExecuteViaCloudRelayAsync(cfg, opts, forceCloudDirect: true, ct).ConfigureAwait(false);
+            if (status != 200)
+            {
+                return (false, new List<string>(), $"获取模型列表失败（HTTP {status}）。");
+            }
+            JToken? parsed = null;
+            try { parsed = JToken.Parse(rawData); } catch { /* ignore */ }
+            JArray? arr = parsed is JObject obj ? obj["data"] as JArray : parsed as JArray;
+            if (arr == null)
+            {
+                return (false, new List<string>(), "接口返回格式异常，未能识别模型列表。");
+            }
+            var models = new List<string>();
+            foreach (JToken tok in arr)
+            {
+                if (tok is not JObject mo) continue;
+                string? id = mo["id"]?.Value<string>() ?? mo["name"]?.Value<string>();
+                if (!string.IsNullOrWhiteSpace(id)) models.Add(id.Trim());
+            }
+            models = models.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
+            return (true, models, string.Empty);
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            return (false, new List<string>(), $"获取模型列表失败：{TranslateNetworkException(ex)}");
+        }
+    }
+
+    public async Task<ChatMessagesPageResult> FetchChatMessagesPageAsync(
+        DesktopConfig cfg,
+        int limit = 20,
+        string? before = null,
+        string? beforeId = null,
+        bool heartbeat = true,
+        CancellationToken ct = default)
+    {
+        var query = new List<string> { $"limit={Math.Clamp(limit, 1, 200)}" };
+        if (!string.IsNullOrWhiteSpace(before))
+        {
+            query.Add("before=" + Uri.EscapeDataString(before.Trim()));
+            query.Add("heartbeat=0");
+            if (!string.IsNullOrWhiteSpace(beforeId))
+            {
+                query.Add("beforeId=" + Uri.EscapeDataString(beforeId.Trim()));
+            }
+        }
+        else if (!heartbeat)
+        {
+            query.Add("heartbeat=0");
+        }
+        string path = "/api/chat/messages?" + string.Join("&", query);
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, path, ct: ct).ConfigureAwait(false);
+
+        var result = new ChatMessagesPageResult
+        {
+            HasMore = data?["hasMore"]?.Value<bool>() ?? false,
+            NextBefore = data?["nextBefore"]?.Value<string>() ?? string.Empty,
+            NextBeforeId = data?["nextBeforeId"]?.Value<string>() ?? string.Empty,
+            ChatDbDedicated = data?["chatDbDedicated"]?.Value<bool>() ?? true,
+            Config = ParseChatTranslatorCloudConfig(data?["config"] as JObject),
+            WorkersAiQuota = ParseWorkersAiQuota(data?["workersAiQuota"] as JObject)
+        };
+        if (data?["messages"] is JArray msgArr)
+        {
+            foreach (JToken t in msgArr)
+            {
+                if (t is JObject mo)
+                {
+                    result.Messages.Add(ParseOscChatMessage(mo));
+                }
+            }
+        }
+        if (data?["devices"] is JArray devArr)
+        {
+            result.Devices = new List<ChatAgentDeviceItem>();
+            foreach (JToken t in devArr)
+            {
+                if (t is JObject dObj)
+                {
+                    result.Devices.Add(ParseChatAgentDevice(dObj));
+                }
+            }
+        }
+        return result;
+    }
+
+    public async Task<(ChatTranslatorCloudConfigDto? Config, bool ChatDbDedicated)> FetchChatTranslatorConfigAsync(
+        DesktopConfig cfg,
+        CancellationToken ct = default)
+    {
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/chat/config", ct: ct).ConfigureAwait(false);
+        return (
+            ParseChatTranslatorCloudConfig(data?["config"] as JObject),
+            data?["chatDbDedicated"]?.Value<bool>() ?? true
+        );
+    }
+
+    public async Task<(ChatTranslatorCloudConfigDto? Config, bool ChatDbDedicated)> SaveChatTranslatorConfigAsync(
+        DesktopConfig cfg,
+        ChatTranslatorCloudConfigDto payload,
+        CancellationToken ct = default)
+    {
+        var body = new
+        {
+            oscEnabled = payload.OscEnabled,
+            oscSendPort = Batch1ImageProcessor.NormalizeOscPort(payload.OscSendPort, Batch1ImageProcessor.DefaultOscSendPort),
+            oscListenEnabled = payload.OscListenEnabled,
+            oscListenPort = Batch1ImageProcessor.NormalizeOscPort(payload.OscListenPort, Batch1ImageProcessor.DefaultOscListenPort),
+            oscForwardToVrchat = payload.OscForwardToVrchat,
+            translateEnabled = payload.TranslateEnabled,
+            sourceLang = string.IsNullOrWhiteSpace(payload.SourceLang) ? "auto" : payload.SourceLang.Trim(),
+            targetLang = string.IsNullOrWhiteSpace(payload.TargetLang) ? "en" : payload.TargetLang.Trim(),
+            displayMode = Batch1ImageProcessor.NormalizeChatDisplayMode(payload.DisplayMode),
+            immediate = payload.Immediate,
+            playSfx = payload.PlaySfx,
+            syncTyping = payload.SyncTyping,
+            autoTranslateDesktop = payload.AutoTranslateDesktop,
+            targetDeviceId = (payload.TargetDeviceId ?? string.Empty).Trim()
+        };
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Put, "/api/chat/config", body, ct).ConfigureAwait(false);
+        return (
+            ParseChatTranslatorCloudConfig(data?["config"] as JObject),
+            data?["chatDbDedicated"]?.Value<bool>() ?? true
+        );
+    }
+
+    public async Task<CloudChatSendResult> SendCloudChatMessageAsync(
+        DesktopConfig cfg,
+        string sourceText,
+        string translatedText,
+        string sentText,
+        string sourceLang,
+        string targetLang,
+        string displayMode,
+        bool immediate,
+        bool playSfx,
+        int oscPort,
+        string? targetDeviceId,
+        bool sendToVrc = true,
+        CancellationToken ct = default)
+    {
+        var body = new Dictionary<string, object?>
+        {
+            ["sourceText"] = sourceText,
+            ["translatedText"] = translatedText,
+            ["sentText"] = sentText,
+            ["sourceLang"] = string.IsNullOrWhiteSpace(sourceLang) ? "auto" : sourceLang.Trim(),
+            ["targetLang"] = string.Equals(displayMode, "source_only", StringComparison.OrdinalIgnoreCase) ? string.Empty : (targetLang ?? string.Empty).Trim(),
+            ["displayMode"] = Batch1ImageProcessor.NormalizeChatDisplayMode(displayMode),
+            ["immediate"] = immediate,
+            ["playSfx"] = playSfx,
+            ["oscPort"] = Batch1ImageProcessor.NormalizeOscPort(oscPort, Batch1ImageProcessor.DefaultOscSendPort),
+            ["sendToVrc"] = sendToVrc
+        };
+        if (!string.IsNullOrWhiteSpace(targetDeviceId))
+        {
+            body["targetDeviceId"] = targetDeviceId.Trim();
+        }
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/chat/send", body, ct).ConfigureAwait(false);
+        OscChatMessageItem? msg = data?["message"] is JObject mo ? ParseOscChatMessage(mo) : null;
+        string delivery = data?["deliveryStatus"]?.Value<string>() ?? "skipped";
+        return new CloudChatSendResult
+        {
+            Ok = true,
+            Message = msg,
+            DeliveryStatus = delivery,
+            ErrorMessage = msg?.ErrorMessage ?? string.Empty
+        };
+    }
+
+    public async Task SendCloudChatTypingAsync(
+        DesktopConfig cfg,
+        bool typing,
+        int oscPort,
+        string? targetDeviceId,
+        CancellationToken ct = default)
+    {
+        var body = new Dictionary<string, object?>
+        {
+            ["typing"] = typing,
+            ["oscPort"] = Batch1ImageProcessor.NormalizeOscPort(oscPort, Batch1ImageProcessor.DefaultOscSendPort)
+        };
+        if (!string.IsNullOrWhiteSpace(targetDeviceId))
+        {
+            body["targetDeviceId"] = targetDeviceId.Trim();
+        }
+        await CloudRequestAsync(cfg, HttpMethod.Post, "/api/chat/typing", body, ct).ConfigureAwait(false);
+    }
+
+    public async Task<OscChatMessageItem?> PatchCloudChatMessageTranslationAsync(
+        DesktopConfig cfg,
+        string msgId,
+        string translatedText,
+        string targetLang,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(msgId)) return null;
+        string path = "/api/chat/messages/" + Uri.EscapeDataString(msgId.Trim());
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Patch, path, new
+        {
+            translatedText,
             targetLang
         }, ct).ConfigureAwait(false);
-        return data?["translatedText"]?.Value<string>()
-               ?? data?["translation"]?.Value<string>()
-               ?? text;
+        return data?["message"] is JObject mo ? ParseOscChatMessage(mo) : null;
+    }
+
+    public async Task<(bool Ok, string Error)> DeleteCloudChatMessageAsync(
+        DesktopConfig cfg,
+        string? msgId = null,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            string path = string.IsNullOrWhiteSpace(msgId)
+                ? "/api/chat/messages"
+                : "/api/chat/messages?id=" + Uri.EscapeDataString(msgId.Trim());
+            await CloudRequestAsync(cfg, HttpMethod.Delete, path, ct: ct).ConfigureAwait(false);
+            return (true, string.Empty);
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch (OperationCanceledException) { throw; }
+        catch (CloudApiException apiEx)
+        {
+            return (false, apiEx.Message);
+        }
+        catch (Exception ex)
+        {
+            return (false, TranslateNetworkException(ex));
+        }
+    }
+
+    public async Task<CloudTranslationApiConfigDto?> FetchCloudTranslationApiConfigAsync(
+        DesktopConfig cfg,
+        CancellationToken ct = default)
+    {
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/bootstrap?part=core", ct: ct).ConfigureAwait(false);
+        if (data?["configs"] is not JObject configs) return null;
+
+        static JToken? LookupConfigToken(JObject o, string rawKey)
+        {
+            string canonical = "config:" + rawKey.ToLowerInvariant();
+            if (o.TryGetValue(canonical, StringComparison.OrdinalIgnoreCase, out JToken? v1) && v1 != null && v1.Type != JTokenType.Null)
+                return v1;
+            if (o.TryGetValue(rawKey, StringComparison.OrdinalIgnoreCase, out JToken? v2) && v2 != null && v2.Type != JTokenType.Null)
+                return v2;
+            return null;
+        }
+
+        static string GetStr(JObject o, string key, string fallback = "")
+        {
+            JToken? tok = LookupConfigToken(o, key);
+            if (tok == null || tok.Type == JTokenType.Null) return fallback;
+            string s = tok.Value<string>() ?? string.Empty;
+            if (s == "undefined") return fallback;
+            // Web configRepository stores raw strings or JSON-encoded strings in vrcx_config
+            if (s.Length >= 2 && s.StartsWith('"') && s.EndsWith('"'))
+            {
+                try { return JsonConvert.DeserializeObject<string>(s) ?? s; } catch { /* keep raw */ }
+            }
+            return s;
+        }
+
+        static bool GetBool(JObject o, string key, bool fallback = false)
+        {
+            JToken? tok = LookupConfigToken(o, key);
+            if (tok == null || tok.Type == JTokenType.Null) return fallback;
+            if (tok.Type == JTokenType.Boolean) return tok.Value<bool>();
+            string s = (tok.Value<string>() ?? string.Empty).Trim().Trim('"');
+            if (bool.TryParse(s, out bool b)) return b;
+            if (s == "1") return true;
+            if (s == "0") return false;
+            return fallback;
+        }
+
+        string apiType = GetStr(configs, "VRCX_translationAPIType", "cloudflare");
+        if (string.IsNullOrWhiteSpace(apiType)) apiType = "cloudflare";
+        string apiKey = GetStr(configs, "VRCX_translationAPIKey");
+        string googleKey = GetStr(configs, "VRCX_translationGoogleApiKey");
+        if (string.IsNullOrEmpty(googleKey) && string.Equals(apiType, "google", StringComparison.OrdinalIgnoreCase))
+        {
+            googleKey = apiKey;
+        }
+        string legacyModel = GetStr(configs, "VRCX_translationAPIModel");
+        string cfModel = GetStr(configs, "VRCX_translationCloudflareModel");
+        if (string.IsNullOrWhiteSpace(cfModel))
+        {
+            cfModel = legacyModel.StartsWith('@') ? legacyModel : Batch1ImageProcessor.DefaultCloudflareAiModel;
+        }
+        string endpoint = GetStr(configs, "VRCX_translationAPIEndpoint");
+        if (string.IsNullOrWhiteSpace(endpoint)) endpoint = Batch1ImageProcessor.DefaultOpenAiEndpoint;
+        string bioLang = GetStr(configs, "VRCX_bioLanguage", "zh-CN");
+        if (string.IsNullOrWhiteSpace(bioLang)) bioLang = "zh-CN";
+
+        return new CloudTranslationApiConfigDto
+        {
+            BioLanguage = bioLang,
+            TranslationApiEnabled = GetBool(configs, "VRCX_translationAPI", fallback: true),
+            TranslationApiType = apiType.Trim().ToLowerInvariant(),
+            TranslationApiKey = apiKey,
+            TranslationGoogleApiKey = googleKey,
+            TranslationApiEndpoint = endpoint,
+            TranslationApiModel = string.IsNullOrWhiteSpace(legacyModel) ? "gpt-4o-mini" : legacyModel,
+            TranslationApiPrompt = GetStr(configs, "VRCX_translationAPIPrompt"),
+            TranslationCloudflareModel = cfModel,
+            TranslationCloudflarePrompt = GetStr(configs, "VRCX_translationCloudflarePrompt")
+        };
+    }
+
+    public async Task SaveCloudTranslationApiConfigAsync(
+        DesktopConfig cfg,
+        CloudTranslationApiConfigDto apiCfg,
+        CancellationToken ct = default)
+    {
+        // 1:1 Web `TranslationApiDialog.vue:361-403` + `src/services/config.js:transformKey` (`config:<lowercased>`):
+        // Strictly isolate per-provider keys so saving one engine NEVER overwrites/clears other engines' saved API keys!
+        string provider = string.IsNullOrWhiteSpace(apiCfg.TranslationApiType)
+            ? "cloudflare"
+            : apiCfg.TranslationApiType.Trim().ToLowerInvariant();
+        if (provider is not ("cloudflare" or "google" or "openai"))
+        {
+            provider = "cloudflare";
+        }
+
+        var patch = new Dictionary<string, object>
+        {
+            ["config:vrcx_biolanguage"] = string.IsNullOrWhiteSpace(apiCfg.BioLanguage) ? "zh-CN" : apiCfg.BioLanguage.Trim(),
+            ["config:vrcx_translationapitype"] = provider,
+            ["config:vrcx_translationapi"] = apiCfg.TranslationApiEnabled ? "true" : "false"
+        };
+
+        if (provider == "cloudflare")
+        {
+            patch["config:vrcx_translationcloudflaremodel"] = string.IsNullOrWhiteSpace(apiCfg.TranslationCloudflareModel)
+                ? Batch1ImageProcessor.DefaultCloudflareAiModel
+                : apiCfg.TranslationCloudflareModel.Trim();
+            patch["config:vrcx_translationcloudflareprompt"] = apiCfg.TranslationCloudflarePrompt ?? string.Empty;
+        }
+        else if (provider == "google")
+        {
+            patch["config:vrcx_translationgoogleapikey"] = apiCfg.TranslationGoogleApiKey ?? string.Empty;
+        }
+        else if (provider == "openai")
+        {
+            patch["config:vrcx_translationapiendpoint"] = string.IsNullOrWhiteSpace(apiCfg.TranslationApiEndpoint)
+                ? Batch1ImageProcessor.DefaultOpenAiEndpoint
+                : apiCfg.TranslationApiEndpoint.Trim();
+            patch["config:vrcx_translationapikey"] = apiCfg.TranslationApiKey ?? string.Empty;
+            patch["config:vrcx_translationapimodel"] = (apiCfg.TranslationApiModel ?? string.Empty).Trim();
+            patch["config:vrcx_translationapiprompt"] = apiCfg.TranslationApiPrompt ?? string.Empty;
+        }
+
+        await CloudRequestAsync(cfg, HttpMethod.Put, "/api/config/bundle", new
+        {
+            bundleKey = "vrcx_config",
+            patch
+        }, ct).ConfigureAwait(false);
+    }
+
+    private static OscChatMessageItem ParseOscChatMessage(JObject o) => new()
+    {
+        Id = o.Value<string>("id") ?? string.Empty,
+        DeviceId = o.Value<string>("deviceId") ?? o.Value<string>("device_id") ?? string.Empty,
+        Direction = o.Value<string>("direction") ?? "web_to_vrc",
+        SenderName = o.Value<string>("senderName") ?? string.Empty,
+        SourceText = o.Value<string>("sourceText") ?? o.Value<string>("source_text") ?? string.Empty,
+        TranslatedText = o.Value<string>("translatedText") ?? o.Value<string>("translated_text") ?? string.Empty,
+        SentText = o.Value<string>("sentText") ?? o.Value<string>("sent_text") ?? string.Empty,
+        SourceLang = o.Value<string>("sourceLang") ?? o.Value<string>("source_lang") ?? "auto",
+        TargetLang = o.Value<string>("targetLang") ?? o.Value<string>("target_lang") ?? string.Empty,
+        DisplayMode = Batch1ImageProcessor.NormalizeChatDisplayMode(o.Value<string>("displayMode") ?? o.Value<string>("display_mode")),
+        OscPort = Batch1ImageProcessor.NormalizeOscPort(o.Value<int?>("oscPort") ?? o.Value<int?>("osc_port") ?? 9000, 9000),
+        Immediate = o.Value<bool?>("immediate") ?? true,
+        PlaySfx = o.Value<bool?>("playSfx") ?? o.Value<bool?>("play_sfx") ?? true,
+        Status = o.Value<string>("status") ?? "synced",
+        CmdId = o.Value<string>("cmdId") ?? o.Value<string>("cmd_id") ?? string.Empty,
+        ErrorMessage = o.Value<string>("errorMessage") ?? o.Value<string>("error_message") ?? string.Empty,
+        CreatedAt = o.Value<string>("createdAt") ?? o.Value<string>("created_at") ?? string.Empty
+    };
+
+    private static ChatAgentDeviceItem ParseChatAgentDevice(JObject o)
+    {
+        JObject? osc = o["osc"] as JObject;
+        return new ChatAgentDeviceItem
+        {
+            DeviceId = o.Value<string>("deviceId") ?? o.Value<string>("device_id") ?? string.Empty,
+            DeviceName = o.Value<string>("deviceName") ?? o.Value<string>("device_name") ?? "Windows PC",
+            Online = o.Value<bool?>("online") ?? false,
+            RealtimeConnected = o.Value<bool?>("realtimeConnected") ?? false,
+            VrcRunning = o.Value<bool?>("vrcRunning") ?? false,
+            LastSeenAt = o.Value<string>("lastSeenAt") ?? o.Value<string>("last_seen_at") ?? string.Empty,
+            Osc = new ChatAgentOscState
+            {
+                Enabled = osc?.Value<bool?>("enabled") ?? true,
+                SendPort = Batch1ImageProcessor.NormalizeOscPort(osc?.Value<int?>("sendPort") ?? 9000, 9000),
+                ListenEnabled = osc?.Value<bool?>("listenEnabled") ?? false,
+                ListenPort = Batch1ImageProcessor.NormalizeOscPort(osc?.Value<int?>("listenPort") ?? 9002, 9002),
+                ForwardToVrchat = osc?.Value<bool?>("forwardToVrchat") ?? true,
+                ListenError = osc?.Value<string>("listenError") ?? string.Empty
+            }
+        };
+    }
+
+    private static ChatTranslatorCloudConfigDto? ParseChatTranslatorCloudConfig(JObject? o)
+    {
+        if (o == null) return null;
+        return new ChatTranslatorCloudConfigDto
+        {
+            OscEnabled = o.Value<bool?>("oscEnabled") ?? true,
+            OscSendPort = Batch1ImageProcessor.NormalizeOscPort(o.Value<int?>("oscSendPort") ?? 9000, 9000),
+            OscListenEnabled = o.Value<bool?>("oscListenEnabled") ?? false,
+            OscListenPort = Batch1ImageProcessor.NormalizeOscPort(o.Value<int?>("oscListenPort") ?? 9002, 9002),
+            OscForwardToVrchat = o.Value<bool?>("oscForwardToVrchat") ?? true,
+            TranslateEnabled = o.Value<bool?>("translateEnabled") ?? false,
+            SourceLang = o.Value<string>("sourceLang") ?? "auto",
+            TargetLang = o.Value<string>("targetLang") ?? "en",
+            DisplayMode = Batch1ImageProcessor.NormalizeChatDisplayMode(o.Value<string>("displayMode")),
+            Immediate = o.Value<bool?>("immediate") ?? true,
+            PlaySfx = o.Value<bool?>("playSfx") ?? true,
+            SyncTyping = o.Value<bool?>("syncTyping") ?? false,
+            AutoTranslateDesktop = o.Value<bool?>("autoTranslateDesktop") ?? false,
+            TargetDeviceId = o.Value<string>("targetDeviceId") ?? string.Empty
+        };
+    }
+
+    private static WorkersAiDailyQuotaDto? ParseWorkersAiQuota(JObject? o)
+    {
+        if (o == null) return null;
+        double dailyFree = Math.Max(1, o.Value<double?>("dailyFreeNeurons") ?? 10_000);
+        bool exhausted = o.Value<bool?>("exhausted") ?? false;
+        double used = exhausted ? dailyFree : Math.Max(0, o.Value<double?>("usedNeurons") ?? 0);
+        double remaining = exhausted ? 0 : Math.Max(0, o.Value<double?>("remainingNeurons") ?? (dailyFree - used));
+        double pct = exhausted ? 0 : Math.Clamp(o.Value<double?>("remainingPercent") ?? Math.Round(remaining / dailyFree * 1000.0) / 10.0, 0, 100);
+        return new WorkersAiDailyQuotaDto
+        {
+            UtcDate = o.Value<string>("utcDate") ?? string.Empty,
+            ResetAtUtc = o.Value<string>("resetAtUtc") ?? string.Empty,
+            AiBound = o.Value<bool?>("aiBound") ?? true,
+            DailyFreeNeurons = dailyFree,
+            UsedNeurons = Math.Round(used * 10.0) / 10.0,
+            RemainingNeurons = Math.Round(remaining * 10.0) / 10.0,
+            RemainingPercent = pct,
+            RequestsToday = Math.Max(0, o.Value<int?>("requestsToday") ?? 0),
+            CachedHitsToday = Math.Max(0, o.Value<int?>("cachedHitsToday") ?? 0),
+            Exhausted = exhausted
+        };
     }
 
     public async Task<(List<CloudDeviceItem> Devices, List<CloudDbQuotaItem> Quotas)> FetchCloudHubStatusAsync(DesktopConfig cfg, CancellationToken ct = default)

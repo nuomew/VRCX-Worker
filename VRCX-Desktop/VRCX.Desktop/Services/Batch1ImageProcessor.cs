@@ -2399,4 +2399,345 @@ public static partial class Batch1ImageProcessor
         }
         return iso.Trim();
     }
+
+    // =========================================================================
+    // 1:1 Web `chatTranslatorUtils.js` & `TranslationApiDialog.vue` Helpers
+    // =========================================================================
+
+    public const int VrcOscMaxChars = 144;
+    public const int VrcOscMaxLines = 9;
+    public const int DefaultOscSendPort = 9000;
+    public const int DefaultOscListenPort = 9002;
+    public const string DefaultCloudflareAiModel = "@cf/zai-org/glm-4.7-flash";
+    public const string DefaultOpenAiEndpoint = "https://api.openai.com/v1/chat/completions";
+
+    public sealed record ChatTranslatorLanguageOption(string Code, string Label, string EnglishName);
+
+    public sealed record CloudflareAiPresetOption(
+        string Id,
+        string LabelZh,
+        string QuotaDetailZh,
+        double NeuronsPerMsg,
+        bool IsPaid);
+
+    public sealed record OscChatboxSanitizeResult(string Text, int CharCount, int LineCount, bool Truncated);
+
+    public static readonly IReadOnlyList<ChatTranslatorLanguageOption> ChatTranslatorLanguages = new[]
+    {
+        new ChatTranslatorLanguageOption("zh-CN", "简体中文", "Simplified Chinese"),
+        new ChatTranslatorLanguageOption("zh-TW", "繁體中文", "Traditional Chinese"),
+        new ChatTranslatorLanguageOption("en", "English", "English"),
+        new ChatTranslatorLanguageOption("ja", "日本語", "Japanese"),
+        new ChatTranslatorLanguageOption("ko", "한국어", "Korean"),
+        new ChatTranslatorLanguageOption("ru", "Русский", "Russian"),
+        new ChatTranslatorLanguageOption("es", "Español", "Spanish"),
+        new ChatTranslatorLanguageOption("fr", "Français", "French"),
+        new ChatTranslatorLanguageOption("de", "Deutsch", "German"),
+        new ChatTranslatorLanguageOption("pt", "Português", "Portuguese"),
+        new ChatTranslatorLanguageOption("th", "ภาษาไทย", "Thai"),
+        new ChatTranslatorLanguageOption("vi", "Tiếng Việt", "Vietnamese"),
+        new ChatTranslatorLanguageOption("id", "Bahasa Indonesia", "Indonesian")
+    };
+
+    public static readonly IReadOnlyList<ChatTranslatorLanguageOption> BioLanguageOptions = new[]
+    {
+        new ChatTranslatorLanguageOption("zh-CN", "简体中文", "Simplified Chinese"),
+        new ChatTranslatorLanguageOption("zh-TW", "繁體中文", "Traditional Chinese"),
+        new ChatTranslatorLanguageOption("en", "English", "English"),
+        new ChatTranslatorLanguageOption("ja", "日本語", "Japanese"),
+        new ChatTranslatorLanguageOption("ko", "한국어", "Korean"),
+        new ChatTranslatorLanguageOption("ru", "Русский", "Russian"),
+        new ChatTranslatorLanguageOption("es", "Español", "Spanish"),
+        new ChatTranslatorLanguageOption("fr", "Français", "French"),
+        new ChatTranslatorLanguageOption("de", "Deutsch", "German"),
+        new ChatTranslatorLanguageOption("pt", "Português", "Portuguese"),
+        new ChatTranslatorLanguageOption("th", "ภาษาไทย", "Thai"),
+        new ChatTranslatorLanguageOption("vi", "Tiếng Việt", "Vietnamese"),
+        new ChatTranslatorLanguageOption("id", "Bahasa Indonesia", "Indonesian"),
+        new ChatTranslatorLanguageOption("it", "Italiano", "Italian"),
+        new ChatTranslatorLanguageOption("pl", "Polski", "Polish"),
+        new ChatTranslatorLanguageOption("nl", "Nederlands", "Dutch"),
+        new ChatTranslatorLanguageOption("cs", "Čeština", "Czech"),
+        new ChatTranslatorLanguageOption("hu", "Magyar", "Hungarian")
+    };
+
+    public static readonly IReadOnlyList<CloudflareAiPresetOption> CloudflareAiTranslationPresets = new[]
+    {
+        new CloudflareAiPresetOption(
+            "@cf/zai-org/glm-4.7-flash",
+            "GLM-4.7-Flash（免费推荐 · ~63万 tok / 约 6,000 句/天）",
+            "免费 10,000 Neurons/天：约 63 万 tok → 约 6,000 句/天（输入 5.5k / 输出 36.4k Neurons 每百万 tok）",
+            1.66,
+            false),
+        new CloudflareAiPresetOption(
+            "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
+            "Llama 3.1 8B FP8 Fast（免费 · ~69万 tok / 约 6,600 句/天）",
+            "免费 10,000 Neurons/天：约 69 万 tok → 约 6,600 句/天（输入 4.1k / 输出 34.9k Neurons 每百万 tok）",
+            1.51,
+            false),
+        new CloudflareAiPresetOption(
+            "@cf/meta/llama-3.2-3b-instruct",
+            "Llama 3.2 3B（免费极速 · ~75万 tok / 约 7,200 句/天）",
+            "免费 10,000 Neurons/天：约 75 万 tok → 约 7,200 句/天（输入 4.6k / 输出 30.5k Neurons 每百万 tok）",
+            1.39,
+            false),
+        new CloudflareAiPresetOption(
+            "@cf/meta/m2m100-1.2b",
+            "Meta M2M100 1.2B（免费直译 · ~32万 tok / 约 5,300 句/天）",
+            "免费 10,000 Neurons/天：约 32 万 tok → 约 5,300 句/天（无需提示词，输入/输出各 31.1k Neurons 每百万 tok）",
+            1.86,
+            false),
+        new CloudflareAiPresetOption(
+            "@cf/zai-org/glm-5.3-flash",
+            "GLM-5.3-Flash（需付费 · ~41万 tok / 约 3,900 句）",
+            "需 Workers Paid / 预充额度（$0.15 输入 / $0.50 输出每百万 tok）：每 10k Neurons 约 41 万 tok → 约 3,900 句；每 $1 约 375 万 tok → 约 35,700 句",
+            2.55,
+            true),
+        new CloudflareAiPresetOption(
+            "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+            "DeepSeek-V4.1-Flash-1017（需付费 · ~18万 tok / 约 1,700 句）",
+            "需 Workers Paid / 预充额度（$0.30 输入 / $1.20 输出每百万 tok，已关思考）：每 10k Neurons 约 18 万 tok → 约 1,700 句；每 $1 约 167 万 tok → 约 15,800 句",
+            5.73,
+            true)
+    };
+
+    public static string GetChatLanguageLabel(string? code, string autoLabel = "自动检测")
+    {
+        if (string.IsNullOrWhiteSpace(code) || string.Equals(code.Trim(), "auto", StringComparison.OrdinalIgnoreCase))
+            return autoLabel;
+        string c = code.Trim();
+        foreach (var lang in ChatTranslatorLanguages)
+        {
+            if (string.Equals(lang.Code, c, StringComparison.OrdinalIgnoreCase)) return lang.Label;
+        }
+        return c;
+    }
+
+    public static string GetChatLanguageEnglishName(string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code) || string.Equals(code.Trim(), "auto", StringComparison.OrdinalIgnoreCase))
+            return "the detected source language";
+        string c = code.Trim();
+        foreach (var lang in ChatTranslatorLanguages)
+        {
+            if (string.Equals(lang.Code, c, StringComparison.OrdinalIgnoreCase)) return lang.EnglishName;
+        }
+        return c;
+    }
+
+    public static string NormalizeChatDisplayMode(string? mode)
+    {
+        return (mode ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "translated_only" => "translated_only",
+            "translated_and_source" or "both" => "translated_and_source",
+            "source_and_translated" or "source_first" => "source_and_translated",
+            "source_only" => "source_only",
+            _ => "translated_and_source"
+        };
+    }
+
+    public static int NormalizeOscPort(int raw, int fallback = DefaultOscSendPort) =>
+        raw is >= 1024 and <= 65535 ? raw : fallback;
+
+    public static int ParseOscPortString(string? raw, int fallback = DefaultOscSendPort)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return fallback;
+        return int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) &&
+               parsed is >= 1024 and <= 65535
+            ? parsed
+            : fallback;
+    }
+
+    public static bool HasOscPortConflict(bool listenEnabled, bool forwardToVrchat, int listenPort, int sendPort) =>
+        listenEnabled &&
+        forwardToVrchat &&
+        NormalizeOscPort(listenPort, DefaultOscListenPort) == NormalizeOscPort(sendPort, DefaultOscSendPort);
+
+    /// <summary>
+    /// 1:1 Web `sanitizeOscChatboxText`: strips unsafe control chars (preserving newlines),
+    /// clamps to 9 lines and 144 Unicode scalar values (runes).
+    /// </summary>
+    public static OscChatboxSanitizeResult SanitizeOscChatboxText(string? raw)
+    {
+        if (string.IsNullOrEmpty(raw))
+        {
+            return new OscChatboxSanitizeResult(string.Empty, 0, 0, false);
+        }
+        var sb = new StringBuilder(raw.Length);
+        for (int i = 0; i < raw.Length; i++)
+        {
+            char ch = raw[i];
+            if (ch == '\r')
+            {
+                if (i + 1 < raw.Length && raw[i + 1] == '\n') i++;
+                sb.Append('\n');
+                continue;
+            }
+            if ((ch >= '\x00' && ch <= '\x08') || ch == '\x0B' || ch == '\x0C' || (ch >= '\x0E' && ch <= '\x1F') || ch == '\x7F')
+            {
+                continue;
+            }
+            sb.Append(ch);
+        }
+        string cleaned = sb.ToString().Trim();
+        if (string.IsNullOrEmpty(cleaned))
+        {
+            return new OscChatboxSanitizeResult(string.Empty, 0, 0, false);
+        }
+
+        string[] rawLines = cleaned.Split('\n');
+        bool truncated = rawLines.Length > VrcOscMaxLines;
+        string bounded = truncated ? string.Join('\n', rawLines.Take(VrcOscMaxLines)) : cleaned;
+
+        var runes = bounded.EnumerateRunes().ToList();
+        if (runes.Count > VrcOscMaxChars)
+        {
+            truncated = true;
+            var runeSb = new StringBuilder(VrcOscMaxChars * 2);
+            for (int i = 0; i < VrcOscMaxChars; i++)
+            {
+                runeSb.Append(runes[i].ToString());
+            }
+            bounded = runeSb.ToString().Trim();
+        }
+
+        int finalChars = bounded.EnumerateRunes().Count();
+        int finalLines = string.IsNullOrEmpty(bounded) ? 0 : bounded.Split('\n').Length;
+        return new OscChatboxSanitizeResult(bounded, finalChars, finalLines, truncated);
+    }
+
+    /// <summary>
+    /// 1:1 Web `composeOscChatboxPayload`: formats outgoing `/chatbox/input` text per selected displayMode.
+    /// </summary>
+    public static OscChatboxSanitizeResult ComposeOscChatboxPayload(string? sourceText, string? translatedText, string? displayMode)
+    {
+        string src = (sourceText ?? string.Empty).Trim();
+        string dst = (translatedText ?? string.Empty).Trim();
+        string norm = NormalizeChatDisplayMode(displayMode);
+        string combined = norm switch
+        {
+            "source_only" => src,
+            "translated_and_source" => !string.IsNullOrEmpty(dst) && !string.IsNullOrEmpty(src) && !string.Equals(dst, src, StringComparison.Ordinal)
+                ? $"{dst}\n({src})"
+                : (!string.IsNullOrEmpty(dst) ? dst : src),
+            "source_and_translated" => !string.IsNullOrEmpty(dst) && !string.IsNullOrEmpty(src) && !string.Equals(dst, src, StringComparison.Ordinal)
+                ? $"{src}\n({dst})"
+                : (!string.IsNullOrEmpty(dst) ? dst : src),
+            _ => !string.IsNullOrEmpty(dst) ? dst : src
+        };
+        return SanitizeOscChatboxText(combined);
+    }
+
+    public static string BuildChatTranslationPrompt(string? sourceLang, string? targetLang, string? customPrompt = null)
+    {
+        if (!string.IsNullOrWhiteSpace(customPrompt))
+        {
+            return customPrompt.Trim();
+        }
+        string targetName = GetChatLanguageEnglishName(targetLang);
+        string fromClause = !string.IsNullOrWhiteSpace(sourceLang) &&
+                            !string.Equals(sourceLang.Trim(), "auto", StringComparison.OrdinalIgnoreCase)
+            ? $"from {GetChatLanguageEnglishName(sourceLang)} "
+            : string.Empty;
+        return $"You are a concise VRChat chatbox translator. Translate the user message {fromClause}into natural {targetName}. Keep it brief (under 144 characters when possible), preserve tone/emoji, and return only the translated text with no quotes or explanation.";
+    }
+
+    /// <summary>
+    /// Validates that a user-supplied translation endpoint is a public `https://` URL
+    /// (blocking plaintext `http://`, userinfo, localhost, `.local`/`.internal`, and private/loopback/link-local IPs),
+    /// matching Cloud Worker `vrcProxy.ts:isConfiguredPublicTranslationUrl` SSRF boundary.
+    /// </summary>
+    public static bool IsValidPublicHttpsUrl(string? rawUrl)
+    {
+        string raw = (rawUrl ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(raw)) return false;
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out Uri? uri)) return false;
+        if (!uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.IsNullOrEmpty(uri.UserInfo)) return false;
+        string host = (uri.DnsSafeHost ?? string.Empty).Trim().TrimEnd('.').ToLowerInvariant();
+        if (string.IsNullOrEmpty(host)) return false;
+        if (host == "localhost" || host.EndsWith(".localhost", StringComparison.Ordinal) ||
+            host.EndsWith(".local", StringComparison.Ordinal) || host.EndsWith(".internal", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        if (System.Net.IPAddress.TryParse(host, out System.Net.IPAddress? ip))
+        {
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            if (System.Net.IPAddress.IsLoopback(ip)) return false;
+            byte[] b = ip.GetAddressBytes();
+            if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && b.Length == 4)
+            {
+                if (b[0] == 0 || b[0] == 10 || b[0] == 127) return false;
+                if (b[0] == 169 && b[1] == 254) return false; // Link-local / cloud metadata
+                if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return false; // RFC1918
+                if (b[0] == 192 && b[1] == 168) return false; // RFC1918
+                if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return false; // CGNAT
+                if (b[0] >= 224) return false; // Multicast / reserved
+            }
+            else if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && b.Length == 16)
+            {
+                if (ip.Equals(System.Net.IPAddress.IPv6Any) || ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast)
+                    return false;
+                if ((b[0] & 0xFE) == 0xFC) return false; // ULA fc00::/7
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// 1:1 Web `advanced.js:fetchAvailableModels` URL resolver turning `/chat/completions` into `/models`.
+    /// Rejects non-HTTPS or private/loopback endpoints by returning an empty string.
+    /// </summary>
+    public static string ResolveOpenAiModelsUrl(string? baseEndpoint)
+    {
+        if (!IsValidPublicHttpsUrl(baseEndpoint)) return string.Empty;
+        Uri uri = new(baseEndpoint!.Trim());
+        string basePath = uri.AbsolutePath.TrimEnd('/');
+        string nextPath = basePath.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)
+            ? basePath[..^"/chat/completions".Length] + "/models"
+            : basePath.EndsWith("/models", StringComparison.OrdinalIgnoreCase)
+                ? basePath
+                : basePath + "/models";
+        var ub = new UriBuilder(uri)
+        {
+            Path = nextPath,
+            Query = string.Empty,
+            Fragment = string.Empty
+        };
+        if (ub.Port == 443) ub.Port = -1;
+        return ub.Uri.ToString();
+    }
+
+    public static double ResolveCloudflareNeuronsPerMsg(string? modelId)
+    {
+        string m = (modelId ?? string.Empty).Trim();
+        foreach (var preset in CloudflareAiTranslationPresets)
+        {
+            if (string.Equals(preset.Id, m, StringComparison.OrdinalIgnoreCase))
+                return preset.NeuronsPerMsg;
+        }
+        return 1.66;
+    }
+
+    public static string FormatWorkersAiNeurons(double value)
+    {
+        double v = double.IsFinite(value) && value > 0 ? value : 0;
+        if (Math.Abs(v - Math.Round(v)) < 0.05)
+        {
+            return ((long)Math.Round(v)).ToString("N0", CultureInfo.InvariantCulture);
+        }
+        return v.ToString("N1", CultureInfo.InvariantCulture);
+    }
+
+    public static string FormatChatDateTimeShort(string? iso)
+    {
+        if (string.IsNullOrWhiteSpace(iso)) return string.Empty;
+        if (DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset dto))
+        {
+            return dto.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        }
+        return iso.Trim();
+    }
 }

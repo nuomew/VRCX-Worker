@@ -168,6 +168,11 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(IsToolsExportCenterTab));
         OnPropertyChanged(nameof(ShowToolsBackBar));
         OnPropertyChanged(nameof(ActiveToolsSubHeader));
+        UpdateChatPollTimerState();
+        if (!IsToolsOscChatTab)
+        {
+            NotifyChatTypingStopped();
+        }
     }
 
     private void HydrateToolsConfig(DesktopConfig cfg)
@@ -187,6 +192,7 @@ public sealed partial class MainViewModel
         if (key == "osc_chat" || key == "chat-translator")
         {
             ActiveToolsTab = "osc_chat";
+            await EnsureChatTranslatorLoadedAsync();
             return;
         }
         if (key.StartsWith("export:", StringComparison.Ordinal))

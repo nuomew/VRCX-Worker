@@ -1,0 +1,137 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        x:Class="VRCX.Desktop.Views.Dialogs.TranslationApiDialog"
+        Width="560"
+        Height="632"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="翻译 API"
+        ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="-1">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="0" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar DockPanel.Dock="Top"
+                           TitleText="翻译 API"
+                           SubtitleText="配置聊天翻译与个人简介翻译使用的云端引擎、模型与提示词" />
+
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0"
+              Background="{DynamicResource SurfaceBgBrush}">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+            <Button x:Name="TutorialBtn" Classes="pill-btn" Padding="12,6" Content="查看教程（英语）"
+                    IsVisible="False" Click="OnOpenTutorialClick" />
+            <Button x:Name="TestBtn" Classes="pill-btn" Padding="12,6" Content="测试"
+                    Click="OnTestClick" />
+          </StackPanel>
+          <Button Grid.Column="2" Classes="pill-btn" Margin="0,0,8,0" Padding="14,6" Content="取消" Click="OnCancelClick" />
+          <Button x:Name="SaveBtn" Grid.Column="3" Classes="primary-btn" Padding="18,6" Content="保存" Click="OnSaveClick" />
+        </Grid>
+      </Border>
+
+      <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="18,14" Spacing="12">
+          <!-- Bio Translation Target Language (16 Web Options) -->
+          <StackPanel Spacing="5">
+            <TextBlock Text="个人简介翻译目标语言" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" />
+            <ComboBox x:Name="BioLangComboBox" HorizontalAlignment="Stretch" MinHeight="34" />
+          </StackPanel>
+
+          <!-- Translation Provider Selector -->
+          <StackPanel Spacing="5">
+            <TextBlock Text="提供商" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" />
+            <ComboBox x:Name="ProviderComboBox" HorizontalAlignment="Stretch" MinHeight="34" SelectionChanged="OnProviderChanged">
+              <ComboBoxItem Tag="cloudflare" Content="Cloudflare Workers AI（内置免密钥）" />
+              <ComboBoxItem Tag="google" Content="Google 翻译" />
+              <ComboBoxItem Tag="openai" Content="OpenAI" />
+            </ComboBox>
+          </StackPanel>
+
+          <!-- Provider 1: Cloudflare Workers AI (Built-in Keyless) -->
+          <StackPanel x:Name="CloudflarePanel" Spacing="10">
+            <Border CornerRadius="8" Padding="11,9" Background="#160EA5E9" BorderBrush="#480EA5E9" BorderThickness="1">
+              <TextBlock Text="已内置连接当前 Cloudflare Workers AI 绑定，无需任何 API 密钥或外部代理；所有翻译均在云端直接执行并共享每日 10,000 Neurons 免费额度。"
+                         FontSize="11.5" TextWrapping="Wrap" LineHeight="17" />
+            </Border>
+
+            <StackPanel Spacing="5">
+              <TextBlock Text="预设模型" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" />
+              <ComboBox x:Name="CfPresetComboBox" HorizontalAlignment="Stretch" MinHeight="34" SelectionChanged="OnCfPresetChanged" />
+            </StackPanel>
+
+            <StackPanel Spacing="5">
+              <TextBlock Text="Workers AI 模型 ID" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" />
+              <TextBox x:Name="CfModelIdBox" FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12"
+                       VerticalContentAlignment="Center" Watermark="@cf/zai-org/glm-4.7-flash" TextChanged="OnCfModelIdTextChanged" />
+            </StackPanel>
+
+            <Border x:Name="CfQuotaHintBorder" CornerRadius="8" Padding="11,9" BorderThickness="1">
+              <TextBlock x:Name="CfQuotaHintText" FontSize="11.5" TextWrapping="Wrap" LineHeight="17" />
+            </Border>
+
+            <StackPanel Spacing="5">
+              <TextBlock Text="提示词（可选）" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" />
+              <TextBox x:Name="CfPromptBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="68" MaxHeight="120"
+                       Watermark="留空使用默认翻译提示词" />
+            </StackPanel>
+          </StackPanel>
+
+          <!-- Provider 2: Google Translate -->
+          <StackPanel x:Name="GooglePanel" Spacing="10" IsVisible="False">
+            <StackPanel Spacing="5">
+              <TextBlock Text="API 密钥" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBox x:Name="GoogleApiKeyBox" PasswordChar="*" Watermark="Google Cloud Translation API Key" Margin="0,0,6,0" />
+                <Button Grid.Column="1" Classes="pill-btn" Width="56" MinHeight="34" Padding="0"
+                        Content="显示" Click="OnToggleGoogleKeyRevealClick" />
+              </Grid>
+            </StackPanel>
+          </StackPanel>
+
+          <!-- Provider 3: OpenAI Compatible -->
+          <StackPanel x:Name="OpenAiPanel" Spacing="10" IsVisible="False">
+            <StackPanel Spacing="5">
+              <TextBlock Text="API 端点" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" />
+              <TextBox x:Name="OpenAiEndpointBox" FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12"
+                       Watermark="https://api.openai.com/v1/chat/completions" />
+            </StackPanel>
+
+            <StackPanel Spacing="5">
+              <TextBlock Text="API 密钥（可选）" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBox x:Name="OpenAiApiKeyBox" PasswordChar="*" Watermark="sk-..." Margin="0,0,6,0" />
+                <Button Grid.Column="1" Classes="pill-btn" Width="56" MinHeight="34" Padding="0"
+                        Content="显示" Click="OnToggleOpenAiKeyRevealClick" />
+              </Grid>
+            </StackPanel>
+
+            <StackPanel Spacing="5">
+              <TextBlock Text="模型" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBox x:Name="OpenAiModelBox" FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12"
+                         Watermark="gpt-4o-mini" Margin="0,0,6,0" />
+                <Button x:Name="FetchModelsBtn" Grid.Column="1" Classes="pill-btn" MinHeight="34" Padding="10,5"
+                        Content="获取大语言模型列表" Click="OnFetchOpenAiModelsClick" />
+              </Grid>
+              <ComboBox x:Name="FetchedOpenAiModelsBox" IsVisible="False" HorizontalAlignment="Stretch" MinHeight="32"
+                        Margin="0,4,0,0" SelectionChanged="OnFetchedOpenAiModelSelected" />
+            </StackPanel>
+
+            <StackPanel Spacing="5">
+              <TextBlock Text="提示词（可选）" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" />
+              <TextBox x:Name="OpenAiPromptBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="68" MaxHeight="120"
+                       Watermark="留空使用默认翻译提示词" />
+            </StackPanel>
+          </StackPanel>
+
+          <!-- Inline Action Feedback Banner -->
+          <Border x:Name="FeedbackBanner" IsVisible="False" CornerRadius="8" Padding="11,8" BorderThickness="1">
+            <TextBlock x:Name="FeedbackText" FontSize="12" TextWrapping="Wrap" LineHeight="17" />
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</Window>

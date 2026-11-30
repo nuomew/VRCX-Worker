@@ -40,6 +40,12 @@ public sealed partial class MainViewModel
     [NotifyPropertyChangedFor(nameof(IsEditorialHelpSubmenuOpen))]
     private bool _isCloudAuthenticated;
 
+    partial void OnIsCloudAuthenticatedChanged(bool value)
+    {
+        NotifyChatTranslationApiDerivedProperties();
+        UpdateChatPollTimerState();
+    }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCloudGateView))]
     [NotifyPropertyChangedFor(nameof(IsVrcLoginView))]
@@ -644,6 +650,7 @@ public sealed partial class MainViewModel
         CurrentInstanceJoinedAtUtcMs = 0;
         ResetCurrentInstanceWorldMetadata();
         ResetPlayerListSessionCache();
+        ResetChatTranslatorSession();
         try { _cloud.RssCache.Clear(); } catch { /* ignore */ }
         _cloud.ResetVrchatRoutingState();
         OnPropertyChanged(nameof(OnlineFriendsCount));

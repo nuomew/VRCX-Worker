@@ -2507,57 +2507,7 @@ public sealed partial class MainViewModel
         catch (Exception ex) { HandleCloudOrGeneralError(ex); }
     }
 
-    // --- 14. OSC Chat Translator (1:1 Web ChatTranslator.vue 13 Languages + Preview + Resend + Delete) ---
-    [ObservableProperty] private string _oscSourceLang = "auto";
-    [ObservableProperty] private string _oscPreviewText = string.Empty;
-    public string OscStatusBadgeText => VrcRunning ? "VRChat 运行中" : "OSC 就绪";
-    public string OscCounterText => $"{(OscInputText ?? string.Empty).Length} / 144 字符";
-
-    [RelayCommand]
-    public void SwapOscLanguages()
-    {
-        if (string.Equals(OscSourceLang, "auto", StringComparison.OrdinalIgnoreCase))
-        {
-            OscSourceLang = OscTargetLang;
-            OscTargetLang = "zh-CN";
-        }
-        else
-        {
-            (OscSourceLang, OscTargetLang) = (OscTargetLang, OscSourceLang);
-        }
-    }
-
-    [RelayCommand]
-    public async Task PreviewOscTranslationAsync()
-    {
-        string text = (OscInputText ?? string.Empty).Trim();
-        if (string.IsNullOrEmpty(text)) return;
-        if (string.Equals(OscTranslationProvider, "none", StringComparison.OrdinalIgnoreCase))
-        {
-            OscPreviewText = text;
-            return;
-        }
-        try
-        {
-            OscPreviewText = await _cloud.TranslateTextViaWorkersAiAsync(_config, text, OscTargetLang, OscSourceLang, _lifeCts.Token);
-        }
-        catch (OperationCanceledException) { /* ignore */ }
-        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
-    }
-
-    [RelayCommand]
-    public async Task ResendOscMessageAsync(OscChatMessageItem? msg)
-    {
-        if (msg == null) return;
-        OscInputText = msg.SourceText;
-        await SendOscChatAsync();
-    }
-
-    [RelayCommand]
-    public void DeleteOscMessage(OscChatMessageItem? msg)
-    {
-        if (msg != null) OscMessages.Remove(msg);
-    }
+    // --- 14. OSC Chat Translator implemented in MainViewModel.ChatTranslator.cs ---
 
     // --- 15. Settings (1:1 Web Settings.vue Official 8 Tabs) ---
     [ObservableProperty] private string _activeSettingsTab = "system";
@@ -2926,7 +2876,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HasSearchResults));
         OnPropertyChanged(nameof(CurrentInstancePlayerCount));
         OnPropertyChanged(nameof(CurrentInstanceFriendCount));
-        OnPropertyChanged(nameof(OscStatusBadgeText));
+        NotifyChatDeviceDerivedProperties();
         OnPropertyChanged(nameof(OscCounterText));
     }
 
@@ -4178,14 +4128,6 @@ public sealed partial class MainViewModel
             InspectedScreenshotBitmap = null;
             InspectedScreenshotMetaJson = $"读取失败：{ex.Message}";
         }
-    }
-
-    [RelayCommand]
-    public void ClearOscHistory()
-    {
-        OscMessages.Clear();
-        OscPreviewText = string.Empty;
-        GlobalStatusMessage = "已清空聊天记录";
     }
 
     [RelayCommand]

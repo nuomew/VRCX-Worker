@@ -167,8 +167,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _notifyFriendOnline = true;
     [ObservableProperty] private bool _notifyFriendRequests = true;
     [ObservableProperty] private bool _notifySoundEnabled = true;
-    [ObservableProperty] private string _oscDisplayFormat = "both";
-    [ObservableProperty] private bool _oscPlaySfx = true;
     [ObservableProperty] private string _oscTranslationProvider = "workers-ai";
     [ObservableProperty] private bool _use24HourClock = true;
     [ObservableProperty] private bool _discordHidePrivateWorld;
@@ -266,7 +264,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // --- Hardware & Live Telemetry (Bottom StatusBar) ---
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(GameRunningStatusText))]
-    [NotifyPropertyChangedFor(nameof(OscStatusBadgeText))]
+    [NotifyPropertyChangedFor(nameof(ShowChatVrcRunningBadge))]
     private bool _vrcRunning;
     public string GameRunningStatusText => VrcRunning ? "游玩中" : "待机中";
     [ObservableProperty] private bool _steamVrRunning;
@@ -530,14 +528,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _hotWorldsDays = 30;
 
     public ObservableCollection<CloudScreenshotItem> CloudScreenshots { get; } = new();
-
-    public ObservableCollection<OscChatMessageItem> OscMessages { get; } = new();
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(OscCounterText))]
-    private string _oscInputText = string.Empty;
-    [ObservableProperty] private string _oscTargetLang = "en";
-    [ObservableProperty] private bool _oscAutoTranslate = true;
-    [ObservableProperty] private int _oscSendPort = 9000;
 
     public ObservableCollection<CloudDeviceItem> CloudDevices { get; } = new();
     public ObservableCollection<CloudDbQuotaItem> CloudDbQuotas { get; } = new();
@@ -861,6 +851,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     partial void OnActiveNavKeyChanged(string value)
     {
         SyncNavActiveStates();
+        UpdateChatPollTimerState();
+        if (!string.Equals(value, "gallery_tools", StringComparison.OrdinalIgnoreCase))
+        {
+            NotifyChatTypingStopped();
+        }
     }
 
     partial void OnIsSidebarCollapsedChanged(bool value)
@@ -889,14 +884,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     partial void OnNotifyFriendOnlineChanged(bool value) { if (!_isHydratingConfig) SaveUiPreferencesQuietly(); }
     partial void OnNotifyFriendRequestsChanged(bool value) { if (!_isHydratingConfig) SaveUiPreferencesQuietly(); }
     partial void OnNotifySoundEnabledChanged(bool value) { if (!_isHydratingConfig) SaveUiPreferencesQuietly(); }
-    partial void OnOscDisplayFormatChanged(string value) { if (!_isHydratingConfig) SaveUiPreferencesQuietly(); }
-    partial void OnOscPlaySfxChanged(bool value) { if (!_isHydratingConfig) SaveUiPreferencesQuietly(); }
+    partial void OnOscDisplayFormatChanged(string value) => PersistChatCloudConfigIfUserEdit();
+    partial void OnOscPlaySfxChanged(bool value) => PersistChatCloudConfigIfUserEdit();
     partial void OnOscTranslationProviderChanged(string value) { if (!_isHydratingConfig) SaveUiPreferencesQuietly(); }
     partial void OnOscSendPortChanged(int value)
     {
         int clamped = Math.Clamp(value, 1024, 65535);
         if (clamped != value) { OscSendPort = clamped; return; }
-        if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+        PersistChatCloudConfigIfUserEdit();
     }
     partial void OnUse24HourClockChanged(bool value)
     {
@@ -1053,10 +1048,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             NotifyFriendOnline = cfg.NotifyFriendOnline;
             NotifyFriendRequests = cfg.NotifyFriendRequests;
             NotifySoundEnabled = cfg.NotifySoundEnabled;
-            OscDisplayFormat = string.IsNullOrWhiteSpace(cfg.OscDisplayFormat) ? "both" : cfg.OscDisplayFormat;
+            OscDisplayFormat = Services.Batch1ImageProcessor.NormalizeChatDisplayMode(cfg.OscDisplayFormat);
             OscPlaySfx = cfg.OscPlaySfx;
             OscTranslationProvider = string.Equals(cfg.OscTranslationProvider, "none", StringComparison.OrdinalIgnoreCase) ? "none" : "workers-ai";
             OscSendPort = Math.Clamp(cfg.OscSendPort <= 0 ? 9000 : cfg.OscSendPort, 1024, 65535);
+            EnsureDefaultChatDeviceOption();
             Use24HourClock = cfg.Use24HourClock;
             DiscordHidePrivateWorld = cfg.DiscordHidePrivateWorld;
             FeedPageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(cfg.FeedTablePageSize);
@@ -1077,6 +1073,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             NotifyShellProperties();
             NotifyThemeSelectionProperties();
             NotifyColorSelectionProperties();
+            NotifyChatTranslationApiDerivedProperties();
             OnPropertyChanged(nameof(IsOnOpenSyncMode));
         }
         finally
@@ -1502,6 +1499,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 await RefreshActivePageAsync();
                 UpdateLocalDiscordFromState();
+                _ = EnsureCloudTranslationApiLoadedAsync();
                 _ = TriggerPostLoginPromptsOnceAsync();
             }
         }
@@ -1905,8 +1903,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     await LoadChartsAsync();
                     break;
                 case "gallery_tools":
-                    await LoadGalleryAsync();
+                    if (IsToolsOscChatTab)
+                    {
+                        await EnsureChatTranslatorLoadedAsync();
+                    }
+                    else
+                    {
+                        await LoadGalleryAsync();
+                    }
                     ProbeLocalHardwareAndPlugin(forceCacheScan: true);
+                    break;
+                case "osc_chat":
+                    ActiveNavKey = "gallery_tools";
+                    ActiveToolsTab = "osc_chat";
+                    await EnsureChatTranslatorLoadedAsync();
                     break;
                 case "settings":
                     await LoadCloudHubAsync();
@@ -3110,66 +3120,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public async Task SendOscChatAsync()
-    {
-        string text = (OscInputText ?? string.Empty).Trim();
-        if (string.IsNullOrEmpty(text)) return;
-        string translated = text;
-        bool useCloudTranslate = OscAutoTranslate
-            && !string.Equals(OscTranslationProvider, "none", StringComparison.OrdinalIgnoreCase)
-            && _config.IsConfigured;
-        if (useCloudTranslate)
-        {
-            try
-            {
-                translated = await _cloud.TranslateTextViaWorkersAiAsync(_config, text, OscTargetLang, OscSourceLang, _lifeCts.Token);
-            }
-            catch (CloudUnauthorizedException uex)
-            {
-                HandleCloudUnauthorized(uex.Message);
-                return;
-            }
-            catch (Exception ex)
-            {
-                GlobalErrorMessage = $"翻译失败（将发送原文）：{FormatFriendlyError(ex)}";
-            }
-        }
-
-        string outgoing = text;
-        if (useCloudTranslate && !string.Equals(translated, text, StringComparison.Ordinal))
-        {
-            outgoing = OscDisplayFormat switch
-            {
-                "translated_only" => translated,
-                "source_first" => $"{text} ({translated})",
-                _ => $"{translated} ({text})"
-            };
-        }
-
-        try
-        {
-            byte[] packet = OscProtocol.BuildChatboxInputPacket(outgoing, immediate: true, playSfx: OscPlaySfx);
-            using var udp = new UdpClient();
-            await udp.SendAsync(packet, packet.Length, "127.0.0.1", Math.Clamp(OscSendPort, 1024, 65535));
-            OscMessages.Insert(0, new OscChatMessageItem
-            {
-                Id = Guid.NewGuid().ToString("N"),
-                CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
-                Direction = "out",
-                SourceText = text,
-                TranslatedText = translated,
-                TargetLang = OscTargetLang
-            });
-            OscInputText = string.Empty;
-            GlobalStatusMessage = $"已通过本机 UDP {OscSendPort} 发送至 VRChat 聊天框";
-        }
-        catch (Exception ex)
-        {
-            HandleCloudOrGeneralError(ex);
-        }
-    }
-
-    [RelayCommand]
     public async Task LoadCloudHubAsync()
     {
         if (!_config.IsConfigured) return;
@@ -4094,6 +4044,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try { _clockTimer.Stop(); _clockTimer.Tick -= _clockTickHandler; } catch { /* ignore */ }
         try { _probeTimer.Stop(); _probeTimer.Tick -= _probeTickHandler; } catch { /* ignore */ }
         try { _rssTimer.Stop(); _rssTimer.Tick -= _rssTickHandler; } catch { /* ignore */ }
+        StopChatPollTimer();
         CancellationTokenSource? pendingSave = Interlocked.Exchange(ref _brightnessSaveCts, null);
         if (pendingSave != null)
         {
@@ -4111,6 +4062,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             try { pendingGlSearch.Cancel(); } catch { /* ignore */ }
             try { pendingGlSearch.Dispose(); } catch { /* ignore */ }
+        }
+        CancellationTokenSource? pendingTyping = Interlocked.Exchange(ref _chatTypingResetCts, null);
+        if (pendingTyping != null)
+        {
+            try { pendingTyping.Cancel(); } catch { /* ignore */ }
+            try { pendingTyping.Dispose(); } catch { /* ignore */ }
         }
         try { _lifeCts.Cancel(); } catch { /* ignore */ }
         try { _lifeCts.Dispose(); } catch { /* ignore */ }

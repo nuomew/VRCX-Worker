@@ -287,6 +287,16 @@
     <Style Selector="Button.primary-btn:pointerover /template/ ContentPresenter">
       <Setter Property="Opacity" Value="0.9" />
     </Style>
+    <Style Selector="Button.primary-btn:disabled">
+      <Setter Property="Opacity" Value="0.45" />
+    </Style>
+    <Style Selector="Button.primary-btn:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AccentFgBrush}" />
+    </Style>
+    <Style Selector="Button.primary-btn PathIcon">
+      <Setter Property="Foreground" Value="{DynamicResource AccentFgBrush}" />
+    </Style>
 
     <!-- Web 1:1 Underline Tab Button (Settings / Charts / Search / Gallery / Favorites) -->
     <Style Selector="Button.tab-underline">
@@ -564,6 +574,57 @@
     <Style Selector="ToggleSwitch:checked /template/ Border#SwitchTrack">
       <Setter Property="Background" Value="{DynamicResource SwitchTrackOnBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource SwitchTrackOnBrush}" />
+    </Style>
+
+    <!-- 1:1 Web ChatTranslator High-Contrast Emerald/Zinc ToggleSwitch -->
+    <Style Selector="ToggleSwitch.chat-switch /template/ Border#SwitchTrack">
+      <Setter Property="Background" Value="#52525B" />
+      <Setter Property="BorderBrush" Value="#71717A" />
+    </Style>
+    <Style Selector="ToggleSwitch.chat-switch:checked /template/ Border#SwitchTrack">
+      <Setter Property="Background" Value="#10B981" />
+      <Setter Property="BorderBrush" Value="#10B981" />
+    </Style>
+    <Style Selector="ToggleSwitch.chat-switch /template/ Ellipse#SwitchThumb">
+      <Setter Property="Fill" Value="#FFFFFF" />
+    </Style>
+
+    <!-- 1:1 Web ChatTranslator Bubble Action Pill & Quota Ring Pill -->
+    <Style Selector="Button.chat-action-btn">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Height" Value="24" />
+      <Setter Property="MinWidth" Value="24" />
+      <Setter Property="MinHeight" Value="24" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.chat-action-btn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.chat-action-btn.danger:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#24EF4444" />
+      <Setter Property="Foreground" Value="#EF4444" />
+    </Style>
+    <Style Selector="Button.chat-action-btn:pressed, Button.quota-pill:pressed">
+      <Setter Property="RenderTransform" Value="none" />
+    </Style>
+    <Style Selector="Button.quota-pill">
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="8,2" />
+      <Setter Property="MinHeight" Value="24" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.quota-pill:pointerover /template/ ContentPresenter">
+      <Setter Property="Opacity" Value="0.88" />
     </Style>
 
     <!-- Azure Archive Slanted Navigation Tab -->

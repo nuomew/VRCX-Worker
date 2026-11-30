@@ -3,16 +3,81 @@
              xmlns:conv="using:VRCX.Desktop.Views.Converters"
              x:Class="VRCX.Desktop.Views.Pages.ToolsWorkspaceView">
   <DockPanel>
-    <!-- Top Header: Exact Web Tools.vue Header OR `← 工具` Back Bar (NO extra 9 right buttons on parent header) -->
-    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="10" Margin="0,0,0,12" VerticalAlignment="Center">
-      <Button Classes="ghost-btn" IsVisible="{Binding ShowToolsBackBar}" Command="{Binding BackToToolsHubCommand}" Padding="8,4">
-        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-          <PathIcon Width="13" Height="13" Data="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
-          <TextBlock Text="工具" FontSize="12.5" FontWeight="SemiBold" />
+    <!-- Top Header: Exact Web Tools.vue Header OR Sub-Tool Back Bar; When in Chat Translator, 1:1 Single-Row Header Matching ChatTranslator.vue -->
+    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+      <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <Button Classes="ghost-btn" IsVisible="{Binding ShowToolsBackBar}" Command="{Binding BackToToolsHubCommand}" Padding="8,4" Margin="0,0,8,0">
+          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <PathIcon Width="13" Height="13" Data="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
+            <TextBlock Text="工具" FontSize="12.5" FontWeight="SemiBold" />
+          </StackPanel>
+        </Button>
+        <TextBlock Text="{Binding ActiveToolsSubHeader}" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
+
+        <!-- Chat Translator Status Pills (1:1 ChatTranslator.vue Header Badges & Semantics) -->
+        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsVisible="{Binding IsToolsOscChatTab}">
+          <Button Classes="quota-pill" Padding="9,3" MinHeight="24" CornerRadius="11" BorderThickness="1"
+                  Background="{Binding ChatAgentPillBgHex, Converter={x:Static conv:HexToBrushConverter.Instance}}"
+                  BorderBrush="{Binding ChatAgentPillBorderHex, Converter={x:Static conv:HexToBrushConverter.Instance}}"
+                  Command="{Binding OpenCloudCompanionSettingsCommand}"
+                  ToolTip.Tip="点击前往云端设置查看桌面伴侣在线与实时直连状态">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Ellipse Width="7" Height="7" VerticalAlignment="Center"
+                       Fill="{Binding ChatAgentDotColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+              <TextBlock Text="{Binding ChatAgentStatusLabel}" FontSize="11.5" FontWeight="Medium"
+                         Foreground="{Binding ChatAgentPillFgHex, Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" />
+            </StackPanel>
+          </Button>
+          <Border IsVisible="{Binding ShowChatVrcRunningBadge}" CornerRadius="11" Padding="8,3" BorderThickness="1"
+                  Background="#1A0EA5E9" BorderBrush="#550EA5E9">
+            <TextBlock Text="VRChat 运行中" FontSize="11" FontWeight="Medium"
+                       Foreground="{Binding Source='#0EA5E9', Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" />
+          </Border>
+          <Border IsVisible="{Binding IsChatDbDedicated}" CornerRadius="11" Padding="8,3" BorderThickness="1"
+                  Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}"
+                  ToolTip.Tip="聊天翻译记录与云端 OSC 配置存储在独立聊天数据库（DB_CHAT），与主记录库隔离">
+            <TextBlock Text="独立聊天数据库" FontSize="11" FontWeight="Medium"
+                       Foreground="{DynamicResource TextMutedBrush}" />
+          </Border>
+          <Border IsVisible="{Binding IsChatOscPaused}" CornerRadius="11" Padding="8,3" BorderThickness="1"
+                  Background="#1CF59E0B" BorderBrush="#66F59E0B">
+            <TextBlock Text="OSC 已暂停" FontSize="11" FontWeight="Medium"
+                       Foreground="{Binding Source='#D97706', Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" />
+          </Border>
         </StackPanel>
-      </Button>
-      <TextBlock Text="{Binding ActiveToolsSubHeader}" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
-    </StackPanel>
+      </WrapPanel>
+
+      <!-- Chat Translator Top-Right 4 Actions (1:1 ChatTranslator.vue) -->
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                  IsVisible="{Binding IsToolsOscChatTab}" Margin="8,0,0,0">
+        <Button Classes="pill-btn" Padding="9,4" MinHeight="28"
+                Command="{Binding OpenTranslationApiSettingsCommand}" ToolTip.Tip="配置翻译引擎与模型">
+          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <PathIcon Width="13" Height="13" Data="M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0 0 14.07 6H17V4h-7V2H8v2H1v1.99h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z" />
+            <TextBlock Text="{Binding ChatTranslationEngineLabel}" FontSize="11.5" MaxWidth="190" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+        <Button Classes="pill-btn" Padding="9,4" MinHeight="28"
+                Command="{Binding OpenCloudOscSettingsCommand}" ToolTip.Tip="管理云端 OSC 开关与端口">
+          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <PathIcon Width="13" Height="13" Data="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z" />
+            <TextBlock Text="云端 OSC 设置" FontSize="11.5" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+        <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" CornerRadius="6"
+                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                IsEnabled="{Binding !IsChatLoadingMessages}"
+                Command="{Binding ReloadChatMessagesCommand}" ToolTip.Tip="刷新">
+          <PathIcon Width="13" Height="13" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+        </Button>
+        <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" CornerRadius="6"
+                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                IsEnabled="{Binding CanClearChatHistory}"
+                Command="{Binding ClearOscHistoryCommand}" ToolTip.Tip="清空聊天记录">
+          <PathIcon Width="13" Height="13" Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+        </Button>
+      </StackPanel>
+    </Grid>
 
     <Grid>
       <!-- =======================================================================
@@ -775,149 +840,414 @@
         </ScrollViewer>
       </DockPanel>
 
-      <!-- VIEW 16: CHAT TRANSLATOR (1:1 Web ChatTranslator.vue: Two-Way 13-Lang Swap + Engine/Format/SFX Settings + Preview + Per-Bubble Actions) -->
-      <DockPanel IsVisible="{Binding IsToolsOscChatTab}">
-        <Border DockPanel.Dock="Top" Classes="card" Padding="10,8" Margin="0,0,0,10">
-          <Grid ColumnDefinitions="*,Auto">
-            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,12,0" VerticalAlignment="Center">
-                <ToggleSwitch IsChecked="{Binding OscAutoTranslate}" VerticalAlignment="Center" />
-                <TextBlock Text="自动翻译" FontSize="12" VerticalAlignment="Center" />
-              </StackPanel>
-              <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,0,10,0" VerticalAlignment="Center" IsVisible="{Binding OscAutoTranslate}">
-                <ComboBox Width="108" MinHeight="28" Padding="8,3" FontSize="12"
-                          SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding OscSourceLang}">
-                  <ComboBoxItem Tag="auto" Content="自动检测" />
-                  <ComboBoxItem Tag="zh-CN" Content="简体中文" />
-                  <ComboBoxItem Tag="zh-TW" Content="繁體中文" />
-                  <ComboBoxItem Tag="en" Content="英语" />
-                  <ComboBoxItem Tag="ja" Content="日语" />
-                  <ComboBoxItem Tag="ko" Content="韩语" />
-                  <ComboBoxItem Tag="ru" Content="俄语" />
-                  <ComboBoxItem Tag="fr" Content="法语" />
-                  <ComboBoxItem Tag="de" Content="德语" />
-                  <ComboBoxItem Tag="es" Content="西班牙语" />
-                  <ComboBoxItem Tag="pt" Content="葡萄牙语" />
-                  <ComboBoxItem Tag="it" Content="意大利语" />
-                  <ComboBoxItem Tag="th" Content="泰语" />
-                </ComboBox>
-                <Button Classes="ghost-btn" Width="28" Height="28" Padding="0"
-                        HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                        Command="{Binding SwapOscLanguagesCommand}" ToolTip.Tip="互换语言">
-                  <PathIcon Width="13" Height="13" Data="M6.99 11L3 15l3.99 4v-3H14v-2H6.99v-3zM21 9l-3.99-4v3H10v2h7.01v3L21 9z" />
+      <!-- VIEW 16: CHAT TRANSLATOR (1:1 Web ChatTranslator.vue: Cloud OSC + 13-Lang Controls + 20/Page Keyset Stream + Editable Preview + Workers AI Quota Ring) -->
+      <Border Classes="card" Padding="0" ClipToBounds="True" IsVisible="{Binding IsToolsOscChatTab}">
+        <DockPanel>
+          <!-- Row 1: Translation Toolbar (1:1 ChatTranslator.vue) -->
+          <Border DockPanel.Dock="Top" Padding="12,8" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1"
+                  Background="{DynamicResource SurfaceBgBrush}">
+            <Grid ColumnDefinitions="*,Auto">
+              <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="7" Margin="0,2,14,2" VerticalAlignment="Center">
+                  <ToggleSwitch Classes="chat-switch" IsChecked="{Binding OscAutoTranslate}" VerticalAlignment="Center" />
+                  <TextBlock Text="开启翻译" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <TextBlock IsVisible="{Binding !OscAutoTranslate}" Margin="0,2,0,2"
+                           Text="翻译已关闭，将直接发送原文。" FontSize="11.5"
+                           Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+
+                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,10,2" VerticalAlignment="Center"
+                            IsVisible="{Binding OscAutoTranslate}">
+                  <ComboBox Width="164" MinHeight="28" Padding="8,3" FontSize="12"
+                            SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding OscSourceLang}"
+                            ToolTip.Tip="源语言">
+                    <ComboBoxItem Tag="auto" Content="自动检测" />
+                    <ComboBoxItem Tag="zh-CN" Content="简体中文" />
+                    <ComboBoxItem Tag="zh-TW" Content="繁體中文" />
+                    <ComboBoxItem Tag="en" Content="English" />
+                    <ComboBoxItem Tag="ja" Content="日本語" />
+                    <ComboBoxItem Tag="ko" Content="한국어" />
+                    <ComboBoxItem Tag="ru" Content="Русский" />
+                    <ComboBoxItem Tag="es" Content="Español" />
+                    <ComboBoxItem Tag="fr" Content="Français" />
+                    <ComboBoxItem Tag="de" Content="Deutsch" />
+                    <ComboBoxItem Tag="pt" Content="Português" />
+                    <ComboBoxItem Tag="th" Content="ภาษาไทย" />
+                    <ComboBoxItem Tag="vi" Content="Tiếng Việt" />
+                    <ComboBoxItem Tag="id" Content="Bahasa Indonesia" />
+                  </ComboBox>
+                  <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" CornerRadius="6"
+                          HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                          IsEnabled="{Binding CanSwapOscLanguages}"
+                          Command="{Binding SwapOscLanguagesCommand}" ToolTip.Tip="互换源语言和目标语言">
+                    <PathIcon Width="13" Height="13" Data="M6.99 11L3 15l3.99 4v-3H14v-2H6.99v-3zM21 9l-3.99-4v3H10v2h7.01v3L21 9z" />
+                  </Button>
+                  <ComboBox Width="162" MinHeight="28" Padding="8,3" FontSize="12"
+                            SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding OscTargetLang}"
+                            ToolTip.Tip="目标语言">
+                    <ComboBoxItem Tag="zh-CN" Content="简体中文" />
+                    <ComboBoxItem Tag="zh-TW" Content="繁體中文" />
+                    <ComboBoxItem Tag="en" Content="English" />
+                    <ComboBoxItem Tag="ja" Content="日本語" />
+                    <ComboBoxItem Tag="ko" Content="한국어" />
+                    <ComboBoxItem Tag="ru" Content="Русский" />
+                    <ComboBoxItem Tag="es" Content="Español" />
+                    <ComboBoxItem Tag="fr" Content="Français" />
+                    <ComboBoxItem Tag="de" Content="Deutsch" />
+                    <ComboBoxItem Tag="pt" Content="Português" />
+                    <ComboBoxItem Tag="th" Content="ภาษาไทย" />
+                    <ComboBoxItem Tag="vi" Content="Tiếng Việt" />
+                    <ComboBoxItem Tag="id" Content="Bahasa Indonesia" />
+                  </ComboBox>
+                  <ComboBox Width="138" MinHeight="28" Padding="8,3" FontSize="12" Margin="4,0,0,0"
+                            SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding OscDisplayFormat}"
+                            ToolTip.Tip="发送格式">
+                    <ComboBoxItem Tag="translated_only" Content="仅译文" />
+                    <ComboBoxItem Tag="translated_and_source" Content="译文 + 原文" />
+                    <ComboBoxItem Tag="source_and_translated" Content="原文 + 译文" />
+                    <ComboBoxItem Tag="source_only" Content="仅原文（不翻译）" />
+                  </ComboBox>
+                </StackPanel>
+
+                <Button IsVisible="{Binding ShowChatUnconfiguredFallback}" Margin="4,2,0,2"
+                        Background="Transparent" BorderThickness="0" Padding="4,2" Cursor="Hand"
+                        Command="{Binding OpenTranslationApiSettingsCommand}">
+                  <TextBlock Text="未配置翻译接口，发送时将使用原文（去配置）" FontSize="11.5"
+                             TextDecorations="Underline"
+                             Foreground="{Binding Source='#D97706', Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" />
                 </Button>
-                <ComboBox Width="108" MinHeight="28" Padding="8,3" FontSize="12"
-                          SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding OscTargetLang}">
-                  <ComboBoxItem Tag="en" Content="英语" />
-                  <ComboBoxItem Tag="ja" Content="日语" />
-                  <ComboBoxItem Tag="ko" Content="韩语" />
-                  <ComboBoxItem Tag="zh-CN" Content="简体中文" />
-                  <ComboBoxItem Tag="zh-TW" Content="繁體中文" />
-                  <ComboBoxItem Tag="ru" Content="俄语" />
-                  <ComboBoxItem Tag="fr" Content="法语" />
-                  <ComboBoxItem Tag="de" Content="德语" />
-                  <ComboBoxItem Tag="es" Content="西班牙语" />
-                  <ComboBoxItem Tag="pt" Content="葡萄牙语" />
-                  <ComboBoxItem Tag="it" Content="意大利语" />
-                  <ComboBoxItem Tag="th" Content="泰语" />
-                </ComboBox>
+              </WrapPanel>
+
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" Margin="10,2,0,2"
+                          VerticalAlignment="Center" IsVisible="{Binding OscAutoTranslate}">
+                <ToggleSwitch Classes="chat-switch" IsChecked="{Binding OscAutoTranslateDesktop}" VerticalAlignment="Center" />
+                <TextBlock Text="自动翻译桌面同步" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <!-- Row 3: Bottom Composer + Editable Preview + Workers AI Quota Ring (1:1 ChatTranslator.vue) -->
+          <Border DockPanel.Dock="Bottom" Padding="12,10" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0"
+                  Background="{DynamicResource SurfaceBgBrush}">
+            <StackPanel Spacing="8">
+              <!-- Editable Translation Preview Box (Soft Primary Border Matching Web border-primary/30) -->
+              <Grid IsVisible="{Binding IsOscPreviewVisible}">
+                <Border CornerRadius="8" Background="{DynamicResource ControlBgBrush}" />
+                <Border CornerRadius="8" Background="{DynamicResource AccentBrush}" Opacity="0.06" />
+                <Border CornerRadius="8" BorderBrush="{DynamicResource AccentBrush}" Opacity="0.34" BorderThickness="1" />
+                <StackPanel Margin="10,8" Spacing="6">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="即将发送至 VRChat 聊天框的内容（可直接编辑）" FontSize="11.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Classes="chat-action-btn" Command="{Binding ClearOscPreviewCommand}" ToolTip.Tip="关闭预览">
+                      <PathIcon Width="10" Height="10" Data="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
+                    </Button>
+                  </Grid>
+                  <TextBox Text="{Binding OscPreviewText}" AcceptsReturn="True" TextWrapping="Wrap"
+                           MinHeight="48" MaxHeight="90" FontSize="12.5" />
+                  <Grid ColumnDefinitions="*,Auto">
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding OscPreviewCounterText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                      <TextBlock IsVisible="{Binding IsOscPreviewTruncated}" Margin="8,0,0,0" FontSize="11"
+                                 Foreground="{Binding Source='#EF4444', Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}"
+                                 Text="超出 VRChat 144 字符 / 9 行限制，发送时将自动裁剪" VerticalAlignment="Center" />
+                    </WrapPanel>
+                    <Button Grid.Column="1" Classes="primary-btn" Padding="11,4" MinHeight="27" FontSize="11.5"
+                            IsEnabled="{Binding CanSendOscPreview}"
+                            Command="{Binding SendPreviewToVrchatCommand}" Content="按预览发送到 VRChat" />
+                  </Grid>
+                </StackPanel>
+              </Grid>
+
+              <!-- Main Multi-line Composer (Enter = Send via Tunnel Handler, Shift+Enter = Newline) -->
+              <TextBox x:Name="ChatComposerBox" AcceptsReturn="True" MinHeight="56" MaxHeight="116" TextWrapping="Wrap"
+                       Watermark="输入要发送到 VRChat 聊天框的对话（Enter 发送，Shift+Enter 换行）…"
+                       Text="{Binding OscInputText}" />
+
+              <!-- Composer Footer: Counter + Workers AI Daily Quota Ring + Preview/Send Buttons -->
+              <Grid ColumnDefinitions="*,Auto">
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                             Text="{Binding OscCounterText}" />
+                  <TextBlock IsVisible="{Binding IsOscDraftTruncated}" Margin="8,0,0,0" VerticalAlignment="Center"
+                             FontSize="11"
+                             Foreground="{Binding Source='#EF4444', Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}"
+                             Text="超出 VRChat 144 字符 / 9 行限制，发送时将自动裁剪" />
+
+                  <!-- Workers AI Daily Free Quota Progress Ring Pill (1:1 ChatTranslator.vue) -->
+                  <Button IsVisible="{Binding ShowWorkersAiQuotaRing}" Classes="quota-pill" Margin="10,0,0,0"
+                          Background="{Binding WorkersAiQuotaPillBgHex, Converter={x:Static conv:HexToBrushConverter.Instance}}"
+                          BorderBrush="{Binding WorkersAiQuotaPillBorderHex, Converter={x:Static conv:HexToBrushConverter.Instance}}"
+                          ToolTip.Tip="点击查看 Cloudflare Workers AI 今日免费额度详情">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                      <Grid Width="16" Height="16" VerticalAlignment="Center">
+                        <Ellipse Width="16" Height="16" StrokeThickness="2.2" Opacity="0.24"
+                                 Stroke="{Binding WorkersAiQuotaToneColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                        <Arc Width="16" Height="16" StartAngle="-90" SweepAngle="{Binding WorkersAiQuotaSweepAngle}"
+                             StrokeThickness="2.2" StrokeLineCap="Round"
+                             Stroke="{Binding WorkersAiQuotaToneColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                      </Grid>
+                      <TextBlock Text="Workers AI" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding WorkersAiQuotaPercentText}" FontSize="11" FontWeight="SemiBold"
+                                 Foreground="{Binding WorkersAiQuotaToneColorHex, Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}"
+                                 VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button.Flyout>
+                      <Flyout Placement="TopEdgeAlignedLeft">
+                        <StackPanel Width="278" Spacing="8" Margin="4">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Cloudflare Workers AI 免费额度" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding WorkersAiQuotaPercentText}" FontSize="12" FontWeight="Bold"
+                                       Foreground="{Binding WorkersAiQuotaToneColorHex, Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" />
+                          </Grid>
+                          <ProgressBar Minimum="0" Maximum="100" Value="{Binding WorkersAiQuotaRemainingPercent}" Height="6" CornerRadius="3"
+                                       Foreground="{Binding WorkersAiQuotaToneColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                          <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto">
+                            <TextBlock Grid.Row="0" Text="今日免费额度" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2" />
+                            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding WorkersAiQuotaDailyText}" FontSize="11.5" FontFamily="{StaticResource AppMonoFontFamily}" Margin="0,2" />
+                            <TextBlock Grid.Row="1" Text="今日已用" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2" />
+                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding WorkersAiQuotaUsedText}" FontSize="11.5" FontFamily="{StaticResource AppMonoFontFamily}" Margin="0,2" />
+                            <TextBlock Grid.Row="2" Text="今日剩余" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2" />
+                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding WorkersAiQuotaRemainingText}" FontSize="11.5" FontWeight="SemiBold"
+                                       FontFamily="{StaticResource AppMonoFontFamily}" Margin="0,2"
+                                       Foreground="{Binding WorkersAiQuotaToneColorHex, Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" />
+                            <TextBlock Grid.Row="3" Text="按当前模型约剩" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2" />
+                            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding WorkersAiEstimatedRemainingMsgsText}" FontSize="11.5" FontWeight="SemiBold" Margin="0,2" />
+                          </Grid>
+                          <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+                          <StackPanel Spacing="2">
+                            <TextBlock Text="{Binding WorkersAiQuotaCallsMetaText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                            <TextBlock Text="每日 00:00 UTC 自动重置；相同文本命中缓存不消耗额度。" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                          </StackPanel>
+                        </StackPanel>
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
+                </WrapPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="8,0,0,0">
+                  <Button Classes="pill-btn" Padding="11,5" MinHeight="30"
+                          IsVisible="{Binding ShouldTranslateOnSend}"
+                          IsEnabled="{Binding CanPreviewOscTranslation}"
+                          Command="{Binding PreviewOscTranslationCommand}" Content="翻译预览" />
+                  <Button Classes="primary-btn" Padding="14,5" MinHeight="30"
+                          IsEnabled="{Binding CanSendOscMessage}"
+                          Command="{Binding SendOscChatCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <PathIcon Width="13" Height="13" Data="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+                      <TextBlock Text="{Binding ChatSendButtonText}" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                </StackPanel>
+              </Grid>
+            </StackPanel>
+          </Border>
+
+          <!-- Row 2: Chat Bubble Stream (20/page Keyset Pagination + Empty State + Quick Phrases + Bi-Directional Bubbles) -->
+          <ScrollViewer x:Name="ChatMessagesScrollViewer" VerticalScrollBarVisibility="Auto" ScrollChanged="OnChatScrollChanged">
+            <StackPanel Margin="16,14" Spacing="10">
+              <!-- Top History Sentinel (1:1 ChatTranslator.vue) -->
+              <StackPanel IsVisible="{Binding ShowChatHistorySentinel}" HorizontalAlignment="Center" Margin="0,0,0,6">
+                <TextBlock IsVisible="{Binding IsChatLoadingMore}" Text="正在加载更早记录…" FontSize="11.5"
+                           Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                <Button Classes="ghost-btn" Padding="10,3" MinHeight="24" FontSize="11.5"
+                        Command="{Binding LoadMoreChatMessagesCommand}" Content="向上滚动加载更早记录">
+                  <Button.IsVisible>
+                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                      <Binding Path="!IsChatLoadingMore" />
+                      <Binding Path="HasMoreChatMessages" />
+                    </MultiBinding>
+                  </Button.IsVisible>
+                </Button>
+                <TextBlock Text="已加载全部聊天记录" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.72" HorizontalAlignment="Center">
+                  <TextBlock.IsVisible>
+                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                      <Binding Path="!IsChatLoadingMore" />
+                      <Binding Path="!HasMoreChatMessages" />
+                    </MultiBinding>
+                  </TextBlock.IsVisible>
+                </TextBlock>
               </StackPanel>
 
-              <!-- Chatbox Display Format -->
-              <ComboBox Width="118" MinHeight="28" Padding="8,3" FontSize="11.5" Margin="0,0,8,0"
-                        SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding OscDisplayFormat}" ToolTip.Tip="聊天框显示格式">
-                <ComboBoxItem Tag="both" Content="译文 (原文)" />
-                <ComboBoxItem Tag="translated_only" Content="仅发送译文" />
-                <ComboBoxItem Tag="source_first" Content="原文 (译文)" />
-              </ComboBox>
-            </WrapPanel>
+              <!-- Initial Loading State -->
+              <TextBlock Margin="0,48" HorizontalAlignment="Center" FontSize="12.5"
+                         Foreground="{DynamicResource TextMutedBrush}" Text="正在加载聊天记录…">
+                <TextBlock.IsVisible>
+                  <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="IsChatLoadingMessages" />
+                    <Binding Path="!HasOscMessages" />
+                  </MultiBinding>
+                </TextBlock.IsVisible>
+              </TextBlock>
 
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-              <Border CornerRadius="10" Padding="8,2" Background="{DynamicResource SecondaryBgBrush}">
-                <TextBlock Text="{Binding OscStatusBadgeText}" FontSize="11" />
-              </Border>
-              <!-- OSC & Engine Settings Popover -->
-              <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" CornerRadius="14"
-                      HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTip.Tip="翻译引擎与 OSC 设置">
-                <PathIcon Width="13" Height="13" Data="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.49.49 0 0 0 .12.61l2.03 1.58c-.05.31-.07.63-.07.94s.02.63.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z" />
-                <Button.Flyout>
-                  <Flyout Placement="BottomEdgeAlignedRight">
-                    <StackPanel Width="244" Spacing="8" Margin="4">
-                      <TextBlock Text="翻译与 OSC 配置" FontSize="12" FontWeight="SemiBold" />
-                      <StackPanel Spacing="3">
-                        <TextBlock Text="翻译引擎" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
-                        <ComboBox HorizontalAlignment="Stretch" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding OscTranslationProvider}">
-                          <ComboBoxItem Tag="workers-ai" Content="云端 Workers AI（默认）" />
-                          <ComboBoxItem Tag="none" Content="关闭翻译调用（直发原文）" />
-                        </ComboBox>
-                      </StackPanel>
-                      <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Text="发送时播放聊天框提示音" FontSize="12" VerticalAlignment="Center" />
-                        <ToggleSwitch Grid.Column="1" IsChecked="{Binding OscPlaySfx}" />
-                      </Grid>
-                      <Grid ColumnDefinitions="*,108">
-                        <TextBlock Text="OSC UDP 端口" FontSize="12" VerticalAlignment="Center" />
-                        <NumericUpDown Grid.Column="1" Minimum="1024" Maximum="65535" Value="{Binding OscSendPort}" FormatString="0" />
-                      </Grid>
-                    </StackPanel>
-                  </Flyout>
-                </Button.Flyout>
-              </Button>
-              <Button Classes="ghost-btn" Width="28" Height="28" Padding="0" CornerRadius="14"
-                      HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                      Command="{Binding ClearOscHistoryCommand}" ToolTip.Tip="清空记录">
-                <PathIcon Width="13" Height="13" Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
-              </Button>
-            </StackPanel>
-          </Grid>
-        </Border>
+              <!-- Empty State & 4 Quick Phrases (1:1 ChatTranslator.vue) -->
+              <StackPanel IsVisible="{Binding ShowChatEmptyState}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                          Margin="0,40,0,28" Spacing="10" MaxWidth="520">
+                <Border Width="52" Height="52" CornerRadius="26" HorizontalAlignment="Center"
+                        Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                  <PathIcon Width="22" Height="22" Foreground="{DynamicResource AccentBrush}"
+                            Data="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-3 10H7v-2h10v2zm-3 3H7v-2h7v2zm3-6H7V7h10v2z" />
+                </Border>
+                <TextBlock Text="VRChat 聊天翻译与 OSC 桥接已就绪" FontSize="14.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                <TextBlock Text="输入中文或其他语言后按 Enter 即可自动翻译，经由 Cloudflare 云端下发至桌面端伴侣，再以本地 UDP OSC 直接送入 VRChat 聊天框。"
+                           FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextAlignment="Center" TextWrapping="Wrap" LineHeight="19" />
+                <ItemsControl ItemsSource="{Binding ChatQuickPhrases}" Margin="0,6,0,0" HorizontalAlignment="Center">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" /></ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Button Classes="pill-btn" Margin="4" Padding="11,5" MinHeight="28" FontSize="11.5"
+                              Content="{Binding}"
+                              Command="{Binding $parent[UserControl].DataContext.ApplyChatQuickPhraseCommand}"
+                              CommandParameter="{Binding}" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
 
-        <!-- Bottom Composer with Preview + 144-Char Counter -->
-        <Border DockPanel.Dock="Bottom" Classes="card" Margin="0,10,0,0" Padding="10">
-          <StackPanel Spacing="8">
-            <TextBlock IsVisible="{Binding OscPreviewText, Converter={x:Static conv:NotEmptyStringToBoolConverter.Instance}}"
-                       Text="{Binding OscPreviewText, StringFormat='译文预览：{0}'}"
-                       FontSize="11.5" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" />
-            <TextBox AcceptsReturn="True" MinHeight="52" MaxHeight="100" TextWrapping="Wrap"
-                     Watermark="输入要发送到 VRChat 聊天框的内容…" Text="{Binding OscInputText}" />
-            <Grid ColumnDefinitions="*,Auto,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding OscCounterText}" />
-              <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,6,0" Padding="10,5" Content="预览翻译" Command="{Binding PreviewOscTranslationCommand}" />
-              <Button Grid.Column="2" Classes="primary-btn" Padding="14,5" Content="发送到 VRChat" Command="{Binding SendOscChatCommand}" />
-            </Grid>
-          </StackPanel>
-        </Border>
-
-        <!-- Chat Bubble Stream (Right-aligned bubbles with Resend & Delete actions) -->
-        <Border Classes="card" Padding="12">
-          <ScrollViewer VerticalScrollBarVisibility="Auto">
-            <StackPanel Spacing="8">
-              <TextBlock IsVisible="{Binding !OscMessages.Count}" Margin="0,48" HorizontalAlignment="Center"
-                         FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" Text="暂无聊天翻译记录" />
+              <!-- Message Bubbles List -->
               <ItemsControl ItemsSource="{Binding OscMessages}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
-                    <Border HorizontalAlignment="Right" MaxWidth="540" CornerRadius="12" Padding="12,8" Margin="0,0,0,6"
-                            Background="{DynamicResource SecondaryBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
-                      <StackPanel Spacing="4">
-                        <TextBlock Text="{Binding TranslatedText}" FontSize="13" FontWeight="Medium" TextWrapping="Wrap" />
-                        <Grid ColumnDefinitions="*,Auto,Auto,Auto">
-                          <TextBlock Text="{Binding SourceText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                          <TextBlock Grid.Column="1" Margin="10,0,6,0" Text="{Binding LocalTimeText}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                          <Button Grid.Column="2" Classes="ghost-btn" Padding="4,1" MinHeight="20" FontSize="10.5" Content="重发"
-                                  Command="{Binding $parent[UserControl].DataContext.ResendOscMessageCommand}" CommandParameter="{Binding}" />
-                          <Button Grid.Column="3" Classes="ghost-btn" Padding="4,1" MinHeight="20" FontSize="10.5" Content="删"
-                                  Command="{Binding $parent[UserControl].DataContext.DeleteOscMessageCommand}" CommandParameter="{Binding}" />
+                    <StackPanel Margin="0,0,0,8" Spacing="4">
+                      <!-- Optional Peer Sender Name -->
+                      <TextBlock IsVisible="{Binding HasSenderName}" Text="{Binding SenderName}"
+                                 FontSize="11" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}"
+                                 HorizontalAlignment="{Binding BubbleAlignment}" Margin="4,0" />
+
+                      <!-- Row: Left Action Pill (Self) | Bubble | Right Action Pill (Peer) -->
+                      <Grid HorizontalAlignment="{Binding BubbleAlignment}" ColumnDefinitions="Auto,Auto,Auto">
+                        <!-- Self Message Action Pill (Left of Right-Aligned Bubble) -->
+                        <Border Grid.Column="0" IsVisible="{Binding IsSelfMessage}" Margin="0,0,6,0"
+                                VerticalAlignment="Center" CornerRadius="14" Padding="3,2"
+                                Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                          <StackPanel Orientation="Horizontal" Spacing="1">
+                            <Button Classes="chat-action-btn"
+                                    IsEnabled="{Binding !IsTranslating}"
+                                    Command="{Binding $parent[UserControl].DataContext.TranslateChatMessageCommand}" CommandParameter="{Binding}"
+                                    ToolTip.Tip="翻译此条消息">
+                              <PathIcon Width="12" Height="12" Data="M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0 0 14.07 6H17V4h-7V2H8v2H1v1.99h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z" />
+                            </Button>
+                            <Button Classes="chat-action-btn"
+                                    IsEnabled="{Binding !$parent[UserControl].DataContext.IsChatSending}"
+                                    Command="{Binding $parent[UserControl].DataContext.ResendOscMessageCommand}" CommandParameter="{Binding}"
+                                    ToolTip.Tip="重新发送到 VRChat">
+                              <PathIcon Width="12" Height="12" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+                            </Button>
+                            <Button Classes="chat-action-btn" Click="OnCopyChatMessageClick" Tag="{Binding}" ToolTip.Tip="复制内容">
+                              <PathIcon Width="11.5" Height="11.5" Data="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z" />
+                            </Button>
+                            <Button Classes="chat-action-btn danger"
+                                    Command="{Binding $parent[UserControl].DataContext.DeleteOscMessageCommand}" CommandParameter="{Binding}"
+                                    ToolTip.Tip="删除记录">
+                              <PathIcon Width="12" Height="12" Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+                            </Button>
+                          </StackPanel>
+                        </Border>
+
+                        <!-- Main Bubble Body (Adaptive Accent Tint for Self, Surface Card for Peer, Red Tint Only for Failed) -->
+                        <Grid Grid.Column="1" MaxWidth="520">
+                          <Border IsVisible="{Binding IsPeerMessage}" CornerRadius="{Binding BubbleCornerRadius}"
+                                  Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" />
+                          <Border IsVisible="{Binding ShowSelfNormalTint}" CornerRadius="{Binding BubbleCornerRadius}"
+                                  Background="{DynamicResource AccentBrush}" Opacity="0.12" />
+                          <Border IsVisible="{Binding ShowSelfNormalTint}" CornerRadius="{Binding BubbleCornerRadius}"
+                                  BorderBrush="{DynamicResource AccentBrush}" Opacity="0.34" BorderThickness="1" />
+                          <Border IsVisible="{Binding IsStatusFailed}" CornerRadius="{Binding BubbleCornerRadius}"
+                                  Background="#24EF4444" BorderBrush="#88EF4444" BorderThickness="1" />
+
+                          <StackPanel Margin="13,9" Spacing="5">
+                            <SelectableTextBlock Text="{Binding PrimaryText}" FontSize="13" LineHeight="19" TextWrapping="Wrap" />
+
+                            <StackPanel IsVisible="{Binding ShowSecondarySource}" Spacing="4">
+                              <Border Height="1" Background="{DynamicResource AppBorderBrush}" Opacity="0.55" />
+                              <SelectableTextBlock Text="{Binding SourceText, StringFormat='原文：{0}'}" FontSize="11.5"
+                                                   Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+
+                            <StackPanel IsVisible="{Binding ShowSecondaryTranslation}" Spacing="4">
+                              <Border Height="1" Background="{DynamicResource AppBorderBrush}" Opacity="0.55" />
+                              <Grid ColumnDefinitions="Auto,*">
+                                <Border Grid.Column="0" IsVisible="{Binding HasTargetLang}" CornerRadius="4" Padding="5,1"
+                                        Margin="0,1,6,0" Background="{DynamicResource SecondaryBgBrush}" VerticalAlignment="Top">
+                                  <TextBlock Text="{Binding TargetLangLabel}" FontSize="10" FontWeight="SemiBold"
+                                             Foreground="{DynamicResource SecondaryFgBrush}" />
+                                </Border>
+                                <SelectableTextBlock Grid.Column="1" Text="{Binding TranslatedText}" FontSize="12" TextWrapping="Wrap" />
+                              </Grid>
+                            </StackPanel>
+
+                            <StackPanel IsVisible="{Binding HasErrorMessage}" Spacing="4">
+                              <Border Height="1" Background="#55EF4444" />
+                              <Grid ColumnDefinitions="Auto,*">
+                                <PathIcon Grid.Column="0" Width="12" Height="12" Margin="0,2,5,0" VerticalAlignment="Top"
+                                          Foreground="{Binding Source='#EF4444', Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}"
+                                          Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z" />
+                                <TextBlock Grid.Column="1" Text="{Binding ErrorMessage}" FontSize="11" TextWrapping="Wrap"
+                                           Foreground="{Binding Source='#EF4444', Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" />
+                              </Grid>
+                            </StackPanel>
+                          </StackPanel>
                         </Grid>
+
+                        <!-- Peer Message Action Pill (Right of Left-Aligned Bubble) -->
+                        <Border Grid.Column="2" IsVisible="{Binding IsPeerMessage}" Margin="6,0,0,0"
+                                VerticalAlignment="Center" CornerRadius="14" Padding="3,2"
+                                Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                          <StackPanel Orientation="Horizontal" Spacing="1">
+                            <Button Classes="chat-action-btn"
+                                    IsEnabled="{Binding !IsTranslating}"
+                                    Command="{Binding $parent[UserControl].DataContext.TranslateChatMessageCommand}" CommandParameter="{Binding}"
+                                    ToolTip.Tip="翻译此条消息">
+                              <PathIcon Width="12" Height="12" Data="M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0 0 14.07 6H17V4h-7V2H8v2H1v1.99h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z" />
+                            </Button>
+                            <Button Classes="chat-action-btn"
+                                    IsEnabled="{Binding !$parent[UserControl].DataContext.IsChatSending}"
+                                    Command="{Binding $parent[UserControl].DataContext.ResendOscMessageCommand}" CommandParameter="{Binding}"
+                                    ToolTip.Tip="重新发送到 VRChat">
+                              <PathIcon Width="12" Height="12" Data="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+                            </Button>
+                            <Button Classes="chat-action-btn" Click="OnCopyChatMessageClick" Tag="{Binding}" ToolTip.Tip="复制内容">
+                              <PathIcon Width="11.5" Height="11.5" Data="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z" />
+                            </Button>
+                            <Button Classes="chat-action-btn danger"
+                                    Command="{Binding $parent[UserControl].DataContext.DeleteOscMessageCommand}" CommandParameter="{Binding}"
+                                    ToolTip.Tip="删除记录">
+                              <PathIcon Width="12" Height="12" Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+                            </Button>
+                          </StackPanel>
+                        </Border>
+                      </Grid>
+
+                      <!-- Meta Footer (Status · Time · TargetLang · CustomPort + Full Tooltip) -->
+                      <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="{Binding BubbleAlignment}"
+                                  Margin="4,0" ToolTip.Tip="{Binding MetaTooltip}">
+                        <Ellipse Width="6" Height="6" VerticalAlignment="Center"
+                                 Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                        <TextBlock Text="{Binding StatusLabelZh}" FontSize="10.5"
+                                   Foreground="{Binding StatusColorHex, Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}" />
+                        <TextBlock Text="·" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                        <TextBlock Text="{Binding LocalTimeText}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                        <StackPanel IsVisible="{Binding HasTargetLang}" Orientation="Horizontal" Spacing="5">
+                          <TextBlock Text="·" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                          <TextBlock Text="{Binding TargetLangLabel}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                        </StackPanel>
+                        <StackPanel IsVisible="{Binding HasCustomOscPort}" Orientation="Horizontal" Spacing="5">
+                          <TextBlock Text="·" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                          <TextBlock Text="{Binding CustomOscPortText}" FontSize="10.5" FontFamily="{StaticResource AppMonoFontFamily}"
+                                     Foreground="{DynamicResource TextMutedBrush}" />
+                        </StackPanel>
                       </StackPanel>
-                    </Border>
+                    </StackPanel>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
             </StackPanel>
           </ScrollViewer>
-        </Border>
-      </DockPanel>
+        </DockPanel>
+      </Border>
 
       <!-- VIEW 17: EXPORT VIEW (Single Focused Export Matching Web Individual Export Dialogs, NO 4-tab bar) -->
       <Border Classes="card" IsVisible="{Binding IsToolsExportCenterTab}">

@@ -1295,21 +1295,40 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
                 TranslatedBio = string.Empty;
                 return;
             }
-            string res = await _cloud.TranslateTextViaWorkersAiAsync(_config, Bio, "zh-CN", ct: GetTokenSafe());
-            if (!string.Equals(UserId, expectedUid, StringComparison.OrdinalIgnoreCase)) return;
-            if (!string.IsNullOrWhiteSpace(res))
+            await _main.EnsureCloudTranslationApiLoadedAsync();
+            string targetLang = string.IsNullOrWhiteSpace(_main.CloudTranslationApi?.BioLanguage)
+                ? "zh-CN"
+                : _main.CloudTranslationApi!.BioLanguage;
+            CloudTranslationResult tr = await _cloud.TranslateTextUnifiedAsync(
+                _config,
+                _main.CloudTranslationApi ?? new CloudTranslationApiConfigDto(),
+                Bio,
+                targetLang,
+                sourceLang: "auto",
+                allowWhenDisabled: true,
+                ct: GetTokenSafe());
+            if (tr.Quota != null)
             {
-                TranslatedBio = res;
+                _main.MergeWorkersAiQuota(tr.Quota);
+            }
+            if (!string.Equals(UserId, expectedUid, StringComparison.OrdinalIgnoreCase)) return;
+            if (tr.Ok && !string.IsNullOrWhiteSpace(tr.TranslatedText))
+            {
+                TranslatedBio = tr.TranslatedText;
             }
             else
             {
-                SetFeedback("翻译结果为空，请检查云端 Workers AI 或翻译服务配置", true);
+                SetFeedback(string.IsNullOrWhiteSpace(tr.ErrorMessage) ? "翻译结果为空，请检查云端翻译服务配置" : tr.ErrorMessage, true);
             }
+        }
+        catch (CloudUnauthorizedException uex)
+        {
+            SetFeedback(uex.Message, true);
         }
         catch (OperationCanceledException) { /* ignore */ }
         catch (Exception ex)
         {
-            SetFeedback($"翻译简介失败：{ex.Message}", true);
+            SetFeedback($"翻译简介失败：{MainViewModel.FormatFriendlyError(ex)}", true);
         }
         finally
         {

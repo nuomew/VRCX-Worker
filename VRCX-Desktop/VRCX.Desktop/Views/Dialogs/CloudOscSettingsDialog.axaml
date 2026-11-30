@@ -1,0 +1,146 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
+        xmlns:conv="using:VRCX.Desktop.Views.Converters"
+        x:Class="VRCX.Desktop.Views.Dialogs.CloudOscSettingsDialog"
+        Width="560"
+        Height="670"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        SystemDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        Title="云端 OSC 设置"
+        ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="-1">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="0" ClipToBounds="True">
+    <DockPanel>
+      <ctrl:DialogTitleBar DockPanel.Dock="Top"
+                           TitleText="云端 OSC 设置"
+                           SubtitleText="云端统一保存 OSC 开关与端口并下发至桌面伴侣，无需本地配置" />
+
+      <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0"
+              Background="{DynamicResource SurfaceBgBrush}">
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+          <Button Classes="pill-btn" Padding="18,6" Content="关闭" Click="OnCloseClick" />
+        </StackPanel>
+      </Border>
+
+      <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="18,14" Spacing="12">
+          <!-- Master Cloud OSC Toggle -->
+          <Border Classes="dlg-section" Padding="12,10">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="启用 OSC 聊天同步（云端统一控制）" FontSize="12.5" FontWeight="Medium" VerticalAlignment="Center" />
+              <ToggleSwitch Grid.Column="1" Classes="chat-switch" IsChecked="{Binding OscEnabled}" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+
+          <!-- Target Companion Device + Send Port (Wide 96px Monospace TextBox: Zero Port Truncation) -->
+          <Grid ColumnDefinitions="*,14,224">
+            <StackPanel Grid.Column="0" Spacing="5">
+              <TextBlock Text="目标 Windows 伴侣设备" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" />
+              <ComboBox x:Name="DeviceComboBox" HorizontalAlignment="Stretch" MinHeight="34" Padding="10,5" FontSize="12"
+                        ItemsSource="{Binding ChatAgentDevices}" SelectionChanged="OnDeviceSelectionChanged">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding DisplayWithStatus}" TextTrimming="CharacterEllipsis" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </StackPanel>
+
+            <StackPanel Grid.Column="2" Spacing="5">
+              <TextBlock Text="VRChat OSC 发送端口" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" />
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <TextBlock Text="127.0.0.1 :" FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12"
+                           Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                <TextBox x:Name="SendPortBox" Width="96" MinHeight="34" Padding="8,5"
+                         FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12.5"
+                         HorizontalContentAlignment="Center" VerticalContentAlignment="Center" MaxLength="5" Watermark="9000"
+                         LostFocus="OnSendPortCommit" KeyDown="OnPortBoxKeyDown" TextChanged="OnPortTextChanged" />
+              </StackPanel>
+            </StackPanel>
+          </Grid>
+
+          <!-- Chatbox Send Options Card -->
+          <Border Classes="dlg-section" Padding="12,10">
+            <StackPanel Spacing="9">
+              <TextBlock Text="聊天框发送选项" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="直接发送到聊天框" FontSize="12.5" VerticalAlignment="Center" />
+                <ToggleSwitch Grid.Column="1" Classes="chat-switch" IsChecked="{Binding OscImmediate}" VerticalAlignment="Center" />
+              </Grid>
+              <Border Height="1" Background="{DynamicResource AppBorderBrush}" Opacity="0.55" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="气泡提示音" FontSize="12.5" VerticalAlignment="Center" />
+                <ToggleSwitch Grid.Column="1" Classes="chat-switch" IsChecked="{Binding OscPlaySfx}" VerticalAlignment="Center" />
+              </Grid>
+              <Border Height="1" Background="{DynamicResource AppBorderBrush}" Opacity="0.55" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="同步正在输入状态" FontSize="12.5" VerticalAlignment="Center" />
+                <ToggleSwitch Grid.Column="1" Classes="chat-switch" IsChecked="{Binding OscSyncTyping}" VerticalAlignment="Center" />
+              </Grid>
+            </StackPanel>
+          </Border>
+
+          <!-- Desktop OSC Listen Relay Card -->
+          <Border Classes="dlg-section" Padding="12,10">
+            <StackPanel Spacing="9">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="桌面端 OSC 监听中继" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Border Grid.Column="1" Classes="dlg-badge" Padding="8,2">
+                  <TextBlock Text="{Binding OscRelayStatusBadgeText}" FontSize="11" FontFamily="{StaticResource AppMonoFontFamily}"
+                             Foreground="{DynamicResource TextMutedBrush}" />
+                </Border>
+              </Grid>
+
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="启用桌面端 OSC 监听中继" FontSize="12" VerticalAlignment="Center" />
+                <ToggleSwitch Grid.Column="1" Classes="chat-switch" IsChecked="{Binding OscListenEnabled}" VerticalAlignment="Center" />
+              </Grid>
+
+              <Grid ColumnDefinitions="*,14,*">
+                <StackPanel Grid.Column="0" Spacing="5">
+                  <TextBlock Text="监听端口" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" />
+                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock Text="127.0.0.1 :" FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12"
+                               Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                    <TextBox x:Name="ListenPortBox" Width="96" MinHeight="34" Padding="8,5"
+                             FontFamily="{StaticResource AppMonoFontFamily}" FontSize="12.5"
+                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center" MaxLength="5" Watermark="9002"
+                             LostFocus="OnListenPortCommit" KeyDown="OnPortBoxKeyDown" TextChanged="OnPortTextChanged" />
+                  </StackPanel>
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Spacing="5">
+                  <TextBlock Text="转发至 VRChat" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" />
+                  <StackPanel Orientation="Horizontal" Spacing="8" Height="34" VerticalAlignment="Center">
+                    <ToggleSwitch Classes="chat-switch" IsChecked="{Binding OscForwardToVrchat}" VerticalAlignment="Center" />
+                    <TextBlock Text="同步后转发至游戏" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </StackPanel>
+              </Grid>
+
+              <Border x:Name="PortConflictBanner" IsVisible="False" CornerRadius="6" Padding="9,6"
+                      Background="#24EF4444" BorderBrush="#88EF4444" BorderThickness="1">
+                <TextBlock Text="开启转发时，监听端口不能与 VRChat 发送端口相同。" FontSize="11.5"
+                           Foreground="{Binding Source='#EF4444', Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}"
+                           TextWrapping="Wrap" />
+              </Border>
+
+              <TextBlock Text="供语音转文字等第三方 OSC 工具发送至此端口；桌面伴侣会记录到聊天流并在需要时自动转发至 VRChat。"
+                         FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" LineHeight="17" />
+
+              <Border IsVisible="{Binding HasChatActiveDeviceListenError}" CornerRadius="6" Padding="9,6"
+                      Background="#24EF4444" BorderBrush="#88EF4444" BorderThickness="1">
+                <TextBlock Text="{Binding ChatActiveDeviceListenErrorDisplay}" FontSize="11.5"
+                           Foreground="{Binding Source='#EF4444', Converter={x:Static conv:AdaptiveHexToBrushConverter.Instance}}"
+                           TextWrapping="Wrap" />
+              </Border>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</Window>

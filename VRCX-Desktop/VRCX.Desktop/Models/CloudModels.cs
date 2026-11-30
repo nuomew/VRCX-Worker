@@ -1338,15 +1338,234 @@ public sealed partial class CloudScreenshotItem : ObservableObject
     [ObservableProperty] private Bitmap? _imageBitmap;
 }
 
-public sealed class OscChatMessageItem
+public sealed partial class OscChatMessageItem : ObservableObject
 {
     public string Id { get; set; } = string.Empty;
+    public string DeviceId { get; set; } = string.Empty;
     public string CreatedAt { get; set; } = string.Empty;
-    public string LocalTimeText => FeedEntryItem.FormatShortTime(CreatedAt);
-    public string Direction { get; set; } = "out";
+    public string Direction { get; set; } = "web_to_vrc"; // web_to_vrc | desktop_sync | peer_incoming
+    public string SenderName { get; set; } = string.Empty;
     public string SourceText { get; set; } = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PrimaryText))]
+    [NotifyPropertyChangedFor(nameof(ShowSecondarySource))]
+    [NotifyPropertyChangedFor(nameof(ShowSecondaryTranslation))]
+    private string _translatedText = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PrimaryText))]
+    [NotifyPropertyChangedFor(nameof(ShowSecondarySource))]
+    [NotifyPropertyChangedFor(nameof(ShowSecondaryTranslation))]
+    private string _sentText = string.Empty;
+    public string SourceLang { get; set; } = "auto";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTargetLang))]
+    [NotifyPropertyChangedFor(nameof(TargetLangLabel))]
+    [NotifyPropertyChangedFor(nameof(MetaTooltip))]
+    private string _targetLang = string.Empty;
+    public string DisplayMode { get; set; } = "translated_and_source";
+    public int OscPort { get; set; } = 9000;
+    public bool Immediate { get; set; } = true;
+    public bool PlaySfx { get; set; } = true;
+    public string CmdId { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusLabelZh))]
+    [NotifyPropertyChangedFor(nameof(StatusColorHex))]
+    [NotifyPropertyChangedFor(nameof(IsStatusFailed))]
+    [NotifyPropertyChangedFor(nameof(ShowSelfNormalTint))]
+    private string _status = "synced"; // sent | dispatched | synced | failed | queued
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasErrorMessage))]
+    [NotifyPropertyChangedFor(nameof(MetaTooltip))]
+    private string _errorMessage = string.Empty;
+
+    [ObservableProperty] private bool _isTranslating;
+
+    public bool IsSelfMessage => !string.Equals(Direction, "peer_incoming", StringComparison.OrdinalIgnoreCase);
+    public bool IsPeerMessage => !IsSelfMessage;
+    public bool HasSenderName => IsPeerMessage && !string.IsNullOrWhiteSpace(SenderName);
+    public Avalonia.Layout.HorizontalAlignment BubbleAlignment =>
+        IsSelfMessage ? Avalonia.Layout.HorizontalAlignment.Right : Avalonia.Layout.HorizontalAlignment.Left;
+    public Avalonia.CornerRadius BubbleCornerRadius =>
+        IsSelfMessage ? new Avalonia.CornerRadius(16, 16, 4, 16) : new Avalonia.CornerRadius(16, 16, 16, 4);
+
+    public string PrimaryText =>
+        !string.IsNullOrWhiteSpace(SentText) ? SentText
+        : (!string.IsNullOrWhiteSpace(TranslatedText) ? TranslatedText : SourceText);
+
+    public bool ShowSecondarySource =>
+        !string.IsNullOrWhiteSpace(SourceText) &&
+        !string.Equals(PrimaryText, SourceText, StringComparison.Ordinal) &&
+        !PrimaryText.Contains(SourceText, StringComparison.Ordinal);
+
+    public bool ShowSecondaryTranslation =>
+        !ShowSecondarySource &&
+        !string.IsNullOrWhiteSpace(TranslatedText) &&
+        !string.Equals(PrimaryText, TranslatedText, StringComparison.Ordinal) &&
+        !PrimaryText.Contains(TranslatedText, StringComparison.Ordinal);
+
+    public bool HasErrorMessage => !string.IsNullOrWhiteSpace(ErrorMessage);
+    public bool HasTargetLang => !string.IsNullOrWhiteSpace(TargetLang);
+    public string TargetLangLabel => Services.Batch1ImageProcessor.GetChatLanguageLabel(TargetLang, string.Empty);
+    public bool HasCustomOscPort => OscPort is >= 1024 and <= 65535 && OscPort != Services.Batch1ImageProcessor.DefaultOscSendPort;
+    public string CustomOscPortText => $":{OscPort}";
+    public string LocalTimeText => Services.Batch1ImageProcessor.FormatChatDateTimeShort(CreatedAt);
+
+    public bool IsStatusFailed => string.Equals(Status, "failed", StringComparison.OrdinalIgnoreCase);
+    public bool ShowSelfNormalTint => IsSelfMessage && !IsStatusFailed;
+
+    public string StatusLabelZh => Status?.ToLowerInvariant() switch
+    {
+        "sent" => "已送达 VRChat",
+        "dispatched" => "已下发伴侣",
+        "synced" => "已同步",
+        "failed" => "发送失败",
+        _ => "等待伴侣执行"
+    };
+
+    public string StatusColorHex => Status?.ToLowerInvariant() switch
+    {
+        "sent" => "#22C55E",
+        "synced" => "#0EA5E9",
+        "dispatched" => "#6366F1",
+        "failed" => "#EF4444",
+        _ => "#F59E0B"
+    };
+
+    public string MetaTooltip
+    {
+        get
+        {
+            var parts = new List<string>
+            {
+                string.Equals(Direction, "web_to_vrc", StringComparison.OrdinalIgnoreCase) ? "网页 → VRChat OSC" : "桌面 OSC 同步"
+            };
+            if (!string.IsNullOrWhiteSpace(TargetLang))
+            {
+                parts.Add($"{Services.Batch1ImageProcessor.GetChatLanguageLabel(SourceLang)} → {TargetLangLabel}");
+            }
+            parts.Add($"OSC :{(OscPort is >= 1024 and <= 65535 ? OscPort : 9000)}");
+            string full = Services.Batch1ImageProcessor.FormatWorldLongTimestamp(CreatedAt);
+            if (!string.IsNullOrWhiteSpace(full) && full != "—") parts.Add(full);
+            if (!string.IsNullOrWhiteSpace(ErrorMessage)) parts.Add(ErrorMessage);
+            return string.Join(" · ", parts);
+        }
+    }
+}
+
+public sealed class ChatAgentOscState
+{
+    public bool Enabled { get; set; } = true;
+    public int SendPort { get; set; } = 9000;
+    public bool ListenEnabled { get; set; }
+    public int ListenPort { get; set; } = 9002;
+    public bool ForwardToVrchat { get; set; } = true;
+    public string ListenError { get; set; } = string.Empty;
+}
+
+public sealed class ChatAgentDeviceItem
+{
+    public string DeviceId { get; set; } = string.Empty;
+    public string DeviceName { get; set; } = "Windows PC";
+    public bool Online { get; set; }
+    public bool RealtimeConnected { get; set; }
+    public bool VrcRunning { get; set; }
+    public string LastSeenAt { get; set; } = string.Empty;
+    public ChatAgentOscState Osc { get; set; } = new();
+    public string DisplayWithStatus => string.IsNullOrEmpty(DeviceId)
+        ? DeviceName
+        : $"{DeviceName} ({(Online || RealtimeConnected ? "在线" : "离线")})";
+}
+
+public sealed class ChatTranslatorCloudConfigDto
+{
+    public bool OscEnabled { get; set; } = true;
+    public int OscSendPort { get; set; } = 9000;
+    public bool OscListenEnabled { get; set; }
+    public int OscListenPort { get; set; } = 9002;
+    public bool OscForwardToVrchat { get; set; } = true;
+    public bool TranslateEnabled { get; set; }
+    public string SourceLang { get; set; } = "auto";
+    public string TargetLang { get; set; } = "en";
+    public string DisplayMode { get; set; } = "translated_and_source";
+    public bool Immediate { get; set; } = true;
+    public bool PlaySfx { get; set; } = true;
+    public bool SyncTyping { get; set; }
+    public bool AutoTranslateDesktop { get; set; }
+    public string TargetDeviceId { get; set; } = string.Empty;
+}
+
+public sealed class WorkersAiDailyQuotaDto
+{
+    public string UtcDate { get; set; } = string.Empty;
+    public string ResetAtUtc { get; set; } = string.Empty;
+    public bool AiBound { get; set; } = true;
+    public double DailyFreeNeurons { get; set; } = 10_000;
+    public double UsedNeurons { get; set; }
+    public double RemainingNeurons { get; set; } = 10_000;
+    public double RemainingPercent { get; set; } = 100;
+    public int RequestsToday { get; set; }
+    public int CachedHitsToday { get; set; }
+    public bool Exhausted { get; set; }
+}
+
+public sealed class CloudTranslationApiConfigDto
+{
+    public string BioLanguage { get; set; } = "zh-CN";
+    public bool TranslationApiEnabled { get; set; } = true;
+    public string TranslationApiType { get; set; } = "cloudflare"; // cloudflare | google | openai
+    public string TranslationApiKey { get; set; } = string.Empty;
+    public string TranslationGoogleApiKey { get; set; } = string.Empty;
+    public string TranslationApiEndpoint { get; set; } = "https://api.openai.com/v1/chat/completions";
+    public string TranslationApiModel { get; set; } = "gpt-4o-mini";
+    public string TranslationApiPrompt { get; set; } = string.Empty;
+    public string TranslationCloudflareModel { get; set; } = "@cf/zai-org/glm-4.7-flash";
+    public string TranslationCloudflarePrompt { get; set; } = string.Empty;
+
+    public CloudTranslationApiConfigDto Clone() => new()
+    {
+        BioLanguage = BioLanguage,
+        TranslationApiEnabled = TranslationApiEnabled,
+        TranslationApiType = TranslationApiType,
+        TranslationApiKey = TranslationApiKey,
+        TranslationGoogleApiKey = TranslationGoogleApiKey,
+        TranslationApiEndpoint = TranslationApiEndpoint,
+        TranslationApiModel = TranslationApiModel,
+        TranslationApiPrompt = TranslationApiPrompt,
+        TranslationCloudflareModel = TranslationCloudflareModel,
+        TranslationCloudflarePrompt = TranslationCloudflarePrompt
+    };
+}
+
+public sealed class ChatMessagesPageResult
+{
+    public List<OscChatMessageItem> Messages { get; set; } = new();
+    public bool HasMore { get; set; }
+    public string NextBefore { get; set; } = string.Empty;
+    public string NextBeforeId { get; set; } = string.Empty;
+    public List<ChatAgentDeviceItem>? Devices { get; set; }
+    public ChatTranslatorCloudConfigDto? Config { get; set; }
+    public WorkersAiDailyQuotaDto? WorkersAiQuota { get; set; }
+    public bool ChatDbDedicated { get; set; } = true;
+}
+
+public sealed class CloudChatSendResult
+{
+    public bool Ok { get; set; }
+    public OscChatMessageItem? Message { get; set; }
+    public string DeliveryStatus { get; set; } = "skipped"; // dispatched | queued | skipped | failed
+    public string ErrorMessage { get; set; } = string.Empty;
+}
+
+public sealed class CloudTranslationResult
+{
+    public bool Ok { get; set; }
     public string TranslatedText { get; set; } = string.Empty;
-    public string TargetLang { get; set; } = string.Empty;
+    public string ErrorMessage { get; set; } = string.Empty;
+    public WorkersAiDailyQuotaDto? Quota { get; set; }
+    public bool QuotaExhausted { get; set; }
+    public bool Unauthorized { get; set; }
 }
 
 public sealed class CloudDeviceItem

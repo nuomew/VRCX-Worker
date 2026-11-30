@@ -1,21 +1,182 @@
 using System;
 using System.Collections.Generic;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using VRCX.Desktop.Models;
 using VRCX.Desktop.ViewModels;
+using VRCX.Desktop.Views.Dialogs;
 
 namespace VRCX.Desktop.Views.Pages;
 
 public sealed partial class ToolsWorkspaceView : UserControl
 {
+    private MainViewModel? _subscribedVm;
+    private bool _isOscSettingsDialogOpen;
+    private bool _isTranslationApiDialogOpen;
+    private bool _isLoadingOlderChat;
+    private bool _suppressTopLoad;
+
     public ToolsWorkspaceView()
     {
         InitializeComponent();
+        ChatComposerBox?.AddHandler(InputElement.KeyDownEvent, OnChatComposerKeyDown, RoutingStrategies.Tunnel);
+        DetachedFromVisualTree += (_, _) => UnsubscribeVm();
+        AttachedToVisualTree += (_, _) => SubscribeVm(Vm);
     }
 
     private MainViewModel? Vm => DataContext as MainViewModel;
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        SubscribeVm(Vm);
+    }
+
+    private void SubscribeVm(MainViewModel? next)
+    {
+        if (ReferenceEquals(_subscribedVm, next)) return;
+        UnsubscribeVm();
+        _subscribedVm = next;
+        if (_subscribedVm != null)
+        {
+            _subscribedVm.RequestScrollChatToBottom += OnVmRequestScrollChatToBottom;
+            _subscribedVm.RequestOpenCloudOscSettingsDialog += OnVmRequestOpenCloudOscSettingsDialog;
+            _subscribedVm.RequestOpenTranslationApiDialog += OnVmRequestOpenTranslationApiDialog;
+        }
+    }
+
+    private void UnsubscribeVm()
+    {
+        if (_subscribedVm == null) return;
+        _subscribedVm.RequestScrollChatToBottom -= OnVmRequestScrollChatToBottom;
+        _subscribedVm.RequestOpenCloudOscSettingsDialog -= OnVmRequestOpenCloudOscSettingsDialog;
+        _subscribedVm.RequestOpenTranslationApiDialog -= OnVmRequestOpenTranslationApiDialog;
+        _subscribedVm = null;
+    }
+
+    private void OnVmRequestScrollChatToBottom()
+    {
+        _suppressTopLoad = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            ChatMessagesScrollViewer?.ScrollToEnd();
+            Dispatcher.UIThread.Post(() => _suppressTopLoad = false, DispatcherPriority.ApplicationIdle);
+        }, DispatcherPriority.Background);
+    }
+
+    private void OnVmRequestOpenCloudOscSettingsDialog() => _ = OpenCloudOscSettingsDialogAsync();
+
+    private async System.Threading.Tasks.Task OpenCloudOscSettingsDialogAsync()
+    {
+        if (_isOscSettingsDialogOpen || Vm == null) return;
+        Window? owner = TopLevel.GetTopLevel(this) as Window;
+        if (owner == null) return;
+        _isOscSettingsDialogOpen = true;
+        try
+        {
+            var dlg = new CloudOscSettingsDialog(Vm);
+            await dlg.ShowDialog(owner);
+        }
+        catch (Exception ex)
+        {
+            Vm.GlobalErrorMessage = MainViewModel.FormatFriendlyError(ex);
+        }
+        finally
+        {
+            _isOscSettingsDialogOpen = false;
+        }
+    }
+
+    private void OnVmRequestOpenTranslationApiDialog() => _ = OpenTranslationApiDialogAsync();
+
+    private async System.Threading.Tasks.Task OpenTranslationApiDialogAsync()
+    {
+        if (_isTranslationApiDialogOpen || Vm == null) return;
+        Window? owner = TopLevel.GetTopLevel(this) as Window;
+        if (owner == null) return;
+        _isTranslationApiDialogOpen = true;
+        try
+        {
+            await Vm.EnsureCloudTranslationApiLoadedAsync();
+            var dlg = new TranslationApiDialog(Vm);
+            await dlg.ShowDialog(owner);
+        }
+        catch (Exception ex)
+        {
+            Vm.GlobalErrorMessage = MainViewModel.FormatFriendlyError(ex);
+        }
+        finally
+        {
+            _isTranslationApiDialogOpen = false;
+        }
+    }
+
+    private void OnChatComposerKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (Vm == null) return;
+        if (e.Key == Key.Enter &&
+            !e.KeyModifiers.HasFlag(KeyModifiers.Shift) &&
+            !e.KeyModifiers.HasFlag(KeyModifiers.Control) &&
+            !e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+        {
+            e.Handled = true;
+            if (Vm.CanSendOscMessage)
+            {
+                _ = Vm.SendOscChatCommand.ExecuteAsync(null);
+            }
+        }
+    }
+
+    private async void OnChatScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (_suppressTopLoad || _isLoadingOlderChat || Vm == null || sender is not ScrollViewer sv) return;
+        if (!Vm.IsToolsOscChatTab || !Vm.HasMoreChatMessages || Vm.IsChatLoadingMore || Vm.IsChatLoadingMessages)
+            return;
+        if (sv.Extent.Height <= sv.Viewport.Height + 16 || sv.Offset.Y > 40)
+            return;
+
+        _isLoadingOlderChat = true;
+        double prevExtent = sv.Extent.Height;
+        double prevOffset = sv.Offset.Y;
+        try
+        {
+            await Vm.LoadMoreChatMessagesAsync();
+            Dispatcher.UIThread.Post(() =>
+            {
+                double delta = sv.Extent.Height - prevExtent;
+                if (delta > 0)
+                {
+                    sv.Offset = new Vector(sv.Offset.X, prevOffset + delta);
+                }
+            }, DispatcherPriority.Background);
+        }
+        catch { /* handled inside VM */ }
+        finally
+        {
+            _isLoadingOlderChat = false;
+        }
+    }
+
+    private async void OnCopyChatMessageClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null || sender is not Button btn || btn.Tag is not OscChatMessageItem msg) return;
+        string text = msg.PrimaryText;
+        if (string.IsNullOrWhiteSpace(text)) return;
+        try
+        {
+            var top = TopLevel.GetTopLevel(this);
+            if (top?.Clipboard != null)
+            {
+                await top.Clipboard.SetTextAsync(text);
+                Vm.GlobalStatusMessage = "已复制消息内容";
+            }
+        }
+        catch (Exception ex) { Vm.GlobalErrorMessage = MainViewModel.FormatFriendlyError(ex); }
+    }
 
     private void OnAvatarSearchTypeChanged(object? sender, SelectionChangedEventArgs e)
     {

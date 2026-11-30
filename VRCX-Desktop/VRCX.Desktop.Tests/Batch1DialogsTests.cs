@@ -3878,6 +3878,526 @@ public sealed class Batch1DialogsTests : IDisposable
         Assert.Equal("table", store.LoadConfig().GameLogViewMode);
     }
 
+    [Fact]
+    public void ChatTranslator_UtilsContracts_SanitizeComposePortsPromptsModels_AndXamlGuards()
+    {
+        // 1. Official 13 chat languages, 18 bio languages (incl. cs/hu from locales.js), and 6 Cloudflare Workers AI presets (4 free + 2 paid)
+        Assert.Equal(13, Batch1ImageProcessor.ChatTranslatorLanguages.Count);
+        Assert.Contains(Batch1ImageProcessor.ChatTranslatorLanguages, l => l.Code == "vi");
+        Assert.Contains(Batch1ImageProcessor.ChatTranslatorLanguages, l => l.Code == "id");
+        Assert.Equal(18, Batch1ImageProcessor.BioLanguageOptions.Count);
+        Assert.Contains(Batch1ImageProcessor.BioLanguageOptions, l => l.Code == "cs");
+        Assert.Contains(Batch1ImageProcessor.BioLanguageOptions, l => l.Code == "hu");
+        Assert.Equal(6, Batch1ImageProcessor.CloudflareAiTranslationPresets.Count);
+        Assert.Equal(4, Batch1ImageProcessor.CloudflareAiTranslationPresets.Count(p => !p.IsPaid));
+        Assert.Equal(2, Batch1ImageProcessor.CloudflareAiTranslationPresets.Count(p => p.IsPaid));
+        Assert.Equal("自动检测", Batch1ImageProcessor.GetChatLanguageLabel("auto"));
+        Assert.Equal("日本語", Batch1ImageProcessor.GetChatLanguageLabel("ja"));
+
+        // 2. SanitizeOscChatboxText: strips control chars, clamps 9 lines and 144 Unicode runes
+        var ctrlCleaned = Batch1ImageProcessor.SanitizeOscChatboxText("Hello\x00\x07\r\nWorld\x1F");
+        Assert.Equal("Hello\nWorld", ctrlCleaned.Text);
+        Assert.Equal(2, ctrlCleaned.LineCount);
+        Assert.False(ctrlCleaned.Truncated);
+
+        string tenLines = string.Join("\n", Enumerable.Range(1, 11).Select(i => $"L{i}"));
+        var lineClamped = Batch1ImageProcessor.SanitizeOscChatboxText(tenLines);
+        Assert.True(lineClamped.Truncated);
+        Assert.Equal(9, lineClamped.LineCount);
+
+        string longRunes = new string('あ', 150);
+        var runeClamped = Batch1ImageProcessor.SanitizeOscChatboxText(longRunes);
+        Assert.True(runeClamped.Truncated);
+        Assert.Equal(144, runeClamped.CharCount);
+
+        // 3. ComposeOscChatboxPayload: all 4 modes + legacy desktop aliases
+        Assert.Equal("translated_and_source", Batch1ImageProcessor.NormalizeChatDisplayMode("both"));
+        Assert.Equal("source_and_translated", Batch1ImageProcessor.NormalizeChatDisplayMode("source_first"));
+        Assert.Equal("Hello\n(你好)", Batch1ImageProcessor.ComposeOscChatboxPayload("你好", "Hello", "translated_and_source").Text);
+        Assert.Equal("你好\n(Hello)", Batch1ImageProcessor.ComposeOscChatboxPayload("你好", "Hello", "source_and_translated").Text);
+        Assert.Equal("Hello", Batch1ImageProcessor.ComposeOscChatboxPayload("你好", "Hello", "translated_only").Text);
+        Assert.Equal("你好", Batch1ImageProcessor.ComposeOscChatboxPayload("你好", "Hello", "source_only").Text);
+
+        // 4. Port parsing, clamping, and relay conflict guard
+        Assert.Equal(9000, Batch1ImageProcessor.ParseOscPortString("9000"));
+        Assert.Equal(65535, Batch1ImageProcessor.ParseOscPortString("65535"));
+        Assert.Equal(9000, Batch1ImageProcessor.ParseOscPortString("80", 9000));
+        Assert.Equal(9002, Batch1ImageProcessor.ParseOscPortString("abc", 9002));
+        Assert.True(Batch1ImageProcessor.HasOscPortConflict(listenEnabled: true, forwardToVrchat: true, listenPort: 9000, sendPort: 9000));
+        Assert.False(Batch1ImageProcessor.HasOscPortConflict(listenEnabled: true, forwardToVrchat: false, listenPort: 9000, sendPort: 9000));
+        Assert.False(Batch1ImageProcessor.HasOscPortConflict(listenEnabled: true, forwardToVrchat: true, listenPort: 9002, sendPort: 9000));
+
+        // 5. Public HTTPS SSRF guard + OpenAI `/models` resolver & prompt builder
+        Assert.True(Batch1ImageProcessor.IsValidPublicHttpsUrl("https://api.openai.com/v1/chat/completions"));
+        Assert.False(Batch1ImageProcessor.IsValidPublicHttpsUrl("http://api.openai.com/v1/chat/completions"));
+        Assert.False(Batch1ImageProcessor.IsValidPublicHttpsUrl("file:///etc/passwd"));
+        Assert.False(Batch1ImageProcessor.IsValidPublicHttpsUrl("https://localhost/v1/chat/completions"));
+        Assert.False(Batch1ImageProcessor.IsValidPublicHttpsUrl("https://127.0.0.1/v1/chat/completions"));
+        Assert.False(Batch1ImageProcessor.IsValidPublicHttpsUrl("https://192.168.1.10/v1/chat/completions"));
+        Assert.False(Batch1ImageProcessor.IsValidPublicHttpsUrl("https://169.254.169.254/latest/meta-data"));
+        Assert.False(Batch1ImageProcessor.IsValidPublicHttpsUrl("https://[::1]/v1/chat/completions"));
+        Assert.False(Batch1ImageProcessor.IsValidPublicHttpsUrl("https://user:pass@api.openai.com/v1/chat/completions"));
+        Assert.Equal("https://api.openai.com/v1/models", Batch1ImageProcessor.ResolveOpenAiModelsUrl("https://api.openai.com/v1/chat/completions"));
+        Assert.Equal("https://api.example.com/v1/models", Batch1ImageProcessor.ResolveOpenAiModelsUrl("https://api.example.com/v1/models"));
+        Assert.Equal("https://api.example.com/custom/models", Batch1ImageProcessor.ResolveOpenAiModelsUrl("https://api.example.com/custom"));
+        Assert.Equal(string.Empty, Batch1ImageProcessor.ResolveOpenAiModelsUrl("http://api.openai.com/v1/chat/completions"));
+        Assert.Equal(string.Empty, Batch1ImageProcessor.ResolveOpenAiModelsUrl("https://127.0.0.1:8080/v1/chat/completions"));
+        string prompt = Batch1ImageProcessor.BuildChatTranslationPrompt("zh-CN", "ja");
+        Assert.Contains("Simplified Chinese", prompt, StringComparison.Ordinal);
+        Assert.Contains("Japanese", prompt, StringComparison.Ordinal);
+
+        // 6. Static XAML & Code-Behind Guards: zero truncated NumericUpDown gear flyout, Tunnel Enter, official Google URL, async void try/catch, 401 & anti-double-chime
+        string repoDesktopDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "VRCX.Desktop"));
+        string toolsXaml = File.ReadAllText(Path.Combine(repoDesktopDir, "Views", "Pages", "ToolsWorkspaceView.axaml"));
+        int chatIdx = toolsXaml.IndexOf("VIEW 16: CHAT TRANSLATOR", StringComparison.Ordinal);
+        Assert.True(chatIdx > 0);
+        string chatXaml = toolsXaml[chatIdx..];
+        Assert.DoesNotContain("NumericUpDown", chatXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("翻译与 OSC 配置", chatXaml, StringComparison.Ordinal);
+        Assert.Contains("ToggleSwitch Classes=\"chat-switch\"", chatXaml, StringComparison.Ordinal);
+        Assert.Contains("WorkersAiQuotaSweepAngle", chatXaml, StringComparison.Ordinal);
+        Assert.Contains("ChatQuickPhrases", chatXaml, StringComparison.Ordinal);
+        Assert.Contains("SendPreviewToVrchatCommand", chatXaml, StringComparison.Ordinal);
+        Assert.Contains("云端 OSC 设置", toolsXaml, StringComparison.Ordinal);
+
+        string toolsCs = File.ReadAllText(Path.Combine(repoDesktopDir, "Views", "Pages", "ToolsWorkspaceView.axaml.cs"));
+        Assert.Contains("RoutingStrategies.Tunnel", toolsCs, StringComparison.Ordinal);
+        Assert.Contains("_suppressTopLoad", toolsCs, StringComparison.Ordinal);
+
+        string oscDlgXaml = File.ReadAllText(Path.Combine(repoDesktopDir, "Views", "Dialogs", "CloudOscSettingsDialog.axaml"));
+        Assert.Contains("x:Name=\"SendPortBox\" Width=\"96\"", oscDlgXaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"ListenPortBox\" Width=\"96\"", oscDlgXaml, StringComparison.Ordinal);
+        Assert.Contains("桌面端 OSC 监听中继", oscDlgXaml, StringComparison.Ordinal);
+        Assert.Contains("聊天框发送选项", oscDlgXaml, StringComparison.Ordinal);
+
+        string transDlgXaml = File.ReadAllText(Path.Combine(repoDesktopDir, "Views", "Dialogs", "TranslationApiDialog.axaml"));
+        Assert.Contains("Cloudflare Workers AI（内置免密钥）", transDlgXaml, StringComparison.Ordinal);
+        Assert.Contains("获取大语言模型列表", transDlgXaml, StringComparison.Ordinal);
+        Assert.Contains("API 密钥（可选）", transDlgXaml, StringComparison.Ordinal);
+
+        string transDlgCs = File.ReadAllText(Path.Combine(repoDesktopDir, "Views", "Dialogs", "TranslationApiDialog.axaml.cs"));
+        Assert.Contains("https://translatepress.com/docs/automatic-translation/generate-google-api-key/", transDlgCs, StringComparison.Ordinal);
+        Assert.DoesNotContain("youtube.com", transDlgCs, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("catch (Exception ex)", transDlgCs, StringComparison.Ordinal);
+
+        string chatVmCs = File.ReadAllText(Path.Combine(repoDesktopDir, "ViewModels", "MainViewModel.ChatTranslator.cs"));
+        Assert.Contains("sendToVrc: !directLocalNoCompanion", chatVmCs, StringComparison.Ordinal);
+        Assert.Contains("ApplyCloudChatConfig(new ChatTranslatorCloudConfigDto())", chatVmCs, StringComparison.Ordinal);
+        Assert.Contains("UpdateChatPollTimerState()", chatVmCs, StringComparison.Ordinal);
+        Assert.Contains("EnsureCloudTranslationApiLoadedAsync", chatVmCs, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CloudWorkerClient_ChatTranslatorEndpoints_ConfigMessagesSendPatchDeleteQuota_AndThreeProviders()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "chat-translator-api"));
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.test",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            CloudAuthMode = DesktopCloudAuthModes.SyncKey
+        };
+
+        var capturedRequests = new List<(string Method, string PathAndQuery, string Body)>();
+        bool simulateQuotaExhausted = false;
+        bool simulateForbiddenTarget = false;
+        bool simulateDeleteNetworkError = false;
+
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            string bodyStr = req.Content != null ? await req.Content.ReadAsStringAsync() : string.Empty;
+            string pq = req.RequestUri!.PathAndQuery;
+            capturedRequests.Add((req.Method.Method, pq, bodyStr));
+
+            if (req.RequestUri.AbsolutePath == "/api/chat/config" && req.Method == HttpMethod.Get)
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        chatDbDedicated = true,
+                        config = new
+                        {
+                            oscEnabled = true,
+                            oscSendPort = 9000,
+                            oscListenEnabled = true,
+                            oscListenPort = 9002,
+                            oscForwardToVrchat = true,
+                            translateEnabled = true,
+                            sourceLang = "zh-CN",
+                            targetLang = "ja",
+                            displayMode = "translated_and_source",
+                            immediate = true,
+                            playSfx = false,
+                            syncTyping = true,
+                            autoTranslateDesktop = true,
+                            targetDeviceId = "dev_win_01"
+                        }
+                    }
+                });
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/chat/config" && req.Method == HttpMethod.Put)
+            {
+                var sent = JObject.Parse(bodyStr);
+                return JsonOk(new { ok = true, data = new { chatDbDedicated = true, config = sent } });
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/chat/messages" && req.Method == HttpMethod.Get)
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        hasMore = true,
+                        nextBefore = "2026-11-30T10:00:00.000Z",
+                        nextBeforeId = "msg_01",
+                        chatDbDedicated = true,
+                        devices = new[]
+                        {
+                            new
+                            {
+                                deviceId = "dev_win_01",
+                                deviceName = "Gaming-PC",
+                                online = true,
+                                realtimeConnected = true,
+                                vrcRunning = true,
+                                osc = new { enabled = true, sendPort = 9000, listenEnabled = true, listenPort = 9002, forwardToVrchat = true, listenError = "" }
+                            }
+                        },
+                        workersAiQuota = new
+                        {
+                            utcDate = "2026-11-30",
+                            dailyFreeNeurons = 10000,
+                            usedNeurons = 1500,
+                            remainingNeurons = 8500,
+                            remainingPercent = 85.0,
+                            requestsToday = 42,
+                            cachedHitsToday = 9,
+                            exhausted = false
+                        },
+                        messages = new[]
+                        {
+                            new
+                            {
+                                id = "msg_01",
+                                direction = "web_to_vrc",
+                                sourceText = "你好世界",
+                                translatedText = "Hello world",
+                                sentText = "Hello world\n(你好世界)",
+                                sourceLang = "zh-CN",
+                                targetLang = "en",
+                                displayMode = "translated_and_source",
+                                oscPort = 9000,
+                                status = "sent",
+                                createdAt = "2026-11-30T10:00:00.000Z"
+                            }
+                        }
+                    }
+                });
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/chat/send" && req.Method == HttpMethod.Post)
+            {
+                var sent = JObject.Parse(bodyStr);
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        deliveryStatus = "dispatched",
+                        message = new
+                        {
+                            id = "msg_02",
+                            direction = "web_to_vrc",
+                            sourceText = sent.Value<string>("sourceText"),
+                            translatedText = sent.Value<string>("translatedText"),
+                            sentText = sent.Value<string>("sentText"),
+                            targetLang = sent.Value<string>("targetLang"),
+                            status = "dispatched",
+                            createdAt = "2026-11-30T10:05:00.000Z"
+                        }
+                    }
+                });
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/chat/typing" && req.Method == HttpMethod.Post)
+            {
+                return JsonOk(new { ok = true, data = new { dispatched = true } });
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/chat/messages/msg_01" && req.Method == HttpMethod.Patch)
+            {
+                var patchBody = JObject.Parse(bodyStr);
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        message = new
+                        {
+                            id = "msg_01",
+                            direction = "desktop_sync",
+                            sourceText = "你好世界",
+                            translatedText = patchBody.Value<string>("translatedText"),
+                            targetLang = patchBody.Value<string>("targetLang"),
+                            status = "synced",
+                            createdAt = "2026-11-30T10:00:00.000Z"
+                        }
+                    }
+                });
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/chat/messages" && req.Method == HttpMethod.Delete)
+            {
+                if (simulateDeleteNetworkError)
+                {
+                    throw new HttpRequestException("Connection refused (127.0.0.1:443)");
+                }
+                return JsonOk(new { ok = true, data = new { deleted = true } });
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/chat/translate/workers-ai" && req.Method == HttpMethod.Post)
+            {
+                if (simulateQuotaExhausted)
+                {
+                    // Exact Worker status 402 with `error.quota` preserving today's request & cache stats
+                    return new HttpResponseMessage((HttpStatusCode)402)
+                    {
+                        Content = new StringContent(
+                            JsonConvert.SerializeObject(new
+                            {
+                                ok = false,
+                                error = new
+                                {
+                                    code = "WORKERS_AI_QUOTA_EXHAUSTED",
+                                    message = "quota reached",
+                                    quota = new { dailyFreeNeurons = 10000, usedNeurons = 10000, remainingNeurons = 0, remainingPercent = 0, requestsToday = 43, cachedHitsToday = 9, exhausted = true }
+                                }
+                            }),
+                            Encoding.UTF8,
+                            "application/json")
+                    };
+                }
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        translatedText = "こんにちは世界",
+                        quota = new { dailyFreeNeurons = 10000, usedNeurons = 1502, remainingNeurons = 8498, remainingPercent = 85.0, requestsToday = 43, cachedHitsToday = 9, exhausted = false }
+                    }
+                });
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/vrc/execute" && req.Method == HttpMethod.Post)
+            {
+                if (simulateForbiddenTarget)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.Forbidden)
+                    {
+                        Content = new StringContent(
+                            JsonConvert.SerializeObject(new { ok = false, error = new { code = "FORBIDDEN_TARGET", message = "Target host is not allowed" } }),
+                            Encoding.UTF8,
+                            "application/json")
+                    };
+                }
+                var execBody = JObject.Parse(bodyStr);
+                string url = execBody.Value<string>("url") ?? string.Empty;
+                if (url.Contains("translation.googleapis.com", StringComparison.Ordinal))
+                {
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "{\"data\":{\"translations\":[{\"translatedText\":\"Bonjour\"}]}}" } });
+                }
+                if (url.EndsWith("/models", StringComparison.Ordinal))
+                {
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "{\"data\":[{\"id\":\"gpt-4o-mini\"},{\"id\":\"claude-3-haiku\"}]}" } });
+                }
+                if (url.EndsWith("/chat/completions", StringComparison.Ordinal))
+                {
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "{\"choices\":[{\"message\":{\"content\":\"你好，世界\"}}]}" } });
+                }
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/bootstrap" && req.Method == HttpMethod.Get)
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        part = "core",
+                        configs = new Dictionary<string, string>
+                        {
+                            ["config:vrcx_biolanguage"] = "ja",
+                            ["config:vrcx_translationapi"] = "true",
+                            ["config:vrcx_translationapitype"] = "openai",
+                            ["config:vrcx_translationapikey"] = "sk-test-token",
+                            ["config:vrcx_translationgoogleapikey"] = "g-test-token",
+                            ["config:vrcx_translationapiendpoint"] = "https://api.openai.com/v1/chat/completions",
+                            ["config:vrcx_translationapimodel"] = "gpt-4o-mini",
+                            ["config:vrcx_translationapiprompt"] = "Be concise",
+                            ["config:vrcx_translationcloudflaremodel"] = "@cf/meta/llama-3.2-3b-instruct",
+                            ["config:vrcx_translationcloudflareprompt"] = "Short chatbox"
+                        }
+                    }
+                });
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/config/bundle" && req.Method == HttpMethod.Put)
+            {
+                return JsonOk(new { ok = true, data = new { saved = true } });
+            }
+
+            return JsonOk(new { ok = true, data = new { } });
+        });
+
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        // 1. GET & PUT /api/chat/config
+        var (loadedCfg, dedicated) = await client.FetchChatTranslatorConfigAsync(cfg);
+        Assert.True(dedicated);
+        Assert.NotNull(loadedCfg);
+        Assert.Equal(9002, loadedCfg!.OscListenPort);
+        Assert.Equal("dev_win_01", loadedCfg.TargetDeviceId);
+
+        loadedCfg.OscSendPort = 9010;
+        var (savedCfg, _) = await client.SaveChatTranslatorConfigAsync(cfg, loadedCfg);
+        Assert.NotNull(savedCfg);
+        Assert.Equal(9010, savedCfg!.OscSendPort);
+
+        // 2. GET /api/chat/messages (page + cursor + devices + quota)
+        var page = await client.FetchChatMessagesPageAsync(cfg, limit: 20, heartbeat: true);
+        Assert.True(page.HasMore);
+        Assert.Equal("msg_01", page.NextBeforeId);
+        Assert.Single(page.Messages);
+        Assert.NotNull(page.Devices);
+        Assert.Single(page.Devices!);
+        Assert.True(page.Devices![0].RealtimeConnected);
+        Assert.NotNull(page.WorkersAiQuota);
+        Assert.Equal(8500, page.WorkersAiQuota!.RemainingNeurons);
+
+        // 3. POST /api/chat/send, /api/chat/typing, PATCH /api/chat/messages/{id}, DELETE single & all
+        var sendRes = await client.SendCloudChatMessageAsync(cfg, "你好", "Hello", "Hello\n(你好)", "zh-CN", "en", "translated_and_source", true, true, 9000, "dev_win_01");
+        Assert.True(sendRes.Ok);
+        Assert.Equal("dispatched", sendRes.DeliveryStatus);
+        Assert.Equal("msg_02", sendRes.Message!.Id);
+
+        await client.SendCloudChatTypingAsync(cfg, true, 9000, "dev_win_01");
+        var patched = await client.PatchCloudChatMessageTranslationAsync(cfg, "msg_01", "こんにちは世界", "ja");
+        Assert.NotNull(patched);
+        Assert.Equal("こんにちは世界", patched!.TranslatedText);
+
+        var (delOneOk, _) = await client.DeleteCloudChatMessageAsync(cfg, "msg_01");
+        var (delAllOk, _) = await client.DeleteCloudChatMessageAsync(cfg, null);
+        Assert.True(delOneOk);
+        Assert.True(delAllOk);
+        Assert.Contains(capturedRequests, r => r.Method == "DELETE" && r.PathAndQuery == "/api/chat/messages?id=msg_01");
+        Assert.Contains(capturedRequests, r => r.Method == "DELETE" && r.PathAndQuery == "/api/chat/messages");
+
+        // Delete network failure MUST return localized Chinese (never raw English HttpRequestException)
+        simulateDeleteNetworkError = true;
+        var (delNetOk, delNetErr) = await client.DeleteCloudChatMessageAsync(cfg, "msg_01");
+        Assert.False(delNetOk);
+        Assert.DoesNotContain("Connection refused", delNetErr, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("拒绝连接", delNetErr, StringComparison.Ordinal);
+        simulateDeleteNetworkError = false;
+
+        // 4. Unified 3-provider translation + 402 quota exhaustion (preserving daily stats) + SSRF/FORBIDDEN_TARGET guards + OpenAI models fetch
+        var cfRes = await client.TranslateTextUnifiedAsync(cfg, new CloudTranslationApiConfigDto { TranslationApiType = "cloudflare", TranslationApiEnabled = true }, "你好世界", "ja", "zh-CN");
+        Assert.True(cfRes.Ok);
+        Assert.Equal("こんにちは世界", cfRes.TranslatedText);
+        Assert.Equal(8498, cfRes.Quota!.RemainingNeurons);
+
+        simulateQuotaExhausted = true;
+        var cfExhausted = await client.TranslateTextUnifiedAsync(cfg, new CloudTranslationApiConfigDto { TranslationApiType = "cloudflare", TranslationApiEnabled = true }, "你好世界", "ja", "zh-CN");
+        Assert.False(cfExhausted.Ok);
+        Assert.True(cfExhausted.QuotaExhausted);
+        Assert.Contains("10,000 Neurons", cfExhausted.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(cfExhausted.Quota!.Exhausted);
+        Assert.Equal(43, cfExhausted.Quota.RequestsToday);
+        Assert.Equal(9, cfExhausted.Quota.CachedHitsToday);
+        simulateQuotaExhausted = false;
+
+        var googleRes = await client.TranslateTextUnifiedAsync(cfg, new CloudTranslationApiConfigDto { TranslationApiType = "google", TranslationApiEnabled = true, TranslationGoogleApiKey = "g-test-token" }, "Hello", "fr");
+        Assert.True(googleRes.Ok);
+        Assert.Equal("Bonjour", googleRes.TranslatedText);
+
+        var openAiRes = await client.TranslateTextUnifiedAsync(cfg, new CloudTranslationApiConfigDto { TranslationApiType = "openai", TranslationApiEnabled = true, TranslationApiEndpoint = "https://api.openai.com/v1/chat/completions", TranslationApiModel = "gpt-4o-mini", TranslationApiKey = "sk-test" }, "Hello world", "zh-CN", allowWhenDisabled: true, isTestEndpoint: true);
+        Assert.True(openAiRes.Ok);
+        Assert.Equal("你好，世界", openAiRes.TranslatedText);
+        Assert.Contains(capturedRequests, r => r.PathAndQuery == "/api/vrc/execute" && r.Body.Contains("\"translationTestEndpoint\":true", StringComparison.Ordinal));
+
+        // Client-side SSRF & plaintext HTTP guards reject before sending any HTTP request
+        int reqCountBeforeReject = capturedRequests.Count;
+        var httpBlocked = await client.TranslateTextUnifiedAsync(cfg, new CloudTranslationApiConfigDto { TranslationApiType = "openai", TranslationApiEnabled = true, TranslationApiEndpoint = "http://api.openai.com/v1/chat/completions", TranslationApiModel = "gpt-4o-mini" }, "Hi", "zh-CN");
+        var loopbackBlocked = await client.FetchOpenAiTranslationModelsAsync(cfg, "https://127.0.0.1:8080/v1/chat/completions", "sk-test");
+        Assert.False(httpBlocked.Ok);
+        Assert.Contains("公网 https://", httpBlocked.ErrorMessage, StringComparison.Ordinal);
+        Assert.False(loopbackBlocked.Ok);
+        Assert.Contains("公网 https://", loopbackBlocked.Error, StringComparison.Ordinal);
+        Assert.Equal(reqCountBeforeReject, capturedRequests.Count);
+
+        // Cloud 403 FORBIDDEN_TARGET localizes cleanly to Chinese SSRF guidance
+        simulateForbiddenTarget = true;
+        var forbiddenRes = await client.TranslateTextUnifiedAsync(cfg, new CloudTranslationApiConfigDto { TranslationApiType = "openai", TranslationApiEnabled = true, TranslationApiEndpoint = "https://unlisted.example.com/v1/chat/completions", TranslationApiModel = "gpt-4o-mini" }, "Hi", "zh-CN");
+        Assert.False(forbiddenRes.Ok);
+        Assert.Contains("公网 https://", forbiddenRes.ErrorMessage, StringComparison.Ordinal);
+        simulateForbiddenTarget = false;
+
+        var (modelsOk, models, _) = await client.FetchOpenAiTranslationModelsAsync(cfg, "https://api.openai.com/v1/chat/completions", "sk-test");
+        Assert.True(modelsOk);
+        Assert.Equal(new[] { "claude-3-haiku", "gpt-4o-mini" }, models.ToArray());
+
+        // 5. GET /api/bootstrap?part=core & PUT /api/config/bundle with STRICT per-provider key isolation (never overwrites other engines' API keys!)
+        var apiCfg = await client.FetchCloudTranslationApiConfigAsync(cfg);
+        Assert.NotNull(apiCfg);
+        Assert.Equal("ja", apiCfg!.BioLanguage);
+        Assert.Equal("openai", apiCfg.TranslationApiType);
+        Assert.Equal("@cf/meta/llama-3.2-3b-instruct", apiCfg.TranslationCloudflareModel);
+        Assert.Equal("Short chatbox", apiCfg.TranslationCloudflarePrompt);
+
+        // Saving OpenAI writes ONLY OpenAI keys (never touches Google or Cloudflare keys)
+        await client.SaveCloudTranslationApiConfigAsync(cfg, apiCfg);
+        var openAiPut = capturedRequests.Last(r => r.Method == "PUT" && r.PathAndQuery == "/api/config/bundle");
+        Assert.Contains("\"bundleKey\":\"vrcx_config\"", openAiPut.Body, StringComparison.Ordinal);
+        Assert.Contains("\"config:vrcx_translationapitype\":\"openai\"", openAiPut.Body, StringComparison.Ordinal);
+        Assert.Contains("\"config:vrcx_translationapikey\":\"sk-test-token\"", openAiPut.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("config:vrcx_translationgoogleapikey", openAiPut.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("config:vrcx_translationcloudflaremodel", openAiPut.Body, StringComparison.Ordinal);
+
+        // Saving Cloudflare writes ONLY Cloudflare keys (never clears OpenAI/Google API keys!)
+        var cfOnlyCfg = new CloudTranslationApiConfigDto
+        {
+            BioLanguage = "zh-CN",
+            TranslationApiEnabled = true,
+            TranslationApiType = "cloudflare",
+            TranslationCloudflareModel = "@cf/zai-org/glm-4.7-flash",
+            TranslationCloudflarePrompt = "Concise"
+        };
+        await client.SaveCloudTranslationApiConfigAsync(cfg, cfOnlyCfg);
+        var cfPut = capturedRequests.Last(r => r.Method == "PUT" && r.PathAndQuery == "/api/config/bundle");
+        Assert.Contains("\"config:vrcx_translationcloudflaremodel\":\"@cf/zai-org/glm-4.7-flash\"", cfPut.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("config:vrcx_translationapikey", cfPut.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("config:vrcx_translationgoogleapikey", cfPut.Body, StringComparison.Ordinal);
+
+        // Saving Google writes ONLY Google key (never touches OpenAI/Cloudflare keys)
+        var googleOnlyCfg = new CloudTranslationApiConfigDto
+        {
+            BioLanguage = "en",
+            TranslationApiEnabled = true,
+            TranslationApiType = "google",
+            TranslationGoogleApiKey = "g-new-key"
+        };
+        await client.SaveCloudTranslationApiConfigAsync(cfg, googleOnlyCfg);
+        var googlePut = capturedRequests.Last(r => r.Method == "PUT" && r.PathAndQuery == "/api/config/bundle");
+        Assert.Contains("\"config:vrcx_translationgoogleapikey\":\"g-new-key\"", googlePut.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("config:vrcx_translationapikey", googlePut.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("config:vrcx_translationcloudflaremodel", googlePut.Body, StringComparison.Ordinal);
+    }
+
     private static HttpResponseMessage JsonOk(object obj) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(JsonConvert.SerializeObject(obj), Encoding.UTF8, "application/json")
