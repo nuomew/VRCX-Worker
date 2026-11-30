@@ -761,11 +761,11 @@ public sealed class NativeDesktopClientTests : IDisposable
                 return Task.FromResult(redir);
             }
             seenHttpsAuth = req.Headers.Authorization?.ToString();
-            if (req.RequestUri.AbsolutePath == "/api/memos")
+            if (req.RequestUri.PathAndQuery == "/api/bootstrap?part=memos")
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new StringContent("{\"ok\":true,\"data\":{\"items\":[]}}", Encoding.UTF8, "application/json")
+                    Content = new StringContent("{\"ok\":true,\"data\":{\"part\":\"memos\",\"memos\":[]}}", Encoding.UTF8, "application/json")
                 });
             }
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)

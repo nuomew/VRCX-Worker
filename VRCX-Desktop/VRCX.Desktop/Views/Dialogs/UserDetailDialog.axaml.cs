@@ -10,7 +10,6 @@ namespace VRCX.Desktop.Views.Dialogs;
 
 public sealed partial class UserDetailDialog : Window
 {
-    private readonly MainViewModel? _mainVm;
     private readonly UserDetailViewModel? _detailVm;
 
     // Parameterless constructor for Avalonia XAML loader / headless rendering
@@ -22,17 +21,15 @@ public sealed partial class UserDetailDialog : Window
     public UserDetailDialog(MainViewModel vm, FriendItem friend)
     {
         InitializeComponent();
-        _mainVm = vm;
         _detailVm = new UserDetailViewModel(vm, friend);
         DataContext = _detailVm;
 
+        WindowsDwmHelper.AttachSquareChrome(
+            this,
+            () => DesktopThemeManager.ResolvePalette(vm.ThemeMode, vm.ThemeColor, vm.ThemeBrightness).IsDark);
         Opened += OnDialogOpened;
         KeyDown += OnDialogKeyDown;
-        Closed += (_, _) =>
-        {
-            WindowsDwmHelper.ReleaseWindowState(this);
-            _detailVm.Dispose();
-        };
+        Closed += (_, _) => _detailVm.Dispose();
     }
 
     private void OnDialogKeyDown(object? sender, KeyEventArgs e)
@@ -52,17 +49,12 @@ public sealed partial class UserDetailDialog : Window
     {
         try
         {
-            if (_mainVm != null)
-            {
-                var palette = DesktopThemeManager.ResolvePalette(_mainVm.ThemeMode, _mainVm.ThemeColor, _mainVm.ThemeBrightness);
-                WindowsDwmHelper.ApplyModernChrome(this, palette.IsDark);
-            }
             if (_detailVm != null)
             {
                 await _detailVm.InitializeAndLoadAsync();
             }
         }
-        catch { /* handled cleanly inside VM or DWM guard */ }
+        catch { /* handled cleanly inside VM */ }
     }
 
     private void OnTitleBarPointerPressed(object? sender, PointerPressedEventArgs e)

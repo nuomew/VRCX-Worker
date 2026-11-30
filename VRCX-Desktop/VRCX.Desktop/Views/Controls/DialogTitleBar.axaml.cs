@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform;
 using Avalonia.VisualTree;
 using VRCX.Desktop.Services;
 using VRCX.Desktop.ViewModels;
@@ -88,25 +89,18 @@ public static class DialogWindowHelper
 {
     public static void ConfigureModalWindow(Window window, MainViewModel? main, bool closeOnEscape = true)
     {
-        bool isClosed = false;
-        void ApplyChrome()
+        if (window.SystemDecorations != SystemDecorations.None)
         {
-            if (isClosed) return;
-            bool isDark = main != null
-                ? DesktopThemeManager.ResolvePalette(main.ThemeMode, main.ThemeColor, main.ThemeBrightness).IsDark
-                : Application.Current?.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
-            WindowsDwmHelper.ApplyModernChrome(window, isDark);
+            window.SystemDecorations = SystemDecorations.BorderOnly;
+            window.ExtendClientAreaToDecorationsHint = true;
+            window.ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.NoChrome;
+            window.ExtendClientAreaTitleBarHeightHint = -1;
         }
 
-        window.Opened += (_, _) => ApplyChrome();
-        Action themeHandler = () => Avalonia.Threading.Dispatcher.UIThread.Post(ApplyChrome);
-        DesktopThemeManager.ThemeApplied += themeHandler;
-        window.Closed += (_, _) =>
-        {
-            isClosed = true;
-            DesktopThemeManager.ThemeApplied -= themeHandler;
-            WindowsDwmHelper.ReleaseWindowState(window);
-        };
+        WindowsDwmHelper.AttachSquareChrome(window, () =>
+            main != null
+                ? DesktopThemeManager.ResolvePalette(main.ThemeMode, main.ThemeColor, main.ThemeBrightness).IsDark
+                : Application.Current?.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark);
 
         if (closeOnEscape)
         {

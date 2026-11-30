@@ -441,6 +441,7 @@ public sealed partial class FavoriteGroupChoiceItem : ObservableObject
 {
     public string GroupKey { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
+    public string RawType { get; set; } = string.Empty;
     public bool IsLocal { get; set; }
     public int MaxCount { get; set; } = 100;
     public int CurrentCount { get; set; }
@@ -480,6 +481,7 @@ public sealed class StoreFreeItemDto
 public sealed class InventoryBundleDto
 {
     public string InventoryId { get; set; } = string.Empty;
+    public string TemplateId { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public string ImageUrl { get; set; } = string.Empty;

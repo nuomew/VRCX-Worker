@@ -7,11 +7,12 @@
         MinHeight="460"
         ExtendClientAreaToDecorationsHint="True"
         ExtendClientAreaChromeHints="NoChrome"
-        ExtendClientAreaTitleBarHeightHint="38"
+        ExtendClientAreaTitleBarHeightHint="-1"
         WindowStartupLocation="CenterOwner"
         CanResize="True"
-        Title="云端连接设置">
-  <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" Background="{DynamicResource AppBgBrush}">
+        Title="云端连接设置"
+        SystemDecorations="BorderOnly">
+  <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" Background="{DynamicResource AppBgBrush}" CornerRadius="0">
     <DockPanel>
       <!-- Custom Frameless Dialog Title Bar (zero white Win32 bar) -->
       <Border DockPanel.Dock="Top" Height="38"

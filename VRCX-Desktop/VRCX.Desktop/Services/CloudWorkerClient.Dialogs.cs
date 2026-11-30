@@ -274,6 +274,29 @@ public sealed partial class CloudWorkerClient
         catch { return (false, "更新本地收藏分组失败，请稍后重试"); }
     }
 
+    public async Task<(bool Ok, string Message)> DeleteCloudLocalFavoriteGroupAsync(
+        DesktopConfig cfg,
+        string kind,
+        string groupName,
+        CancellationToken ct = default)
+    {
+        string safeKind = Batch1ImageProcessor.NormalizeLocalFavoriteCategory(kind);
+        string cleanGroup = (groupName ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(cleanGroup))
+        {
+            return (false, "收藏分组名称无效");
+        }
+        try
+        {
+            string path = $"/api/favorites?kind={Uri.EscapeDataString(safeKind)}&groupName={Uri.EscapeDataString(cleanGroup)}";
+            await CloudRequestAsync(cfg, HttpMethod.Delete, path, ct: ct).ConfigureAwait(false);
+            return (true, $"已删除本地收藏夹「{cleanGroup}」");
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch (OperationCanceledException) { throw; }
+        catch { return (false, "同步删除云端本地收藏夹失败，请稍后重试"); }
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // World Detail & World Sub-Dialogs (WorldDialog / SetTags / Domains / Persist)
     // ─────────────────────────────────────────────────────────────────────────
@@ -1192,23 +1215,66 @@ public sealed partial class CloudWorkerClient
         return (ok, ok ? "已领取免费物品" : msg);
     }
 
-    public async Task<List<InventoryBundleDto>> FetchUnopenedInventoryBundlesAsync(DesktopConfig cfg, CancellationToken ct = default)
+    public async Task<(bool Ok, string ErrorMessage, List<InventoryBundleDto> Items)> FetchUnopenedInventoryBundlesDetailedAsync(
+        DesktopConfig cfg,
+        CancellationToken ct = default,
+        IReadOnlySet<string>? ignoredIds = null)
     {
         var list = new List<InventoryBundleDto>();
-        var (ok, _, tok, _) = await ExecuteVrcJsonAsync(cfg, "inventory?n=100&offset=0&types=bundle&order=newest", "GET", ct: ct).ConfigureAwait(false);
+        var (ok, msg, tok, _) = await ExecuteVrcJsonAsync(cfg, "inventory?n=100&offset=0&types=bundle&order=newest", "GET", ct: ct).ConfigureAwait(false);
+        if (!ok)
+        {
+            return (false, string.IsNullOrWhiteSpace(msg) ? "查询库存捆绑包失败" : msg, list);
+        }
         JArray? items = tok as JArray ?? tok?["data"] as JArray;
-        if (!ok || items == null) return list;
+        if (items == null) return (true, string.Empty, list);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (JToken item in items)
         {
+            if (item is not JObject obj) continue;
+            if (TryGetJsonBool(obj, "archived") == true) continue;
+            if (TryGetJsonBool(obj, "consumed") == true || TryGetJsonBool(obj, "isConsumed") == true) continue;
+
+            string invId = (TryGetJsonString(obj, "id") ?? string.Empty).Trim();
+            string templateId = (TryGetJsonString(obj, "templateId") ?? TryGetJsonString(obj, "template_id") ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(invId)) continue;
+            if (Batch1ImageProcessor.IsIgnoredInventoryBundleTemplate(templateId)) continue;
+            if (ignoredIds != null &&
+                (ignoredIds.Contains(invId) || (!string.IsNullOrEmpty(templateId) && ignoredIds.Contains(templateId))))
+            {
+                continue;
+            }
+            if (!seen.Add(invId)) continue;
+
+            string rawImg = TryGetJsonString(obj, "imageUrl") ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(rawImg))
+            {
+                string imgId = TryGetJsonString(obj, "imageId") ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(imgId))
+                {
+                    rawImg = $"https://api.vrchat.cloud/api/1/file/{Uri.EscapeDataString(imgId.Trim())}/1/file";
+                }
+            }
+
             list.Add(new InventoryBundleDto
             {
-                InventoryId = item["id"]?.Value<string>() ?? string.Empty,
-                Name = item["name"]?.Value<string>() ?? "库存捆绑包",
-                Description = item["description"]?.Value<string>() ?? string.Empty,
-                ImageUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(item["imageUrl"]?.Value<string>(), 128)
+                InventoryId = invId,
+                TemplateId = templateId,
+                Name = TryGetJsonString(obj, "name") ?? "库存捆绑包",
+                Description = TryGetJsonString(obj, "description") ?? string.Empty,
+                ImageUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(rawImg, 128)
             });
         }
-        return list;
+        return (true, string.Empty, list);
+    }
+
+    public async Task<List<InventoryBundleDto>> FetchUnopenedInventoryBundlesAsync(
+        DesktopConfig cfg,
+        CancellationToken ct = default,
+        IReadOnlySet<string>? ignoredIds = null)
+    {
+        var (_, _, items) = await FetchUnopenedInventoryBundlesDetailedAsync(cfg, ct, ignoredIds).ConfigureAwait(false);
+        return items;
     }
 
     public async Task<(bool Ok, string Message)> ConsumeInventoryBundleAsync(DesktopConfig cfg, string inventoryId, CancellationToken ct = default)

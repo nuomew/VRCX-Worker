@@ -298,10 +298,10 @@ public sealed class DialogCoordinator : IDialogNavigationHost
         if (dontShow) _mainVm.UpdatePromptSuppression(suppressFreeStore: true);
     }
 
-    public async Task OpenInventoryBundlesAsync()
+    public async Task OpenInventoryBundlesAsync(IReadOnlyList<InventoryBundleDto>? initialBundles = null)
     {
         bool dontShow = await ShowModalResultAsync(
-            () => new InventoryBundleDialog(_mainVm),
+            () => new InventoryBundleDialog(_mainVm, initialBundles),
             dlg => dlg.DoNotShowAgain,
             false);
         if (dontShow) _mainVm.UpdatePromptSuppression(suppressInventoryBundles: true);

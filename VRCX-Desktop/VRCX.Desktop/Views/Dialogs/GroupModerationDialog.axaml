@@ -9,8 +9,10 @@
         WindowStartupLocation="CenterOwner"
         SystemDecorations="BorderOnly"
         ExtendClientAreaToDecorationsHint="True"
-        Title="群组成员管理台">
-  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+        Title="群组成员管理台"
+        ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="-1">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="0" ClipToBounds="True">
     <DockPanel>
       <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="群组成员管理台" />
       <Grid Margin="16,12" ColumnDefinitions="*,14,320">

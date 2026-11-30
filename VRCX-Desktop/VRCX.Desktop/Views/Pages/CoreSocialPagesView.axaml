@@ -153,7 +153,7 @@
     <DockPanel IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=feed}">
       <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,0,0,8">
         <!-- Date Range Filter Popover with Active Count Badge -->
-        <Button Classes="pill-btn" Margin="0,0,6,0" Padding="9,4" MinHeight="30">
+        <Button x:Name="FeedDateFilterBtn" Classes="pill-btn" Margin="0,0,6,0" Padding="9,4" MinHeight="30">
           <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
             <PathIcon Width="13" Height="13" Data="M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z" />
             <TextBlock Text="筛选" FontSize="12" />
@@ -167,9 +167,12 @@
                 <TextBlock Text="按日期范围筛选" FontSize="12" FontWeight="SemiBold" />
                 <TextBox Watermark="起始日期（例如 2026-11-01）" Text="{Binding FeedDateFromText}" />
                 <TextBox Watermark="结束日期（例如 2026-11-30）" Text="{Binding FeedDateToText}" />
+                <TextBlock IsVisible="{Binding HasFeedDateValidationError}"
+                           Text="{Binding FeedDateValidationError}"
+                           FontSize="11" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
-                  <Button Classes="ghost-btn" Content="清空" Command="{Binding ClearFeedDateFilterCommand}" />
-                  <Button Classes="primary-btn" Content="应用" Command="{Binding ApplyFeedDateFilterCommand}" />
+                  <Button Classes="ghost-btn" Content="清空" Click="OnClearFeedDateFilterClick" />
+                  <Button Classes="primary-btn" Content="应用" Click="OnApplyFeedDateFilterClick" />
                 </StackPanel>
               </StackPanel>
             </Flyout>
@@ -197,64 +200,293 @@
         </ScrollViewer>
 
         <TextBox Grid.Column="3" Width="210" MinHeight="30" Margin="8,0,0,0" FontSize="12"
-                 Watermark="搜索" Text="{Binding FeedSearchQuery}" />
+                 Watermark="搜索" Text="{Binding FeedSearchQuery}" KeyDown="OnFeedSearchKeyDown" />
       </Grid>
 
-      <!-- Expandable Row Detail Strip (Visible when user clicks row expand chevron) -->
-      <Border DockPanel.Dock="Bottom" Margin="0,6,0,0" Padding="10,8" CornerRadius="6"
-              Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1"
-              IsVisible="{Binding HasSelectedFeedDetail}">
-        <Grid ColumnDefinitions="*,Auto">
-          <StackPanel Spacing="3">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <TextBlock Text="{Binding SelectedFeedDetail.DisplayName}" FontSize="12.5" FontWeight="SemiBold" />
-              <TextBlock Text="{Binding SelectedFeedDetail.TypeLabelZh}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
-              <TextBlock Text="{Binding SelectedFeedDetail.LocalTimeText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
-            </StackPanel>
-            <TextBlock Text="{Binding SelectedFeedDetail.Detail}" FontSize="12" TextWrapping="Wrap" />
-          </StackPanel>
-          <Button Grid.Column="1" Classes="ghost-btn" Content="✕" Padding="6,2" Command="{Binding CloseFeedDetailCommand}" />
-        </Grid>
+      <!-- 1:1 Web DataTableLayout Bottom Pagination Bar (每页行数 | 共 N 条 | 加载更多 | 上一页 第 X / Y 页 下一页) -->
+      <Grid DockPanel.Dock="Bottom" ColumnDefinitions="Auto,*,Auto" Margin="2,8,2,0">
+        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="每页" />
+          <ComboBox Width="72" MinHeight="26" Padding="8,2" FontSize="11.5"
+                    ItemsSource="{Binding FeedPageSizeOptions}"
+                    SelectedItem="{Binding FeedPageSize}" />
+          <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                     Text="{Binding FeedTotalCountText}" />
+        </StackPanel>
+
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button Classes="pill-btn" Padding="10,3" MinHeight="26" FontSize="11.5"
+                  IsVisible="{Binding ShowFeedLoadMoreButton}"
+                  IsEnabled="{Binding !FeedLoadingMore}"
+                  Content="{Binding FeedLoadMoreButtonText}"
+                  Command="{Binding LoadMoreFeedCommand}" />
+          <Button Classes="pill-btn" Padding="10,3" MinHeight="26" FontSize="11.5"
+                  Content="上一页"
+                  IsEnabled="{Binding CanFeedPrevPage}"
+                  Command="{Binding FeedPrevPageCommand}" />
+          <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                     Margin="4,0" Text="{Binding FeedPageSummaryText}" />
+          <Button Classes="pill-btn" Padding="10,3" MinHeight="26" FontSize="11.5"
+                  Content="下一页"
+                  IsEnabled="{Binding CanFeedNextPage}"
+                  Command="{Binding FeedNextPageCommand}" />
+        </StackPanel>
+      </Grid>
+
+      <!-- 1:1 Web Feed Table (Expand Chevron | Sortable 时间 | 类型 | Clickable 玩家 | Rich 详细信息 + True In-Row Expand) -->
+      <Border Background="{DynamicResource CardBgBrush}"
+              BorderBrush="{DynamicResource AppBorderBrush}"
+              BorderThickness="1"
+              CornerRadius="6"
+              ClipToBounds="True">
+        <DockPanel>
+          <!-- Table Header -->
+          <Border DockPanel.Dock="Top"
+                  Height="34"
+                  Background="{DynamicResource SurfaceBgBrush}"
+                  BorderBrush="{DynamicResource AppBorderBrush}"
+                  BorderThickness="0,0,0,1"
+                  Padding="4,0">
+            <Grid ColumnDefinitions="36,144,96,176,*">
+              <Button Grid.Column="1" Classes="ghost-btn" Padding="4,2" HorizontalAlignment="Left" VerticalAlignment="Center"
+                      Command="{Binding ToggleFeedSortOrderCommand}" ToolTip.Tip="点击切换时间升降序">
+                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                  <TextBlock Text="时间" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                  <TextBlock Text="{Binding FeedSortGlyph}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <TextBlock Grid.Column="2" Text="类型" FontSize="12" FontWeight="SemiBold"
+                         Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="6,0" />
+              <TextBlock Grid.Column="3" Text="玩家" FontSize="12" FontWeight="SemiBold"
+                         Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="6,0" />
+              <TextBlock Grid.Column="4" Text="详细信息" FontSize="12" FontWeight="SemiBold"
+                         Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="6,0" />
+            </Grid>
+          </Border>
+
+          <!-- Table Body -->
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <Grid>
+              <TextBlock IsVisible="{Binding !HasFeedEntries}" Margin="0,48"
+                         HorizontalAlignment="Center" FontSize="13" Foreground="{DynamicResource TextMutedBrush}"
+                         Text="{Binding FeedEmptyStateText}" />
+
+              <ItemsControl ItemsSource="{Binding PagedFeedEntries}" IsVisible="{Binding HasFeedEntries}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
+                      <StackPanel>
+                        <!-- Primary Row -->
+                        <Grid ColumnDefinitions="36,144,96,176,*" MinHeight="36" Margin="4,0">
+                          <!-- Col 0: Expand Chevron -->
+                          <Button Classes="ghost-btn" Width="24" Height="24" Padding="0"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                  Click="OnFeedExpandRowClick" Tag="{Binding}" ToolTip.Tip="展开 / 收起详情">
+                            <Grid>
+                              <PathIcon Width="10" Height="10" IsVisible="{Binding !IsExpanded}"
+                                        Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+                              <PathIcon Width="10" Height="10" IsVisible="{Binding IsExpanded}"
+                                        Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                            </Grid>
+                          </Button>
+
+                          <!-- Col 1: Short Time with Full Local Time Tooltip -->
+                          <TextBlock Grid.Column="1" Text="{Binding LocalTimeText}"
+                                     ToolTip.Tip="{Binding FullLocalTimeText}"
+                                     FontSize="12" FontFamily="{StaticResource AppMonoFontFamily}"
+                                     Foreground="{DynamicResource TextMutedBrush}"
+                                     VerticalAlignment="Center" Margin="4,0" />
+
+                          <!-- Col 2: Outline Type Badge -->
+                          <Border Grid.Column="2" CornerRadius="5" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0"
+                                  Background="Transparent" BorderThickness="1"
+                                  BorderBrush="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}">
+                            <TextBlock Text="{Binding TypeLabelZh}" FontSize="11" FontWeight="Medium"
+                                       Foreground="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                          </Border>
+
+                          <!-- Col 3: Clickable Player Name -->
+                          <Button Grid.Column="3" Classes="ghost-btn" Padding="6,2" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                  Cursor="Hand" Click="OnFeedUserClick" Tag="{Binding}" ToolTip.Tip="查看玩家资料">
+                            <TextBlock Text="{Binding DisplayName}" FontSize="12.5" FontWeight="Medium"
+                                       MaxWidth="160" TextTrimming="CharacterEllipsis" />
+                          </Button>
+
+                          <!-- Col 4: Rich Type-Accurate Detail Cell (1:1 Web columns.jsx) -->
+                          <Grid Grid.Column="4" VerticalAlignment="Center" Margin="6,0">
+                            <!-- GPS / Online / Offline -->
+                            <Grid IsVisible="{Binding IsLocationType}">
+                              <Button Classes="ghost-btn" Padding="2,1" HorizontalAlignment="Left" Cursor="Hand"
+                                      IsVisible="{Binding CanOpenLocation}"
+                                      Click="OnFeedLocationClick" Tag="{Binding}">
+                                <TextBlock Text="{Binding LocationDisplayText}" FontSize="12.5"
+                                           Foreground="{DynamicResource AccentBrush}"
+                                           TextTrimming="CharacterEllipsis" />
+                              </Button>
+                              <TextBlock IsVisible="{Binding !CanOpenLocation}"
+                                         Text="{Binding LocationDisplayText}" FontSize="12.5"
+                                         Foreground="{DynamicResource TextMutedBrush}"
+                                         TextTrimming="CharacterEllipsis" />
+                            </Grid>
+
+                            <!-- Status: dot -> dot when description unchanged; dot + description otherwise -->
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsVisible="{Binding IsStatusOnlyDotChange}">
+                              <Ellipse Width="9" Height="9" VerticalAlignment="Center"
+                                       Fill="{Binding PreviousStatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                              <TextBlock Text="→" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                              <Ellipse Width="9" Height="9" VerticalAlignment="Center"
+                                       Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                            </StackPanel>
+                            <Grid ColumnDefinitions="Auto,*" VerticalAlignment="Center" IsVisible="{Binding IsStatusWithDescription}">
+                              <Ellipse Width="9" Height="9" VerticalAlignment="Center" Margin="0,0,6,0"
+                                       Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                              <TextBlock Grid.Column="1" Text="{Binding StatusDescription}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+
+                            <!-- Avatar -->
+                            <TextBlock IsVisible="{Binding IsAvatarType}" Text="{Binding Detail}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+
+                            <!-- Bio -->
+                            <TextBlock IsVisible="{Binding IsBioType}" Text="{Binding BioSnippetText}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+
+                            <!-- Unknown / Fallback Type -->
+                            <TextBlock IsVisible="{Binding IsOtherType}" Text="{Binding Detail}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                          </Grid>
+                        </Grid>
+
+                        <!-- True In-Row Expanded Detail Panel (1:1 Web columns.jsx expandedRow) -->
+                        <Border IsVisible="{Binding IsExpanded}"
+                                Background="{DynamicResource SurfaceBgBrush}"
+                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                BorderThickness="0,1,0,0"
+                                Padding="42,8,14,10">
+                          <StackPanel Spacing="6">
+                            <!-- GPS Expanded: previousLocation + duration -> down arrow -> location -->
+                            <StackPanel Spacing="4" IsVisible="{Binding IsGpsType}">
+                              <StackPanel Spacing="3" IsVisible="{Binding HasPreviousLocation}">
+                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                  <Button Classes="ghost-btn" Padding="2,1" Cursor="Hand" Margin="0,0,6,0"
+                                          IsVisible="{Binding CanOpenPreviousLocation}"
+                                          Click="OnFeedPreviousLocationClick" Tag="{Binding}">
+                                    <TextBlock Text="{Binding PreviousLocationDisplayText}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource AccentBrush}" />
+                                  </Button>
+                                  <TextBlock IsVisible="{Binding !CanOpenPreviousLocation}" Margin="0,0,6,0" VerticalAlignment="Center"
+                                             Text="{Binding PreviousLocationDisplayText}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" />
+                                  <Border IsVisible="{Binding HasDuration}" CornerRadius="4" Padding="6,1" VerticalAlignment="Center"
+                                          Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                                    <TextBlock Text="{Binding DurationText}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                  </Border>
+                                </WrapPanel>
+                                <TextBlock Text="↓" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="4,0" />
+                              </StackPanel>
+                              <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" IsVisible="{Binding HasLocation}">
+                                <Button Classes="ghost-btn" Padding="2,1" Cursor="Hand"
+                                        IsVisible="{Binding CanOpenLocation}"
+                                        Click="OnFeedLocationClick" Tag="{Binding}">
+                                  <TextBlock Text="{Binding LocationDisplayText}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource AccentBrush}" />
+                                </Button>
+                                <TextBlock IsVisible="{Binding !CanOpenLocation}" VerticalAlignment="Center"
+                                           Text="{Binding LocationDisplayText}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" />
+                              </WrapPanel>
+                            </StackPanel>
+
+                            <!-- Offline Expanded: location + duration -->
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" IsVisible="{Binding IsOfflineType}">
+                              <Button Classes="ghost-btn" Padding="2,1" Cursor="Hand" Margin="0,0,6,0"
+                                      IsVisible="{Binding CanOpenLocation}"
+                                      Click="OnFeedLocationClick" Tag="{Binding}">
+                                <TextBlock Text="{Binding LocationDisplayText}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource AccentBrush}" />
+                              </Button>
+                              <TextBlock IsVisible="{Binding !CanOpenLocation}" Margin="0,0,6,0" VerticalAlignment="Center"
+                                         Text="{Binding LocationDisplayText}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" />
+                              <Border IsVisible="{Binding HasDuration}" CornerRadius="4" Padding="6,1" VerticalAlignment="Center"
+                                      Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                                <TextBlock Text="{Binding DurationText}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                              </Border>
+                            </WrapPanel>
+
+                            <!-- Online Expanded: location -->
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" IsVisible="{Binding IsOnlineType}">
+                              <Button Classes="ghost-btn" Padding="2,1" Cursor="Hand"
+                                      IsVisible="{Binding CanOpenLocation}"
+                                      Click="OnFeedLocationClick" Tag="{Binding}">
+                                <TextBlock Text="{Binding LocationDisplayText}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource AccentBrush}" />
+                              </Button>
+                              <TextBlock IsVisible="{Binding !CanOpenLocation}" VerticalAlignment="Center"
+                                         Text="{Binding LocationDisplayText}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" />
+                            </WrapPanel>
+
+                            <!-- Status Expanded: previousStatus + prevDesc -> status + desc -->
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" IsVisible="{Binding IsStatusType}">
+                              <Ellipse Width="9" Height="9" VerticalAlignment="Center" Margin="0,0,5,0"
+                                       Fill="{Binding PreviousStatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                              <TextBlock Text="{Binding PreviousStatusDescription}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                              <TextBlock Text="→" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="8,0" VerticalAlignment="Center" />
+                              <Ellipse Width="9" Height="9" VerticalAlignment="Center" Margin="0,0,5,0"
+                                       Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                              <TextBlock Text="{Binding StatusDescription}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            </WrapPanel>
+
+                            <!-- Avatar Expanded: optional previous thumb+name -> current thumb+name (clickable fullscreen preview) -->
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" IsVisible="{Binding IsAvatarType}">
+                              <StackPanel Spacing="3" Width="136" Margin="0,0,8,0" IsVisible="{Binding HasPreviousAvatar}">
+                                <Button Background="Transparent" BorderThickness="0" Padding="0" Cursor="Hand"
+                                        Click="OnFeedPreviousAvatarImageClick" Tag="{Binding}" ToolTip.Tip="点击查看大图">
+                                  <Border Width="136" Height="76" CornerRadius="4" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}">
+                                    <Image Source="{Binding PreviousAvatarBitmap}" Stretch="UniformToFill" />
+                                  </Border>
+                                </Button>
+                                <TextBlock Text="{Binding PreviousAvatarName}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                              </StackPanel>
+                              <TextBlock Text="→" FontSize="14" VerticalAlignment="Center" Margin="0,0,8,0"
+                                         Foreground="{DynamicResource TextMutedBrush}" IsVisible="{Binding HasPreviousAvatar}" />
+                              <StackPanel Spacing="3" Width="136" IsVisible="{Binding HasCurrentAvatar}">
+                                <Button Background="Transparent" BorderThickness="0" Padding="0" Cursor="Hand"
+                                        Click="OnFeedCurrentAvatarImageClick" Tag="{Binding}" ToolTip.Tip="点击查看大图">
+                                  <Border Width="136" Height="76" CornerRadius="4" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}">
+                                    <Image Source="{Binding CurrentAvatarBitmap}" Stretch="UniformToFill" />
+                                  </Border>
+                                </Button>
+                                <TextBlock Text="{Binding AvatarName}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                              </StackPanel>
+                            </WrapPanel>
+
+                            <!-- Bio Expanded: previous vs current diff + clickable diff links -->
+                            <StackPanel Spacing="4" IsVisible="{Binding IsBioType}">
+                              <TextBlock Text="{Binding BioDiffText}" FontSize="12" TextWrapping="Wrap" />
+                              <ItemsControl IsVisible="{Binding HasBioLinkDiffItems}" ItemsSource="{Binding BioLinkDiffItems}">
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate>
+                                    <Button Classes="ghost-btn" Padding="2,1" HorizontalAlignment="Left" Cursor="Hand"
+                                            Click="OnFeedBioLinkClick" Tag="{Binding Url}">
+                                      <StackPanel Orientation="Horizontal" Spacing="2">
+                                        <TextBlock Text="{Binding Prefix}" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{Binding ColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                                        <TextBlock Text="{Binding Url}" FontSize="11" TextWrapping="Wrap"
+                                                   Foreground="{Binding ColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                                      </StackPanel>
+                                    </Button>
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                            </StackPanel>
+
+                            <!-- Fallback Expanded Content for Unknown / Empty Types -->
+                            <TextBlock IsVisible="{Binding ShowExpandFallback}"
+                                       Text="{Binding ExpandFallbackText}"
+                                       FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                          </StackPanel>
+                        </Border>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </Grid>
+          </ScrollViewer>
+        </DockPanel>
       </Border>
-
-      <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto" Margin="2,6,2,0">
-        <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                   Text="{Binding FilteredFeedEntries.Count, StringFormat='共 {0} 条'}" />
-        <Button Grid.Column="1" Classes="ghost-btn" Padding="10,3" MinHeight="24" FontSize="11.5"
-                Content="加载更多" Command="{Binding LoadMoreFeedCommand}" />
-      </Grid>
-
-      <!-- 1:1 Web Feed Columns (Expand Chevron | 时间 | 类型 | 玩家 | 详细信息) -->
-      <DataGrid x:Name="FeedDataGrid" ItemsSource="{Binding FilteredFeedEntries}" AutoGenerateColumns="False" DoubleTapped="OnFeedGridDoubleTapped">
-        <DataGrid.Columns>
-          <DataGridTemplateColumn Header="" Width="36">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <Button Classes="ghost-btn" Width="24" Height="24" Padding="0" HorizontalAlignment="Center" VerticalAlignment="Center"
-                        HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                        Click="OnFeedExpandRowClick" Tag="{Binding}" ToolTip.Tip="展开详情">
-                  <PathIcon Width="10" Height="10" Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
-                </Button>
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-          <DataGridTextColumn Header="时间" Binding="{Binding LocalTimeText}" Width="140" />
-          <DataGridTemplateColumn Header="类型" Width="100">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <Border CornerRadius="5" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0"
-                        Background="Transparent" BorderThickness="1"
-                        BorderBrush="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}">
-                  <TextBlock Text="{Binding TypeLabelZh}" FontSize="11" FontWeight="Medium"
-                             Foreground="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
-                </Border>
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-          <DataGridTextColumn Header="玩家" Binding="{Binding DisplayName}" Width="168" />
-          <DataGridTextColumn Header="详细信息" Binding="{Binding Detail}" Width="*" />
-        </DataGrid.Columns>
-      </DataGrid>
     </DockPanel>
 
     <!-- =========================================================================

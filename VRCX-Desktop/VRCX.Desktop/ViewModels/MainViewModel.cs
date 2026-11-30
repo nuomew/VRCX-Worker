@@ -780,6 +780,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             OscSendPort = Math.Clamp(cfg.OscSendPort <= 0 ? 9000 : cfg.OscSendPort, 1024, 65535);
             Use24HourClock = cfg.Use24HourClock;
             DiscordHidePrivateWorld = cfg.DiscordHidePrivateWorld;
+            FeedPageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(cfg.FeedTablePageSize);
             HydrateLocalFavoritesFromConfig(cfg);
             HydrateToolsConfig(cfg);
             HydrateGateAndMenuState(cfg);
@@ -965,6 +966,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 cfg.Use24HourClock = Use24HourClock;
                 cfg.DiscordHidePrivateWorld = DiscordHidePrivateWorld;
                 cfg.TableDensity = TableDensity;
+                cfg.FeedTablePageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(FeedPageSize);
                 cfg.HiddenNavKeysJson = _hiddenNavKeys.Count == 0
                     ? string.Empty
                     : JsonConvert.SerializeObject(_hiddenNavKeys.OrderBy(x => x, StringComparer.Ordinal).ToList());
@@ -1225,7 +1227,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!string.IsNullOrEmpty(prevUid) &&
             !string.Equals(prevUid, nextUid, StringComparison.OrdinalIgnoreCase))
         {
-            _sessionFreeStoreCache.Clear();
+            ResetVrchatSessionCollections();
             Interlocked.Exchange(ref _postLoginPromptRan, 0);
         }
         CurrentUser = user;
@@ -1260,9 +1262,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         if (bundle.Feed.Count > 0)
         {
-            FeedEntries.Clear();
-            foreach (var f in bundle.Feed) FeedEntries.Add(f);
-            RebuildFilteredFeed();
+            MergeRecentFeedSnapshot(bundle.Feed);
         }
         if (bundle.Notifications.Count > 0)
         {
@@ -1638,20 +1638,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public async Task LoadFeedAsync()
-    {
-        IsLoading = true;
-        try
-        {
-            var rows = await _cloud.FetchCloudFeedAsync(_config, FeedSearchQuery, FeedTypeFilter, FeedLimit, _lifeCts.Token);
-            FeedEntries.Clear();
-            foreach (var r in rows) FeedEntries.Add(r);
-            RebuildFilteredFeed();
-        }
-        catch (OperationCanceledException) { /* ignore */ }
-        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
-        finally { IsLoading = false; }
-    }
+    public Task LoadFeedAsync() => LookupFeedTableAsync();
 
     [RelayCommand]
     public async Task LoadGameLogAsync()
@@ -1783,28 +1770,275 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         await ExecuteSearchPageAsync();
     }
 
+    private int _favoritesLoadEpoch;
+
     [RelayCommand]
     public async Task LoadFavoritesAsync()
     {
+        int epoch = Interlocked.Increment(ref _favoritesLoadEpoch);
         IsLoading = true;
+        GlobalErrorMessage = string.Empty;
         try
         {
-            var rows = await _cloud.FetchCloudFavoritesAsync(_config, _lifeCts.Token);
-            FavoriteItems.Clear();
-            foreach (var r in rows)
+            Task<OnlineFavoritesBundle> onlineTask = _cloud.FetchOnlineFavoritesBundleAsync(_config, _lifeCts.Token);
+            Task<LocalCloudFavoritesBundle> localTask = _config.IsConfigured
+                ? FetchLocalFavoritesSafeAsync(_lifeCts.Token)
+                : Task.FromResult(new LocalCloudFavoritesBundle());
+
+            await Task.WhenAll(onlineTask, localTask);
+            if (epoch != Volatile.Read(ref _favoritesLoadEpoch) || _lifeCts.IsCancellationRequested)
             {
-                FavoriteItems.Add(r);
-                if (!string.IsNullOrWhiteSpace(r.ThumbnailUrl))
+                return;
+            }
+
+            OnlineFavoritesBundle online = onlineTask.Result;
+            LocalCloudFavoritesBundle local = localTask.Result;
+
+            var friendMap = AllFriends
+                .Where(f => !string.IsNullOrWhiteSpace(f.UserId))
+                .GroupBy(f => f.UserId, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+            var onlineWorldMap = online.Items
+                .Where(x => x.IsWorld && !string.IsNullOrWhiteSpace(x.TargetId))
+                .GroupBy(x => x.TargetId, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+            var onlineAvatarMap = online.Items
+                .Where(x => x.IsAvatar && !string.IsNullOrWhiteSpace(x.TargetId))
+                .GroupBy(x => x.TargetId, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+            var ownAvatarMap = MyAvatars
+                .Where(a => !string.IsNullOrWhiteSpace(a.Id))
+                .GroupBy(a => a.Id, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+            void EnrichCard(FavoriteCardItem card)
+            {
+                if (string.IsNullOrWhiteSpace(card.TargetId)) return;
+                if (card.IsFriend)
                 {
-                    FavoriteCardItem cap = r;
-                    _imageCache.LoadInto(cap.ThumbnailUrl, _config, bmp => cap.ThumbnailBitmap = bmp);
+                    if (!friendMap.TryGetValue(card.TargetId, out FriendItem? f)) return;
+                    if (!string.IsNullOrWhiteSpace(f.DisplayName)) card.Name = f.DisplayName;
+                    card.Subtitle = f.IsOnline
+                        ? f.LocationDisplay
+                        : (!string.IsNullOrWhiteSpace(f.StatusDescription) ? f.StatusDescription : (f.IsActiveWeb ? "网页活跃" : "离线"));
+                    if (!string.IsNullOrWhiteSpace(f.AvatarThumbnailUrl)) card.ThumbnailUrl = f.AvatarThumbnailUrl;
+                    if (f.AvatarBitmap != null) card.ThumbnailBitmap = f.AvatarBitmap;
+                    return;
+                }
+                if (card.IsWorld)
+                {
+                    if (onlineWorldMap.TryGetValue(card.TargetId, out FavoriteCardItem? ow))
+                    {
+                        if (string.IsNullOrWhiteSpace(card.Name) || string.Equals(card.Name, card.TargetId, StringComparison.OrdinalIgnoreCase))
+                            card.Name = ow.Name;
+                        if (string.IsNullOrWhiteSpace(card.Subtitle)) card.Subtitle = ow.Subtitle;
+                        if (string.IsNullOrWhiteSpace(card.ThumbnailUrl)) card.ThumbnailUrl = ow.ThumbnailUrl;
+                        if (card.OnlineCount <= 0) card.OnlineCount = ow.OnlineCount;
+                    }
+                    else if ((string.IsNullOrWhiteSpace(card.Name) || string.Equals(card.Name, card.TargetId, StringComparison.OrdinalIgnoreCase)) &&
+                             _cloud.TryGetCachedWorldName(card.TargetId, out string cachedWorldName) &&
+                             !string.IsNullOrWhiteSpace(cachedWorldName))
+                    {
+                        card.Name = cachedWorldName;
+                    }
+                    return;
+                }
+                if (card.IsAvatar)
+                {
+                    if (onlineAvatarMap.TryGetValue(card.TargetId, out FavoriteCardItem? oa))
+                    {
+                        if (string.IsNullOrWhiteSpace(card.Name) || string.Equals(card.Name, card.TargetId, StringComparison.OrdinalIgnoreCase))
+                            card.Name = oa.Name;
+                        if (string.IsNullOrWhiteSpace(card.Subtitle)) card.Subtitle = oa.Subtitle;
+                        if (string.IsNullOrWhiteSpace(card.ThumbnailUrl)) card.ThumbnailUrl = oa.ThumbnailUrl;
+                    }
+                    else if (ownAvatarMap.TryGetValue(card.TargetId, out AvatarCardItem? ownAv))
+                    {
+                        if (string.IsNullOrWhiteSpace(card.Name) || string.Equals(card.Name, card.TargetId, StringComparison.OrdinalIgnoreCase))
+                            card.Name = ownAv.Name;
+                        if (string.IsNullOrWhiteSpace(card.Subtitle)) card.Subtitle = ownAv.AuthorName;
+                        if (string.IsNullOrWhiteSpace(card.ThumbnailUrl)) card.ThumbnailUrl = ownAv.ThumbnailUrl;
+                        if (card.ThumbnailBitmap == null && ownAv.ThumbnailBitmap != null) card.ThumbnailBitmap = ownAv.ThumbnailBitmap;
+                    }
                 }
             }
+
+            if (online.OnlineLoadSucceeded)
+            {
+                _onlineFavoriteGroupsCatalog.Clear();
+                _onlineFavoriteGroupsCatalog.AddRange(online.Groups);
+
+                FavoriteItems.Clear();
+                _friendFavoriteIds.Clear();
+                foreach (FavoriteCardItem item in online.Items)
+                {
+                    EnrichCard(item);
+                    FavoriteItems.Add(item);
+                    if (item.IsFriend && !string.IsNullOrWhiteSpace(item.TargetId))
+                    {
+                        _friendFavoriteIds[item.TargetId] = item.Id;
+                    }
+                }
+                _hasLoadedRemoteFavorites = true;
+            }
+            else if (!string.IsNullOrWhiteSpace(online.ErrorMessage))
+            {
+                GlobalErrorMessage = $"在线收藏加载失败：{online.ErrorMessage}";
+            }
+
+            // Reconcile cloud-synced local favorites from `/api/bootstrap?part=favorites` authoritatively
+            // so deleted items never resurrect and switching accounts never leaks stale local buckets.
+            bool localChanged = false;
+            if (local.CloudLoadSucceeded)
+            {
+                var preservedEmptyKeys = _localFavoriteBuckets
+                    .Where(kv => kv.Value.Count == 0)
+                    .Select(kv => kv.Key)
+                    .ToList();
+                var rebuilt = new Dictionary<string, List<FavoriteCardItem>>(StringComparer.OrdinalIgnoreCase);
+                foreach (string emptyKey in preservedEmptyKeys)
+                {
+                    rebuilt[emptyKey] = new List<FavoriteCardItem>();
+                }
+                void PopulateCloudCategory(IEnumerable<FavoriteCardItem> cloudItems, string cat)
+                {
+                    foreach (FavoriteCardItem item in cloudItems)
+                    {
+                        string grpName = string.IsNullOrWhiteSpace(item.GroupName) ? "默认分组" : item.GroupName.Trim();
+                        string bucketKey = Services.Batch1ImageProcessor.BuildLocalFavoriteBucketKey(cat, grpName);
+                        if (!rebuilt.TryGetValue(bucketKey, out List<FavoriteCardItem>? bucket))
+                        {
+                            bucket = new List<FavoriteCardItem>();
+                            rebuilt[bucketKey] = bucket;
+                        }
+                        if (!bucket.Any(x => string.Equals(x.TargetId, item.TargetId, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            EnrichCard(item);
+                            bucket.Add(item);
+                        }
+                    }
+                }
+                PopulateCloudCategory(local.Friends, "friend");
+                PopulateCloudCategory(local.Worlds, "world");
+                PopulateCloudCategory(local.Avatars, "avatar");
+                _localFavoriteBuckets.Clear();
+                foreach (var kv in rebuilt) _localFavoriteBuckets[kv.Key] = kv.Value;
+                localChanged = true;
+            }
+            else
+            {
+                foreach (var kv in _localFavoriteBuckets)
+                {
+                    foreach (FavoriteCardItem card in kv.Value) EnrichCard(card);
+                }
+            }
+
+            if (localChanged)
+            {
+                SaveUiPreferencesQuietly();
+            }
+
+            ApplyLocalAndRemoteFavoriteFlags(AllFriends);
+            RebuildFriendSidebarGroups();
             RebuildFavoritesSplitView();
+            EnsureActiveFavoriteThumbnailsLoaded();
         }
         catch (OperationCanceledException) { /* ignore */ }
         catch (Exception ex) { HandleCloudOrGeneralError(ex); }
-        finally { IsLoading = false; }
+        finally
+        {
+            if (epoch == Volatile.Read(ref _favoritesLoadEpoch))
+            {
+                IsLoading = false;
+            }
+        }
+    }
+
+    public void SyncOnlineFavoriteMutation(
+        string kind,
+        string targetId,
+        string displayName,
+        string groupName,
+        string favoriteRecordId,
+        bool added)
+    {
+        string cat = Services.Batch1ImageProcessor.NormalizeLocalFavoriteCategory(kind);
+        string cleanTarget = (targetId ?? string.Empty).Trim();
+        string cleanGroup = (groupName ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(cleanTarget)) return;
+
+        if (added)
+        {
+            FavoriteCardItem? existing = FavoriteItems.FirstOrDefault(x =>
+                !x.IsLocal &&
+                string.Equals(x.Category, cat, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(x.TargetId, cleanTarget, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(x.GroupName, cleanGroup, StringComparison.OrdinalIgnoreCase));
+            if (existing == null)
+            {
+                var card = new FavoriteCardItem
+                {
+                    Id = string.IsNullOrWhiteSpace(favoriteRecordId) ? cleanTarget : favoriteRecordId.Trim(),
+                    TargetId = cleanTarget,
+                    Category = cat,
+                    GroupName = cleanGroup,
+                    IsLocal = false,
+                    Name = string.IsNullOrWhiteSpace(displayName) ? cleanTarget : displayName.Trim()
+                };
+                if (cat == "friend")
+                {
+                    FriendItem? f = AllFriends.FirstOrDefault(x => string.Equals(x.UserId, cleanTarget, StringComparison.OrdinalIgnoreCase));
+                    if (f != null)
+                    {
+                        if (!string.IsNullOrWhiteSpace(f.DisplayName)) card.Name = f.DisplayName;
+                        card.Subtitle = f.IsOnline ? f.LocationDisplay : f.StatusDescription;
+                        card.ThumbnailUrl = f.AvatarThumbnailUrl;
+                        card.ThumbnailBitmap = f.AvatarBitmap;
+                    }
+                }
+                FavoriteItems.Add(card);
+            }
+            if (cat == "friend")
+            {
+                _friendFavoriteIds[cleanTarget] = string.IsNullOrWhiteSpace(favoriteRecordId) ? cleanTarget : favoriteRecordId.Trim();
+            }
+        }
+        else
+        {
+            var toRemove = FavoriteItems.Where(x =>
+                !x.IsLocal &&
+                string.Equals(x.Category, cat, StringComparison.OrdinalIgnoreCase) &&
+                (string.Equals(x.Id, favoriteRecordId, StringComparison.OrdinalIgnoreCase) ||
+                 (string.Equals(x.TargetId, cleanTarget, StringComparison.OrdinalIgnoreCase) &&
+                  (string.IsNullOrEmpty(cleanGroup) || string.Equals(x.GroupName, cleanGroup, StringComparison.OrdinalIgnoreCase)))))
+                .ToList();
+            foreach (var r in toRemove) FavoriteItems.Remove(r);
+            if (cat == "friend" && !FavoriteItems.Any(x => !x.IsLocal && x.IsFriend && string.Equals(x.TargetId, cleanTarget, StringComparison.OrdinalIgnoreCase)))
+            {
+                _friendFavoriteIds.TryRemove(cleanTarget, out _);
+            }
+        }
+
+        ApplyLocalAndRemoteFavoriteFlags(AllFriends);
+        RebuildFriendSidebarGroups();
+        RebuildFavoritesSplitView();
+    }
+
+    private async Task<LocalCloudFavoritesBundle> FetchLocalFavoritesSafeAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await _cloud.FetchCloudLocalFavoritesAsync(_config, ct);
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch (OperationCanceledException) { throw; }
+        catch
+        {
+            return new LocalCloudFavoritesBundle();
+        }
     }
 
     [RelayCommand]
@@ -2223,8 +2457,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private int _postLoginPromptRan;
     private int _checkingFreeStoreItems;
+    private int _checkingInventoryBundles;
     private int _workspaceToastEpoch;
     private readonly Batch1ImageProcessor.FreeStoreSessionExclusionCache _sessionFreeStoreCache = new();
+    private readonly Batch1ImageProcessor.FreeStoreSessionExclusionCache _sessionInventoryBundleCache = new();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanCheckFreeStoreItems))]
@@ -2371,11 +2607,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 ignoredListingIds: GetExcludedFreeStoreListingIds(uid),
                 ignoredResolver: GetExcludedFreeStoreListingIds,
                 ct: _lifeCts.Token);
-            if (_lifeCts.IsCancellationRequested || !IsMainWorkspaceReady) return;
+            if (_lifeCts.IsCancellationRequested || !IsMainWorkspaceReady)
+            {
+                DismissWorkspaceToast();
+                return;
+            }
             string liveUid = (CurrentUser?.UserId ?? string.Empty).Trim();
             if (!string.IsNullOrEmpty(resolvedUid) && !string.IsNullOrEmpty(liveUid) &&
                 !string.Equals(liveUid, resolvedUid, StringComparison.OrdinalIgnoreCase))
             {
+                DismissWorkspaceToast();
                 return;
             }
             if (!verified)
@@ -2392,13 +2633,112 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             DismissWorkspaceToast();
             await DialogHost.OpenFreeStoreItemsAsync(freeItems);
         }
-        catch (OperationCanceledException) { /* ignore */ }
+        catch (OperationCanceledException) { DismissWorkspaceToast(); }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (Exception ex) { DialogHost.ShowToast($"检查免费商店物品失败：{FormatFriendlyError(ex)}", isError: true); }
         finally
         {
             IsCheckingFreeStoreItems = false;
             Interlocked.Exchange(ref _checkingFreeStoreItems, 0);
+        }
+    }
+
+    public IReadOnlySet<string> GetExcludedInventoryBundleIds(string? userId)
+    {
+        string ignoredJson;
+        lock (_configSaveLock)
+        {
+            ignoredJson = _config.IgnoredInventoryBundleIdsJson;
+        }
+        var excluded = Batch1ImageProcessor.ParseIgnoredFreeStoreListingIds(ignoredJson, userId);
+        _sessionInventoryBundleCache.CopyInto(userId, excluded);
+        return excluded;
+    }
+
+    public void MarkSessionConsumedInventoryBundles(string? userId, IEnumerable<string> bundleIds)
+    {
+        _sessionInventoryBundleCache.Mark(userId, bundleIds);
+    }
+
+    public void RecordIgnoredInventoryBundles(string? userId, IEnumerable<string> bundleIds, bool updateSessionCache = true)
+    {
+        var batch = bundleIds
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (batch.Count == 0) return;
+
+        string uid = (userId ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(uid)) return;
+
+        if (updateSessionCache)
+        {
+            _sessionInventoryBundleCache.Mark(uid, batch);
+        }
+
+        try
+        {
+            lock (_configSaveLock)
+            {
+                DesktopConfig cfg = _configStore.LoadConfig();
+                cfg.IgnoredInventoryBundleIdsJson = Batch1ImageProcessor.MergeIgnoredFreeStoreListingIds(
+                    cfg.IgnoredInventoryBundleIdsJson,
+                    uid,
+                    batch);
+                _configStore.SaveConfig(cfg);
+                _config = cfg.Clone();
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[VRCX.Desktop] RecordIgnoredInventoryBundles failed: {ex.Message}");
+        }
+    }
+
+    public async Task OpenInventoryBundlesCheckedAsync()
+    {
+        if (DialogHost == null || Interlocked.CompareExchange(ref _checkingInventoryBundles, 1, 0) != 0) return;
+        ShowWorkspaceToast("正在检查库存中的未开启捆绑包…", isError: false, autoDismissMs: 0);
+        try
+        {
+            string uid = (CurrentUser?.UserId ?? string.Empty).Trim();
+            var (ok, err, bundles) = await _cloud.FetchUnopenedInventoryBundlesDetailedAsync(
+                _config,
+                _lifeCts.Token,
+                GetExcludedInventoryBundleIds(uid));
+            if (_lifeCts.IsCancellationRequested || !IsMainWorkspaceReady)
+            {
+                DismissWorkspaceToast();
+                return;
+            }
+            string liveUid = (CurrentUser?.UserId ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(uid) && !string.IsNullOrEmpty(liveUid) &&
+                !string.Equals(liveUid, uid, StringComparison.OrdinalIgnoreCase))
+            {
+                DismissWorkspaceToast();
+                return;
+            }
+            if (!ok)
+            {
+                string friendly = Batch1ImageProcessor.FormatFriendlyStoreApiError(err);
+                DialogHost.ShowToast($"检查库存捆绑包失败：{friendly}", isError: true);
+                return;
+            }
+            if (bundles.Count == 0)
+            {
+                DialogHost.ShowToast("当前没有可开启的库存捆绑包");
+                return;
+            }
+            DismissWorkspaceToast();
+            await DialogHost.OpenInventoryBundlesAsync(bundles);
+        }
+        catch (OperationCanceledException) { DismissWorkspaceToast(); }
+        catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
+        catch (Exception ex) { DialogHost.ShowToast($"检查库存捆绑包失败：{FormatFriendlyError(ex)}", isError: true); }
+        finally
+        {
+            Interlocked.Exchange(ref _checkingInventoryBundles, 0);
         }
     }
 
@@ -2433,12 +2773,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     Interlocked.Exchange(ref _checkingFreeStoreItems, 0);
                 }
             }
-            if (!_config.SuppressInventoryBundlesPrompt && IsMainWorkspaceReady && !_lifeCts.IsCancellationRequested)
+            if (!_config.SuppressInventoryBundlesPrompt && IsMainWorkspaceReady && !_lifeCts.IsCancellationRequested &&
+                Interlocked.CompareExchange(ref _checkingInventoryBundles, 1, 0) == 0)
             {
-                var bundles = await _cloud.FetchUnopenedInventoryBundlesAsync(_config, _lifeCts.Token);
-                if (bundles.Count > 0 && IsMainWorkspaceReady && !_lifeCts.IsCancellationRequested)
+                try
                 {
-                    await Dispatcher.UIThread.InvokeAsync(() => DialogHost.OpenInventoryBundlesAsync());
+                    string? uid = CurrentUser?.UserId;
+                    var bundles = await _cloud.FetchUnopenedInventoryBundlesAsync(
+                        _config,
+                        _lifeCts.Token,
+                        GetExcludedInventoryBundleIds(uid));
+                    string liveUid = (CurrentUser?.UserId ?? string.Empty).Trim();
+                    bool sameUser = string.IsNullOrEmpty(uid) || string.IsNullOrEmpty(liveUid) ||
+                                    string.Equals(liveUid, uid, StringComparison.OrdinalIgnoreCase);
+                    if (bundles.Count > 0 && sameUser && IsMainWorkspaceReady && !_lifeCts.IsCancellationRequested)
+                    {
+                        await Dispatcher.UIThread.InvokeAsync(() => DialogHost.OpenInventoryBundlesAsync(bundles));
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _checkingInventoryBundles, 0);
                 }
             }
         }
@@ -2873,6 +3228,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             try { pendingSave.Cancel(); } catch { /* ignore */ }
             try { pendingSave.Dispose(); } catch { /* ignore */ }
+        }
+        CancellationTokenSource? pendingFeedSearch = Interlocked.Exchange(ref _feedSearchDebounceCts, null);
+        if (pendingFeedSearch != null)
+        {
+            try { pendingFeedSearch.Cancel(); } catch { /* ignore */ }
+            try { pendingFeedSearch.Dispose(); } catch { /* ignore */ }
         }
         try { _lifeCts.Cancel(); } catch { /* ignore */ }
         try { _lifeCts.Dispose(); } catch { /* ignore */ }

@@ -2416,20 +2416,70 @@ public sealed partial class CloudWorkerClient : IDisposable
     }
 
     // --- Cloud Worker Data APIs ---
-    public async Task<List<FeedEntryItem>> FetchCloudFeedAsync(DesktopConfig cfg, string? search = null, string? typeFilter = null, int limit = 60, CancellationToken ct = default)
+    public async Task<List<FeedEntryItem>> FetchCloudFeedPageAsync(DesktopConfig cfg, FeedQueryRequest request, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        int clampedLimit = Math.Clamp(request.Limit <= 0 ? 21 : request.Limit, 1, 200);
+        string search = (request.Search ?? string.Empty).Trim();
+        var cleanTypes = (request.Types ?? Array.Empty<string>())
+            .Where(t => !string.IsNullOrWhiteSpace(t) && !string.Equals(t.Trim(), "All", StringComparison.OrdinalIgnoreCase))
+            .Select(t => t.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var cleanVips = (request.VipList ?? Array.Empty<string>())
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .Select(v => v.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(80)
+            .ToArray();
+        string dateFrom = (request.DateFrom ?? string.Empty).Trim();
+        string dateTo = (request.DateTo ?? string.Empty).Trim();
+        string beforeCreatedAt = (request.BeforeCreatedAt ?? string.Empty).Trim();
+
         JToken? data;
-        if (!string.IsNullOrWhiteSpace(search))
+        if (!string.IsNullOrEmpty(search))
         {
-            data = await CloudRequestAsync(cfg, HttpMethod.Get, $"/api/feed/search?q={Uri.EscapeDataString(search.Trim())}&limit={limit}", ct: ct).ConfigureAwait(false);
-        }
-        else if (!string.IsNullOrWhiteSpace(typeFilter) && typeFilter != "All")
-        {
-            data = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/feed/query", new { types = new[] { typeFilter }, limit }, ct: ct).ConfigureAwait(false);
+            var qs = new List<string>
+            {
+                $"q={Uri.EscapeDataString(search)}",
+                $"limit={clampedLimit}"
+            };
+            if (cleanTypes.Length > 0) qs.Add($"types={Uri.EscapeDataString(string.Join(",", cleanTypes))}");
+            if (!string.IsNullOrEmpty(dateFrom)) qs.Add($"dateFrom={Uri.EscapeDataString(dateFrom)}");
+            if (!string.IsNullOrEmpty(dateTo)) qs.Add($"dateTo={Uri.EscapeDataString(dateTo)}");
+            data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/feed/search?" + string.Join("&", qs), ct: ct).ConfigureAwait(false);
         }
         else
         {
-            data = await CloudRequestAsync(cfg, HttpMethod.Get, $"/api/feed?limit={limit}", ct: ct).ConfigureAwait(false);
+            bool hasAdvancedFilters =
+                cleanTypes.Length > 0 ||
+                cleanVips.Length > 0 ||
+                !string.IsNullOrEmpty(dateFrom) ||
+                !string.IsNullOrEmpty(dateTo) ||
+                !string.IsNullOrEmpty(beforeCreatedAt);
+
+            var body = new Dictionary<string, object>
+            {
+                ["types"] = cleanTypes,
+                ["vipList"] = cleanVips,
+                ["limit"] = clampedLimit
+            };
+            if (!string.IsNullOrEmpty(dateFrom)) body["dateFrom"] = dateFrom;
+            if (!string.IsNullOrEmpty(dateTo)) body["dateTo"] = dateTo;
+            if (!string.IsNullOrEmpty(beforeCreatedAt))
+            {
+                body["beforeCreatedAt"] = beforeCreatedAt;
+                body["beforeInclusive"] = request.BeforeInclusive;
+            }
+            try
+            {
+                data = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/feed/query", body, ct: ct).ConfigureAwait(false);
+            }
+            catch (CloudApiException ex) when (!hasAdvancedFilters && ex.StatusCode == HttpStatusCode.NotFound)
+            {
+                // Graceful fallback for legacy Workers that only expose GET /api/feed?limit=...
+                data = await CloudRequestAsync(cfg, HttpMethod.Get, $"/api/feed?limit={clampedLimit}", ct: ct).ConfigureAwait(false);
+            }
         }
 
         var list = new List<FeedEntryItem>();
@@ -2440,6 +2490,19 @@ public sealed partial class CloudWorkerClient : IDisposable
             if (t is JObject o) list.Add(ParseFeedRow(o));
         }
         return list;
+    }
+
+    public Task<List<FeedEntryItem>> FetchCloudFeedAsync(DesktopConfig cfg, string? search = null, string? typeFilter = null, int limit = 21, CancellationToken ct = default)
+    {
+        var types = !string.IsNullOrWhiteSpace(typeFilter) && !string.Equals(typeFilter, "All", StringComparison.OrdinalIgnoreCase)
+            ? new[] { typeFilter.Trim() }
+            : Array.Empty<string>();
+        return FetchCloudFeedPageAsync(cfg, new FeedQueryRequest
+        {
+            Search = search ?? string.Empty,
+            Types = types,
+            Limit = limit
+        }, ct);
     }
 
     public async Task<List<GameLogRowItem>> FetchCloudGameLogAsync(DesktopConfig cfg, string? search = null, string? typeFilter = null, int limit = 60, CancellationToken ct = default)
@@ -2560,33 +2623,107 @@ public sealed partial class CloudWorkerClient : IDisposable
 
     public async Task<List<ModerationRowItem>> FetchModerationListAsync(DesktopConfig cfg, string? currentUserId = null, CancellationToken ct = default)
     {
-        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/moderation", ct: ct).ConfigureAwait(false);
         var list = new List<ModerationRowItem>();
-        JArray? rows = data is JArray a ? a : data?["entries"] as JArray;
-        if (rows == null) return list;
-        foreach (JToken t in rows)
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        static string BuildModKey(string targetId, string type, string sourceId) =>
+            $"{targetId.Trim()}|{type.Trim().ToLowerInvariant()}|{sourceId.Trim()}";
+
+        // 1. Live VRChat player moderations (1:1 Web playerModerationRequest.getPlayerModerations)
+        try
         {
-            if (t is not JObject o) continue;
-            string sourceId = o.Value<string>("source_user_id") ?? o.Value<string>("sourceUserId") ?? string.Empty;
-            string sourceName = o.Value<string>("source_display_name") ?? o.Value<string>("sourceDisplayName") ?? string.Empty;
-            bool ownedByMe = string.IsNullOrWhiteSpace(sourceId) ||
-                             string.IsNullOrWhiteSpace(currentUserId) ||
-                             string.Equals(sourceId, currentUserId, StringComparison.OrdinalIgnoreCase);
-            if (string.IsNullOrWhiteSpace(sourceName))
+            var (code, raw, _) = await ExecuteVrchatApiAsync(
+                cfg,
+                "https://api.vrchat.cloud/api/1/auth/user/playermoderations",
+                "GET",
+                ct: ct).ConfigureAwait(false);
+            if (code == 200)
             {
-                sourceName = ownedByMe ? "我" : sourceId;
+                JArray? vrcRows = TryParseArrayNoDateMutation(raw);
+                if (vrcRows != null)
+                {
+                    foreach (JToken t in vrcRows)
+                    {
+                        if (t is not JObject o) continue;
+                        string targetId = (o.Value<string>("targetUserId") ?? o.Value<string>("user_id") ?? string.Empty).Trim();
+                        string type = (o.Value<string>("type") ?? string.Empty).Trim();
+                        if (string.IsNullOrEmpty(targetId) || string.IsNullOrEmpty(type)) continue;
+                        string sourceId = (o.Value<string>("sourceUserId") ?? o.Value<string>("source_user_id") ?? string.Empty).Trim();
+                        string sourceName = (o.Value<string>("sourceDisplayName") ?? o.Value<string>("source_display_name") ?? string.Empty).Trim();
+                        bool ownedByMe = string.IsNullOrWhiteSpace(sourceId) ||
+                                         string.IsNullOrWhiteSpace(currentUserId) ||
+                                         string.Equals(sourceId, currentUserId, StringComparison.OrdinalIgnoreCase);
+                        if (string.IsNullOrWhiteSpace(sourceName))
+                        {
+                            sourceName = ownedByMe ? "我" : sourceId;
+                        }
+                        if (!seen.Add(BuildModKey(targetId, type, ownedByMe ? "self" : sourceId))) continue;
+                        list.Add(new ModerationRowItem
+                        {
+                            TargetUserId = targetId,
+                            TargetDisplayName = o.Value<string>("targetDisplayName") ?? o.Value<string>("display_name") ?? targetId,
+                            SourceUserId = sourceId,
+                            SourceDisplayName = sourceName,
+                            IsOwnedByMe = ownedByMe,
+                            Type = type,
+                            CreatedAt = o.Value<string>("created") ?? o.Value<string>("created_at") ?? string.Empty
+                        });
+                    }
+                }
             }
-            list.Add(new ModerationRowItem
-            {
-                TargetUserId = o.Value<string>("user_id") ?? o.Value<string>("targetUserId") ?? string.Empty,
-                TargetDisplayName = o.Value<string>("display_name") ?? o.Value<string>("targetDisplayName") ?? string.Empty,
-                SourceUserId = sourceId,
-                SourceDisplayName = sourceName,
-                IsOwnedByMe = ownedByMe,
-                Type = o.Value<string>("type") ?? string.Empty,
-                CreatedAt = o.Value<string>("created_at") ?? o.Value<string>("created") ?? string.Empty
-            });
         }
+        catch (CloudUnauthorizedException) { throw; }
+        catch (OperationCanceledException) { throw; }
+        catch { /* non-fatal; still merge cloud bootstrap moderations below */ }
+
+        // 2. Cloud bootstrap persisted moderations (`GET /api/bootstrap?part=profiles` matching coreData.ts)
+        if (cfg.IsConfigured)
+        {
+            JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/bootstrap?part=profiles", ct: ct).ConfigureAwait(false);
+            JArray? rows = data?["moderations"] as JArray;
+            if (rows != null)
+            {
+                foreach (JToken t in rows)
+                {
+                    if (t is not JObject o) continue;
+                    string targetId = (o.Value<string>("user_id") ?? o.Value<string>("targetUserId") ?? string.Empty).Trim();
+                    if (string.IsNullOrEmpty(targetId)) continue;
+                    string targetName = o.Value<string>("display_name") ?? o.Value<string>("targetDisplayName") ?? targetId;
+                    string createdAt = o.Value<string>("updated_at") ?? o.Value<string>("created_at") ?? string.Empty;
+
+                    bool isBlocked = (o.Value<int?>("block") ?? 0) != 0;
+                    bool isMuted = (o.Value<int?>("mute") ?? 0) != 0;
+                    string explicitType = (o.Value<string>("type") ?? string.Empty).Trim();
+
+                    void TryAddCloudMod(string modType)
+                    {
+                        if (!seen.Add(BuildModKey(targetId, modType, "self"))) return;
+                        list.Add(new ModerationRowItem
+                        {
+                            TargetUserId = targetId,
+                            TargetDisplayName = targetName,
+                            SourceUserId = currentUserId ?? string.Empty,
+                            SourceDisplayName = "我",
+                            IsOwnedByMe = true,
+                            Type = modType,
+                            CreatedAt = createdAt
+                        });
+                    }
+
+                    if (!string.IsNullOrEmpty(explicitType))
+                    {
+                        TryAddCloudMod(explicitType);
+                    }
+                    else
+                    {
+                        if (isBlocked) TryAddCloudMod("block");
+                        if (isMuted) TryAddCloudMod("mute");
+                    }
+                }
+            }
+        }
+
+        list.Sort((a, b) => string.CompareOrdinal(b.CreatedAt ?? string.Empty, a.CreatedAt ?? string.Empty));
         return list;
     }
 
@@ -2614,76 +2751,528 @@ public sealed partial class CloudWorkerClient : IDisposable
         return list;
     }
 
-    public async Task<List<FavoriteCardItem>> FetchCloudFavoritesAsync(DesktopConfig cfg, CancellationToken ct = default)
+    /// <summary>
+    /// Fetches cloud-synced local favorites via the real `GET /api/bootstrap?part=favorites` route
+    /// (`coreData.ts` only accepts POST/PATCH/DELETE on `/api/favorites`, never GET).
+    /// </summary>
+    public async Task<LocalCloudFavoritesBundle> FetchCloudLocalFavoritesAsync(DesktopConfig cfg, CancellationToken ct = default)
     {
-        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/favorites", ct: ct).ConfigureAwait(false);
-        var list = new List<FavoriteCardItem>();
-        if (data is JObject obj)
+        var bundle = new LocalCloudFavoritesBundle();
+        if (!cfg.IsConfigured) return bundle;
+
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/bootstrap?part=favorites", ct: ct).ConfigureAwait(false);
+        if (data is not JObject obj) return bundle;
+        bundle.CloudLoadSucceeded = true;
+
+        static void ParseLocalArray(JToken? tok, string idKey, string category, List<FavoriteCardItem> dst)
         {
-            void AddGroup(string key, string cat)
+            if (tok is not JArray arr) return;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (JToken t in arr)
             {
-                if (obj[key] is not JArray arr) return;
+                if (t is not JObject o) continue;
+                string targetId = (o.Value<string>(idKey) ?? o.Value<string>("target_id") ?? o.Value<string>("favoriteId") ?? string.Empty).Trim();
+                if (string.IsNullOrEmpty(targetId)) continue;
+                string groupName = (o.Value<string>("group_name") ?? o.Value<string>("groupName") ?? string.Empty).Trim();
+                if (string.IsNullOrEmpty(groupName)) groupName = "默认分组";
+                if (!seen.Add($"{groupName}|{targetId}")) continue;
+                dst.Add(new FavoriteCardItem
+                {
+                    Id = targetId,
+                    TargetId = targetId,
+                    Category = category,
+                    GroupName = groupName,
+                    IsLocal = true,
+                    Name = o.Value<string>("name") ?? targetId,
+                    Subtitle = o.Value<string>("authorName") ?? o.Value<string>("memo") ?? string.Empty,
+                    ThumbnailUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(o.Value<string>("thumbnailImageUrl"), 256)
+                });
+            }
+        }
+
+        ParseLocalArray(obj["favoriteFriends"], "user_id", "friend", bundle.Friends);
+        ParseLocalArray(obj["favoriteWorlds"], "world_id", "world", bundle.Worlds);
+        ParseLocalArray(obj["favoriteAvatars"], "avatar_id", "avatar", bundle.Avatars);
+        return bundle;
+    }
+
+    /// <summary>
+    /// Fetches live VRChat online favorite groups + friend/world/avatar favorites with 1:1 Web parity
+    /// (`favorite/groups`, `favorites?type=*`, `worlds/favorites`, `avatars/favorites`).
+    /// </summary>
+    public async Task<OnlineFavoritesBundle> FetchOnlineFavoritesBundleAsync(DesktopConfig cfg, CancellationToken ct = default)
+    {
+        var bundle = new OnlineFavoritesBundle();
+
+        int maxFriendGroups = 3;
+        int maxWorldGroups = 4;
+        int maxVrcPlusWorldGroups = 0;
+        int maxAvatarGroups = 1;
+        int capFriend = 150;
+        int capWorld = 100;
+        int capVrcPlusWorld = 100;
+        int capAvatar = 50;
+
+        async Task<(bool Ok, List<JObject> Rows, string LastErr)> FetchPagedVrcArrayAsync(string basePath, int pageSize, int maxPages)
+        {
+            var collected = new List<JObject>();
+            var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool anyOk = false;
+            string lastErr = string.Empty;
+            string sep = basePath.Contains('?', StringComparison.Ordinal) ? "&" : "?";
+
+            for (int page = 0; page < maxPages; page++)
+            {
+                int offset = page * pageSize;
+                string url = $"https://api.vrchat.cloud/api/1/{basePath}{sep}n={pageSize}&offset={offset}";
+                var (code, raw, _) = await ExecuteVrchatApiAsync(cfg, url, "GET", ct: ct).ConfigureAwait(false);
+                if (code < 200 || code >= 300)
+                {
+                    lastErr = ExtractVrcErrorMessage(raw, code);
+                    break;
+                }
+                anyOk = true;
+                JArray? arr = TryParseArrayNoDateMutation(raw);
+                if (arr == null || arr.Count == 0) break;
+
+                int added = 0;
+                int rowsWithId = 0;
                 foreach (JToken t in arr)
                 {
                     if (t is not JObject o) continue;
-                    string target = o.Value<string>("favoriteId") ?? o.Value<string>("target_id") ?? o.Value<string>("id") ?? string.Empty;
-                    list.Add(new FavoriteCardItem
+                    string id = (o.Value<string>("id") ?? o.Value<string>("favoriteId") ?? string.Empty).Trim();
+                    string uniqueKey = !string.IsNullOrEmpty(id)
+                        ? $"{id}|{o.Value<string>("type") ?? ""}|{o.Value<string>("name") ?? ""}"
+                        : string.Empty;
+                    if (!string.IsNullOrEmpty(uniqueKey))
                     {
-                        Id = o.Value<string>("id") ?? target,
-                        TargetId = target,
-                        Category = cat,
-                        GroupName = o.Value<string>("groupName") ?? o.Value<string>("group_name") ?? "Default",
-                        Name = o.Value<string>("name") ?? target,
-                        Subtitle = o.Value<string>("authorName") ?? o.Value<string>("memo") ?? string.Empty,
-                        ThumbnailUrl = o.Value<string>("thumbnailImageUrl") ?? string.Empty
-                    });
+                        rowsWithId++;
+                        if (!seenIds.Add(uniqueKey)) continue;
+                    }
+                    collected.Add(o);
+                    added++;
                 }
+
+                if (page > 0 && rowsWithId > 0 && added == 0) break;
+                if (arr.Count < pageSize) break;
             }
-            AddGroup("friends", "friend");
-            AddGroup("worlds", "world");
-            AddGroup("avatars", "avatar");
-            if (list.Count == 0 && obj["entries"] is JArray flat)
+
+            return (anyOk, collected, lastErr);
+        }
+
+        // Best-effort favorite limits lookup (exact capacities for VRC+ / standard accounts)
+        try
+        {
+            var (limCode, limRaw, _) = await ExecuteVrchatApiAsync(
+                cfg,
+                "https://api.vrchat.cloud/api/1/auth/user/favoritelimits",
+                "GET",
+                ct: ct).ConfigureAwait(false);
+            if (limCode == 200)
             {
-                foreach (JToken t in flat)
+                JObject? limObj = TryParseJsonNoDateMutation(limRaw);
+                if (limObj?["maxFavoriteGroups"] is JObject mg)
                 {
-                    if (t is not JObject o) continue;
-                    list.Add(new FavoriteCardItem
-                    {
-                        Id = o.Value<string>("id") ?? string.Empty,
-                        TargetId = o.Value<string>("target_id") ?? o.Value<string>("favorite_id") ?? string.Empty,
-                        Category = o.Value<string>("type") ?? "friend",
-                        GroupName = o.Value<string>("group_name") ?? "Default",
-                        Name = o.Value<string>("name") ?? o.Value<string>("target_id") ?? string.Empty
-                    });
+                    maxFriendGroups = Math.Clamp(mg.Value<int?>("friend") ?? maxFriendGroups, 1, 12);
+                    maxWorldGroups = Math.Clamp(mg.Value<int?>("world") ?? maxWorldGroups, 1, 12);
+                    maxVrcPlusWorldGroups = Math.Clamp(mg.Value<int?>("vrcPlusWorld") ?? maxVrcPlusWorldGroups, 0, 12);
+                    maxAvatarGroups = Math.Clamp(mg.Value<int?>("avatar") ?? maxAvatarGroups, 1, 12);
+                }
+                if (limObj?["maxFavoritesPerGroup"] is JObject mp)
+                {
+                    capFriend = Math.Clamp(mp.Value<int?>("friend") ?? capFriend, 1, 500);
+                    capWorld = Math.Clamp(mp.Value<int?>("world") ?? capWorld, 1, 500);
+                    capVrcPlusWorld = Math.Clamp(mp.Value<int?>("vrcPlusWorld") ?? capVrcPlusWorld, 1, 500);
+                    capAvatar = Math.Clamp(mp.Value<int?>("avatar") ?? capAvatar, 1, 500);
                 }
             }
         }
+        catch (CloudUnauthorizedException) { throw; }
+        catch (OperationCanceledException) { throw; }
+        catch { /* fallback to official defaults */ }
+
+        var groupsTask = FetchPagedVrcArrayAsync("favorite/groups", 50, 8);
+        // 1:1 Web favoriteCoordinator.js: fetch ALL favorite records in one paged `favorites` request (no `type` filter)
+        // so `friend`, `world`, `vrcPlusWorld`, and `avatar` are captured together without missing VRC+ world groups.
+        var allRawFavsTask = FetchPagedVrcArrayAsync("favorites", 100, 30);
+        var worldFavsTask = FetchPagedVrcArrayAsync("worlds/favorites", 100, 12);
+
+        await Task.WhenAll(groupsTask, allRawFavsTask, worldFavsTask).ConfigureAwait(false);
+
+        static string FormatVisibilityZh(string? vis) => (vis ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "public" => "公开",
+            "friends" => "仅好友可见",
+            _ => "仅自己可见"
+        };
+
+        static string DefaultGroupDisplayName(string category, string rawType, string groupName, int slotIndex)
+        {
+            if (category == "friend") return $"好友分组 {slotIndex}";
+            if (category == "avatar") return $"模型分组 {slotIndex}";
+            return string.Equals(rawType, "vrcPlusWorld", StringComparison.OrdinalIgnoreCase)
+                ? $"VRC+ 世界分组 {slotIndex}"
+                : $"世界分组 {slotIndex}";
+        }
+
+        var groupMap = new Dictionary<string, FavoriteGroupSummary>(StringComparer.OrdinalIgnoreCase);
+        var nextSlotByBucket = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        int NextSlot(string bucket)
+        {
+            int next = nextSlotByBucket.GetValueOrDefault(bucket, 0) + 1;
+            nextSlotByBucket[bucket] = next;
+            return next;
+        }
+
+        void RegisterGroup(string category, string rawType, string groupName, string? displayName, string? visibility, int capacity, int? explicitSlot = null)
+        {
+            string cleanGroup = (groupName ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(cleanGroup)) return;
+            string mapKey = $"{category}:{cleanGroup}";
+            string slotBucket = string.Equals(rawType, "vrcPlusWorld", StringComparison.OrdinalIgnoreCase)
+                ? "vrcPlusWorld"
+                : category;
+            if (!groupMap.TryGetValue(mapKey, out FavoriteGroupSummary? existing))
+            {
+                int slotIndex = explicitSlot ?? NextSlot(slotBucket);
+                if (slotIndex > nextSlotByBucket.GetValueOrDefault(slotBucket, 0))
+                {
+                    nextSlotByBucket[slotBucket] = slotIndex;
+                }
+                string label = string.IsNullOrWhiteSpace(displayName)
+                    ? DefaultGroupDisplayName(category, rawType, cleanGroup, slotIndex)
+                    : displayName.Trim();
+                existing = new FavoriteGroupSummary
+                {
+                    Key = $"online:{cleanGroup}",
+                    GroupName = cleanGroup,
+                    DisplayName = label,
+                    Category = category,
+                    RawType = rawType,
+                    IsLocal = false,
+                    VisibilityLabel = FormatVisibilityZh(visibility),
+                    Capacity = capacity
+                };
+                groupMap[mapKey] = existing;
+                bundle.Groups.Add(existing);
+            }
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(displayName)) existing.DisplayName = displayName.Trim();
+                if (!string.IsNullOrWhiteSpace(visibility)) existing.VisibilityLabel = FormatVisibilityZh(visibility);
+                if (!string.IsNullOrWhiteSpace(rawType)) existing.RawType = rawType;
+                existing.Capacity = capacity;
+            }
+        }
+
+        // Seed official default group slots in deterministic order first so custom displayNames overwrite in-place.
+        for (int i = 0; i < maxFriendGroups; i++)
+        {
+            RegisterGroup("friend", "friend", $"group_{i}", null, "private", capFriend, i + 1);
+        }
+        for (int i = 1; i <= maxWorldGroups; i++)
+        {
+            RegisterGroup("world", "world", $"worlds{i}", null, "private", capWorld, i);
+        }
+        for (int i = 1; i <= maxVrcPlusWorldGroups; i++)
+        {
+            RegisterGroup("world", "vrcPlusWorld", $"vrcPlusWorlds{i}", null, "private", capVrcPlusWorld, i);
+        }
+        for (int i = 1; i <= maxAvatarGroups; i++)
+        {
+            RegisterGroup("avatar", "avatar", $"avatars{i}", null, "private", capAvatar, i);
+        }
+
+        // Overlay actual VRChat favorite groups returned by `favorite/groups` (including custom names & vrcPlusWorld).
+        var avatarTagList = new List<string>();
+        var avatarTagSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void AddAvatarTag(string? tag)
+        {
+            string clean = (tag ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(clean) && avatarTagSeen.Add(clean))
+            {
+                avatarTagList.Add(clean);
+            }
+        }
+
+        for (int i = 1; i <= maxAvatarGroups; i++) AddAvatarTag($"avatars{i}");
+
+        foreach (JObject g in groupsTask.Result.Rows)
+        {
+            string rawType = (g.Value<string>("type") ?? string.Empty).Trim();
+            string name = (g.Value<string>("name") ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(name)) continue;
+            string cat = rawType.ToLowerInvariant() switch
+            {
+                "friend" => "friend",
+                "avatar" => "avatar",
+                "world" or "vrcplusworld" => "world",
+                _ => string.Empty
+            };
+            if (string.IsNullOrEmpty(cat)) continue;
+            if (cat == "avatar") AddAvatarTag(name);
+            int cap = rawType.Equals("vrcPlusWorld", StringComparison.OrdinalIgnoreCase)
+                ? capVrcPlusWorld
+                : cat switch { "world" => capWorld, "avatar" => capAvatar, _ => capFriend };
+            RegisterGroup(cat, rawType, name, g.Value<string>("displayName"), g.Value<string>("visibility"), cap);
+        }
+
+        // Partition raw `favorites` rows by type (`friend`, `world`, `vrcPlusWorld`, `avatar`)
+        var friendRawRows = new List<JObject>();
+        var worldRawRecordByTarget = new Dictionary<string, (string FavId, string GroupName, string RawType)>(StringComparer.OrdinalIgnoreCase);
+        var avatarRawRecordsByGroupAndTarget = new Dictionary<string, (string FavId, string TargetId, string GroupName)>(StringComparer.OrdinalIgnoreCase);
+        var avatarRawByTargetFallback = new Dictionary<string, (string FavId, string GroupName)>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (JObject r in allRawFavsTask.Result.Rows)
+        {
+            string rawType = (r.Value<string>("type") ?? string.Empty).Trim();
+            string typeLower = rawType.ToLowerInvariant();
+            string targetId = (r.Value<string>("favoriteId") ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(targetId)) continue;
+            string favId = (r.Value<string>("id") ?? targetId).Trim();
+
+            var rowTags = new List<string>();
+            if (r["tags"] is JArray tagsArr)
+            {
+                foreach (JToken t in tagsArr)
+                {
+                    string s = (t?.Value<string>() ?? string.Empty).Trim();
+                    if (!string.IsNullOrEmpty(s)) rowTags.Add(s);
+                }
+            }
+
+            if (typeLower == "friend")
+            {
+                friendRawRows.Add(r);
+            }
+            else if (typeLower == "world" || typeLower == "vrcplusworld")
+            {
+                string normType = typeLower == "vrcplusworld" ? "vrcPlusWorld" : "world";
+                string defGrp = normType == "vrcPlusWorld" ? "vrcPlusWorlds1" : "worlds1";
+                string grp = rowTags.Count > 0 ? rowTags[0] : defGrp;
+                if (grp.StartsWith("vrcPlus", StringComparison.OrdinalIgnoreCase)) normType = "vrcPlusWorld";
+                worldRawRecordByTarget[targetId] = (favId, grp, normType);
+            }
+            else if (typeLower == "avatar")
+            {
+                if (rowTags.Count == 0) rowTags.Add("avatars1");
+                foreach (string tag in rowTags)
+                {
+                    AddAvatarTag(tag);
+                    avatarRawRecordsByGroupAndTarget[$"{tag}|{targetId}"] = (favId, targetId, tag);
+                    avatarRawByTargetFallback.TryAdd(targetId, (favId, tag));
+                }
+            }
+        }
+
+        // 1:1 Web favoriteCoordinator.js: `avatars/favorites` response does NOT carry `favoriteGroup` or `favoriteId`,
+        // so query `avatars/favorites?tag=<groupTag>` per avatar group tag and skip `releaseStatus == "hidden"`.
+        var avatarTagTasks = avatarTagList
+            .Select(async tag => (Tag: tag, Res: await FetchPagedVrcArrayAsync(
+                $"avatars/favorites?tag={Uri.EscapeDataString(tag)}", 100, 8).ConfigureAwait(false)))
+            .ToArray();
+        var avatarTagResults = avatarTagTasks.Length > 0
+            ? await Task.WhenAll(avatarTagTasks).ConfigureAwait(false)
+            : Array.Empty<(string Tag, (bool Ok, List<JObject> Rows, string LastErr) Res)>();
+
+        bool anyAvatarTagOk = avatarTagResults.Any(x => x.Res.Ok);
+        bool anySucceeded = groupsTask.Result.Ok || allRawFavsTask.Result.Ok || worldFavsTask.Result.Ok || anyAvatarTagOk;
+        bundle.OnlineLoadSucceeded = anySucceeded;
+        if (!anySucceeded)
+        {
+            bundle.Groups.Clear();
+            bundle.ErrorMessage = new[]
+            {
+                groupsTask.Result.LastErr,
+                allRawFavsTask.Result.LastErr,
+                worldFavsTask.Result.LastErr,
+                avatarTagResults.Select(x => x.Res.LastErr).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)) ?? string.Empty
+            }.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)) ?? "无法读取 VRChat 在线收藏，请确认已登录 VRChat。";
+            return bundle;
+        }
+
+        // 1. Friends favorites (`favorites` where type == friend)
+        var seenFriendItems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (JObject o in friendRawRows)
+        {
+            string targetId = (o.Value<string>("favoriteId") ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(targetId)) continue;
+            string favRecordId = (o.Value<string>("id") ?? targetId).Trim();
+            string grpName = o["tags"] is JArray tags && tags.Count > 0
+                ? (tags[0]?.Value<string>() ?? "group_0").Trim()
+                : "group_0";
+            if (string.IsNullOrEmpty(grpName)) grpName = "group_0";
+            if (!seenFriendItems.Add($"{grpName}|{targetId}")) continue;
+            RegisterGroup("friend", "friend", grpName, null, null, capFriend);
+            bundle.Items.Add(new FavoriteCardItem
+            {
+                Id = favRecordId,
+                TargetId = targetId,
+                Category = "friend",
+                GroupName = grpName,
+                IsLocal = false,
+                Name = targetId
+            });
+        }
+
+        // 2. World favorites (`worlds/favorites` enriched + fallback raw `favorites` world & vrcPlusWorld)
+        var seenWorldTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (JObject w in worldFavsTask.Result.Rows)
+        {
+            string wid = (w.Value<string>("id") ?? string.Empty).Trim();
+            // 1:1 Web favoriteCoordinator.js: skip VRChat placeholder rows `{ id: "???", name: "???" }` for deleted/private worlds
+            if (string.IsNullOrEmpty(wid) ||
+                string.Equals(wid, "???", StringComparison.Ordinal) ||
+                !wid.StartsWith("wrld_", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            string grpName = (w.Value<string>("favoriteGroup") ?? string.Empty).Trim();
+            string favId = (w.Value<string>("favoriteId") ?? string.Empty).Trim();
+            string rawType = string.Empty;
+            if (worldRawRecordByTarget.TryGetValue(wid, out var rawRec))
+            {
+                if (string.IsNullOrEmpty(grpName)) grpName = rawRec.GroupName;
+                if (string.IsNullOrEmpty(favId)) favId = rawRec.FavId;
+                rawType = rawRec.RawType;
+            }
+            if (string.IsNullOrEmpty(grpName)) grpName = "worlds1";
+            if (string.IsNullOrEmpty(favId)) favId = wid;
+            if (string.IsNullOrEmpty(rawType))
+            {
+                rawType = grpName.StartsWith("vrcPlus", StringComparison.OrdinalIgnoreCase) ? "vrcPlusWorld" : "world";
+            }
+            if (!seenWorldTargets.Add($"{grpName}|{wid}")) continue;
+
+            RegisterGroup("world", rawType, grpName, null, null, rawType == "vrcPlusWorld" ? capVrcPlusWorld : capWorld);
+            int occ = w.Value<int?>("occupants") ?? 0;
+            string author = w.Value<string>("authorName") ?? string.Empty;
+            string subtitle = !string.IsNullOrWhiteSpace(author)
+                ? (occ > 0 ? $"{author} · {occ} 人在线" : author)
+                : (occ > 0 ? $"{occ} 人在线" : string.Empty);
+            bundle.Items.Add(new FavoriteCardItem
+            {
+                Id = favId,
+                TargetId = wid,
+                Category = "world",
+                GroupName = grpName,
+                IsLocal = false,
+                OnlineCount = occ,
+                Name = w.Value<string>("name") ?? wid,
+                Subtitle = subtitle,
+                ThumbnailUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(
+                    w.Value<string>("thumbnailImageUrl") ?? w.Value<string>("imageUrl"), 256)
+            });
+        }
+        foreach (var kv in worldRawRecordByTarget)
+        {
+            string wid = kv.Key;
+            string grpName = kv.Value.GroupName;
+            if (!seenWorldTargets.Add($"{grpName}|{wid}")) continue;
+            string rawType = kv.Value.RawType;
+            RegisterGroup("world", rawType, grpName, null, null, rawType == "vrcPlusWorld" ? capVrcPlusWorld : capWorld);
+            bundle.Items.Add(new FavoriteCardItem
+            {
+                Id = kv.Value.FavId,
+                TargetId = wid,
+                Category = "world",
+                GroupName = grpName,
+                IsLocal = false,
+                Name = wid,
+                Subtitle = "私有或已下架世界"
+            });
+        }
+
+        // 3. Avatar favorites (`avatars/favorites?tag=<groupTag>` enriched + fallback raw `favorites` type == avatar)
+        var seenAvatarTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (tag, res) in avatarTagResults)
+        {
+            foreach (JObject a in res.Rows)
+            {
+                string aid = (a.Value<string>("id") ?? string.Empty).Trim();
+                if (string.IsNullOrEmpty(aid) || string.Equals(aid, "???", StringComparison.Ordinal)) continue;
+                string releaseStatus = (a.Value<string>("releaseStatus") ?? string.Empty).Trim();
+                if (string.Equals(releaseStatus, "hidden", StringComparison.OrdinalIgnoreCase)) continue;
+
+                string grpName = (a.Value<string>("favoriteGroup") ?? string.Empty).Trim();
+                if (string.IsNullOrEmpty(grpName)) grpName = tag;
+                string favId = (a.Value<string>("favoriteId") ?? string.Empty).Trim();
+                if (string.IsNullOrEmpty(favId))
+                {
+                    if (avatarRawRecordsByGroupAndTarget.TryGetValue($"{grpName}|{aid}", out var exactRec))
+                    {
+                        favId = exactRec.FavId;
+                    }
+                    else if (avatarRawByTargetFallback.TryGetValue(aid, out var fbRec))
+                    {
+                        favId = fbRec.FavId;
+                    }
+                    else
+                    {
+                        favId = aid;
+                    }
+                }
+                if (!seenAvatarTargets.Add($"{grpName}|{aid}")) continue;
+
+                RegisterGroup("avatar", "avatar", grpName, null, null, capAvatar);
+                bundle.Items.Add(new FavoriteCardItem
+                {
+                    Id = favId,
+                    TargetId = aid,
+                    Category = "avatar",
+                    GroupName = grpName,
+                    IsLocal = false,
+                    Name = a.Value<string>("name") ?? aid,
+                    Subtitle = a.Value<string>("authorName") ?? string.Empty,
+                    ThumbnailUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(
+                        a.Value<string>("thumbnailImageUrl") ?? a.Value<string>("imageUrl"), 256)
+                });
+            }
+        }
+        foreach (var kv in avatarRawRecordsByGroupAndTarget)
+        {
+            string aid = kv.Value.TargetId;
+            string grpName = kv.Value.GroupName;
+            if (!seenAvatarTargets.Add($"{grpName}|{aid}")) continue;
+            RegisterGroup("avatar", "avatar", grpName, null, null, capAvatar);
+            bundle.Items.Add(new FavoriteCardItem
+            {
+                Id = kv.Value.FavId,
+                TargetId = aid,
+                Category = "avatar",
+                GroupName = grpName,
+                IsLocal = false,
+                Name = aid,
+                Subtitle = "私有或已下架模型"
+            });
+        }
+
+        return bundle;
+    }
+
+    public async Task<List<FavoriteCardItem>> FetchCloudFavoritesAsync(DesktopConfig cfg, CancellationToken ct = default)
+    {
+        var online = await FetchOnlineFavoritesBundleAsync(cfg, ct).ConfigureAwait(false);
+        var local = await FetchCloudLocalFavoritesAsync(cfg, ct).ConfigureAwait(false);
+        var list = new List<FavoriteCardItem>(online.Items.Count + local.Friends.Count + local.Worlds.Count + local.Avatars.Count);
+        list.AddRange(online.Items);
+        list.AddRange(local.Friends);
+        list.AddRange(local.Worlds);
+        list.AddRange(local.Avatars);
         return list;
     }
 
     public async Task<Dictionary<string, string>> FetchUserMemosAsync(DesktopConfig cfg, CancellationToken ct = default)
     {
-        var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/memos?type=user", ct: ct).ConfigureAwait(false);
-            JArray? rows = data is JArray a ? a : data?["entries"] as JArray;
-            if (rows != null)
-            {
-                foreach (JToken t in rows)
-                {
-                    string? id = t["target_id"]?.Value<string>() ?? t["userId"]?.Value<string>();
-                    string? memo = t["memo"]?.Value<string>();
-                    if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(memo))
-                    {
-                        dict[id!] = memo!;
-                    }
-                }
-            }
+            var (userMemos, _, _, _) = await FetchBootstrapMemosBundleAsync(cfg, ct).ConfigureAwait(false);
+            return userMemos;
         }
         catch (CloudUnauthorizedException) { throw; }
         catch { /* non-fatal */ }
-        return dict;
+        return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     }
 
     public async Task SaveUserMemoAsync(DesktopConfig cfg, string userId, string memo, CancellationToken ct = default)
@@ -2775,7 +3364,7 @@ public sealed partial class CloudWorkerClient : IDisposable
         {
             if (t is not JObject o) continue;
             string id = o.Value<string>("id") ?? string.Empty;
-            string rawUrl = o.Value<string>("url") ?? $"/api/screenshots/{id}/image";
+            string rawUrl = o.Value<string>("url") ?? $"/api/media/screenshots/{Uri.EscapeDataString(id)}";
             string fullUrl = rawUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? rawUrl : baseUrl + rawUrl;
             list.Add(new CloudScreenshotItem
             {
@@ -3062,26 +3651,91 @@ public sealed partial class CloudWorkerClient : IDisposable
 
     private static FeedEntryItem ParseFeedRow(JObject o)
     {
+        static List<string> ParseLinks(JToken? tok)
+        {
+            var result = new List<string>();
+            if (tok is JArray arr)
+            {
+                foreach (JToken item in arr)
+                {
+                    string? s = item.Type == JTokenType.String ? item.Value<string>() : null;
+                    if (!string.IsNullOrWhiteSpace(s)) result.Add(s!.Trim());
+                }
+            }
+            else if (tok?.Type == JTokenType.String)
+            {
+                string raw = tok.Value<string>() ?? string.Empty;
+                if (raw.TrimStart().StartsWith('['))
+                {
+                    JArray? parsed = TryParseArrayNoDateMutation(raw);
+                    if (parsed != null)
+                    {
+                        foreach (JToken item in parsed)
+                        {
+                            string? s = item.Type == JTokenType.String ? item.Value<string>() : null;
+                            if (!string.IsNullOrWhiteSpace(s)) result.Add(s!.Trim());
+                        }
+                    }
+                }
+            }
+            return result;
+        }
+
         string type = o.Value<string>("type") ?? string.Empty;
         string worldName = o.Value<string>("worldName") ?? o.Value<string>("world_name") ?? string.Empty;
+        string previousWorldName = o.Value<string>("previousWorldName") ?? o.Value<string>("previous_world_name") ?? string.Empty;
         string location = o.Value<string>("location") ?? string.Empty;
+        string previousLocation = o.Value<string>("previousLocation") ?? o.Value<string>("previous_location") ?? string.Empty;
+        string groupName = o.Value<string>("groupName") ?? o.Value<string>("group_name") ?? string.Empty;
+        string status = o.Value<string>("status") ?? string.Empty;
+        string previousStatus = o.Value<string>("previousStatus") ?? o.Value<string>("previous_status") ?? string.Empty;
+        string statusDesc = o.Value<string>("statusDescription") ?? o.Value<string>("status_description") ?? string.Empty;
+        string prevStatusDesc = o.Value<string>("previousStatusDescription") ?? o.Value<string>("previous_status_description") ?? string.Empty;
+        string avatarName = o.Value<string>("avatarName") ?? o.Value<string>("avatar_name") ?? string.Empty;
+        string prevAvatarName = o.Value<string>("previousAvatarName") ?? o.Value<string>("previous_avatar_name") ?? string.Empty;
+        string bio = o.Value<string>("bio") ?? string.Empty;
+        string prevBio = o.Value<string>("previousBio") ?? o.Value<string>("previous_bio") ?? string.Empty;
+        long durationMs = o.Value<long?>("time") ?? 0;
+
         string detail = type switch
         {
             "GPS" => !string.IsNullOrWhiteSpace(worldName) ? worldName : location,
-            "Status" => $"{o.Value<string>("status") ?? ""} {o.Value<string>("statusDescription") ?? o.Value<string>("status_description") ?? ""}".Trim(),
-            "Bio" => o.Value<string>("bio") ?? string.Empty,
-            "Avatar" => o.Value<string>("avatarName") ?? o.Value<string>("avatar_name") ?? string.Empty,
+            "Status" => !string.IsNullOrWhiteSpace(statusDesc) ? statusDesc : status,
+            "Bio" => bio,
+            "Avatar" => avatarName,
             _ => !string.IsNullOrWhiteSpace(worldName) ? worldName : location
         };
         return new FeedEntryItem
         {
-            Id = o.Value<long?>("id") ?? 0,
+            Id = o.Value<long?>("rowId") ?? o.Value<long?>("id") ?? 0,
             CreatedAt = o.Value<string>("created_at") ?? o.Value<string>("createdAt") ?? string.Empty,
             Type = type,
-            UserId = o.Value<string>("user_id") ?? o.Value<string>("userId") ?? string.Empty,
-            DisplayName = o.Value<string>("display_name") ?? o.Value<string>("displayName") ?? string.Empty,
+            UserId = o.Value<string>("userId") ?? o.Value<string>("user_id") ?? string.Empty,
+            DisplayName = o.Value<string>("displayName") ?? o.Value<string>("display_name") ?? string.Empty,
             Location = location,
+            PreviousLocation = previousLocation,
             WorldName = worldName,
+            PreviousWorldName = previousWorldName,
+            GroupName = groupName,
+            DurationMs = Math.Max(0, durationMs),
+            Status = status,
+            PreviousStatus = previousStatus,
+            StatusDescription = statusDesc,
+            PreviousStatusDescription = prevStatusDesc,
+            AvatarName = avatarName,
+            PreviousAvatarName = prevAvatarName,
+            CurrentAvatarImageUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(
+                o.Value<string>("currentAvatarImageUrl") ?? o.Value<string>("current_avatar_image_url"), 256),
+            CurrentAvatarThumbnailImageUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(
+                o.Value<string>("currentAvatarThumbnailImageUrl") ?? o.Value<string>("current_avatar_thumbnail_image_url") ?? o.Value<string>("currentAvatarImageUrl"), 128),
+            PreviousCurrentAvatarImageUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(
+                o.Value<string>("previousCurrentAvatarImageUrl") ?? o.Value<string>("previous_current_avatar_image_url"), 256),
+            PreviousCurrentAvatarThumbnailImageUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(
+                o.Value<string>("previousCurrentAvatarThumbnailImageUrl") ?? o.Value<string>("previous_current_avatar_thumbnail_image_url") ?? o.Value<string>("previousCurrentAvatarImageUrl"), 128),
+            Bio = bio,
+            PreviousBio = prevBio,
+            BioLinks = ParseLinks(o["bioLinks"] ?? o["bio_links"]),
+            PreviousBioLinks = ParseLinks(o["previousBioLinks"] ?? o["previous_bio_links"]),
             Detail = detail
         };
     }
@@ -3497,7 +4151,7 @@ public sealed partial class CloudWorkerClient : IDisposable
 
         try
         {
-            List<FeedEntryItem> feed = await FetchCloudFeedAsync(cfg, limit: 60, ct: ct).ConfigureAwait(false);
+            List<FeedEntryItem> feed = await FetchCloudFeedAsync(cfg, limit: 21, ct: ct).ConfigureAwait(false);
             bundle.Feed.AddRange(feed);
         }
         catch (CloudUnauthorizedException) { throw; }

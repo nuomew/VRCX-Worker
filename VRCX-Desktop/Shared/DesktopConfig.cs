@@ -114,10 +114,12 @@ public sealed class DesktopConfig
     public bool Use24HourClock { get; set; } = true;
     public bool DiscordHidePrivateWorld { get; set; }
     public string TableDensity { get; set; } = "comfortable"; // standard (舒适) | comfortable (标准) | compact (紧凑)
+    public int FeedTablePageSize { get; set; } = 20;
     public string HiddenNavKeysJson { get; set; } = string.Empty;
     public string SavedVrchatCredentialsJson { get; set; } = string.Empty;
     public string LocalFavoriteGroupsJson { get; set; } = string.Empty;
     public string IgnoredFreeStoreListingIdsJson { get; set; } = string.Empty;
+    public string IgnoredInventoryBundleIdsJson { get; set; } = string.Empty;
     public bool SuppressFreeStoreItemsPrompt { get; set; }
     public bool SuppressInventoryBundlesPrompt { get; set; }
 
@@ -244,10 +246,12 @@ public sealed class DesktopConfig
         Use24HourClock = Use24HourClock,
         DiscordHidePrivateWorld = DiscordHidePrivateWorld,
         TableDensity = TableDensity,
+        FeedTablePageSize = FeedTablePageSize is 10 or 15 or 20 or 25 or 50 or 100 ? FeedTablePageSize : 20,
         HiddenNavKeysJson = HiddenNavKeysJson,
         SavedVrchatCredentialsJson = SavedVrchatCredentialsJson,
         LocalFavoriteGroupsJson = LocalFavoriteGroupsJson,
         IgnoredFreeStoreListingIdsJson = IgnoredFreeStoreListingIdsJson,
+        IgnoredInventoryBundleIdsJson = IgnoredInventoryBundleIdsJson,
         SuppressFreeStoreItemsPrompt = SuppressFreeStoreItemsPrompt,
         SuppressInventoryBundlesPrompt = SuppressInventoryBundlesPrompt
     };

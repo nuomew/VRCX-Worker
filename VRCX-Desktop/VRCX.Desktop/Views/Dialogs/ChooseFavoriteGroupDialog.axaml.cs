@@ -122,15 +122,18 @@ public sealed partial class ChooseFavoriteGroupDialog : Window
         b.IsEnabled = false;
         try
         {
+            string itemName = string.IsNullOrWhiteSpace(TitleBar.SubtitleText) ? _targetId : TitleBar.SubtitleText;
             if (grp.IsChecked && !string.IsNullOrWhiteSpace(grp.FavoriteRecordId))
             {
-                bool delOk = await _main.Cloud.DeleteFavoriteAsync(_main.CurrentConfig, grp.FavoriteRecordId, _cts.Token);
+                string removedFavId = grp.FavoriteRecordId;
+                bool delOk = await _main.Cloud.DeleteFavoriteAsync(_main.CurrentConfig, removedFavId, _cts.Token);
                 if (delOk)
                 {
                     grp.IsChecked = false;
                     grp.FavoriteRecordId = string.Empty;
                     grp.CurrentCount = Math.Max(0, grp.CurrentCount - 1);
                     b.Content = FormatOnlineButtonText(grp);
+                    _main.SyncOnlineFavoriteMutation(_kind, _targetId, itemName, grp.GroupKey, removedFavId, added: false);
                     StatusText.Text = $"已从在线分组移除：{grp.DisplayName}";
                     _onChanged?.Invoke(false);
                 }
@@ -141,7 +144,8 @@ public sealed partial class ChooseFavoriteGroupDialog : Window
             }
             else
             {
-                var (ok, msg, favId) = await _main.Cloud.AddOnlineFavoriteAsync(_main.CurrentConfig, _kind, _targetId, grp.GroupKey, _cts.Token);
+                string effectiveKind = !string.IsNullOrWhiteSpace(grp.RawType) ? grp.RawType : _kind;
+                var (ok, msg, favId) = await _main.Cloud.AddOnlineFavoriteAsync(_main.CurrentConfig, effectiveKind, _targetId, grp.GroupKey, _cts.Token);
                 StatusText.Text = msg;
                 if (ok)
                 {
@@ -149,6 +153,7 @@ public sealed partial class ChooseFavoriteGroupDialog : Window
                     grp.FavoriteRecordId = favId;
                     grp.CurrentCount++;
                     b.Content = FormatOnlineButtonText(grp);
+                    _main.SyncOnlineFavoriteMutation(_kind, _targetId, itemName, grp.GroupKey, favId, added: true);
                     _onChanged?.Invoke(true);
                 }
             }

@@ -634,22 +634,56 @@ public sealed partial class CloudWorkerClient
         string? targetId = null,
         CancellationToken ct = default)
     {
-        string safeKind = kind switch
+        string safeKind = (kind ?? string.Empty).Trim().ToLowerInvariant() switch
         {
-            "world" => "world",
+            "world" or "vrcplusworld" => "world",
             "avatar" => "avatar",
             _ => "friend"
         };
-        int defaultMax = safeKind switch
+
+        int maxFriendGroups = 3;
+        int maxWorldGroups = 4;
+        int maxVrcPlusWorldGroups = 0;
+        int maxAvatarGroups = 1;
+        int capFriend = 150;
+        int capWorld = 100;
+        int capVrcPlusWorld = 100;
+        int capAvatar = 50;
+        bool hasExplicitLimits = false;
+
+        try
         {
-            "friend" => 150,
-            "world" => 100,
-            "avatar" => 50,
-            _ => 100
-        };
+            var (limOk, _, limTok, _) = await ExecuteVrcJsonAsync(cfg, "auth/user/favoritelimits", "GET", ct: ct).ConfigureAwait(false);
+            if (limOk && limTok is JObject limObj)
+            {
+                if (limObj["maxFavoriteGroups"] is JObject mg)
+                {
+                    hasExplicitLimits = true;
+                    maxFriendGroups = Math.Clamp(mg.Value<int?>("friend") ?? maxFriendGroups, 1, 12);
+                    maxWorldGroups = Math.Clamp(mg.Value<int?>("world") ?? maxWorldGroups, 1, 12);
+                    maxVrcPlusWorldGroups = Math.Clamp(mg.Value<int?>("vrcPlusWorld") ?? maxVrcPlusWorldGroups, 0, 12);
+                    maxAvatarGroups = Math.Clamp(mg.Value<int?>("avatar") ?? maxAvatarGroups, 1, 12);
+                }
+                if (limObj["maxFavoritesPerGroup"] is JObject mp)
+                {
+                    capFriend = Math.Clamp(mp.Value<int?>("friend") ?? capFriend, 1, 500);
+                    capWorld = Math.Clamp(mp.Value<int?>("world") ?? capWorld, 1, 500);
+                    capVrcPlusWorld = Math.Clamp(mp.Value<int?>("vrcPlusWorld") ?? capVrcPlusWorld, 1, 500);
+                    capAvatar = Math.Clamp(mp.Value<int?>("avatar") ?? capAvatar, 1, 500);
+                }
+            }
+        }
+        catch (CloudUnauthorizedException) { throw; }
+        catch (OperationCanceledException) { throw; }
+        catch { /* fallback to official defaults */ }
+
+        // Fetch all groups without `type` filter when kind == world so `vrcPlusWorld` groups are included 1:1 with Web.
+        string groupQuery = safeKind == "world"
+            ? "favorite/groups?n=100&offset=0"
+            : $"favorite/groups?type={Uri.EscapeDataString(safeKind)}&n=100&offset=0";
         var (okGroups, msgGroups, groupsTok, _) = await ExecuteVrcJsonAsync(
             cfg,
-            $"favorite/groups?type={Uri.EscapeDataString(safeKind)}&n=100&offset=0",
+            groupQuery,
             "GET",
             ct: ct).ConfigureAwait(false);
         var result = new List<FavoriteGroupChoiceItem>();
@@ -658,60 +692,133 @@ public sealed partial class CloudWorkerClient
             return (false, string.IsNullOrWhiteSpace(msgGroups) ? "拉取在线收藏分组失败" : msgGroups, result);
         }
 
-        // Pull all pages of user's favorites for this type to accurately compute count and pre-check state
+        // Pull all pages of user's favorites for this kind (including vrcPlusWorld when kind == world)
         var countByTag = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var matchedFavIdByTag = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        for (int offset = 0; offset < 1000; offset += 100)
+        var rawTypeByTag = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var seenFavTagPairs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string[] favQueryTypes = safeKind == "world" ? new[] { "world", "vrcPlusWorld" } : new[] { safeKind };
+
+        foreach (string queryType in favQueryTypes)
         {
-            var (okFavs, _, favTok, _) = await ExecuteVrcJsonAsync(
-                cfg,
-                $"favorites?type={Uri.EscapeDataString(safeKind)}&n=100&offset={offset}",
-                "GET",
-                ct: ct).ConfigureAwait(false);
-            if (!okFavs || favTok is not JArray favArr || favArr.Count == 0) break;
-            foreach (JToken fav in favArr)
+            for (int offset = 0; offset < 1000; offset += 100)
             {
-                string favRecordId = fav.Value<string>("id") ?? string.Empty;
-                string favTargetId = fav.Value<string>("favoriteId") ?? string.Empty;
-                bool isTarget = !string.IsNullOrWhiteSpace(targetId) &&
-                                string.Equals(favTargetId, targetId.Trim(), StringComparison.OrdinalIgnoreCase);
-                if (fav["tags"] is JArray tags)
+                var (okFavs, _, favTok, _) = await ExecuteVrcJsonAsync(
+                    cfg,
+                    $"favorites?type={Uri.EscapeDataString(queryType)}&n=100&offset={offset}",
+                    "GET",
+                    ct: ct).ConfigureAwait(false);
+                if (!okFavs || favTok is not JArray favArr || favArr.Count == 0) break;
+                foreach (JToken fav in favArr)
                 {
-                    foreach (JToken t in tags)
+                    string favRecordId = fav.Value<string>("id") ?? string.Empty;
+                    string favTargetId = fav.Value<string>("favoriteId") ?? string.Empty;
+                    bool isTarget = !string.IsNullOrWhiteSpace(targetId) &&
+                                    string.Equals(favTargetId, targetId.Trim(), StringComparison.OrdinalIgnoreCase);
+                    if (fav["tags"] is JArray tags)
                     {
-                        string? tag = t.Value<string>();
-                        if (string.IsNullOrWhiteSpace(tag)) continue;
-                        countByTag[tag] = countByTag.GetValueOrDefault(tag) + 1;
-                        if (isTarget && !string.IsNullOrWhiteSpace(favRecordId))
+                        foreach (JToken t in tags)
                         {
-                            matchedFavIdByTag[tag] = favRecordId;
+                            string? tag = t.Value<string>();
+                            if (string.IsNullOrWhiteSpace(tag)) continue;
+                            string dedupKey = $"{favRecordId}|{favTargetId}|{tag}";
+                            if (!seenFavTagPairs.Add(dedupKey)) continue;
+                            countByTag[tag] = countByTag.GetValueOrDefault(tag) + 1;
+                            rawTypeByTag.TryAdd(tag, queryType);
+                            if (isTarget && !string.IsNullOrWhiteSpace(favRecordId))
+                            {
+                                matchedFavIdByTag[tag] = favRecordId;
+                            }
                         }
                     }
                 }
+                if (favArr.Count < 100) break;
             }
-            if (favArr.Count < 100) break;
+        }
+
+        var choiceMap = new Dictionary<string, FavoriteGroupChoiceItem>(StringComparer.OrdinalIgnoreCase);
+        void UpsertChoice(string key, string display, string rawType, int maxCount, int fallbackCount)
+        {
+            int currentCount = countByTag.TryGetValue(key, out int exactCount) ? exactCount : fallbackCount;
+            bool hasTarget = matchedFavIdByTag.TryGetValue(key, out string? recId);
+            if (!choiceMap.TryGetValue(key, out FavoriteGroupChoiceItem? existing))
+            {
+                existing = new FavoriteGroupChoiceItem
+                {
+                    GroupKey = key,
+                    DisplayName = display,
+                    RawType = rawType,
+                    IsLocal = false,
+                    MaxCount = maxCount,
+                    CurrentCount = currentCount,
+                    FavoriteRecordId = recId ?? string.Empty,
+                    IsChecked = hasTarget
+                };
+                choiceMap[key] = existing;
+                result.Add(existing);
+            }
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(display)) existing.DisplayName = display;
+                if (!string.IsNullOrWhiteSpace(rawType)) existing.RawType = rawType;
+                existing.MaxCount = maxCount;
+                existing.CurrentCount = currentCount;
+                existing.FavoriteRecordId = recId ?? existing.FavoriteRecordId;
+                existing.IsChecked = hasTarget || existing.IsChecked;
+            }
+        }
+
+        // Seed official default group slots when VRChat `favoritelimits` explicitly provides quotas so un-renamed slots stay selectable
+        if (hasExplicitLimits)
+        {
+            if (safeKind == "friend")
+            {
+                for (int i = 0; i < maxFriendGroups; i++) UpsertChoice($"group_{i}", $"好友分组 {i + 1}", "friend", capFriend, 0);
+            }
+            else if (safeKind == "world")
+            {
+                for (int i = 1; i <= maxWorldGroups; i++) UpsertChoice($"worlds{i}", $"世界分组 {i}", "world", capWorld, 0);
+                for (int i = 1; i <= maxVrcPlusWorldGroups; i++) UpsertChoice($"vrcPlusWorlds{i}", $"VRC+ 世界分组 {i}", "vrcPlusWorld", capVrcPlusWorld, 0);
+            }
+            else
+            {
+                for (int i = 1; i <= maxAvatarGroups; i++) UpsertChoice($"avatars{i}", $"模型分组 {i}", "avatar", capAvatar, 0);
+            }
         }
 
         foreach (JToken g in groupArr)
         {
-            string name = g.Value<string>("name") ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(name)) continue;
-            string disp = g.Value<string>("displayName") ?? name;
-            int currentCount = countByTag.TryGetValue(name, out int exactCount)
-                ? exactCount
-                : (g.Value<int?>("numFavorites") ?? 0);
-            bool hasTarget = matchedFavIdByTag.TryGetValue(name, out string? recId);
-            result.Add(new FavoriteGroupChoiceItem
+            string rawType = (g.Value<string>("type") ?? safeKind).Trim();
+            string rawLower = rawType.ToLowerInvariant();
+            bool matchesKind = safeKind switch
             {
-                GroupKey = name,
-                DisplayName = disp,
-                IsLocal = false,
-                MaxCount = defaultMax,
-                CurrentCount = currentCount,
-                FavoriteRecordId = recId ?? string.Empty,
-                IsChecked = hasTarget
-            });
+                "world" => rawLower == "world" || rawLower == "vrcplusworld",
+                "avatar" => rawLower == "avatar",
+                _ => rawLower == "friend"
+            };
+            if (!matchesKind) continue;
+            string name = (g.Value<string>("name") ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            string normRawType = rawLower == "vrcplusworld" ? "vrcPlusWorld" : rawLower;
+            string disp = string.IsNullOrWhiteSpace(g.Value<string>("displayName")) ? name : g.Value<string>("displayName")!.Trim();
+            int cap = normRawType switch
+            {
+                "vrcPlusWorld" => capVrcPlusWorld,
+                "world" => capWorld,
+                "avatar" => capAvatar,
+                _ => capFriend
+            };
+            UpsertChoice(name, disp, normRawType, cap, g.Value<int?>("numFavorites") ?? 0);
         }
+
+        // Ensure any tag seen in `favorites` is present
+        foreach (var kv in rawTypeByTag)
+        {
+            if (choiceMap.ContainsKey(kv.Key)) continue;
+            int cap = kv.Value == "vrcPlusWorld" ? capVrcPlusWorld : safeKind switch { "world" => capWorld, "avatar" => capAvatar, _ => capFriend };
+            UpsertChoice(kv.Key, kv.Key, kv.Value, cap, countByTag.GetValueOrDefault(kv.Key));
+        }
+
         return (true, string.Empty, result);
     }
 
@@ -726,9 +833,11 @@ public sealed partial class CloudWorkerClient
         {
             return (false, "目标编号无效", string.Empty);
         }
-        string safeKind = kind switch
+        string cleanTag = (groupTag ?? string.Empty).Trim();
+        string safeKind = (kind ?? string.Empty).Trim().ToLowerInvariant() switch
         {
-            "world" => "world",
+            "vrcplusworld" => "vrcPlusWorld",
+            "world" => cleanTag.StartsWith("vrcPlus", StringComparison.OrdinalIgnoreCase) ? "vrcPlusWorld" : "world",
             "avatar" => "avatar",
             _ => "friend"
         };
@@ -736,7 +845,7 @@ public sealed partial class CloudWorkerClient
             cfg,
             "https://api.vrchat.cloud/api/1/favorites",
             "POST",
-            new { type = safeKind, favoriteId = favoriteId.Trim(), tags = new[] { groupTag } },
+            new { type = safeKind, favoriteId = favoriteId.Trim(), tags = new[] { cleanTag } },
             ct: ct).ConfigureAwait(false);
         if (code >= 200 && code < 300)
         {

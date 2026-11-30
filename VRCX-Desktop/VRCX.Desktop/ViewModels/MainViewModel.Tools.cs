@@ -205,7 +205,7 @@ public sealed partial class MainViewModel
         }
         if (key == "inventory_bundles")
         {
-            if (DialogHost != null) await DialogHost.OpenInventoryBundlesAsync();
+            await OpenInventoryBundlesCheckedAsync();
             return;
         }
         if (key == "verify_2fa")

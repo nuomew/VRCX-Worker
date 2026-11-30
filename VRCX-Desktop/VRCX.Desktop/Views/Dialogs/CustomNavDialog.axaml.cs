@@ -23,12 +23,9 @@ public sealed partial class CustomNavDialog : Window
         InitializeComponent();
         _vm = vm;
         Icon = App.LoadTrayWindowIcon();
-        Opened += (_, _) =>
-        {
-            var palette = DesktopThemeManager.ResolvePalette(_vm.ThemeMode, _vm.ThemeColor, _vm.ThemeBrightness);
-            WindowsDwmHelper.ApplyModernChrome(this, palette.IsDark);
-        };
-        Closed += (_, _) => WindowsDwmHelper.ReleaseWindowState(this);
+        WindowsDwmHelper.AttachSquareChrome(
+            this,
+            () => DesktopThemeManager.ResolvePalette(_vm.ThemeMode, _vm.ThemeColor, _vm.ThemeBrightness).IsDark);
         ApplyLocaleLabels();
         ReloadOptions();
     }

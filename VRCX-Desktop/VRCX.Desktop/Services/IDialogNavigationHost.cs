@@ -60,7 +60,7 @@ public interface IDialogNavigationHost
     Task<ImageCropResult> OpenImageCropAsync(Bitmap? initialBitmap = null, string title = "裁剪并上传图片 (4:3)");
     Task OpenExternalLinkAsync(string url);
     Task OpenFreeStoreItemsAsync(IReadOnlyList<StoreFreeItemDto>? initialItems = null);
-    Task OpenInventoryBundlesAsync();
+    Task OpenInventoryBundlesAsync(IReadOnlyList<InventoryBundleDto>? initialBundles = null);
 
     Task<AlertDialogResult> ShowAlertAsync(string title, string message, string confirmText = "确认", bool isDanger = true, bool showDoNotAskAgain = false, string doNotAskLabel = "不再提示");
     Task<PromptDialogResult> ShowPromptAsync(string title, string description, string initialValue = "", string placeholder = "", string? regexPattern = null, string validationError = "输入格式无效", string confirmText = "确认", bool allowEmpty = false);

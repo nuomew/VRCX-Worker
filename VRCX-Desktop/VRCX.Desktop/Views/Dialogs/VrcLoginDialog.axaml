@@ -5,11 +5,12 @@
         Height="430"
         ExtendClientAreaToDecorationsHint="True"
         ExtendClientAreaChromeHints="NoChrome"
-        ExtendClientAreaTitleBarHeightHint="38"
+        ExtendClientAreaTitleBarHeightHint="-1"
         WindowStartupLocation="CenterOwner"
         CanResize="False"
-        Title="VRChat 本机直连登录">
-  <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" Background="{DynamicResource AppBgBrush}">
+        Title="VRChat 本机直连登录"
+        SystemDecorations="BorderOnly">
+  <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" Background="{DynamicResource AppBgBrush}" CornerRadius="0">
     <DockPanel>
       <!-- Custom Frameless Dialog Title Bar -->
       <Border DockPanel.Dock="Top" Height="38"

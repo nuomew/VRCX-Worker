@@ -6,11 +6,12 @@
         Height="560"
         ExtendClientAreaToDecorationsHint="True"
         ExtendClientAreaChromeHints="NoChrome"
-        ExtendClientAreaTitleBarHeightHint="38"
+        ExtendClientAreaTitleBarHeightHint="-1"
         WindowStartupLocation="CenterOwner"
         CanResize="False"
-        Title="自定义导航栏">
-  <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" Background="{DynamicResource AppBgBrush}">
+        Title="自定义导航栏"
+        SystemDecorations="BorderOnly">
+  <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" Background="{DynamicResource AppBgBrush}" CornerRadius="0">
     <DockPanel>
       <Border DockPanel.Dock="Top" Height="38"
               Background="{DynamicResource TitleBarBgBrush}"

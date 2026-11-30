@@ -8,8 +8,10 @@
         WindowStartupLocation="CenterOwner"
         SystemDecorations="BorderOnly"
         ExtendClientAreaToDecorationsHint="True"
-        Title="分配群组事件">
-  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+        Title="分配群组事件"
+        ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="-1">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="0" ClipToBounds="True">
     <DockPanel>
       <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="分配群组事件" SubtitleText="将房间绑定至群组前后 6 小时内的公开/内部日程活动" />
       <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">

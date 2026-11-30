@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Linq;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -328,17 +329,108 @@ public sealed partial class WorldLocationGroup : ObservableObject
     public bool CanLaunch => VrchatLocationParser.CanInviteSelf(Location);
 }
 
-public sealed class FeedEntryItem
+public sealed class FeedQueryRequest
+{
+    public IReadOnlyList<string> Types { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> VipList { get; init; } = Array.Empty<string>();
+    public string Search { get; init; } = string.Empty;
+    public int Limit { get; init; } = 21;
+    public string DateFrom { get; init; } = string.Empty;
+    public string DateTo { get; init; } = string.Empty;
+    public string BeforeCreatedAt { get; init; } = string.Empty;
+    public bool BeforeInclusive { get; init; }
+}
+
+public sealed class BioLinkDiffEntry
+{
+    public string Url { get; init; } = string.Empty;
+    public string Prefix { get; init; } = string.Empty;
+    public string ColorHex { get; init; } = "#3B82F6";
+    public bool IsRemoved { get; init; }
+}
+
+public sealed partial class FeedEntryItem : ObservableObject
 {
     public long Id { get; set; }
     public string CreatedAt { get; set; } = string.Empty;
     public string LocalTimeText => FormatShortTime(CreatedAt);
+    public string FullLocalTimeText => FormatFullTime(CreatedAt);
     public string Type { get; set; } = string.Empty; // Online | Offline | GPS | Status | Bio | Avatar
     public string UserId { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
     public string Detail { get; set; } = string.Empty;
     public string Location { get; set; } = string.Empty;
+    public string PreviousLocation { get; set; } = string.Empty;
     public string WorldName { get; set; } = string.Empty;
+    public string PreviousWorldName { get; set; } = string.Empty;
+    public string GroupName { get; set; } = string.Empty;
+    public long DurationMs { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public string PreviousStatus { get; set; } = string.Empty;
+    public string StatusDescription { get; set; } = string.Empty;
+    public string PreviousStatusDescription { get; set; } = string.Empty;
+    public string AvatarName { get; set; } = string.Empty;
+    public string PreviousAvatarName { get; set; } = string.Empty;
+    public string CurrentAvatarImageUrl { get; set; } = string.Empty;
+    public string CurrentAvatarThumbnailImageUrl { get; set; } = string.Empty;
+    public string PreviousCurrentAvatarImageUrl { get; set; } = string.Empty;
+    public string PreviousCurrentAvatarThumbnailImageUrl { get; set; } = string.Empty;
+    public string Bio { get; set; } = string.Empty;
+    public string PreviousBio { get; set; } = string.Empty;
+    public List<string> BioLinks { get; set; } = new();
+    public List<string> PreviousBioLinks { get; set; } = new();
+
+    [ObservableProperty] private bool _isExpanded;
+    [ObservableProperty] private Bitmap? _currentAvatarBitmap;
+    [ObservableProperty] private Bitmap? _previousAvatarBitmap;
+
+    public bool IsGpsType => string.Equals(Type, "GPS", StringComparison.OrdinalIgnoreCase);
+    public bool IsOnlineType => string.Equals(Type, "Online", StringComparison.OrdinalIgnoreCase);
+    public bool IsOfflineType => string.Equals(Type, "Offline", StringComparison.OrdinalIgnoreCase);
+    public bool IsLocationType => IsGpsType || IsOnlineType || IsOfflineType;
+    public bool IsStatusType => string.Equals(Type, "Status", StringComparison.OrdinalIgnoreCase);
+    public bool IsAvatarType => string.Equals(Type, "Avatar", StringComparison.OrdinalIgnoreCase);
+    public bool IsBioType => string.Equals(Type, "Bio", StringComparison.OrdinalIgnoreCase);
+    public bool IsOtherType => !IsLocationType && !IsStatusType && !IsAvatarType && !IsBioType;
+
+    public bool HasLocation => !string.IsNullOrWhiteSpace(Location);
+    public bool HasPreviousLocation => !string.IsNullOrWhiteSpace(PreviousLocation);
+    public bool HasPreviousAvatar =>
+        !string.IsNullOrWhiteSpace(PreviousAvatarName) ||
+        !string.IsNullOrWhiteSpace(PreviousCurrentAvatarThumbnailImageUrl) ||
+        !string.IsNullOrWhiteSpace(PreviousCurrentAvatarImageUrl) ||
+        PreviousAvatarBitmap != null;
+    public bool HasCurrentAvatar =>
+        !string.IsNullOrWhiteSpace(AvatarName) ||
+        !string.IsNullOrWhiteSpace(CurrentAvatarThumbnailImageUrl) ||
+        !string.IsNullOrWhiteSpace(CurrentAvatarImageUrl) ||
+        CurrentAvatarBitmap != null;
+    public bool HasDuration => DurationMs > 0;
+    public string DurationText => Services.Batch1ImageProcessor.FormatFeedDuration(DurationMs);
+    public bool HasBioLinks => BioLinks.Count > 0 || PreviousBioLinks.Count > 0;
+    public string BioLinksText => BioLinks.Count > 0 ? string.Join("\n", BioLinks) : string.Empty;
+    public List<BioLinkDiffEntry> BioLinkDiffItems => BuildBioLinkDiffItems();
+    public bool HasBioLinkDiffItems => BioLinkDiffItems.Count > 0;
+    public string BioDiffText => Services.Batch1ImageProcessor.BuildBioDiffDisplay(PreviousBio, Bio);
+    public string BioSnippetText => (Bio ?? string.Empty).Replace("\r\n", " ").Replace('\n', ' ').Trim();
+    public string ExpandFallbackText => !string.IsNullOrWhiteSpace(Detail) ? Detail : "暂无更多详细信息";
+    public bool ShowExpandFallback =>
+        IsOtherType ||
+        (IsLocationType && !HasLocation && !HasPreviousLocation) ||
+        (IsAvatarType && !HasPreviousAvatar && !HasCurrentAvatar) ||
+        (IsBioType && string.IsNullOrWhiteSpace(BioDiffText) && !HasBioLinkDiffItems);
+
+    public string LocationDisplayText => FormatLocationDisplay(Location, WorldName, GroupName);
+    public string PreviousLocationDisplayText => FormatLocationDisplay(PreviousLocation, PreviousWorldName, string.Empty);
+    public bool CanOpenLocation => !string.IsNullOrWhiteSpace(VrchatLocationParser.ParseLocation(Location).WorldId);
+    public bool CanOpenPreviousLocation => !string.IsNullOrWhiteSpace(VrchatLocationParser.ParseLocation(PreviousLocation).WorldId);
+
+    public string StatusColorHex => ResolveFeedStatusColor(Status);
+    public string PreviousStatusColorHex => ResolveFeedStatusColor(PreviousStatus);
+    public bool IsStatusOnlyDotChange =>
+        IsStatusType &&
+        string.Equals((StatusDescription ?? string.Empty).Trim(), (PreviousStatusDescription ?? string.Empty).Trim(), StringComparison.Ordinal);
+    public bool IsStatusWithDescription => IsStatusType && !IsStatusOnlyDotChange;
 
     public string TypeColorHex => Type switch
     {
@@ -362,12 +454,85 @@ public sealed class FeedEntryItem
         _ => Type
     };
 
+    private List<BioLinkDiffEntry> BuildBioLinkDiffItems()
+    {
+        var prev = (PreviousBioLinks ?? new List<string>()).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToList();
+        var curr = (BioLinks ?? new List<string>()).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToList();
+        var list = new List<BioLinkDiffEntry>();
+        if (prev.Count == 0 && curr.Count == 0) return list;
+        if (prev.Count == 0 || prev.SequenceEqual(curr, StringComparer.Ordinal))
+        {
+            foreach (string u in curr)
+            {
+                list.Add(new BioLinkDiffEntry { Url = u, Prefix = string.Empty, ColorHex = "#3B82F6", IsRemoved = false });
+            }
+            return list;
+        }
+        var prevSet = new HashSet<string>(prev, StringComparer.Ordinal);
+        var currSet = new HashSet<string>(curr, StringComparer.Ordinal);
+        foreach (string u in prev)
+        {
+            if (!currSet.Contains(u))
+            {
+                list.Add(new BioLinkDiffEntry { Url = u, Prefix = "- ", ColorHex = "#EF4444", IsRemoved = true });
+            }
+        }
+        foreach (string u in curr)
+        {
+            bool added = !prevSet.Contains(u);
+            list.Add(new BioLinkDiffEntry
+            {
+                Url = u,
+                Prefix = added ? "+ " : string.Empty,
+                ColorHex = added ? "#22C55E" : "#3B82F6",
+                IsRemoved = false
+            });
+        }
+        return list;
+    }
+
+    private static string ResolveFeedStatusColor(string? status)
+    {
+        string normalized = (status ?? string.Empty).Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(normalized) || normalized == "offline") return "#737F8D";
+        return FriendItem.ResolveStatusColor(normalized, isOnline: true, isActiveWeb: false);
+    }
+
+    private static string FormatLocationDisplay(string? location, string? worldName, string? groupName)
+    {
+        string raw = (location ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(raw)) return string.Empty;
+        if (string.Equals(raw, "private", StringComparison.OrdinalIgnoreCase)) return "私人房间";
+        if (string.Equals(raw, "traveling", StringComparison.OrdinalIgnoreCase)) return "正在传送";
+        if (string.Equals(raw, "offline", StringComparison.OrdinalIgnoreCase)) return "离线";
+        var parsed = VrchatLocationParser.ParseLocation(raw);
+        string title = !string.IsNullOrWhiteSpace(worldName)
+            ? worldName.Trim()
+            : (!string.IsNullOrWhiteSpace(parsed.WorldId) ? parsed.WorldId : raw);
+        var suffix = new List<string>();
+        if (!string.IsNullOrWhiteSpace(parsed.InstanceName)) suffix.Add("#" + parsed.InstanceName);
+        if (!string.IsNullOrWhiteSpace(parsed.AccessTypeLabelZh)) suffix.Add(parsed.AccessTypeLabelZh);
+        if (!string.IsNullOrWhiteSpace(parsed.RegionUpper)) suffix.Add(parsed.RegionUpper);
+        if (!string.IsNullOrWhiteSpace(groupName)) suffix.Add(groupName.Trim());
+        return suffix.Count > 0 ? $"{title} ({string.Join(" · ", suffix)})" : title;
+    }
+
     public static string FormatShortTime(string? iso)
     {
         if (string.IsNullOrWhiteSpace(iso)) return "";
         if (DateTimeOffset.TryParse(iso, out DateTimeOffset dto))
         {
             return dto.ToLocalTime().ToString("MM-dd HH:mm:ss");
+        }
+        return iso;
+    }
+
+    public static string FormatFullTime(string? iso)
+    {
+        if (string.IsNullOrWhiteSpace(iso)) return "";
+        if (DateTimeOffset.TryParse(iso, out DateTimeOffset dto))
+        {
+            return dto.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
         }
         return iso;
     }
@@ -557,14 +722,32 @@ public sealed class GameLogSessionGroup
 public sealed partial class FavoriteGroupSummary : ObservableObject
 {
     public string Key { get; set; } = string.Empty;
+    public string GroupName { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
     public string Category { get; set; } = "friend";
+    public string RawType { get; set; } = string.Empty;
     public bool IsLocal { get; set; }
     public string VisibilityLabel { get; set; } = "仅自己可见";
     public int Count { get; set; }
     public int Capacity { get; set; } = 100;
     public string CountRatioText => IsLocal ? $"{Count}" : $"{Count} / {Capacity}";
     [ObservableProperty] private bool _isSelected;
+}
+
+public sealed class OnlineFavoritesBundle
+{
+    public List<FavoriteGroupSummary> Groups { get; } = new();
+    public List<FavoriteCardItem> Items { get; } = new();
+    public bool OnlineLoadSucceeded { get; set; }
+    public string ErrorMessage { get; set; } = string.Empty;
+}
+
+public sealed class LocalCloudFavoritesBundle
+{
+    public bool CloudLoadSucceeded { get; set; }
+    public List<FavoriteCardItem> Friends { get; } = new();
+    public List<FavoriteCardItem> Worlds { get; } = new();
+    public List<FavoriteCardItem> Avatars { get; } = new();
 }
 
 public sealed partial class FavoriteCardItem : ObservableObject

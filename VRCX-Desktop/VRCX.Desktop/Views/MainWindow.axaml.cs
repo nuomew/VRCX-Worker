@@ -69,7 +69,9 @@ public sealed partial class MainWindow : Window
         vm.RequestOpenVrcLoginDialog += () => Dispatcher.UIThread.Post(OpenVrcLoginDialog);
         vm.RequestOpenCustomNavDialog += () => Dispatcher.UIThread.Post(OpenCustomNavDialog);
         vm.RequestOpenUserDetail += friend => Dispatcher.UIThread.Post(() => OpenUserDetailDialog(friend));
-        vm.ThemeDarkModeChanged += isDark => Dispatcher.UIThread.Post(() => WindowsDwmHelper.ApplyModernChrome(this, isDark));
+        WindowsDwmHelper.AttachSquareChrome(
+            this,
+            () => DesktopThemeManager.ResolvePalette(vm.ThemeMode, vm.ThemeColor, vm.ThemeBrightness).IsDark);
         vm.ShellModeChanged += () =>
         {
             if (Dispatcher.UIThread.CheckAccess()) AttachSingleInstanceShellViews();
@@ -81,12 +83,25 @@ public sealed partial class MainWindow : Window
         StartSingleInstanceWakeWatcher();
 
         SizeChanged += (_, e) => vm.UpdateTopBarPriorityLayout(e.NewSize.Width);
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == WindowStateProperty && WindowOuterBorder != null)
+            {
+                WindowOuterBorder.BorderThickness = WindowState == WindowState.Maximized
+                    ? new Thickness(0)
+                    : new Thickness(1);
+            }
+        };
         Opened += async (_, _) =>
         {
             try
             {
-                var palette = DesktopThemeManager.ResolvePalette(vm.ThemeMode, vm.ThemeColor, vm.ThemeBrightness);
-                WindowsDwmHelper.ApplyModernChrome(this, palette.IsDark);
+                if (WindowOuterBorder != null)
+                {
+                    WindowOuterBorder.BorderThickness = WindowState == WindowState.Maximized
+                        ? new Thickness(0)
+                        : new Thickness(1);
+                }
                 vm.UpdateTopBarPriorityLayout(Bounds.Width > 0 ? Bounds.Width : Width);
                 await vm.InitializeAsync();
             }
@@ -216,15 +231,14 @@ public sealed partial class MainWindow : Window
 
     private void OnTitleBarPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (e.ClickCount == 2)
         {
-            BeginMoveDrag(e);
+            WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+            e.Handled = true;
+            return;
         }
-    }
-
-    private void OnTitleBarDoubleTapped(object? sender, TappedEventArgs e)
-    {
-        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        BeginMoveDrag(e);
     }
 
     private void OnMinimizeClick(object? sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -548,7 +562,6 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         _isClosed = true;
-        WindowsDwmHelper.ReleaseWindowState(this);
         if (Interlocked.Exchange(ref _wakeDisposed, 1) == 0)
         {
             try { _wakeCts.Cancel(); } catch { /* ignore */ }

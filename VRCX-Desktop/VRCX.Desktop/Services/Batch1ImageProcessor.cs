@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -820,4 +821,265 @@ public static partial class Batch1ImageProcessor
         }
         return result;
     }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 1:1 Web Feed Pagination, Dedup, Duration & Bio Diff Helpers
+    // ─────────────────────────────────────────────────────────────────────────
+
+    public static readonly int[] AllowedFeedPageSizes = { 10, 15, 20, 25, 50, 100 };
+
+    public static int NormalizeFeedPageSize(int raw) =>
+        raw is 10 or 15 or 20 or 25 or 50 or 100 ? raw : 20;
+
+    /// <summary>
+    /// Exact parity with Web `src/stores/feed.js:feedRowDedupKey` and Cloud `eventsData.ts:feedDedupKey`.
+    /// </summary>
+    public static string BuildFeedRowDedupKey(FeedEntryItem? row)
+    {
+        if (row == null) return string.Empty;
+        string type = row.Type ?? string.Empty;
+        string created = row.CreatedAt ?? string.Empty;
+        string uid = row.UserId ?? string.Empty;
+        return type switch
+        {
+            "GPS" => $"GPS|{created}|{uid}|{row.Location ?? string.Empty}",
+            "Online" or "Offline" => $"{type}|{created}|{uid}",
+            "Status" => $"Status|{created}|{uid}|{row.Status ?? string.Empty}|{row.StatusDescription ?? string.Empty}",
+            "Bio" => $"Bio|{created}|{uid}|{row.Bio ?? string.Empty}",
+            _ => $"{type}|{created}|{uid}|{row.Id}"
+        };
+    }
+
+    /// <summary>
+    /// Exact parity with Web `src/stores/feed.js:getOldestCreatedAtCursor`.
+    /// </summary>
+    public static (string Oldest, int SameTsCount) GetOldestFeedCreatedAtCursor(IEnumerable<FeedEntryItem> rows)
+    {
+        string oldest = string.Empty;
+        var list = rows as IReadOnlyList<FeedEntryItem> ?? rows.ToList();
+        foreach (FeedEntryItem r in list)
+        {
+            string ts = (r.CreatedAt ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(ts)) continue;
+            if (string.IsNullOrEmpty(oldest) || string.CompareOrdinal(ts, oldest) < 0)
+            {
+                oldest = ts;
+            }
+        }
+        if (string.IsNullOrEmpty(oldest)) return (string.Empty, 0);
+        int sameCount = 0;
+        foreach (FeedEntryItem r in list)
+        {
+            if (string.Equals((r.CreatedAt ?? string.Empty).Trim(), oldest, StringComparison.Ordinal))
+            {
+                sameCount++;
+            }
+        }
+        return (oldest, sameCount);
+    }
+
+    public static string FormatFeedDuration(long durationMs)
+    {
+        if (durationMs <= 0) return string.Empty;
+        TimeSpan ts = TimeSpan.FromMilliseconds(durationMs);
+        if (ts.TotalHours >= 1)
+        {
+            int hours = (int)Math.Floor(ts.TotalHours);
+            return $"{hours}时 {ts.Minutes:00}分";
+        }
+        if (ts.TotalMinutes >= 1)
+        {
+            return $"{ts.Minutes}分 {ts.Seconds:00}秒";
+        }
+        return $"{Math.Max(1, (int)Math.Round(ts.TotalSeconds))}秒";
+    }
+
+    public static string BuildBioDiffDisplay(string? previousBio, string? currentBio)
+    {
+        string prev = (previousBio ?? string.Empty).Trim();
+        string curr = (currentBio ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(prev)) return curr;
+        if (string.IsNullOrEmpty(curr)) return $"原简介：{prev}\n（已清空简介）";
+        if (string.Equals(prev, curr, StringComparison.Ordinal)) return curr;
+        return $"原简介：{prev}\n新简介：{curr}";
+    }
+
+    /// <summary>
+    /// Formats a local date/datetime filter string into JS-compatible UTC ISO-8601 (`yyyy-MM-ddTHH:mm:ss.fffZ`)
+    /// so SQLite/D1 lexicographical `&gt;=` / `&lt;=` comparisons match Web `Date.prototype.toISOString()` exactly.
+    /// </summary>
+    public static string BuildFeedDateIsoBound(string? raw, bool isEndOfDay)
+    {
+        string s = (raw ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(s)) return string.Empty;
+        if (DateTime.TryParseExact(s, new[] { "yyyy-MM-dd", "yyyy/MM/dd" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime dateOnly))
+        {
+            DateTime local = isEndOfDay
+                ? dateOnly.Date.AddDays(1).AddMilliseconds(-1)
+                : dateOnly.Date;
+            return new DateTimeOffset(local, TimeZoneInfo.Local.GetUtcOffset(local))
+                .UtcDateTime
+                .ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+        }
+        if (DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out DateTimeOffset dto))
+        {
+            return dto.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+        }
+        return string.Empty;
+    }
+
+    public static bool MatchesFeedSearchLocal(FeedEntryItem item, string query)
+    {
+        string q = (query ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(q)) return true;
+        if (item == null) return false;
+        if ((item.DisplayName ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            (item.UserId ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            (item.Detail ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            (item.WorldName ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            (item.Location ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            (item.LocationDisplayText ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            (item.GroupName ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            (item.Status ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            (item.StatusDescription ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            (item.PreviousStatusDescription ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            (item.Bio ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            (item.PreviousBio ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            (item.AvatarName ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            (item.PreviousAvatarName ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        if (item.BioLinks != null && item.BioLinks.Any(l => !string.IsNullOrEmpty(l) && l.Contains(q, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+        if (item.PreviousBioLinks != null && item.PreviousBioLinks.Any(l => !string.IsNullOrEmpty(l) && l.Contains(q, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Pure single-source merge algorithm shared by `MainViewModel.MergeRecentFeedSnapshot` and unit tests.
+    /// Never dumps 80 RSS rows onto the paginated feed table:
+    /// - When `existing.Count == 0` (cold start, empty filter, or post-reset), strictly caps to `pageSize` (default 20) and sets `HasMore`.
+    /// - When `existing.Count &gt; 0`, prepends strictly newer matching rows; if `!historyExpanded` and total exceeds `pageSize`,
+    ///   trims tail to `pageSize` and sets `HasMore = true` so idle/sleep bursts cannot inflate the initial page to 80 rows.
+    /// </summary>
+    public static (List<FeedEntryItem> MergedRows, bool HasMore, bool Changed) MergeRecentFeedRows(
+        IReadOnlyList<FeedEntryItem> existing,
+        IReadOnlyList<FeedEntryItem> incoming,
+        int rawPageSize,
+        bool alreadyLoadedFromCloud,
+        Func<FeedEntryItem, bool>? predicate = null,
+        bool historyExpanded = false)
+    {
+        int pageSize = NormalizeFeedPageSize(rawPageSize);
+        if (incoming == null || incoming.Count == 0)
+        {
+            return (existing.ToList(), false, false);
+        }
+
+        if (existing.Count == 0)
+        {
+            var matched = incoming
+                .Where(item => item != null && (predicate == null || predicate(item)))
+                .OrderByDescending(x => x.CreatedAt ?? string.Empty, StringComparer.Ordinal)
+                .ToList();
+            var deduped = new List<FeedEntryItem>(Math.Min(pageSize, matched.Count));
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (FeedEntryItem item in matched)
+            {
+                if (!seen.Add(BuildFeedRowDedupKey(item))) continue;
+                deduped.Add(item);
+                if (deduped.Count >= pageSize) break;
+            }
+            bool hasMore = matched.Count > deduped.Count || (!alreadyLoadedFromCloud && incoming.Count > pageSize);
+            return (deduped, hasMore, deduped.Count > 0);
+        }
+
+        var existingKeys = new HashSet<string>(existing.Select(BuildFeedRowDedupKey), StringComparer.Ordinal);
+        string newestExisting = existing
+            .Select(x => x.CreatedAt ?? string.Empty)
+            .Where(s => !string.IsNullOrEmpty(s))
+            .OrderByDescending(s => s, StringComparer.Ordinal)
+            .FirstOrDefault() ?? string.Empty;
+
+        var additions = new List<FeedEntryItem>();
+        foreach (FeedEntryItem item in incoming)
+        {
+            if (item == null || (predicate != null && !predicate(item))) continue;
+            if (!string.IsNullOrEmpty(newestExisting) &&
+                !string.IsNullOrEmpty(item.CreatedAt) &&
+                string.CompareOrdinal(item.CreatedAt, newestExisting) < 0)
+            {
+                continue;
+            }
+            string key = BuildFeedRowDedupKey(item);
+            if (!existingKeys.Add(key)) continue;
+            additions.Add(item);
+        }
+
+        if (additions.Count == 0)
+        {
+            return (existing.ToList(), false, false);
+        }
+
+        additions.Sort((a, b) => string.CompareOrdinal(b.CreatedAt ?? string.Empty, a.CreatedAt ?? string.Empty));
+        var merged = new List<FeedEntryItem>(additions.Count + existing.Count);
+        merged.AddRange(additions);
+        merged.AddRange(existing);
+
+        bool trimmedByCap = false;
+        if (!historyExpanded && merged.Count > pageSize)
+        {
+            merged = merged.Take(pageSize).ToList();
+            trimmedByCap = true;
+        }
+        return (merged, trimmedByCap, true);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 1:1 Web Inventory Bundle Blacklist (`src/stores/notification/index.js`)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private static readonly HashSet<string> OfficialIgnoredInventoryBundleTemplateIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Official VRCX Web blacklist: "October Open Beta Content Drop" (buggy unredeemable bundle -> HTTP 400 No inventoryItems created)
+        "invt_08e50f24-8807-4ec2-a0f9-9e008371280b"
+    };
+
+    public static bool IsIgnoredInventoryBundleTemplate(string? templateId) =>
+        !string.IsNullOrWhiteSpace(templateId) &&
+        OfficialIgnoredInventoryBundleTemplateIds.Contains(templateId.Trim());
+
+    /// <summary>
+    /// Template-level broken bundle errors (e.g. VRChat HTTP 400 "No inventoryItems created")
+    /// where both the instance ID and template ID should be suppressed.
+    /// </summary>
+    public static bool IsUnredeemableBundleTemplateError(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return false;
+        string m = message.Trim();
+        return m.Contains("No inventoryItems created", StringComparison.OrdinalIgnoreCase) ||
+               m.Contains("cannot be consumed", StringComparison.OrdinalIgnoreCase) ||
+               m.Contains("not consumable", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Instance-level already-opened errors where ONLY the specific InventoryId should be ignored
+    /// (never blacklist TemplateId, so future valid bundles of the same template remain claimable).
+    /// </summary>
+    public static bool IsAlreadyConsumedBundleError(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return false;
+        string m = message.Trim();
+        return m.Contains("already consumed", StringComparison.OrdinalIgnoreCase) ||
+               m.Contains("already redeemed", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool IsUnredeemableInventoryBundleError(string? message) =>
+        IsUnredeemableBundleTemplateError(message) || IsAlreadyConsumedBundleError(message);
 }

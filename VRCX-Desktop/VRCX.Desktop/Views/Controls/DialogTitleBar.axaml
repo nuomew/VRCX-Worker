@@ -20,7 +20,7 @@
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
         <ContentPresenter Content="{Binding #RootBar.HeaderRightContent}" VerticalAlignment="Center" />
-        <Button Classes="win-close" Height="34" Width="34" CornerRadius="8"
+        <Button Classes="win-close" Height="34" Width="34" CornerRadius="0"
                 IsVisible="{Binding #RootBar.ShowCloseButton}"
                 Click="OnCloseButtonClick" ToolTip.Tip="关闭">
           <PathIcon Width="10" Height="10" Data="M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 1 0 5.7 7.11L10.59 12 5.7 16.89a1 1 0 1 0 1.41 1.41L12 13.41l4.89 4.89a1 1 0 0 0 1.41-1.41L13.41 12l4.89-4.89a1 1 0 0 0 0-1.4z" />

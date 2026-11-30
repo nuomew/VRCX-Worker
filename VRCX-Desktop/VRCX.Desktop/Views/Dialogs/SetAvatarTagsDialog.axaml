@@ -9,8 +9,10 @@
         WindowStartupLocation="CenterOwner"
         SystemDecorations="BorderOnly"
         ExtendClientAreaToDecorationsHint="True"
-        Title="批量设置模型内容标签">
-  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+        Title="批量设置模型内容标签"
+        ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="-1">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="0" ClipToBounds="True">
     <DockPanel>
       <ctrl:DialogTitleBar DockPanel.Dock="Top" TitleText="批量设置模型内容标签" SubtitleText="同时修改内容警告标记并勾选批处理个人模型列表" />
       <Border DockPanel.Dock="Bottom" Padding="18,12" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBgBrush}">

@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Newtonsoft.Json;
@@ -117,19 +120,37 @@ public sealed partial class MainViewModel
         }
     }
 
-    // --- 2. Feed (Web Feed.vue 1:1 Multi-Select Type Filter + Date Badge + Expandable Row Detail) ---
+    // --- 2. Feed (1:1 Web Feed.vue + useFeedStore: PageSize=20, limit=pageSize+1, Cursor LoadMore, In-Row Expand) ---
     public ObservableCollection<FeedEntryItem> FilteredFeedEntries { get; } = new();
+    public ObservableCollection<FeedEntryItem> PagedFeedEntries { get; } = new();
+    public int[] FeedPageSizeOptions => Services.Batch1ImageProcessor.AllowedFeedPageSizes;
     private readonly HashSet<string> _selectedFeedTypes = new(StringComparer.OrdinalIgnoreCase);
+    private int _feedLookupEpoch;
+    private bool _feedLoadedFromCloud;
+    private bool _feedHistoryExpanded;
+    private bool _feedLastLookupWasServerSearch;
+    private bool _suppressFeedPageSliceRebuild;
+    private bool _suppressFeedTypeFilterRebuild;
+    private CancellationTokenSource? _feedSearchDebounceCts;
+
     [ObservableProperty] private bool _feedVipOnly;
-    [ObservableProperty] private int _feedLimit = 80;
+    [ObservableProperty] private int _feedPageSize = 20;
+    [ObservableProperty] private int _feedPageIndex;
+    [ObservableProperty] private bool _feedHasMore;
+    [ObservableProperty] private bool _feedLoading;
+    [ObservableProperty] private bool _feedLoadingMore;
+    [ObservableProperty] private bool _feedSortAscending;
     [ObservableProperty] private string _feedDateFromText = string.Empty;
     [ObservableProperty] private string _feedDateToText = string.Empty;
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelectedFeedDetail))]
-    private FeedEntryItem? _selectedFeedDetail;
-    public bool HasSelectedFeedDetail => SelectedFeedDetail != null;
-    public bool HasFeedDateFilter => !string.IsNullOrWhiteSpace(FeedDateFromText) || !string.IsNullOrWhiteSpace(FeedDateToText);
-    public int FeedDateFilterCount => (string.IsNullOrWhiteSpace(FeedDateFromText) ? 0 : 1) + (string.IsNullOrWhiteSpace(FeedDateToText) ? 0 : 1);
+    [ObservableProperty] private string _feedDateFromApplied = string.Empty;
+    [ObservableProperty] private string _feedDateToApplied = string.Empty;
+    [ObservableProperty] private string _feedDateValidationError = string.Empty;
+
+    public bool HasFeedDateFilter => !string.IsNullOrWhiteSpace(FeedDateFromApplied) || !string.IsNullOrWhiteSpace(FeedDateToApplied);
+    public int FeedDateFilterCount => (string.IsNullOrWhiteSpace(FeedDateFromApplied) ? 0 : 1) + (string.IsNullOrWhiteSpace(FeedDateToApplied) ? 0 : 1);
+    public bool HasFeedDateValidationError => !string.IsNullOrWhiteSpace(FeedDateValidationError);
+    public string FeedSortGlyph => FeedSortAscending ? "↑" : "↓";
+    public string FeedEmptyStateText => FeedLoading ? "正在加载好友动态…" : "暂无好友动态记录";
     public bool IsFeedTypeAll => _selectedFeedTypes.Count == 0;
     public bool IsFeedTypeGps => _selectedFeedTypes.Contains("GPS");
     public bool IsFeedTypeOnline => _selectedFeedTypes.Contains("Online");
@@ -138,25 +159,165 @@ public sealed partial class MainViewModel
     public bool IsFeedTypeAvatar => _selectedFeedTypes.Contains("Avatar");
     public bool IsFeedTypeBio => _selectedFeedTypes.Contains("Bio");
 
+    public int FeedCurrentPageDisplay => FeedPageIndex + 1;
+    public int FeedTotalPagesDisplay => Math.Max(1, (int)Math.Ceiling(FilteredFeedEntries.Count / (double)Math.Max(1, FeedPageSize)));
+    public string FeedPageSummaryText => $"第 {FeedCurrentPageDisplay} / {FeedTotalPagesDisplay} 页";
+    public string FeedTotalCountText => FeedHasMore ? $"共 {FilteredFeedEntries.Count}+ 条" : $"共 {FilteredFeedEntries.Count} 条";
+    public string FeedLoadMoreButtonText => FeedLoadingMore ? "加载中…" : "加载更多";
+    public bool HasFeedEntries => PagedFeedEntries.Count > 0;
+    public bool CanFeedPrevPage => FeedPageIndex > 0;
+    public bool CanFeedNextPage =>
+        (FeedPageIndex + 1 < FeedTotalPagesDisplay) ||
+        (FeedHasMore && !FeedLoading && !FeedLoadingMore && string.IsNullOrWhiteSpace(FeedSearchQuery));
+    public bool ShowFeedLoadMoreButton => FeedHasMore && string.IsNullOrWhiteSpace(FeedSearchQuery);
+
+    partial void OnFeedPageSizeChanged(int value)
+    {
+        int normalized = Services.Batch1ImageProcessor.NormalizeFeedPageSize(value);
+        if (normalized != value)
+        {
+            FeedPageSize = normalized;
+            return;
+        }
+        FeedPageIndex = 0;
+        RebuildPagedFeedSlice();
+        if (_isHydratingConfig) return;
+        SaveUiPreferencesQuietly();
+        if (_config.IsConfigured && IsMainWorkspaceReady)
+        {
+            _ = LookupFeedTableAsync();
+        }
+    }
+
+    partial void OnFeedPageIndexChanged(int value)
+    {
+        if (_suppressFeedPageSliceRebuild) return;
+        RebuildPagedFeedSlice();
+    }
+
+    partial void OnFeedHasMoreChanged(bool value) => NotifyFeedPaginationFlags();
+    partial void OnFeedLoadingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(FeedEmptyStateText));
+        NotifyFeedPaginationFlags();
+    }
+    partial void OnFeedLoadingMoreChanged(bool value) => NotifyFeedPaginationFlags();
+    partial void OnFeedDateValidationErrorChanged(string value) => OnPropertyChanged(nameof(HasFeedDateValidationError));
+    partial void OnFeedSortAscendingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(FeedSortGlyph));
+        RebuildFilteredFeed();
+    }
+
+    private void NotifyFeedPaginationFlags()
+    {
+        OnPropertyChanged(nameof(FeedCurrentPageDisplay));
+        OnPropertyChanged(nameof(FeedTotalPagesDisplay));
+        OnPropertyChanged(nameof(FeedPageSummaryText));
+        OnPropertyChanged(nameof(FeedTotalCountText));
+        OnPropertyChanged(nameof(FeedLoadMoreButtonText));
+        OnPropertyChanged(nameof(HasFeedEntries));
+        OnPropertyChanged(nameof(CanFeedPrevPage));
+        OnPropertyChanged(nameof(CanFeedNextPage));
+        OnPropertyChanged(nameof(ShowFeedLoadMoreButton));
+        OnPropertyChanged(nameof(FeedEmptyStateText));
+    }
+
+    private void CancelPendingFeedSearchDebounce()
+    {
+        CancellationTokenSource? prev = Interlocked.Exchange(ref _feedSearchDebounceCts, null);
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { /* ignore */ }
+            try { prev.Dispose(); } catch { /* ignore */ }
+        }
+    }
+
     [RelayCommand]
     public void ToggleFeedType(string? type)
     {
+        CancelPendingFeedSearchDebounce();
         if (string.IsNullOrWhiteSpace(type) || string.Equals(type, "All", StringComparison.OrdinalIgnoreCase))
         {
             _selectedFeedTypes.Clear();
-            FeedTypeFilter = "All";
         }
         else
         {
             if (!_selectedFeedTypes.Add(type)) _selectedFeedTypes.Remove(type);
+            if (_selectedFeedTypes.Count >= 6) _selectedFeedTypes.Clear();
+        }
+        _suppressFeedTypeFilterRebuild = true;
+        try
+        {
             FeedTypeFilter = _selectedFeedTypes.Count == 1 ? _selectedFeedTypes.First() : "All";
         }
+        finally
+        {
+            _suppressFeedTypeFilterRebuild = false;
+        }
+        _suppressFeedPageSliceRebuild = true;
+        try { FeedPageIndex = 0; }
+        finally { _suppressFeedPageSliceRebuild = false; }
         NotifyFeedTypeFlags();
         RebuildFilteredFeed();
+        if (!_isHydratingConfig && _config.IsConfigured && IsMainWorkspaceReady)
+        {
+            _ = LookupFeedTableAsync();
+        }
     }
 
     [RelayCommand]
-    public void CloseFeedDetail() => SelectedFeedDetail = null;
+    public void ToggleFeedSortOrder()
+    {
+        FeedSortAscending = !FeedSortAscending;
+    }
+
+    [RelayCommand]
+    public void ToggleFeedRowExpand(FeedEntryItem? entry)
+    {
+        if (entry == null) return;
+        entry.IsExpanded = !entry.IsExpanded;
+        if (entry.IsExpanded && entry.IsAvatarType)
+        {
+            if (entry.CurrentAvatarBitmap == null && !string.IsNullOrWhiteSpace(entry.CurrentAvatarThumbnailImageUrl))
+            {
+                FeedEntryItem cap = entry;
+                _imageCache.LoadInto(cap.CurrentAvatarThumbnailImageUrl, _config, bmp => cap.CurrentAvatarBitmap = bmp);
+            }
+            if (entry.PreviousAvatarBitmap == null && !string.IsNullOrWhiteSpace(entry.PreviousCurrentAvatarThumbnailImageUrl))
+            {
+                FeedEntryItem cap = entry;
+                _imageCache.LoadInto(cap.PreviousCurrentAvatarThumbnailImageUrl, _config, bmp => cap.PreviousAvatarBitmap = bmp);
+            }
+        }
+    }
+
+    [RelayCommand]
+    public void FeedPrevPage()
+    {
+        if (FeedPageIndex > 0)
+        {
+            FeedPageIndex--;
+        }
+    }
+
+    [RelayCommand]
+    public async Task FeedNextPageAsync()
+    {
+        if (FeedPageIndex + 1 < FeedTotalPagesDisplay)
+        {
+            FeedPageIndex++;
+            return;
+        }
+        if (FeedHasMore && !FeedLoadingMore && string.IsNullOrWhiteSpace(FeedSearchQuery))
+        {
+            int added = await LoadMoreFeedHistoryAsync();
+            if (added > 0 && FeedPageIndex + 1 < FeedTotalPagesDisplay)
+            {
+                FeedPageIndex++;
+            }
+        }
+    }
 
     private void NotifyFeedTypeFlags()
     {
@@ -167,6 +328,162 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(IsFeedTypeStatus));
         OnPropertyChanged(nameof(IsFeedTypeAvatar));
         OnPropertyChanged(nameof(IsFeedTypeBio));
+    }
+
+    private static string BuildFeedDateIsoBound(string? raw, bool isEndOfDay) =>
+        Services.Batch1ImageProcessor.BuildFeedDateIsoBound(raw, isEndOfDay);
+
+    private List<string> CollectFeedVipUserIds()
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string id in _friendFavoriteIds.Keys)
+        {
+            if (!string.IsNullOrWhiteSpace(id)) ids.Add(id.Trim());
+        }
+        foreach (string id in CollectLocalFavoriteFriendIds())
+        {
+            if (!string.IsNullOrWhiteSpace(id)) ids.Add(id.Trim());
+        }
+        foreach (FriendItem f in AllFriends)
+        {
+            if (f.IsFavorite && !string.IsNullOrWhiteSpace(f.UserId)) ids.Add(f.UserId.Trim());
+        }
+        return ids.Take(80).ToList();
+    }
+
+    /// <summary>
+    /// 1:1 Web `useFeedStore.feedTableLookup`: fetches `pageSize + 1` (default 21) via `/api/feed/query`
+    /// or `/api/feed/search`, truncates to `pageSize` (default 20), and updates `FeedHasMore`.
+    /// </summary>
+    public async Task LookupFeedTableAsync()
+    {
+        CancelPendingFeedSearchDebounce();
+        if (!_config.IsConfigured)
+        {
+            _feedLastLookupWasServerSearch = false;
+            RebuildFilteredFeed();
+            return;
+        }
+        int epoch = Interlocked.Increment(ref _feedLookupEpoch);
+        // Always release any stale in-flight LoadMore spinner immediately when a fresh lookup supersedes it.
+        FeedLoadingMore = false;
+        _feedHistoryExpanded = false;
+
+        int pageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(FeedPageSize);
+        string search = (FeedSearchQuery ?? string.Empty).Trim();
+        string dateFrom = BuildFeedDateIsoBound(FeedDateFromApplied, isEndOfDay: false);
+        string dateTo = BuildFeedDateIsoBound(FeedDateToApplied, isEndOfDay: true);
+        List<string> vipList = FeedVipOnly ? CollectFeedVipUserIds() : new List<string>();
+
+        if (FeedVipOnly && vipList.Count == 0)
+        {
+            FeedEntries.Clear();
+            FeedHasMore = false;
+            FeedLoading = false;
+            IsLoading = false;
+            _feedLastLookupWasServerSearch = false;
+            _feedLoadedFromCloud = true;
+            _suppressFeedPageSliceRebuild = true;
+            try { FeedPageIndex = 0; }
+            finally { _suppressFeedPageSliceRebuild = false; }
+            RebuildFilteredFeed();
+            return;
+        }
+
+        FeedLoading = true;
+        IsLoading = true;
+        try
+        {
+            bool isSearch = !string.IsNullOrEmpty(search);
+            int requestLimit = isSearch ? 100 : Math.Min(200, pageSize + 1);
+            var req = new FeedQueryRequest
+            {
+                Types = _selectedFeedTypes.ToArray(),
+                VipList = vipList,
+                Search = search,
+                Limit = requestLimit,
+                DateFrom = dateFrom,
+                DateTo = dateTo
+            };
+
+            List<FeedEntryItem> raw = await _cloud.FetchCloudFeedPageAsync(_config, req, _lifeCts.Token);
+            if (epoch != Volatile.Read(ref _feedLookupEpoch)) return;
+
+            bool hasMore = !isSearch && (raw.Count > pageSize || (pageSize >= 200 && raw.Count >= requestLimit));
+            IEnumerable<FeedEntryItem> finalRows = (!isSearch && raw.Count > pageSize) ? raw.Take(pageSize) : raw;
+
+            FeedEntries.Clear();
+            foreach (FeedEntryItem row in finalRows) FeedEntries.Add(row);
+            _feedLoadedFromCloud = true;
+            _feedLastLookupWasServerSearch = isSearch;
+            _suppressFeedPageSliceRebuild = true;
+            try { FeedPageIndex = 0; }
+            finally { _suppressFeedPageSliceRebuild = false; }
+            FeedHasMore = hasMore;
+            RebuildFilteredFeed();
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally
+        {
+            if (epoch == Volatile.Read(ref _feedLookupEpoch))
+            {
+                FeedLoading = false;
+                IsLoading = false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 1:1 Web `useFeedStore.mergeRecentFeeds`: never dumps 80 RSS rows onto the paginated feed table.
+    /// Empty-table hydration and unexpanded initial page always stay capped at `FeedPageSize` (20);
+    /// incremental RSS ticks only prepend strictly newer matching rows.
+    /// </summary>
+    public void MergeRecentFeedSnapshot(IReadOnlyList<FeedEntryItem> incoming)
+    {
+        if (incoming == null || incoming.Count == 0) return;
+        int pageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(FeedPageSize);
+        var favSet = FeedVipOnly
+            ? new HashSet<string>(CollectFeedVipUserIds(), StringComparer.OrdinalIgnoreCase)
+            : null;
+        string q = (FeedSearchQuery ?? string.Empty).Trim();
+        string dateFromIso = BuildFeedDateIsoBound(FeedDateFromApplied, isEndOfDay: false);
+        string dateToIso = BuildFeedDateIsoBound(FeedDateToApplied, isEndOfDay: true);
+
+        bool MatchesCurrentFilter(FeedEntryItem item)
+        {
+            if (favSet != null && !favSet.Contains(item.UserId)) return false;
+            if (_selectedFeedTypes.Count > 0 && !_selectedFeedTypes.Contains(item.Type)) return false;
+            if (!string.IsNullOrEmpty(dateFromIso) && string.CompareOrdinal(item.CreatedAt, dateFromIso) < 0) return false;
+            if (!string.IsNullOrEmpty(dateToIso) && string.CompareOrdinal(item.CreatedAt, dateToIso) > 0) return false;
+            if (!string.IsNullOrEmpty(q) && !Services.Batch1ImageProcessor.MatchesFeedSearchLocal(item, q)) return false;
+            return true;
+        }
+
+        bool wasEmpty = FeedEntries.Count == 0;
+        var (mergedRows, hasMoreHint, changed) = Services.Batch1ImageProcessor.MergeRecentFeedRows(
+            FeedEntries,
+            incoming,
+            pageSize,
+            _feedLoadedFromCloud,
+            MatchesCurrentFilter,
+            historyExpanded: _feedHistoryExpanded);
+        if (!changed) return;
+
+        FeedEntries.Clear();
+        foreach (FeedEntryItem item in mergedRows) FeedEntries.Add(item);
+        if (wasEmpty)
+        {
+            FeedHasMore = hasMoreHint;
+            _suppressFeedPageSliceRebuild = true;
+            try { FeedPageIndex = 0; }
+            finally { _suppressFeedPageSliceRebuild = false; }
+        }
+        else if (hasMoreHint)
+        {
+            FeedHasMore = true;
+        }
+        RebuildFilteredFeed();
     }
 
     public bool HasCurrentInstanceWorld =>
@@ -285,7 +602,9 @@ public sealed partial class MainViewModel
     public ObservableCollection<FavoriteGroupSummary> OnlineFavoriteGroups { get; } = new();
     public ObservableCollection<FavoriteGroupSummary> LocalFavoriteGroups { get; } = new();
     public ObservableCollection<FavoriteCardItem> ActiveGroupFavorites { get; } = new();
+    private readonly List<FavoriteGroupSummary> _onlineFavoriteGroupsCatalog = new();
     private readonly Dictionary<string, List<FavoriteCardItem>> _localFavoriteBuckets = new(StringComparer.OrdinalIgnoreCase);
+    private bool _suppressFavoriteGroupSelectionChange;
     [ObservableProperty] private bool _favoriteEditMode;
     [ObservableProperty] private string _favoriteSortBy = "date"; // date | name | occupants
     [ObservableProperty] private string _favoriteSearchQuery = string.Empty;
@@ -352,11 +671,30 @@ public sealed partial class MainViewModel
     public void DeleteLocalFavoriteGroup(FavoriteGroupSummary? grp)
     {
         if (grp == null || !grp.IsLocal) return;
-        _localFavoriteBuckets.Remove(grp.Key);
-        if (SelectedFavoriteGroupKey == grp.Key) SelectedFavoriteGroupKey = string.Empty;
-        SaveUiPreferencesQuietly();
-        RebuildFavoritesSplitView();
-        GlobalStatusMessage = $"已删除本地收藏夹：{grp.DisplayName}";
+        RequestConfirmAction($"确认删除本地收藏夹「{grp.DisplayName}」及其中的所有项目？", async () =>
+        {
+            if (_config.IsConfigured)
+            {
+                var (ok, msg) = await _cloud.DeleteCloudLocalFavoriteGroupAsync(_config, grp.Category, grp.GroupName, _lifeCts.Token);
+                if (!ok)
+                {
+                    GlobalErrorMessage = string.IsNullOrWhiteSpace(msg) ? "删除云端本地收藏夹失败，请稍后重试。" : msg;
+                    return;
+                }
+            }
+            _localFavoriteBuckets.Remove(grp.Key);
+            if (SelectedFavoriteGroupKey == grp.Key)
+            {
+                _suppressFavoriteGroupSelectionChange = true;
+                try { SelectedFavoriteGroupKey = string.Empty; }
+                finally { _suppressFavoriteGroupSelectionChange = false; }
+            }
+            SaveUiPreferencesQuietly();
+            ApplyLocalAndRemoteFavoriteFlags(AllFriends);
+            RebuildFriendSidebarGroups();
+            RebuildFavoritesSplitView();
+            GlobalStatusMessage = $"已删除本地收藏夹：{grp.DisplayName}";
+        });
     }
 
     [RelayCommand]
@@ -383,15 +721,26 @@ public sealed partial class MainViewModel
         RequestConfirmAction($"确认取消收藏选中的 {selected.Count} 个项目？", async () =>
         {
             int removed = 0;
+            int failed = 0;
             foreach (var item in selected)
             {
                 if (item.IsLocal)
                 {
-                    if (_localFavoriteBuckets.TryGetValue(SelectedFavoriteGroupKey, out var bucket))
+                    string bucketKey = Services.Batch1ImageProcessor.BuildLocalFavoriteBucketKey(item.Category, item.GroupName);
+                    if (_config.IsConfigured)
                     {
-                        bucket.Remove(item);
-                        removed++;
+                        var (ok, _) = await _cloud.ToggleLocalFavoriteAsync(_config, item.Category, item.TargetId, item.GroupName, add: false, _lifeCts.Token);
+                        if (!ok)
+                        {
+                            failed++;
+                            continue;
+                        }
                     }
+                    if (_localFavoriteBuckets.TryGetValue(bucketKey, out var bucket))
+                    {
+                        bucket.RemoveAll(x => string.Equals(x.TargetId, item.TargetId, StringComparison.OrdinalIgnoreCase));
+                    }
+                    removed++;
                 }
                 else
                 {
@@ -399,13 +748,25 @@ public sealed partial class MainViewModel
                     if (ok || !_config.IsConfigured)
                     {
                         FavoriteItems.Remove(item);
+                        if (item.IsFriend && !string.IsNullOrWhiteSpace(item.TargetId))
+                        {
+                            _friendFavoriteIds.TryRemove(item.TargetId, out _);
+                        }
                         removed++;
+                    }
+                    else
+                    {
+                        failed++;
                     }
                 }
             }
             SaveUiPreferencesQuietly();
+            ApplyLocalAndRemoteFavoriteFlags(AllFriends);
+            RebuildFriendSidebarGroups();
             RebuildFavoritesSplitView();
-            GlobalStatusMessage = $"已取消收藏 {removed} 个项目";
+            GlobalStatusMessage = failed > 0
+                ? $"已取消收藏 {removed} 个项目，{failed} 个同步失败"
+                : $"已取消收藏 {removed} 个项目";
         });
     }
 
@@ -417,8 +778,20 @@ public sealed partial class MainViewModel
         {
             if (item.IsLocal)
             {
-                if (_localFavoriteBuckets.TryGetValue(SelectedFavoriteGroupKey, out var bucket))
-                    bucket.Remove(item);
+                string bucketKey = Services.Batch1ImageProcessor.BuildLocalFavoriteBucketKey(item.Category, item.GroupName);
+                if (_config.IsConfigured)
+                {
+                    var (ok, msg) = await _cloud.ToggleLocalFavoriteAsync(_config, item.Category, item.TargetId, item.GroupName, add: false, _lifeCts.Token);
+                    if (!ok)
+                    {
+                        GlobalErrorMessage = string.IsNullOrWhiteSpace(msg) ? "同步取消本地收藏失败，请稍后重试。" : msg;
+                        return;
+                    }
+                }
+                if (_localFavoriteBuckets.TryGetValue(bucketKey, out var bucket))
+                {
+                    bucket.RemoveAll(x => string.Equals(x.TargetId, item.TargetId, StringComparison.OrdinalIgnoreCase));
+                }
                 SaveUiPreferencesQuietly();
             }
             else
@@ -430,7 +803,13 @@ public sealed partial class MainViewModel
                     return;
                 }
                 FavoriteItems.Remove(item);
+                if (item.IsFriend && !string.IsNullOrWhiteSpace(item.TargetId))
+                {
+                    _friendFavoriteIds.TryRemove(item.TargetId, out _);
+                }
             }
+            ApplyLocalAndRemoteFavoriteFlags(AllFriends);
+            RebuildFriendSidebarGroups();
             RebuildFavoritesSplitView();
             GlobalStatusMessage = $"已取消收藏：{item.Name}";
         });
@@ -815,9 +1194,85 @@ public sealed partial class MainViewModel
     public bool IsSettingsAdvancedTab => string.Equals(ActiveSettingsTab, "advanced", StringComparison.OrdinalIgnoreCase);
 
     // --- Property Change Hooks ---
-    partial void OnFeedVipOnlyChanged(bool value) => RebuildFilteredFeed();
-    partial void OnFeedTypeFilterChanged(string value) => RebuildFilteredFeed();
-    partial void OnFeedSearchQueryChanged(string value) => RebuildFilteredFeed();
+    partial void OnFeedVipOnlyChanged(bool value)
+    {
+        CancelPendingFeedSearchDebounce();
+        _suppressFeedPageSliceRebuild = true;
+        try { FeedPageIndex = 0; }
+        finally { _suppressFeedPageSliceRebuild = false; }
+        RebuildFilteredFeed();
+        if (!_isHydratingConfig && _config.IsConfigured && IsMainWorkspaceReady)
+        {
+            _ = LookupFeedTableAsync();
+        }
+    }
+    partial void OnFeedTypeFilterChanged(string value)
+    {
+        if (_suppressFeedTypeFilterRebuild) return;
+        RebuildFilteredFeed();
+    }
+    partial void OnFeedSearchQueryChanged(string value)
+    {
+        _feedLastLookupWasServerSearch = false;
+        _suppressFeedPageSliceRebuild = true;
+        try { FeedPageIndex = 0; }
+        finally { _suppressFeedPageSliceRebuild = false; }
+        RebuildFilteredFeed();
+        if (_isHydratingConfig || !_config.IsConfigured || !IsMainWorkspaceReady) return;
+        ScheduleDebouncedFeedLookup(string.IsNullOrWhiteSpace(value) ? 0 : 320);
+    }
+
+    public void TriggerImmediateFeedSearch()
+    {
+        CancelPendingFeedSearchDebounce();
+        _suppressFeedPageSliceRebuild = true;
+        try { FeedPageIndex = 0; }
+        finally { _suppressFeedPageSliceRebuild = false; }
+        if (_config.IsConfigured && IsMainWorkspaceReady)
+        {
+            _ = LookupFeedTableAsync();
+        }
+        else
+        {
+            _feedLastLookupWasServerSearch = false;
+            RebuildFilteredFeed();
+        }
+    }
+
+    private void ScheduleDebouncedFeedLookup(int delayMs)
+    {
+        CancellationTokenSource? next = delayMs > 0 ? new CancellationTokenSource() : null;
+        CancellationToken token = next?.Token ?? default;
+        CancellationTokenSource? prev = Interlocked.Exchange(ref _feedSearchDebounceCts, next);
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { /* ignore */ }
+            try { prev.Dispose(); } catch { /* ignore */ }
+        }
+        if (next == null)
+        {
+            _ = LookupFeedTableAsync();
+            return;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delayMs, token).ConfigureAwait(false);
+                if (!token.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
+                {
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!token.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
+                        {
+                            _ = LookupFeedTableAsync();
+                        }
+                    });
+                }
+            }
+            catch { /* ignore cancellation */ }
+        });
+    }
 
     partial void OnGameLogViewModeChanged(string value)
     {
@@ -860,14 +1315,22 @@ public sealed partial class MainViewModel
 
     partial void OnFavoriteCategoryFilterChanged(string value)
     {
-        SelectedFavoriteGroupKey = string.Empty;
+        _suppressFavoriteGroupSelectionChange = true;
+        try { SelectedFavoriteGroupKey = string.Empty; }
+        finally { _suppressFavoriteGroupSelectionChange = false; }
         OnPropertyChanged(nameof(IsFavoriteWorldCategory));
         RebuildFavoritesSplitView();
+        EnsureActiveFavoriteThumbnailsLoaded();
         SyncNavActiveStates();
     }
     partial void OnFavoriteSortByChanged(string value) => RebuildFavoritesSplitView();
     partial void OnFavoriteSearchQueryChanged(string value) => RebuildFavoritesSplitView();
-    partial void OnSelectedFavoriteGroupKeyChanged(string value) => RebuildFavoritesSplitView();
+    partial void OnSelectedFavoriteGroupKeyChanged(string value)
+    {
+        if (_suppressFavoriteGroupSelectionChange) return;
+        RebuildFavoritesSplitView();
+        EnsureActiveFavoriteThumbnailsLoaded();
+    }
 
     partial void OnMyAvatarsViewModeChanged(string value)
     {
@@ -968,30 +1431,71 @@ public sealed partial class MainViewModel
 
     public void RebuildFilteredFeed()
     {
-        var favSet = new HashSet<string>(AllFriends.Where(f => f.IsFavorite).Select(f => f.UserId), StringComparer.OrdinalIgnoreCase);
+        var favSet = new HashSet<string>(CollectFeedVipUserIds(), StringComparer.OrdinalIgnoreCase);
         string q = (FeedSearchQuery ?? string.Empty).Trim();
-        bool hasFrom = DateTimeOffset.TryParse(FeedDateFromText, out DateTimeOffset fromDate);
-        bool hasTo = DateTimeOffset.TryParse(FeedDateToText, out DateTimeOffset toDate);
+        string dateFromIso = BuildFeedDateIsoBound(FeedDateFromApplied, isEndOfDay: false);
+        string dateToIso = BuildFeedDateIsoBound(FeedDateToApplied, isEndOfDay: true);
 
-        FilteredFeedEntries.Clear();
+        var list = new List<FeedEntryItem>(FeedEntries.Count);
         foreach (FeedEntryItem item in FeedEntries)
         {
             if (FeedVipOnly && !favSet.Contains(item.UserId)) continue;
             if (_selectedFeedTypes.Count > 0 && !_selectedFeedTypes.Contains(item.Type)) continue;
-            if ((hasFrom || hasTo) && DateTimeOffset.TryParse(item.CreatedAt, out DateTimeOffset entryTime))
-            {
-                DateTime localDate = entryTime.ToLocalTime().Date;
-                if (hasFrom && localDate < fromDate.ToLocalTime().Date) continue;
-                if (hasTo && localDate > toDate.ToLocalTime().Date) continue;
-            }
-            if (!string.IsNullOrEmpty(q) &&
-                !item.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) &&
-                !item.Detail.Contains(q, StringComparison.OrdinalIgnoreCase) &&
-                !item.WorldName.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
-            FilteredFeedEntries.Add(item);
+            if (!string.IsNullOrEmpty(dateFromIso) && !string.IsNullOrEmpty(item.CreatedAt) &&
+                string.CompareOrdinal(item.CreatedAt, dateFromIso) < 0) continue;
+            if (!string.IsNullOrEmpty(dateToIso) && !string.IsNullOrEmpty(item.CreatedAt) &&
+                string.CompareOrdinal(item.CreatedAt, dateToIso) > 0) continue;
+            // Preserve all server-matched rows from `/api/feed/search` (which searches aliases, bio, userId, worldId, etc.)
+            if (!_feedLastLookupWasServerSearch && !string.IsNullOrEmpty(q) &&
+                !Services.Batch1ImageProcessor.MatchesFeedSearchLocal(item, q)) continue;
+            list.Add(item);
         }
+
+        if (FeedSortAscending)
+        {
+            list.Sort((a, b) => string.CompareOrdinal(a.CreatedAt ?? string.Empty, b.CreatedAt ?? string.Empty));
+        }
+        else
+        {
+            list.Sort((a, b) => string.CompareOrdinal(b.CreatedAt ?? string.Empty, a.CreatedAt ?? string.Empty));
+        }
+
+        FilteredFeedEntries.Clear();
+        foreach (FeedEntryItem item in list) FilteredFeedEntries.Add(item);
+
+        int maxPageIndex = Math.Max(0, FeedTotalPagesDisplay - 1);
+        if (FeedPageIndex > maxPageIndex)
+        {
+            _suppressFeedPageSliceRebuild = true;
+            try { FeedPageIndex = maxPageIndex; }
+            finally { _suppressFeedPageSliceRebuild = false; }
+        }
+
+        RebuildPagedFeedSlice();
         OnPropertyChanged(nameof(HasFeedDateFilter));
         OnPropertyChanged(nameof(FeedDateFilterCount));
+    }
+
+    private void RebuildPagedFeedSlice()
+    {
+        int pageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(FeedPageSize);
+        int maxPageIndex = Math.Max(0, FeedTotalPagesDisplay - 1);
+        int idx = Math.Clamp(FeedPageIndex, 0, maxPageIndex);
+        if (idx != FeedPageIndex)
+        {
+            _suppressFeedPageSliceRebuild = true;
+            try { FeedPageIndex = idx; }
+            finally { _suppressFeedPageSliceRebuild = false; }
+        }
+
+        PagedFeedEntries.Clear();
+        int start = idx * pageSize;
+        int end = Math.Min(FilteredFeedEntries.Count, start + pageSize);
+        for (int i = start; i < end; i++)
+        {
+            PagedFeedEntries.Add(FilteredFeedEntries[i]);
+        }
+        NotifyFeedPaginationFlags();
     }
 
     public void RebuildFilteredGameLog()
@@ -1045,6 +1549,18 @@ public sealed partial class MainViewModel
         }
     }
 
+    public void EnsureActiveFavoriteThumbnailsLoaded()
+    {
+        foreach (FavoriteCardItem item in ActiveGroupFavorites)
+        {
+            if (item.ThumbnailBitmap == null && !string.IsNullOrWhiteSpace(item.ThumbnailUrl))
+            {
+                FavoriteCardItem cap = item;
+                _imageCache.LoadInto(cap.ThumbnailUrl, _config, bmp => cap.ThumbnailBitmap = bmp);
+            }
+        }
+    }
+
     public void RebuildFavoritesSplitView()
     {
         string cat = (FavoriteCategoryFilter ?? "friend").ToLowerInvariant();
@@ -1059,39 +1575,71 @@ public sealed partial class MainViewModel
         LocalFavoriteGroups.Clear();
         int cap = cat switch { "world" => 100, "avatar" => 50, _ => 150 };
 
-        var onlineGroups = catItems
-            .GroupBy(x => string.IsNullOrWhiteSpace(x.GroupName) ? "默认分组" : x.GroupName)
-            .OrderBy(g => g.Key)
+        string DefaultGroupKeyForCategory(string c) => c switch
+        {
+            "world" => "worlds1",
+            "avatar" => "avatars1",
+            _ => "group_0"
+        };
+
+        var countsByGroup = catItems
+            .GroupBy(x => string.IsNullOrWhiteSpace(x.GroupName) ? DefaultGroupKeyForCategory(cat) : x.GroupName.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
+        var addedOnlineKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var catalogGroups = _onlineFavoriteGroupsCatalog
+            .Where(g => string.Equals(g.Category, cat, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        if (onlineGroups.Count == 0)
+        foreach (FavoriteGroupSummary meta in catalogGroups)
         {
+            string grpName = string.IsNullOrWhiteSpace(meta.GroupName) ? DefaultGroupKeyForCategory(cat) : meta.GroupName.Trim();
+            if (!addedOnlineKeys.Add(grpName)) continue;
             OnlineFavoriteGroups.Add(new FavoriteGroupSummary
             {
-                Key = "online:默认分组",
-                DisplayName = "默认分组",
+                Key = $"online:{grpName}",
+                GroupName = grpName,
+                DisplayName = string.IsNullOrWhiteSpace(meta.DisplayName) ? grpName : meta.DisplayName,
+                Category = cat,
+                RawType = meta.RawType,
+                IsLocal = false,
+                VisibilityLabel = string.IsNullOrWhiteSpace(meta.VisibilityLabel) ? "仅自己可见" : meta.VisibilityLabel,
+                Count = countsByGroup.GetValueOrDefault(grpName, 0),
+                Capacity = meta.Capacity > 0 ? meta.Capacity : cap
+            });
+        }
+
+        // Append any group referenced by items that wasn't in the catalog
+        foreach (var kv in countsByGroup.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            if (!addedOnlineKeys.Add(kv.Key)) continue;
+            OnlineFavoriteGroups.Add(new FavoriteGroupSummary
+            {
+                Key = $"online:{kv.Key}",
+                GroupName = kv.Key,
+                DisplayName = kv.Key,
+                Category = cat,
+                IsLocal = false,
+                VisibilityLabel = "仅自己可见",
+                Count = kv.Value,
+                Capacity = cap
+            });
+        }
+
+        if (OnlineFavoriteGroups.Count == 0)
+        {
+            string defKey = DefaultGroupKeyForCategory(cat);
+            OnlineFavoriteGroups.Add(new FavoriteGroupSummary
+            {
+                Key = $"online:{defKey}",
+                GroupName = defKey,
+                DisplayName = cat switch { "world" => "世界分组 1", "avatar" => "模型分组 1", _ => "好友分组 1" },
                 Category = cat,
                 IsLocal = false,
                 VisibilityLabel = "仅自己可见",
                 Count = 0,
                 Capacity = cap
             });
-        }
-        else
-        {
-            foreach (var grp in onlineGroups)
-            {
-                OnlineFavoriteGroups.Add(new FavoriteGroupSummary
-                {
-                    Key = $"online:{grp.Key}",
-                    DisplayName = grp.Key,
-                    Category = cat,
-                    IsLocal = false,
-                    VisibilityLabel = "仅自己可见",
-                    Count = grp.Count(),
-                    Capacity = cap
-                });
-            }
         }
 
         string localPrefix = Services.Batch1ImageProcessor.GetLocalFavoriteBucketPrefix(cat);
@@ -1100,6 +1648,7 @@ public sealed partial class MainViewModel
             LocalFavoriteGroups.Add(new FavoriteGroupSummary
             {
                 Key = kv.Key,
+                GroupName = kv.Key[localPrefix.Length..],
                 DisplayName = kv.Key[localPrefix.Length..],
                 Category = cat,
                 IsLocal = true,
@@ -1112,7 +1661,18 @@ public sealed partial class MainViewModel
         if (string.IsNullOrWhiteSpace(SelectedFavoriteGroupKey) ||
             (!OnlineFavoriteGroups.Any(g => g.Key == SelectedFavoriteGroupKey) && !LocalFavoriteGroups.Any(g => g.Key == SelectedFavoriteGroupKey)))
         {
-            SelectedFavoriteGroupKey = OnlineFavoriteGroups.FirstOrDefault()?.Key ?? string.Empty;
+            _suppressFavoriteGroupSelectionChange = true;
+            try
+            {
+                SelectedFavoriteGroupKey = OnlineFavoriteGroups.FirstOrDefault(g => g.Count > 0)?.Key
+                    ?? OnlineFavoriteGroups.FirstOrDefault()?.Key
+                    ?? LocalFavoriteGroups.FirstOrDefault()?.Key
+                    ?? string.Empty;
+            }
+            finally
+            {
+                _suppressFavoriteGroupSelectionChange = false;
+            }
         }
 
         foreach (var g in OnlineFavoriteGroups) g.IsSelected = g.Key == SelectedFavoriteGroupKey;
@@ -1128,9 +1688,13 @@ public sealed partial class MainViewModel
             string grpName = SelectedFavoriteGroupKey.StartsWith("online:", StringComparison.OrdinalIgnoreCase)
                 ? SelectedFavoriteGroupKey["online:".Length..]
                 : string.Empty;
+            string defKey = DefaultGroupKeyForCategory(cat);
             filtered = string.IsNullOrWhiteSpace(grpName)
                 ? catItems
-                : catItems.Where(x => string.Equals(string.IsNullOrWhiteSpace(x.GroupName) ? "默认分组" : x.GroupName, grpName, StringComparison.OrdinalIgnoreCase));
+                : catItems.Where(x => string.Equals(
+                    string.IsNullOrWhiteSpace(x.GroupName) ? defKey : x.GroupName.Trim(),
+                    grpName,
+                    StringComparison.OrdinalIgnoreCase));
         }
 
         if (!string.IsNullOrEmpty(q))
@@ -1292,19 +1856,114 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task LoadMoreFeedAsync()
     {
-        FeedLimit = Math.Min(500, FeedLimit + 80);
-        if (!_config.IsConfigured) return;
-        IsLoading = true;
+        bool wasOnLastPage = FeedPageIndex + 1 >= FeedTotalPagesDisplay;
+        int prevTotalPages = FeedTotalPagesDisplay;
+        int added = await LoadMoreFeedHistoryAsync();
+        if (added > 0 && wasOnLastPage && FeedTotalPagesDisplay > prevTotalPages)
+        {
+            FeedPageIndex = Math.Min(FeedPageIndex + 1, FeedTotalPagesDisplay - 1);
+        }
+    }
+
+    public async Task<int> LoadMoreFeedHistoryAsync()
+    {
+        if (!_config.IsConfigured || FeedLoading || FeedLoadingMore || !FeedHasMore || !string.IsNullOrWhiteSpace(FeedSearchQuery))
+        {
+            return 0;
+        }
+        var (oldest, sameTsCount) = Services.Batch1ImageProcessor.GetOldestFeedCreatedAtCursor(FeedEntries);
+        if (string.IsNullOrEmpty(oldest))
+        {
+            FeedHasMore = false;
+            return 0;
+        }
+
+        int epoch = Volatile.Read(ref _feedLookupEpoch);
+        int pageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(FeedPageSize);
+        string dateFrom = BuildFeedDateIsoBound(FeedDateFromApplied, isEndOfDay: false);
+        string dateTo = BuildFeedDateIsoBound(FeedDateToApplied, isEndOfDay: true);
+        List<string> vipList = FeedVipOnly ? CollectFeedVipUserIds() : new List<string>();
+        if (FeedVipOnly && vipList.Count == 0)
+        {
+            FeedHasMore = false;
+            return 0;
+        }
+
+        FeedLoadingMore = true;
         try
         {
-            var rows = await _cloud.FetchCloudFeedAsync(_config, FeedSearchQuery, FeedTypeFilter, FeedLimit, _lifeCts.Token);
-            FeedEntries.Clear();
-            foreach (var r in rows) FeedEntries.Add(r);
-            RebuildFilteredFeed();
+            var existingKeys = new HashSet<string>(
+                FeedEntries.Select(Services.Batch1ImageProcessor.BuildFeedRowDedupKey),
+                StringComparer.Ordinal);
+            int requestLimit = Math.Min(200, pageSize + Math.Min(sameTsCount, 80) + 1);
+            List<FeedEntryItem> fetched = await _cloud.FetchCloudFeedPageAsync(_config, new FeedQueryRequest
+            {
+                Types = _selectedFeedTypes.ToArray(),
+                VipList = vipList,
+                Limit = requestLimit,
+                DateFrom = dateFrom,
+                DateTo = dateTo,
+                BeforeCreatedAt = oldest,
+                BeforeInclusive = true
+            }, _lifeCts.Token);
+            if (epoch != Volatile.Read(ref _feedLookupEpoch)) return 0;
+
+            var newRows = new List<FeedEntryItem>();
+            foreach (FeedEntryItem row in fetched)
+            {
+                string key = Services.Batch1ImageProcessor.BuildFeedRowDedupKey(row);
+                if (existingKeys.Add(key)) newRows.Add(row);
+            }
+
+            if (newRows.Count == 0 && fetched.Count >= requestLimit)
+            {
+                requestLimit = Math.Min(200, pageSize + 1);
+                fetched = await _cloud.FetchCloudFeedPageAsync(_config, new FeedQueryRequest
+                {
+                    Types = _selectedFeedTypes.ToArray(),
+                    VipList = vipList,
+                    Limit = requestLimit,
+                    DateFrom = dateFrom,
+                    DateTo = dateTo,
+                    BeforeCreatedAt = oldest,
+                    BeforeInclusive = false
+                }, _lifeCts.Token);
+                if (epoch != Volatile.Read(ref _feedLookupEpoch)) return 0;
+                foreach (FeedEntryItem row in fetched)
+                {
+                    string key = Services.Batch1ImageProcessor.BuildFeedRowDedupKey(row);
+                    if (existingKeys.Add(key)) newRows.Add(row);
+                }
+            }
+
+            if (newRows.Count > 0)
+            {
+                bool hasExtraInBatch = newRows.Count > pageSize;
+                List<FeedEntryItem> pageRows = hasExtraInBatch ? newRows.Take(pageSize).ToList() : newRows;
+                foreach (FeedEntryItem r in pageRows) FeedEntries.Add(r);
+                _feedHistoryExpanded = true;
+                FeedHasMore = hasExtraInBatch || fetched.Count >= requestLimit;
+                RebuildFilteredFeed();
+                return pageRows.Count;
+            }
+
+            FeedHasMore = false;
+            return 0;
         }
-        catch (OperationCanceledException) { /* ignore */ }
-        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
-        finally { IsLoading = false; }
+        catch (OperationCanceledException) { /* ignore */ return 0; }
+        catch (Exception ex)
+        {
+            // Preserve FeedHasMore on transient errors so user can retry cleanly
+            HandleCloudOrGeneralError(ex);
+            return 0;
+        }
+        finally
+        {
+            if (epoch == Volatile.Read(ref _feedLookupEpoch))
+            {
+                FeedLoadingMore = false;
+            }
+        }
     }
 
     [RelayCommand]
@@ -1598,20 +2257,67 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public void ClearFeedDateFilter()
     {
+        CancelPendingFeedSearchDebounce();
         FeedDateFromText = string.Empty;
         FeedDateToText = string.Empty;
+        FeedDateFromApplied = string.Empty;
+        FeedDateToApplied = string.Empty;
+        FeedDateValidationError = string.Empty;
+        _suppressFeedPageSliceRebuild = true;
+        try { FeedPageIndex = 0; }
+        finally { _suppressFeedPageSliceRebuild = false; }
         OnPropertyChanged(nameof(HasFeedDateFilter));
         OnPropertyChanged(nameof(FeedDateFilterCount));
         RebuildFilteredFeed();
+        if (_config.IsConfigured && IsMainWorkspaceReady)
+        {
+            _ = LookupFeedTableAsync();
+        }
+    }
+
+    public bool TryApplyFeedDateFilter()
+    {
+        string rawFrom = (FeedDateFromText ?? string.Empty).Trim();
+        string rawTo = (FeedDateToText ?? string.Empty).Trim();
+        string isoFrom = BuildFeedDateIsoBound(rawFrom, isEndOfDay: false);
+        string isoTo = BuildFeedDateIsoBound(rawTo, isEndOfDay: true);
+
+        if (!string.IsNullOrEmpty(rawFrom) && string.IsNullOrEmpty(isoFrom))
+        {
+            FeedDateValidationError = "起始日期格式无效，请使用 YYYY-MM-DD";
+            return false;
+        }
+        if (!string.IsNullOrEmpty(rawTo) && string.IsNullOrEmpty(isoTo))
+        {
+            FeedDateValidationError = "结束日期格式无效，请使用 YYYY-MM-DD";
+            return false;
+        }
+        if (!string.IsNullOrEmpty(isoFrom) && !string.IsNullOrEmpty(isoTo) &&
+            string.CompareOrdinal(isoFrom, isoTo) > 0)
+        {
+            FeedDateValidationError = "起始日期不能晚于结束日期";
+            return false;
+        }
+
+        CancelPendingFeedSearchDebounce();
+        FeedDateValidationError = string.Empty;
+        FeedDateFromApplied = rawFrom;
+        FeedDateToApplied = rawTo;
+        _suppressFeedPageSliceRebuild = true;
+        try { FeedPageIndex = 0; }
+        finally { _suppressFeedPageSliceRebuild = false; }
+        OnPropertyChanged(nameof(HasFeedDateFilter));
+        OnPropertyChanged(nameof(FeedDateFilterCount));
+        RebuildFilteredFeed();
+        if (_config.IsConfigured && IsMainWorkspaceReady)
+        {
+            _ = LookupFeedTableAsync();
+        }
+        return true;
     }
 
     [RelayCommand]
-    public void ApplyFeedDateFilter()
-    {
-        OnPropertyChanged(nameof(HasFeedDateFilter));
-        OnPropertyChanged(nameof(FeedDateFilterCount));
-        RebuildFilteredFeed();
-    }
+    public void ApplyFeedDateFilter() => _ = TryApplyFeedDateFilter();
 
     [RelayCommand]
     public void ResetMyAvatarsFilters()
@@ -1830,6 +2536,8 @@ public sealed partial class MainViewModel
                                 string.Equals(x.Id, targetId, StringComparison.OrdinalIgnoreCase));
         }
         SaveUiPreferencesQuietly();
+        ApplyLocalAndRemoteFavoriteFlags(AllFriends);
+        RebuildFriendSidebarGroups();
         RebuildFavoritesSplitView();
     }
 }

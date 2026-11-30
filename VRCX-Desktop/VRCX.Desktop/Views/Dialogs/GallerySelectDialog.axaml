@@ -8,8 +8,10 @@
         WindowStartupLocation="CenterOwner"
         SystemDecorations="BorderOnly"
         ExtendClientAreaToDecorationsHint="True"
-        Title="选择图库图片">
-  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+        Title="选择图库图片"
+        ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="-1">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="0" ClipToBounds="True">
     <DockPanel>
       <ctrl:DialogTitleBar x:Name="TitleBar" DockPanel.Dock="Top" TitleText="选择图库图片 (0 / 64)">
         <ctrl:DialogTitleBar.HeaderRightContent>

@@ -23,6 +23,7 @@
     <Compile Include="..\VRCX.Desktop\Shared\VrchatParityHelpers.cs" Link="Desktop\VrchatParityHelpers.cs" />
     <Compile Include="..\VRCX.Desktop\Services\DesktopLocaleService.cs" Link="Desktop\DesktopLocaleService.cs" />
     <Compile Include="..\VRCX.Desktop\Services\DesktopThemeManager.cs" Link="Desktop\DesktopThemeManager.cs" />
+    <Compile Include="..\VRCX.Desktop\Services\WindowsDwmHelper.cs" Link="Desktop\WindowsDwmHelper.cs" />
     <Compile Include="..\VRCX.Desktop\Services\DialogNavigationStack.cs" Link="Desktop\DialogNavigationStack.cs" />
     <Compile Include="..\VRCX.Desktop\Services\IDialogNavigationHost.cs" Link="Desktop\IDialogNavigationHost.cs" />
     <Compile Include="..\VRCX.Desktop\Services\Batch1ImageProcessor.cs" Link="Desktop\Batch1ImageProcessor.cs" />

@@ -1773,6 +1773,644 @@ public sealed class Batch1DialogsTests : IDisposable
         Assert.Contains("异常", Batch1ImageProcessor.FormatFriendlyStoreApiError("VRChat API error (HTTP 418)"));
     }
 
+    [Fact]
+    public void SquareCornerFramelessWindows_AndZeroDuplicateCaptionButtons_StaticGuard()
+    {
+        string projectRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "VRCX.Desktop"));
+        Assert.True(Directory.Exists(projectRoot), $"VRCX.Desktop project directory not found: {projectRoot}");
+
+        // 1. WindowsDwmHelper MUST use DWMWCP_DONOTROUND (1), never DWMWCP_ROUND (2)
+        string dwmCode = File.ReadAllText(Path.Combine(projectRoot, "Services", "WindowsDwmHelper.cs"), Encoding.UTF8);
+        Assert.Contains("DwmwcpDoNotRound = 1", dwmCode);
+        Assert.DoesNotContain("DwmwcpRound", dwmCode);
+
+        // 2. App.axaml MUST globally suppress Avalonia built-in TitleBar & CaptionButtons
+        string appXaml = File.ReadAllText(Path.Combine(projectRoot, "App.axaml"), Encoding.UTF8);
+        Assert.Contains("Selector=\"TitleBar\"", appXaml);
+        Assert.Contains("Selector=\"CaptionButtons\"", appXaml);
+
+        // 3. Every <Window> XAML across MainWindow + all 41 Dialogs must enforce square corners & zero duplicate chrome
+        string[] xamlFiles = Directory.GetFiles(Path.Combine(projectRoot, "Views"), "*.axaml", SearchOption.AllDirectories);
+        int windowCount = 0;
+        var rxWindow = new System.Text.RegularExpressions.Regex(@"<Window\b[^>]*>", System.Text.RegularExpressions.RegexOptions.Singleline);
+        var rxRes = new System.Text.RegularExpressions.Regex(@"<Window\.(?:Resources|Styles)>.*?</Window\.(?:Resources|Styles)>", System.Text.RegularExpressions.RegexOptions.Singleline);
+        var rxBorder = new System.Text.RegularExpressions.Regex(@"<Border\b[^>]*>", System.Text.RegularExpressions.RegexOptions.Singleline);
+
+        foreach (string path in xamlFiles)
+        {
+            string raw = File.ReadAllText(path, Encoding.UTF8);
+            if (!raw.TrimStart().StartsWith("<Window", StringComparison.Ordinal)) continue;
+            windowCount++;
+            string fileName = Path.GetFileName(path);
+
+            var wm = rxWindow.Match(raw);
+            Assert.True(wm.Success, $"Missing <Window> header in {fileName}");
+            string hdr = wm.Value;
+
+            string codeBehindPath = path + ".cs";
+            Assert.True(File.Exists(codeBehindPath), $"Missing code-behind for {fileName}");
+            string csRaw = File.ReadAllText(codeBehindPath, Encoding.UTF8);
+            bool wiresUnifiedChrome =
+                csRaw.Contains("DialogWindowHelper.ConfigureModalWindow(", StringComparison.Ordinal) ||
+                csRaw.Contains("WindowsDwmHelper.AttachSquareChrome(", StringComparison.Ordinal);
+            Assert.True(wiresUnifiedChrome, $"Window {fileName} must wire DialogWindowHelper.ConfigureModalWindow or WindowsDwmHelper.AttachSquareChrome");
+
+            if (string.Equals(fileName, "FullscreenImagePreviewDialog.axaml", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.Contains("SystemDecorations=\"None\"", hdr);
+                continue;
+            }
+
+            Assert.Contains("ExtendClientAreaToDecorationsHint=\"True\"", hdr);
+            Assert.Contains("ExtendClientAreaChromeHints=\"NoChrome\"", hdr);
+            Assert.Contains("ExtendClientAreaTitleBarHeightHint=\"-1\"", hdr);
+            Assert.Contains("SystemDecorations=\"BorderOnly\"", hdr);
+
+            string body = rxRes.Replace(raw, string.Empty);
+            var wmBody = rxWindow.Match(body);
+            string after = body[wmBody.Index..][(wmBody.Length)..];
+            var bm = rxBorder.Match(after);
+            Assert.True(bm.Success, $"Missing outer root <Border> in {fileName}");
+            Assert.Contains("CornerRadius=\"0\"", bm.Value);
+        }
+
+        Assert.True(windowCount >= 42, $"Expected at least 42 <Window> XAML files, found {windowCount}");
+
+        // App.axaml must replace TitleBar & CaptionButtons templates so LocalValue overrides never draw duplicate buttons
+        Assert.Contains("<Style Selector=\"TitleBar\">", appXaml);
+        Assert.Contains("x:Name=\"PART_CaptionButtons\"", appXaml);
+        Assert.Contains("<Style Selector=\"CaptionButtons\">", appXaml);
+        Assert.Contains("<ControlTemplate />", appXaml);
+
+        // WindowsDwmHelper must NEVER cache-skip DWMWCP_DONOTROUND and must cleanly release handles by captured IntPtr
+        var dwmCalls = new List<(IntPtr Hwnd, int Attr, int Value)>();
+        try
+        {
+            WindowsDwmHelper.ResetForTests();
+            WindowsDwmHelper.DwmAttributeWriter = (hwnd, attr, val) =>
+            {
+                dwmCalls.Add((hwnd, attr, val));
+                return 0;
+            };
+            IntPtr fakeHwnd = new IntPtr(0x123456);
+            WindowsDwmHelper.ApplySquareChromeToHandle(fakeHwnd, isDark: true);
+            WindowsDwmHelper.ApplySquareChromeToHandle(fakeHwnd, isDark: true); // repeated call with same dark state
+            Assert.Equal(1, dwmCalls.Count(c => c.Attr == WindowsDwmHelper.DwmwaUseImmersiveDarkMode));
+            Assert.Equal(2, dwmCalls.Count(c => c.Attr == WindowsDwmHelper.DwmwaWindowCornerPreference && c.Value == WindowsDwmHelper.DwmwcpDoNotRound));
+            Assert.True(WindowsDwmHelper.HasCachedDarkState(fakeHwnd));
+
+            WindowsDwmHelper.ReleaseHandle(fakeHwnd);
+            Assert.False(WindowsDwmHelper.HasCachedDarkState(fakeHwnd));
+
+            WindowsDwmHelper.ApplySquareChromeToHandle(fakeHwnd, isDark: true); // reused HWND after close must re-apply dark attribute
+            Assert.Equal(2, dwmCalls.Count(c => c.Attr == WindowsDwmHelper.DwmwaUseImmersiveDarkMode));
+        }
+        finally
+        {
+            WindowsDwmHelper.ResetForTests();
+        }
+    }
+
+    [Fact]
+    public async Task CloudEndpoints_Zero404_MemosModerationAndOnlineLocalFavorites_WorkEndToEnd()
+    {
+        var store = new DesktopConfigStore(_tempDir);
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.test",
+            SyncSecret = "0123456789abcdef0123456789abcdef",
+            CloudAuthMode = DesktopCloudAuthModes.SyncKey,
+            LocalDirectVrcApi = false
+        };
+
+        var requestedCloudPaths = new List<string>();
+        var recordedVrcRequests = new List<(string Method, string Url, string Body)>();
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            string pathAndQuery = req.RequestUri!.PathAndQuery;
+            requestedCloudPaths.Add($"{req.Method.Method} {pathAndQuery}");
+
+            // Hard fail on any legacy 404 routes
+            if (req.Method == HttpMethod.Get &&
+                (pathAndQuery.StartsWith("/api/favorites", StringComparison.OrdinalIgnoreCase) ||
+                 pathAndQuery.StartsWith("/api/memos", StringComparison.OrdinalIgnoreCase) ||
+                 pathAndQuery.StartsWith("/api/moderation", StringComparison.OrdinalIgnoreCase) ||
+                 pathAndQuery.Contains("/api/screenshots/", StringComparison.OrdinalIgnoreCase)))
+            {
+                return new HttpResponseMessage(HttpStatusCode.NotFound)
+                {
+                    Content = new StringContent("{\"ok\":false,\"error\":\"Not Found\"}", Encoding.UTF8, "application/json")
+                };
+            }
+
+            if (req.Method == HttpMethod.Delete && pathAndQuery.StartsWith("/api/favorites?", StringComparison.OrdinalIgnoreCase))
+            {
+                return JsonOk(new { ok = true });
+            }
+
+            if (pathAndQuery.StartsWith("/api/screenshots?", StringComparison.OrdinalIgnoreCase))
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new[]
+                    {
+                        new { id = "scr_001", world_name = "星光剧场", local_filename = "pic1.png", created_at = "2026-11-30T05:00:00Z" }
+                    }
+                });
+            }
+
+            if (pathAndQuery == "/api/bootstrap?part=memos")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        part = "memos",
+                        memos = new[] { new { user_id = "usr_memo_1", memo = "云端备注内容" } },
+                        worldMemos = Array.Empty<object>(),
+                        avatarMemos = Array.Empty<object>(),
+                        notes = Array.Empty<object>()
+                    }
+                });
+            }
+
+            if (pathAndQuery == "/api/bootstrap?part=profiles")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        part = "profiles",
+                        moderations = new[]
+                        {
+                            new { user_id = "usr_blk_1", display_name = "被屏蔽玩家", block = 1, mute = 0, updated_at = "2026-11-29T10:00:00Z" },
+                            new { user_id = "usr_mut_1", display_name = "被静音玩家", block = 0, mute = 1, updated_at = "2026-11-29T11:00:00Z" }
+                        },
+                        userProfiles = Array.Empty<object>()
+                    }
+                });
+            }
+
+            if (pathAndQuery == "/api/bootstrap?part=favorites")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        part = "favorites",
+                        favoriteFriends = new[] { new { id = 1, user_id = "usr_loc_1", group_name = "本地密友" } },
+                        favoriteWorlds = new[] { new { id = 2, world_id = "wrld_loc_1", group_name = "本地常去" } },
+                        favoriteAvatars = new[] { new { id = 3, avatar_id = "avtr_loc_1", group_name = "本地模型" } }
+                    }
+                });
+            }
+
+            if (pathAndQuery == "/api/vrc/execute")
+            {
+                string bodyText = await req.Content!.ReadAsStringAsync();
+                JObject body = JObject.Parse(bodyText);
+                string url = body["url"]?.Value<string>() ?? string.Empty;
+                string method = body["method"]?.Value<string>() ?? "GET";
+                string innerBody = body["body"]?.Value<string>() ?? string.Empty;
+                recordedVrcRequests.Add((method, url, innerBody));
+
+                if (url.Contains("/auth/user/playermoderations"))
+                {
+                    var mods = new[]
+                    {
+                        new { targetUserId = "usr_blk_1", targetDisplayName = "被屏蔽玩家实时", sourceUserId = "usr_me", sourceDisplayName = "我", type = "block", created = "2026-11-30T01:00:00Z" },
+                        new { targetUserId = "usr_hide_1", targetDisplayName = "隐藏模型玩家", sourceUserId = "usr_me", sourceDisplayName = "我", type = "hideAvatar", created = "2026-11-30T02:00:00Z" }
+                    };
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(mods) } });
+                }
+
+                if (url.Contains("/auth/user/favoritelimits"))
+                {
+                    var lim = new
+                    {
+                        maxFavoriteGroups = new { friend = 3, world = 4, vrcPlusWorld = 4, avatar = 6 },
+                        maxFavoritesPerGroup = new { friend = 150, world = 100, vrcPlusWorld = 100, avatar = 50 }
+                    };
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(lim) } });
+                }
+
+                if (url.Contains("/favorite/groups"))
+                {
+                    var groups = new[]
+                    {
+                        new { id = "fvgrp_1", name = "group_0", displayName = "特别关注", type = "friend", visibility = "private" },
+                        new { id = "fvgrp_2", name = "worlds1", displayName = "睡觉世界", type = "world", visibility = "friends" },
+                        new { id = "fvgrp_3", name = "vrcPlusWorlds1", displayName = "会员收藏世界", type = "vrcPlusWorld", visibility = "public" },
+                        new { id = "fvgrp_4", name = "avatars1", displayName = "常用模型", type = "avatar", visibility = "private" }
+                    };
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(groups) } });
+                }
+
+                if (url.EndsWith("/favorites", StringComparison.Ordinal) && method == "POST")
+                {
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "{\"id\":\"fvrt_vrcp_new\"}" } });
+                }
+
+                // Unified `GET favorites?n=100&offset=0` (no `type=` param) returns all 4 VRChat favorite categories
+                if (url.Contains("/api/1/favorites?n=100&offset=0", StringComparison.Ordinal) && !url.Contains("type=", StringComparison.Ordinal))
+                {
+                    var rows = new object[]
+                    {
+                        new { id = "fvrt_f1", favoriteId = "usr_fav_1", type = "friend", tags = new[] { "group_0" } },
+                        new { id = "fvrt_w1", favoriteId = "wrld_fav_1", type = "world", tags = new[] { "worlds1" } },
+                        new { id = "fvrt_vp1", favoriteId = "wrld_vrcp_1", type = "vrcPlusWorld", tags = new[] { "vrcPlusWorlds1" } },
+                        new { id = "fvrt_a1", favoriteId = "avtr_fav_1", type = "avatar", tags = new[] { "avatars1" } }
+                    };
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(rows) } });
+                }
+
+                if (url.Contains("/worlds/favorites"))
+                {
+                    var rows = new object[]
+                    {
+                        new { id = "???", name = "???", favoriteId = "fvrt_broken", favoriteGroup = "worlds1" }, // placeholder MUST be filtered!
+                        new { id = "wrld_fav_1", name = "星夜小屋", authorName = "作者甲", occupants = 18, favoriteId = "fvrt_w1", favoriteGroup = "worlds1", thumbnailImageUrl = "https://api.vrchat.cloud/api/1/file/file_w1/1/file" },
+                        new { id = "wrld_vrcp_1", name = "会员秘密基地", authorName = "作者丙", occupants = 5, favoriteId = "fvrt_vp1", favoriteGroup = "vrcPlusWorlds1" }
+                    };
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(rows) } });
+                }
+
+                if (url.Contains("/avatars/favorites?tag=avatars1", StringComparison.Ordinal))
+                {
+                    // Real VRChat `/avatars/favorites` response does NOT carry `favoriteGroup` or `favoriteId`!
+                    var rows = new object[]
+                    {
+                        new { id = "avtr_hidden_1", name = "隐藏模型", releaseStatus = "hidden" },
+                        new { id = "avtr_fav_1", name = "白雪喵模型", authorName = "作者乙", releaseStatus = "public", thumbnailImageUrl = "https://api.vrchat.cloud/api/1/file/file_a1/1/file" }
+                    };
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(rows) } });
+                }
+
+                if (url.Contains("/avatars/favorites?tag=", StringComparison.Ordinal))
+                {
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "[]" } });
+                }
+            }
+
+            return JsonOk(new { ok = true, data = new { status = 200, data = "[]" } });
+        });
+
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        // 1. Memos via /api/bootstrap?part=memos
+        var memos = await client.FetchUserMemosAsync(cfg);
+        Assert.Equal("云端备注内容", memos["usr_memo_1"]);
+
+        // 2. Moderations merged from live playermoderations + /api/bootstrap?part=profiles without duplicate block
+        var modsList = await client.FetchModerationListAsync(cfg, "usr_me");
+        Assert.Equal(3, modsList.Count);
+        Assert.Contains(modsList, m => m.TargetUserId == "usr_blk_1" && m.Type == "block" && m.TargetDisplayName == "被屏蔽玩家实时");
+        Assert.Contains(modsList, m => m.TargetUserId == "usr_mut_1" && m.Type == "mute");
+        Assert.Contains(modsList, m => m.TargetUserId == "usr_hide_1" && m.Type == "hideAvatar");
+
+        // 3. Local cloud favorites via /api/bootstrap?part=favorites + real cloud group DELETE
+        var localBundle = await client.FetchCloudLocalFavoritesAsync(cfg);
+        Assert.True(localBundle.CloudLoadSucceeded);
+        Assert.Single(localBundle.Friends);
+        Assert.Equal("本地密友", localBundle.Friends[0].GroupName);
+        Assert.Single(localBundle.Worlds);
+        Assert.Single(localBundle.Avatars);
+
+        var (delGrpOk, _) = await client.DeleteCloudLocalFavoriteGroupAsync(cfg, "friend", "本地密友");
+        Assert.True(delGrpOk);
+        Assert.Contains(requestedCloudPaths, p => p.StartsWith("DELETE /api/favorites?kind=friend&groupName=", StringComparison.Ordinal));
+
+        // 4. Cloud screenshots proxy URL must use real `/api/media/screenshots/{id}` (never dead `/api/screenshots/{id}/image`)
+        var shots = await client.FetchCloudScreenshotsAsync(cfg);
+        var shot = Assert.Single(shots);
+        Assert.Equal("https://cloud.example.test/api/media/screenshots/scr_001", shot.ImageUrl);
+
+        // 5. Online VRChat favorites groups (incl. custom display names, empty slots, vrcPlusWorlds1..4) + items + placeholder/hidden filtering
+        var onlineBundle = await client.FetchOnlineFavoritesBundleAsync(cfg);
+        Assert.True(onlineBundle.OnlineLoadSucceeded);
+        Assert.Contains(onlineBundle.Groups, g => g.Category == "friend" && g.GroupName == "group_0" && g.DisplayName == "特别关注" && g.Capacity == 150);
+        Assert.Contains(onlineBundle.Groups, g => g.Category == "friend" && g.GroupName == "group_1"); // empty slot preserved
+        Assert.Contains(onlineBundle.Groups, g => g.Category == "world" && g.GroupName == "worlds1" && g.DisplayName == "睡觉世界" && g.VisibilityLabel == "仅好友可见");
+        Assert.Contains(onlineBundle.Groups, g => g.Category == "world" && g.GroupName == "vrcPlusWorlds1" && g.DisplayName == "会员收藏世界" && g.VisibilityLabel == "公开" && g.RawType == "vrcPlusWorld");
+        Assert.Contains(onlineBundle.Groups, g => g.Category == "world" && g.GroupName == "vrcPlusWorlds4" && g.RawType == "vrcPlusWorld");
+        Assert.Contains(onlineBundle.Groups, g => g.Category == "avatar" && g.GroupName == "avatars1" && g.DisplayName == "常用模型" && g.Capacity == 50);
+        Assert.Contains(onlineBundle.Items, i => i.Category == "friend" && i.TargetId == "usr_fav_1" && i.GroupName == "group_0" && i.Id == "fvrt_f1");
+        Assert.Contains(onlineBundle.Items, i => i.Category == "world" && i.TargetId == "wrld_fav_1" && i.Name == "星夜小屋" && i.OnlineCount == 18);
+        Assert.Contains(onlineBundle.Items, i => i.Category == "world" && i.TargetId == "wrld_vrcp_1" && i.GroupName == "vrcPlusWorlds1" && i.Name == "会员秘密基地");
+        Assert.DoesNotContain(onlineBundle.Items, i => i.TargetId == "???");
+        Assert.Contains(onlineBundle.Items, i => i.Category == "avatar" && i.TargetId == "avtr_fav_1" && i.GroupName == "avatars1" && i.Id == "fvrt_a1" && i.Name == "白雪喵模型");
+        Assert.DoesNotContain(onlineBundle.Items, i => i.TargetId == "avtr_hidden_1");
+
+        // 6. AddOnlineFavoriteAsync automatically sends type="vrcPlusWorld" for vrcPlusWorlds* groups
+        var (addVrcpOk, _, addVrcpId) = await client.AddOnlineFavoriteAsync(cfg, "world", "wrld_vrcp_2", "vrcPlusWorlds1");
+        Assert.True(addVrcpOk);
+        Assert.Equal("fvrt_vrcp_new", addVrcpId);
+        Assert.Contains(recordedVrcRequests, r => r.Method == "POST" && r.Url.EndsWith("/favorites") && r.Body.Contains("\"type\":\"vrcPlusWorld\""));
+
+        // Ensure zero legacy 404 endpoints were ever hit
+        Assert.DoesNotContain(requestedCloudPaths, p => p.StartsWith("GET /api/favorites", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(requestedCloudPaths, p => p.StartsWith("GET /api/memos", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(requestedCloudPaths, p => p.StartsWith("GET /api/moderation", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(requestedCloudPaths, p => p.Contains("/api/screenshots/scr_001/image", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task FeedParity_PageSize20_CursorPagination_RichFields_AndRssNeverDumps80()
+    {
+        // 1. Default page size 20 & Clone normalization
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.test",
+            SyncSecret = "0123456789abcdef0123456789abcdef",
+            CloudAuthMode = DesktopCloudAuthModes.SyncKey
+        };
+        Assert.Equal(20, cfg.FeedTablePageSize);
+        cfg.FeedTablePageSize = 80; // invalid value must clamp back to 20 on Clone
+        Assert.Equal(20, cfg.Clone().FeedTablePageSize);
+        cfg.FeedTablePageSize = 50;
+        Assert.Equal(50, cfg.Clone().FeedTablePageSize);
+
+        // 2. Cloud POST /api/feed/query & GET /api/feed/search contract + rich ParseFeedRow fields
+        JObject? lastQueryBody = null;
+        string? lastSearchUri = null;
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            string pq = req.RequestUri!.PathAndQuery;
+            if (req.Method == HttpMethod.Post && pq == "/api/feed/query")
+            {
+                using (var sr = new StringReader(await req.Content!.ReadAsStringAsync()))
+                using (var jr = new JsonTextReader(sr) { DateParseHandling = DateParseHandling.None })
+                {
+                    lastQueryBody = JObject.Load(jr);
+                }
+                var rows = new object[]
+                {
+                    new
+                    {
+                        rowId = 101,
+                        created_at = "2026-11-30T08:00:00.000Z",
+                        type = "GPS",
+                        userId = "usr_1",
+                        displayName = "异瞳白雪喵",
+                        location = "wrld_new:12345~region(jp)",
+                        worldName = "星光大厅",
+                        previousLocation = "wrld_old:67890~private",
+                        time = 754000,
+                        groupName = "星光群"
+                    },
+                    new
+                    {
+                        rowId = 102,
+                        created_at = "2026-11-30T07:55:00.000Z",
+                        type = "Status",
+                        userId = "usr_2",
+                        displayName = "好友二",
+                        status = "busy",
+                        previousStatus = "active",
+                        statusDescription = "挂机中",
+                        previousStatusDescription = "挂机中"
+                    },
+                    new
+                    {
+                        rowId = 103,
+                        created_at = "2026-11-30T07:50:00.000Z",
+                        type = "Bio",
+                        userId = "usr_3",
+                        displayName = "好友三",
+                        bio = "新简介",
+                        previousBio = "旧简介",
+                        bioLinks = new[] { "https://vrchat.com" }
+                    }
+                };
+                return JsonOk(new { ok = true, data = rows });
+            }
+            if (req.Method == HttpMethod.Get && pq.StartsWith("/api/feed/search", StringComparison.Ordinal))
+            {
+                lastSearchUri = pq;
+                return JsonOk(new { ok = true, data = Array.Empty<object>() });
+            }
+            return JsonOk(new { ok = true, data = Array.Empty<object>() });
+        });
+
+        var store = new DesktopConfigStore(_tempDir);
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        var page = await client.FetchCloudFeedPageAsync(cfg, new FeedQueryRequest
+        {
+            Types = new[] { "GPS", "Status" },
+            VipList = new[] { "usr_1", "usr_2" },
+            Limit = 21,
+            DateFrom = "2026-11-01T00:00:00Z",
+            DateTo = "2026-11-30T23:59:59Z",
+            BeforeCreatedAt = "2026-11-30T09:00:00Z",
+            BeforeInclusive = true
+        });
+
+        Assert.NotNull(lastQueryBody);
+        Assert.Equal(21, lastQueryBody!["limit"]!.Value<int>());
+        Assert.Equal(new[] { "GPS", "Status" }, lastQueryBody["types"]!.Values<string>().ToArray());
+        Assert.Equal(new[] { "usr_1", "usr_2" }, lastQueryBody["vipList"]!.Values<string>().ToArray());
+        Assert.Equal("2026-11-30T09:00:00Z", lastQueryBody["beforeCreatedAt"]!.Value<string>());
+        Assert.True(lastQueryBody["beforeInclusive"]!.Value<bool>());
+
+        Assert.Equal(3, page.Count);
+        Assert.Equal("wrld_old:67890~private", page[0].PreviousLocation);
+        Assert.Equal("12分 34秒", page[0].DurationText);
+        Assert.Equal("星光群", page[0].GroupName);
+        Assert.True(page[0].CanOpenLocation);
+        Assert.True(page[1].IsStatusOnlyDotChange);
+        Assert.Equal("#2ED319", page[1].PreviousStatusColorHex);
+        Assert.Equal("#C80928", page[1].StatusColorHex);
+        Assert.Contains("旧简介", page[2].BioDiffText);
+        Assert.Contains("新简介", page[2].BioDiffText);
+        Assert.Single(page[2].BioLinks);
+        Assert.True(Batch1ImageProcessor.MatchesFeedSearchLocal(page[0], "usr_1"));
+        Assert.True(Batch1ImageProcessor.MatchesFeedSearchLocal(page[0], "星光群"));
+        Assert.True(Batch1ImageProcessor.MatchesFeedSearchLocal(page[2], "https://vrchat.com"));
+        Assert.True(Batch1ImageProcessor.MatchesFeedSearchLocal(page[2], "旧简介"));
+
+        // Bio links diff computes removed (-) and added (+) entries cleanly
+        page[2].PreviousBioLinks = new List<string> { "https://old.example.com" };
+        var linkDiff = page[2].BioLinkDiffItems;
+        Assert.Equal(2, linkDiff.Count);
+        Assert.Contains(linkDiff, d => d.IsRemoved && d.Url == "https://old.example.com" && d.Prefix == "- ");
+        Assert.Contains(linkDiff, d => !d.IsRemoved && d.Url == "https://vrchat.com" && d.Prefix == "+ ");
+
+        // BuildFeedDateIsoBound must produce JS-compatible `.fffZ` UTC timestamps (no `.9990000+00:00`)
+        string isoEnd = Batch1ImageProcessor.BuildFeedDateIsoBound("2026-11-30", isEndOfDay: true);
+        Assert.EndsWith("Z", isoEnd, StringComparison.Ordinal);
+        Assert.DoesNotContain("+00:00", isoEnd, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, Batch1ImageProcessor.BuildFeedDateIsoBound("not-a-date", isEndOfDay: false));
+
+        await client.FetchCloudFeedPageAsync(cfg, new FeedQueryRequest { Search = "星光", Types = new[] { "GPS" }, Limit = 50 });
+        Assert.NotNull(lastSearchUri);
+        Assert.Contains("q=%E6%98%9F%E5%85%89", lastSearchUri!);
+        Assert.Contains("types=GPS", lastSearchUri!);
+
+        // 3. Dedup key & oldest cursor helpers match Web `src/stores/feed.js`
+        Assert.Equal("GPS|2026-11-30T08:00:00.000Z|usr_1|wrld_new:12345~region(jp)", Batch1ImageProcessor.BuildFeedRowDedupKey(page[0]));
+        var (oldest, sameCount) = Batch1ImageProcessor.GetOldestFeedCreatedAtCursor(page);
+        Assert.Equal("2026-11-30T07:50:00.000Z", oldest);
+        Assert.Equal(1, sameCount);
+
+        // 4. RSS snapshot with 80 items MUST be capped to pageSize=20 on initial merge AND after cloud-loaded empty table (NEVER dump 80!)
+        var rss80 = Enumerable.Range(0, 80).Select(i => new FeedEntryItem
+        {
+            Id = 1000 + i,
+            CreatedAt = DateTimeOffset.Parse("2026-11-30T10:00:00Z").AddMinutes(-i).ToString("O"),
+            Type = "Online",
+            UserId = $"usr_{i}",
+            DisplayName = $"好友{i}",
+            Location = "private"
+        }).ToList();
+
+        var (coldRows, coldHasMore, coldChanged) = Batch1ImageProcessor.MergeRecentFeedRows(
+            Array.Empty<FeedEntryItem>(),
+            rss80,
+            rawPageSize: 20,
+            alreadyLoadedFromCloud: false);
+        Assert.True(coldChanged);
+        Assert.Equal(20, coldRows.Count);
+        Assert.True(coldHasMore);
+
+        var (postEmptyRows, postEmptyHasMore, postEmptyChanged) = Batch1ImageProcessor.MergeRecentFeedRows(
+            Array.Empty<FeedEntryItem>(),
+            rss80,
+            rawPageSize: 20,
+            alreadyLoadedFromCloud: true);
+        Assert.True(postEmptyChanged);
+        Assert.Equal(20, postEmptyRows.Count);
+        Assert.True(postEmptyHasMore);
+
+        // Unexpanded first page + newer RSS burst stays capped at 20 with HasMore = true
+        var rssTick = new List<FeedEntryItem>
+        {
+            new() { Id = 2001, CreatedAt = "2026-11-30T10:05:00.0000000+00:00", Type = "Online", UserId = "usr_new", DisplayName = "新上线好友", Location = "private" }
+        };
+        rssTick.AddRange(rss80.Take(10));
+        var (unexpandedRows, trimmedHasMore, incChanged) = Batch1ImageProcessor.MergeRecentFeedRows(
+            coldRows,
+            rssTick,
+            rawPageSize: 20,
+            alreadyLoadedFromCloud: true,
+            historyExpanded: false);
+        Assert.True(incChanged);
+        Assert.Equal(20, unexpandedRows.Count);
+        Assert.True(trimmedHasMore);
+        Assert.Equal("usr_new", unexpandedRows[0].UserId);
+
+        // Once user expanded history, prepending a new item keeps all previously loaded rows
+        var (expandedRows, _, expChanged) = Batch1ImageProcessor.MergeRecentFeedRows(
+            coldRows,
+            rssTick,
+            rawPageSize: 20,
+            alreadyLoadedFromCloud: true,
+            historyExpanded: true);
+        Assert.True(expChanged);
+        Assert.Equal(21, expandedRows.Count);
+        Assert.Equal("usr_new", expandedRows[0].UserId);
+    }
+
+    [Fact]
+    public async Task InventoryBundles_FiltersOfficialBuggyTemplate_AndDetectsUnredeemableErrors()
+    {
+        var store = new DesktopConfigStore(_tempDir);
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.test",
+            SyncSecret = "0123456789abcdef0123456789abcdef",
+            CloudAuthMode = DesktopCloudAuthModes.SyncKey,
+            LocalDirectVrcApi = false,
+            IgnoredInventoryBundleIdsJson = "{\"usr_1\":[\"inv_persisted\",\"invt_persisted_tpl\"],\"usr_2\":[\"inv_valid_1\"]}"
+        };
+        Assert.Equal(cfg.IgnoredInventoryBundleIdsJson, cfg.Clone().IgnoredInventoryBundleIdsJson);
+
+        bool simulateInventoryError = false;
+        var consumeRequests = new List<(string Method, string Url)>();
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            if (req.RequestUri!.PathAndQuery == "/api/vrc/execute")
+            {
+                var body = JObject.Parse(await req.Content!.ReadAsStringAsync());
+                string url = body["url"]?.Value<string>() ?? string.Empty;
+                string method = body["method"]?.Value<string>() ?? "GET";
+                if (url.Contains("/consume", StringComparison.Ordinal))
+                {
+                    consumeRequests.Add((method, url));
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "{}" } });
+                }
+                if (url.Contains("inventory?"))
+                {
+                    if (simulateInventoryError)
+                    {
+                        return JsonOk(new { ok = true, data = new { status = 503, data = "{\"error\":{\"message\":\"Service Unavailable\"}}" } });
+                    }
+                    var items = new object[]
+                    {
+                        // Official Web blacklist: October Open Beta Content Drop
+                        new { id = "inv_buggy_oct", templateId = "invt_08e50f24-8807-4ec2-a0f9-9e008371280b", name = "October Open Beta Content Drop", description = "Reference Cube Warp Effect" },
+                        // Already consumed / archived
+                        new { id = "inv_consumed", templateId = "invt_ok_1", name = "已开启包", consumed = true },
+                        new { id = "inv_archived", templateId = "invt_ok_2", name = "已归档包", archived = true },
+                        // Persisted ignored bundle by instance ID
+                        new { id = "inv_persisted", templateId = "invt_ok_3", name = "已忽略坏包" },
+                        // Persisted ignored bundle by template ID
+                        new { id = "inv_persisted_by_tpl", templateId = "invt_persisted_tpl", name = "已忽略坏模板包" },
+                        // Legitimate unopened bundle (ignored for usr_2 only, MUST remain visible for usr_1)
+                        new { id = "inv_valid_1", templateId = "invt_real_gift", name = "新年限定礼包", description = "包含贴纸与挂件", imageId = "file_bundle_1" }
+                    };
+                    return JsonOk(new { ok = true, data = new { status = 200, data = JsonConvert.SerializeObject(new { data = items }) } });
+                }
+            }
+            return JsonOk(new { ok = true, data = new { status = 200, data = "[]" } });
+        });
+
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        var ignoredUsr1 = Batch1ImageProcessor.ParseIgnoredFreeStoreListingIds(cfg.IgnoredInventoryBundleIdsJson, "usr_1");
+        var (okFetch, errFetch, bundles) = await client.FetchUnopenedInventoryBundlesDetailedAsync(cfg, ignoredIds: ignoredUsr1);
+        Assert.True(okFetch);
+        Assert.Equal(string.Empty, errFetch);
+        Assert.Single(bundles);
+        Assert.Equal("inv_valid_1", bundles[0].InventoryId);
+        Assert.Equal("invt_real_gift", bundles[0].TemplateId);
+        Assert.Contains("file_bundle_1", bundles[0].ImageUrl);
+
+        // Cross-account isolation: usr_2 has inv_valid_1 ignored but sees inv_persisted & inv_persisted_by_tpl
+        var ignoredUsr2 = Batch1ImageProcessor.ParseIgnoredFreeStoreListingIds(cfg.IgnoredInventoryBundleIdsJson, "usr_2");
+        var bundlesUsr2 = await client.FetchUnopenedInventoryBundlesAsync(cfg, ignoredIds: ignoredUsr2);
+        Assert.Equal(2, bundlesUsr2.Count);
+        Assert.DoesNotContain(bundlesUsr2, b => b.InventoryId == "inv_valid_1");
+
+        // HTTP 503 must propagate as Ok=false with error message (never masquerade as empty inventory)
+        simulateInventoryError = true;
+        var (errOk, errMsg, errItems) = await client.FetchUnopenedInventoryBundlesDetailedAsync(cfg, ignoredIds: ignoredUsr1);
+        Assert.False(errOk);
+        Assert.False(string.IsNullOrWhiteSpace(errMsg));
+        Assert.Empty(errItems);
+
+        // Consume endpoint must hit PUT inventory/{id}/consume
+        var (consumeOk, _) = await client.ConsumeInventoryBundleAsync(cfg, "inv_valid_1");
+        Assert.True(consumeOk);
+        Assert.Contains(consumeRequests, r => r.Method == "PUT" && r.Url.EndsWith("inventory/inv_valid_1/consume", StringComparison.Ordinal));
+
+        // Template-level vs instance-level unredeemable error separation
+        Assert.True(Batch1ImageProcessor.IsIgnoredInventoryBundleTemplate("invt_08e50f24-8807-4ec2-a0f9-9e008371280b"));
+        Assert.False(Batch1ImageProcessor.IsIgnoredInventoryBundleTemplate("invt_real_gift"));
+        Assert.True(Batch1ImageProcessor.IsUnredeemableBundleTemplateError("No inventoryItems created (HTTP 400)"));
+        Assert.False(Batch1ImageProcessor.IsUnredeemableBundleTemplateError("Bundle already consumed"));
+        Assert.True(Batch1ImageProcessor.IsAlreadyConsumedBundleError("Bundle already consumed"));
+        Assert.False(Batch1ImageProcessor.IsAlreadyConsumedBundleError("No inventoryItems created (HTTP 400)"));
+        Assert.False(Batch1ImageProcessor.IsUnredeemableInventoryBundleError("HTTP 503 Service Unavailable"));
+    }
+
     private static HttpResponseMessage JsonOk(object obj) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(JsonConvert.SerializeObject(obj), Encoding.UTF8, "application/json")

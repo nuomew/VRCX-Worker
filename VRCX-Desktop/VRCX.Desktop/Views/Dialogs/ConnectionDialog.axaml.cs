@@ -38,11 +38,9 @@ public sealed partial class ConnectionDialog : Window
         _selectedAuthMode = _existing.EffectiveCloudAuthMode;
         Icon = App.LoadTrayWindowIcon();
 
-        Opened += (_, _) =>
-        {
-            var palette = DesktopThemeManager.ResolvePalette(_vm.ThemeMode, _vm.ThemeColor, _vm.ThemeBrightness);
-            WindowsDwmHelper.ApplyModernChrome(this, palette.IsDark);
-        };
+        WindowsDwmHelper.AttachSquareChrome(
+            this,
+            () => DesktopThemeManager.ResolvePalette(_vm.ThemeMode, _vm.ThemeColor, _vm.ThemeBrightness).IsDark);
         Closed += (_, _) =>
         {
             _closed = true;
@@ -50,7 +48,6 @@ public sealed partial class ConnectionDialog : Window
             CancellationTokenSource? cts = Interlocked.Exchange(ref _probeCts, null);
             try { cts?.Cancel(); } catch { /* ignore */ }
             try { cts?.Dispose(); } catch { /* ignore */ }
-            WindowsDwmHelper.ReleaseWindowState(this);
         };
 
         SetCloudUrlSilently(_existing.CloudUrl);

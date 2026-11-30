@@ -13,11 +13,13 @@
         CanResize="True"
         WindowStartupLocation="CenterOwner"
         SystemDecorations="BorderOnly"
-        ExtendClientAreaToDecorationsHint="True">
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="-1">
   <Panel>
     <Border Background="{DynamicResource AppBgBrush}"
             BorderBrush="{DynamicResource AppBorderBrush}"
-            BorderThickness="1">
+            BorderThickness="1" CornerRadius="0">
       <DockPanel>
         <!-- Custom Window Title Bar -->
         <Border DockPanel.Dock="Top" Height="38"

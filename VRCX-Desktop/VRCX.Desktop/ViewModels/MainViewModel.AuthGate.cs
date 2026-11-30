@@ -511,6 +511,7 @@ public sealed partial class MainViewModel
         _friendFavoriteIds.Clear();
         _hasLoadedRemoteFavorites = false;
         _sessionFreeStoreCache.Clear();
+        _sessionInventoryBundleCache.Clear();
         DismissWorkspaceToast();
         SameInstanceGroups.Clear();
         VisibleFavoriteOnlineFriends.Clear();
@@ -520,14 +521,43 @@ public sealed partial class MainViewModel
         SameInstanceWorldGroups.Clear();
         FeedEntries.Clear();
         FilteredFeedEntries.Clear();
+        PagedFeedEntries.Clear();
+        CancelPendingFeedSearchDebounce();
+        Interlocked.Increment(ref _feedLookupEpoch);
+        _feedLoadedFromCloud = false;
+        _feedHistoryExpanded = false;
+        _feedLastLookupWasServerSearch = false;
+        FeedHasMore = false;
+        FeedLoading = false;
+        FeedLoadingMore = false;
+        FeedDateFromText = string.Empty;
+        FeedDateToText = string.Empty;
+        FeedDateFromApplied = string.Empty;
+        FeedDateToApplied = string.Empty;
+        FeedDateValidationError = string.Empty;
+        _suppressFeedPageSliceRebuild = true;
+        try { FeedPageIndex = 0; }
+        finally { _suppressFeedPageSliceRebuild = false; }
+        OnPropertyChanged(nameof(HasFeedDateFilter));
+        OnPropertyChanged(nameof(FeedDateFilterCount));
+        NotifyFeedPaginationFlags();
         GameLogEntries.Clear();
         FilteredGameLogEntries.Clear();
         GameLogSessions.Clear();
         InstancePlayers.Clear();
         SearchResults.Clear();
+        Interlocked.Increment(ref _favoritesLoadEpoch);
         FavoriteItems.Clear();
+        _onlineFavoriteGroupsCatalog.Clear();
         OnlineFavoriteGroups.Clear();
+        _localFavoriteBuckets.Clear();
+        LocalFavoriteGroups.Clear();
         ActiveGroupFavorites.Clear();
+        _suppressFavoriteGroupSelectionChange = true;
+        try { SelectedFavoriteGroupKey = string.Empty; }
+        finally { _suppressFavoriteGroupSelectionChange = false; }
+        _sessionFreeStoreCache.Clear();
+        _sessionInventoryBundleCache.Clear();
         MyAvatars.Clear();
         FilteredMyAvatars.Clear();
         FriendLogEntries.Clear();
@@ -582,9 +612,9 @@ public sealed partial class MainViewModel
         IsVrchatLoggedIn = false;
         CurrentUser = null;
         _sessionFreeStoreCache.Clear();
+        _sessionInventoryBundleCache.Clear();
         Interlocked.Exchange(ref _postLoginPromptRan, 0);
-        DismissWorkspaceToast();
-        _cloud.ResetVrchatRoutingState();
+        ResetVrchatSessionCollections();
         OnPropertyChanged(nameof(IsEffectiveLocalDirect));
         ResetGatePromptState(clearInputs: true);
         LoginBusy = false;
@@ -795,9 +825,9 @@ public sealed partial class MainViewModel
     public void PrepareForDialogVrchatSwitch()
     {
         _sessionFreeStoreCache.Clear();
+        _sessionInventoryBundleCache.Clear();
         Interlocked.Exchange(ref _postLoginPromptRan, 0);
-        DismissWorkspaceToast();
-        _cloud.ResetVrchatRoutingState();
+        ResetVrchatSessionCollections();
         OnPropertyChanged(nameof(IsEffectiveLocalDirect));
     }
 

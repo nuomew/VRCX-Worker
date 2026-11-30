@@ -9,9 +9,10 @@
         Height="860"
         MinWidth="960"
         MinHeight="640"
+        SystemDecorations="BorderOnly"
         ExtendClientAreaToDecorationsHint="True"
         ExtendClientAreaChromeHints="NoChrome"
-        ExtendClientAreaTitleBarHeightHint="32"
+        ExtendClientAreaTitleBarHeightHint="-1"
         WindowStartupLocation="CenterScreen"
         Title="{Binding L[app.title]}">
   <Window.Resources>
@@ -241,6 +242,7 @@
     </DataTemplate>
   </Window.Resources>
 
+  <Border x:Name="WindowOuterBorder" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="0">
   <Grid>
     <DockPanel>
       <!-- =========================================================================
@@ -250,8 +252,7 @@
               Background="{DynamicResource TitleBarBgBrush}"
               BorderBrush="{DynamicResource AppBorderBrush}"
               BorderThickness="0,0,0,1"
-              PointerPressed="OnTitleBarPointerPressed"
-              DoubleTapped="OnTitleBarDoubleTapped">
+              PointerPressed="OnTitleBarPointerPressed">
         <Grid ColumnDefinitions="Auto,*,Auto">
           <!-- Minimal App Brand -->
           <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center" Margin="11,0,0,0">
@@ -1307,4 +1308,5 @@
       </Grid>
     </DockPanel>
   </Grid>
+  </Border>
 </Window>

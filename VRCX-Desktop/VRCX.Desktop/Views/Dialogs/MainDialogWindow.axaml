@@ -14,8 +14,10 @@
         WindowStartupLocation="CenterOwner"
         SystemDecorations="BorderOnly"
         ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="-1"
         Title="{Binding WindowTitle}">
-  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+  <Border Background="{DynamicResource AppBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="0">
     <DockPanel>
       <!-- 1:1 Global Multi-Type Breadcrumb TitleBar (collapse middle items > 5 into ... menu) -->
       <Border DockPanel.Dock="Top" Height="42" Background="{DynamicResource TitleBarBgBrush}"
@@ -57,7 +59,7 @@
 
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
             <Button Classes="icon-btn-sm" Command="{Binding RefreshActiveCommand}" ToolTip.Tip="刷新当前详情" Content="↻" />
-            <Button Classes="win-close" Height="34" Width="34" CornerRadius="8" Click="OnCloseClick" ToolTip.Tip="关闭">
+            <Button Classes="win-close" Height="34" Width="34" CornerRadius="0" Click="OnCloseClick" ToolTip.Tip="关闭">
               <PathIcon Width="10" Height="10" Data="M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 1 0 5.7 7.11L10.59 12 5.7 16.89a1 1 0 1 0 1.41 1.41L12 13.41l4.89 4.89a1 1 0 0 0 1.41-1.41L13.41 12l4.89-4.89a1 1 0 0 0 0-1.4z" />
             </Button>
           </StackPanel>
