@@ -2411,6 +2411,715 @@ public sealed class Batch1DialogsTests : IDisposable
         Assert.False(Batch1ImageProcessor.IsUnredeemableInventoryBundleError("HTTP 503 Service Unavailable"));
     }
 
+    [Fact]
+    public void WebParity_PaginationTokens_AutoFillRowHeight_AndFeedCarryoverFixes()
+    {
+        // 1. Reka-UI / Web DataTableLayout pagination token generation (siblingCount=1, showEdges=true)
+        var t1 = Batch1ImageProcessor.BuildPaginationPageTokens(1, 1);
+        Assert.Single(t1);
+        Assert.Equal(1, t1[0].PageNumber);
+        Assert.True(t1[0].IsCurrent);
+
+        var t5 = Batch1ImageProcessor.BuildPaginationPageTokens(3, 5);
+        Assert.Equal(new[] { "1", "2", "3", "4", "5" }, t5.Select(x => x.Label).ToArray());
+        Assert.True(t5[2].IsCurrent);
+
+        var tStart = Batch1ImageProcessor.BuildPaginationPageTokens(2, 20);
+        Assert.Equal(new[] { "1", "2", "3", "4", "5", "…", "20" }, tStart.Select(x => x.Label).ToArray());
+
+        var tMid = Batch1ImageProcessor.BuildPaginationPageTokens(10, 20);
+        Assert.Equal(new[] { "1", "…", "9", "10", "11", "…", "20" }, tMid.Select(x => x.Label).ToArray());
+        Assert.True(tMid.Single(x => x.PageNumber == 10).IsCurrent);
+
+        var tEnd = Batch1ImageProcessor.BuildPaginationPageTokens(19, 20);
+        Assert.Equal(new[] { "1", "…", "16", "17", "18", "19", "20" }, tEnd.Select(x => x.Label).ToArray());
+
+        // 2. Auto-fill viewport row height (aligned 1:1 with DesktopThemeManager: compact < comfortable [default] < standard)
+        var compactSmall = Batch1ImageProcessor.ComputeAutoFillTableMetrics(680, 20, "compact");
+        Assert.Equal(30, compactSmall.HeaderHeight);
+        Assert.InRange(compactSmall.RowHeight, 30, 32);
+
+        var comfortableDefault = Batch1ImageProcessor.ComputeAutoFillTableMetrics(708, 20, "comfortable");
+        Assert.Equal(34, comfortableDefault.HeaderHeight);
+        Assert.True(2 + comfortableDefault.HeaderHeight + 20 * (comfortableDefault.RowHeight + 1) <= 708);
+
+        var standardUltraTall = Batch1ImageProcessor.ComputeAutoFillTableMetrics(2200, 20, "standard");
+        Assert.Equal(38, standardUltraTall.HeaderHeight);
+        Assert.Equal(76, standardUltraTall.RowHeight); // capped at max 76px
+        Assert.Equal(14.5, standardUltraTall.CellFontSize);
+
+        // 3. Single-digit date parsing carryover fix (yyyy-M-d / yyyy/M/d)
+        string singleStart = Batch1ImageProcessor.BuildFeedDateIsoBound("2026-5-3", isEndOfDay: false);
+        string singleEnd = Batch1ImageProcessor.BuildFeedDateIsoBound("2026/5/3", isEndOfDay: true);
+        Assert.EndsWith("Z", singleStart, StringComparison.Ordinal);
+        Assert.EndsWith("Z", singleEnd, StringComparison.Ordinal);
+        Assert.True(string.CompareOrdinal(singleStart, singleEnd) < 0);
+
+        // 4. Search-mode RSS merge must NOT truncate >20 existing search results
+        var existingSearchRows = Enumerable.Range(1, 35)
+            .Select(i => new FeedEntryItem
+            {
+                Id = i,
+                Type = "Online",
+                UserId = $"usr_{i:00}",
+                DisplayName = $"Alice_{i:00}",
+                CreatedAt = $"2026-11-30T08:{(60 - i):00}:00.000Z"
+            })
+            .ToList();
+        var incomingTick = new List<FeedEntryItem>
+        {
+            new() { Id = 999, Type = "Online", UserId = "usr_new", DisplayName = "Alice_New", CreatedAt = "2026-11-30T09:30:00.000Z" }
+        };
+        var (preserved, _, changed) = Batch1ImageProcessor.MergeRecentFeedRows(
+            existingSearchRows,
+            incomingTick,
+            rawPageSize: 20,
+            alreadyLoadedFromCloud: true,
+            historyExpanded: false,
+            preserveExistingAbovePageSize: true);
+        Assert.True(changed);
+        Assert.Equal(36, preserved.Count);
+        Assert.Equal("usr_new", preserved[0].UserId);
+    }
+
+    [Fact]
+    public async Task WebParity_HistoryDateNavigator_Controller_And_CloudHistoryDatesApi()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "history-dates"));
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.test",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            CloudAuthMode = DesktopCloudAuthModes.SyncKey
+        };
+
+        var requestedQueries = new List<string>();
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            requestedQueries.Add(req.RequestUri!.PathAndQuery);
+            if (req.RequestUri.AbsolutePath == "/api/history/dates")
+            {
+                if (req.RequestUri.Query.Contains("month=2026-10", StringComparison.Ordinal))
+                {
+                    return Task.FromResult(JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            scope = "feed",
+                            activeMonth = "2026-10",
+                            days = new[] { "2026-10-12", "2026-10-29" }
+                        }
+                    }));
+                }
+                return Task.FromResult(JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        scope = "feed",
+                        months = new[]
+                        {
+                            new { month = "2026-11", approxRows = 120 },
+                            new { month = "2026-10", approxRows = 45 }
+                        },
+                        minMonth = "2026-10",
+                        maxMonth = "2026-11",
+                        activeMonth = "2026-11",
+                        days = new[] { "2026-11-28", "2026-11-30" },
+                        latestDay = "2026-11-30",
+                        earliestDay = "2026-10-12"
+                    }
+                }));
+            }
+            return Task.FromResult(JsonOk(new { ok = true, data = new { } }));
+        });
+
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        var selectionLog = new List<(string Mode, string Value, string From, string To)>();
+        var ctrl = new VRCX.Desktop.ViewModels.HistoryTablePaginationController(
+            scope: "feed",
+            fetchDatesAsync: (scope, tz, month, ct) => client.FetchHistoryDatesAsync(cfg, scope, tz, month, ct),
+            onDateSelectionChangedAsync: (mode, val, from, to) =>
+            {
+                selectionLog.Add((mode, val, from, to));
+                return Task.CompletedTask;
+            });
+
+        var initBounds = await ctrl.EnsureInitializedAsync();
+        Assert.NotNull(initBounds);
+        Assert.True(ctrl.ShowDateNavigator);
+        Assert.Equal("day", ctrl.DateNavMode);
+        Assert.Equal("2026-11-30", ctrl.SelectedDate);
+        Assert.True(ctrl.CanGoOlder);
+        Assert.False(ctrl.CanGoNewer);
+        Assert.Equal(2, ctrl.RecordedMonths.Count);
+        Assert.Contains(ctrl.CalendarDays, c => c.DateKey == "2026-11-30" && c.IsSelected && c.IsEnabled);
+        Assert.Contains(ctrl.CalendarDays, c => c.DateKey == "2026-11-29" && !c.IsRecorded && !c.IsEnabled);
+
+        // Older within same month: 2026-11-30 -> 2026-11-28
+        await ctrl.GoOlderDateAsync();
+        Assert.Equal("2026-11-28", ctrl.SelectedDate);
+        Assert.True(ctrl.CanGoNewer);
+
+        // Older across month boundary: 2026-11-28 -> fetches month=2026-10 -> selects 2026-10-29
+        await ctrl.GoOlderDateAsync();
+        Assert.Equal("2026-10-29", ctrl.SelectedDate);
+        Assert.Equal("2026-10", ctrl.SelectedMonth);
+        Assert.Contains(requestedQueries, q => q.Contains("month=2026-10", StringComparison.Ordinal));
+
+        // Newer across month boundary: 2026-10-29 -> 2026-11-28
+        await ctrl.GoNewerDateAsync();
+        Assert.Equal("2026-11-28", ctrl.SelectedDate);
+
+        // Switch to month mode, then all mode, then jump to latest
+        await ctrl.SetDateNavModeAsync("month");
+        Assert.True(ctrl.IsMonthMode);
+        Assert.Equal("2026-11", ctrl.DisplayDateLabel);
+        Assert.Single(ctrl.YearMonthGroups);
+
+        await ctrl.SetDateNavModeAsync("all");
+        Assert.True(ctrl.IsAllMode);
+        Assert.Equal(string.Empty, ctrl.ActiveDateFromIso);
+        Assert.Equal("全部日期", ctrl.DisplayDateLabel);
+
+        await ctrl.JumpToLatestAsync();
+        Assert.True(ctrl.IsDayMode);
+        Assert.Equal("2026-11-30", ctrl.SelectedDate);
+        Assert.NotEmpty(selectionLog);
+    }
+
+    [Fact]
+    public void WebParity_GameLogSessions_Builder_AndTableDetailFormatting()
+    {
+        var locations = new List<Batch1ImageProcessor.GameLogLocationSegmentRaw>
+        {
+            new()
+            {
+                Id = 10,
+                CreatedAt = "2026-11-29T10:00:00.000Z",
+                Location = "wrld_star_rail:12345~private(usr_owner)~region(jp)",
+                WorldId = "wrld_star_rail",
+                WorldName = "崩铁小窝-愿此行，终抵群星 1.0.3-5",
+                TimeMs = 4523000 // 1h 15m 23s
+            }
+        };
+
+        var events = new List<Batch1ImageProcessor.GameLogSessionRawEvent>
+        {
+            // 6 players joining within 3 seconds at room start -> MUST aggregate into JoinGroup(6)
+            new() { Type = "OnPlayerJoined", CreatedAt = "2026-11-29T10:00:01.000Z", DisplayName = "白いバラの夜", UserId = "usr_1", Location = locations[0].Location, IsFriend = true, IsFavorite = true },
+            new() { Type = "OnPlayerJoined", CreatedAt = "2026-11-29T10:00:01.400Z", DisplayName = "露米娅 Lumia", UserId = "usr_2", Location = locations[0].Location, IsFriend = true },
+            new() { Type = "OnPlayerJoined", CreatedAt = "2026-11-29T10:00:01.800Z", DisplayName = "玩家三", UserId = "usr_3", Location = locations[0].Location },
+            new() { Type = "OnPlayerJoined", CreatedAt = "2026-11-29T10:00:02.200Z", DisplayName = "玩家四", UserId = "usr_4", Location = locations[0].Location },
+            new() { Type = "OnPlayerJoined", CreatedAt = "2026-11-29T10:00:02.600Z", DisplayName = "玩家五", UserId = "usr_5", Location = locations[0].Location },
+            new() { Type = "OnPlayerJoined", CreatedAt = "2026-11-29T10:00:03.000Z", DisplayName = "玩家六", UserId = "usr_6", Location = locations[0].Location },
+            // Stale OnPlayerLeft for usr_1 within initial 5s join burst -> MUST be deduplicated/removed
+            new() { Type = "OnPlayerLeft", CreatedAt = "2026-11-29T10:00:03.500Z", DisplayName = "白いバラの夜", UserId = "usr_1", Location = locations[0].Location },
+            // Later single join
+            new() { Type = "OnPlayerJoined", CreatedAt = "2026-11-29T10:05:00.000Z", DisplayName = "晚到好友", UserId = "usr_7", Location = locations[0].Location, IsFriend = true },
+            // 3 consecutive identical VideoPlay events -> MUST collapse to PlayCount == 3
+            new() { Type = "VideoPlay", CreatedAt = "2026-11-29T10:10:00.000Z", VideoName = "星穹铁道 OST", VideoUrl = "https://youtu.be/abc", DisplayName = "白いバラの夜", Location = locations[0].Location },
+            new() { Type = "VideoPlay", CreatedAt = "2026-11-29T10:10:05.000Z", VideoName = "星穹铁道 OST", VideoUrl = "https://youtu.be/abc", DisplayName = "白いバラの夜", Location = locations[0].Location },
+            new() { Type = "VideoPlay", CreatedAt = "2026-11-29T10:10:10.000Z", VideoName = "星穹铁道 OST", VideoUrl = "https://youtu.be/abc", DisplayName = "白いバラの夜", Location = locations[0].Location }
+        };
+
+        var segments = Batch1ImageProcessor.BuildGameLogSessions(locations, events, isGameRunning: false);
+        Assert.Single(segments);
+        GameLogSessionGroup seg = segments[0];
+        Assert.Equal("崩铁小窝-愿此行，终抵群星 1.0.3-5", seg.WorldName);
+        Assert.DoesNotContain("白いバラの夜", seg.LocationDisplayText);
+        Assert.Equal("1小时 15分钟", seg.DurationText);
+        Assert.Equal(7, seg.JoinCount);
+        Assert.Equal(0, seg.LeaveCount); // 5s duplicate leave removed
+        Assert.Equal(1, seg.VideoCount);
+
+        // Events reversed newest-first: VideoPlay(x3), OnPlayerJoined(晚到好友), JoinGroup(6)
+        Assert.Equal(3, seg.Events.Count);
+        Assert.True(seg.Events[0].IsVideoPlay);
+        Assert.Equal(3, seg.Events[0].PlayCount);
+        Assert.Equal("×3", seg.Events[0].PlayCountBadgeText);
+        Assert.True(seg.Events[1].IsSingleJoin);
+        Assert.Equal("晚到好友", seg.Events[1].DisplayName);
+        Assert.True(seg.Events[2].IsJoinGroup);
+        Assert.Equal(6, seg.Events[2].Count);
+        Assert.Equal(6, seg.Events[2].Members.Count);
+
+        // Table detail formatting parity: OnPlayerJoined / OnPlayerLeft MUST have EMPTY detail
+        var joinRow = new GameLogRowItem { Type = "OnPlayerJoined", DisplayName = "白いバラの夜", Detail = "白いバラの夜" };
+        var leftRow = new GameLogRowItem { Type = "OnPlayerLeft", DisplayName = "白いバラの夜", Detail = "白いバラの夜" };
+        var locRow = new GameLogRowItem { Type = "Location", WorldName = "崩铁小窝", Location = "wrld_star_rail:12345~region(jp)" };
+        Assert.Equal(string.Empty, joinRow.TableDetailText);
+        Assert.Equal(string.Empty, leftRow.TableDetailText);
+        Assert.Contains("崩铁小窝", locRow.TableDetailText);
+        Assert.Contains("JP", locRow.TableDetailText);
+    }
+
+    [Fact]
+    public async Task WebParity_CloudGameLogApi_SessionsEndpoints_QueryPagination_AndSixBucketSearch()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "gamelog-api"));
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.test",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            CloudAuthMode = DesktopCloudAuthModes.SyncKey
+        };
+
+        var seenRequests = new List<(string Method, string PathAndQuery, string Body)>();
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            string body = req.Content != null ? await req.Content.ReadAsStringAsync().ConfigureAwait(false) : string.Empty;
+            seenRequests.Add((req.Method.Method, req.RequestUri!.PathAndQuery, body));
+
+            if (req.RequestUri.AbsolutePath == "/api/gamelog/stats")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new[]
+                    {
+                        new { id = 500, created_at = "2026-11-30T08:00:00.000Z", location = "wrld_abc:111~region(jp)", worldId = "wrld_abc", worldName = "星海小屋", time = 3600000, groupName = "" }
+                    }
+                });
+            }
+            if (req.RequestUri.AbsolutePath == "/api/gamelog/sessions/events")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new[]
+                    {
+                        new { type = "OnPlayerJoined", created_at = "2026-11-30T08:01:00.000Z", displayName = "露米娅", userId = "usr_lumia", location = "wrld_abc:111~region(jp)" }
+                    }
+                });
+            }
+            if (req.RequestUri.AbsolutePath == "/api/gamelog/query")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new object[]
+                    {
+                        new { rowId = 1, created_at = "2026-11-30T08:05:00.000Z", type = "OnPlayerJoined", displayName = "白いバラの夜", userId = "usr_rose", location = "wrld_abc:111~region(jp)" },
+                        new { rowId = 2, created_at = "2026-11-30T08:00:00.000Z", type = "Location", worldId = "wrld_abc", worldName = "星海小屋", location = "wrld_abc:111~region(jp)", time = 1800000 }
+                    }
+                });
+            }
+            if (req.RequestUri.AbsolutePath == "/api/gamelog/search")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        locationRows = new[] { new { id = 2, created_at = "2026-11-30T08:00:00.000Z", location = "wrld_abc:111", world_id = "wrld_abc", world_name = "星海小屋", time = 1200000 } },
+                        joinLeaveRows = new[] { new { id = 3, created_at = "2026-11-30T08:02:00.000Z", type = "OnPlayerJoined", display_name = "白いバラの夜", user_id = "usr_rose", location = "wrld_abc:111" } },
+                        videoPlayRows = new[] { new { id = 4, created_at = "2026-11-30T08:03:00.000Z", video_url = "https://youtu.be/xyz", video_name = "夜曲", display_name = "白いバラの夜" } }
+                    }
+                });
+            }
+            if (req.RequestUri.AbsolutePath == "/api/gamelog/by-location")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new[]
+                    {
+                        new { rowId = 9, created_at = "2026-11-30T08:00:00.000Z", type = "Location", worldId = "wrld_abc", worldName = "星海小屋", location = "wrld_abc:111" }
+                    }
+                });
+            }
+            return JsonOk(new { ok = true, data = Array.Empty<object>() });
+        });
+
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        var segs = await client.FetchGameLogSessionsLocationsAsync(cfg, beforeId: 600, limit: 21);
+        Assert.Single(segs);
+        Assert.Equal("星海小屋", segs[0].WorldName);
+        Assert.Equal(3600000, segs[0].TimeMs);
+        Assert.Contains(seenRequests, r => r.PathAndQuery.Contains("kind=sessions_segments", StringComparison.Ordinal) && r.PathAndQuery.Contains("beforeId=600", StringComparison.Ordinal));
+
+        // Chunking guard: 80 locations must be split into 2 POST calls (75 + 5)
+        var manyLocs = Enumerable.Range(1, 80).Select(i => $"wrld_{i}:1").ToList();
+        var sessEvs = await client.FetchGameLogSessionsEventsAsync(cfg, manyLocs, "2026-11-29T00:00:00.000Z", "2026-11-30T23:59:59.000Z", "usr_me");
+        Assert.Equal(2, seenRequests.Count(r => r.PathAndQuery == "/api/gamelog/sessions/events"));
+        Assert.NotEmpty(sessEvs);
+
+        // Table query pagination via POST /api/gamelog/query
+        var tableRows = await client.FetchCloudGameLogPageAsync(cfg, new GameLogQueryRequest
+        {
+            Limit = 21,
+            DateFrom = "2026-11-30T00:00:00.000Z",
+            DateTo = "2026-11-30T23:59:59.999Z"
+        });
+        Assert.Equal(2, tableRows.Count);
+        Assert.Equal(string.Empty, tableRows[0].Detail);
+        Assert.Equal(string.Empty, tableRows[0].TableDetailText);
+        Assert.Equal("30分钟", tableRows[1].DurationText);
+
+        // 6-bucket search object parser
+        var searchRows = await client.FetchCloudGameLogPageAsync(cfg, new GameLogQueryRequest
+        {
+            Search = "星海",
+            ExcludeUserId = "usr_me",
+            Limit = 50
+        });
+        Assert.Equal(3, searchRows.Count);
+        Assert.Equal("VideoPlay", searchRows[0].Type); // newest first
+        Assert.Equal("OnPlayerJoined", searchRows[1].Type);
+        Assert.Equal(string.Empty, searchRows[1].TableDetailText);
+
+        // wrld_ prefix lookup -> /api/gamelog/by-location
+        var byLocRows = await client.FetchCloudGameLogPageAsync(cfg, new GameLogQueryRequest
+        {
+            Search = "wrld_abc",
+            ExcludeUserId = "usr_me",
+            Limit = 50
+        });
+        Assert.Single(byLocRows);
+        Assert.Contains(seenRequests, r => r.PathAndQuery.StartsWith("/api/gamelog/by-location?location=wrld_abc", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task WebParity_FriendsLocations_FourColumnGridMath_AndWorldThumbnailCache()
+    {
+        // 1. Exact 4-column responsive full-width grid math (matching Web FriendsLocations.vue)
+        var wide = Batch1ImageProcessor.ComputeFriendsLocationGridMetrics(960, cardScalePercent: 100, cardSpacingPercent: 100);
+        Assert.Equal(4, wide.Columns);
+        Assert.Equal(14, wide.Gap);
+        Assert.InRange(wide.CardWidth, 224, 236);
+        Assert.Equal(126, wide.CardMinHeight);
+        // 4 cards + 3 gaps must fill the inner viewport cleanly without wrapping to 3+1
+        Assert.True(wide.CardWidth * 4 + wide.Gap * 3 <= 960 - 2);
+
+        var medium = Batch1ImageProcessor.ComputeFriendsLocationGridMetrics(560, 100, 100);
+        Assert.Equal(3, medium.Columns);
+
+        var narrow = Batch1ImageProcessor.ComputeFriendsLocationGridMetrics(400, 100, 100);
+        Assert.Equal(2, narrow.Columns);
+
+        var tiny = Batch1ImageProcessor.ComputeFriendsLocationGridMetrics(300, 100, 100);
+        Assert.Equal(1, tiny.Columns);
+
+        var scaled = Batch1ImageProcessor.ComputeFriendsLocationGridMetrics(960, cardScalePercent: 75, cardSpacingPercent: 50);
+        Assert.Equal(4, scaled.Columns);
+        Assert.Equal(6, scaled.Gap); // clamped min 6px
+        Assert.True(scaled.CardMinHeight >= 94);
+
+        // 2. World thumbnail cache hit via FetchWorldSummaryAsync + TryGetCachedWorldThumbnailUrl
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "world-thumb"));
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.test",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            CloudAuthMode = DesktopCloudAuthModes.SyncKey,
+            LocalDirectVrcApi = false
+        };
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/vrc/execute")
+            {
+                return Task.FromResult(JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        status = 200,
+                        data = JsonConvert.SerializeObject(new
+                        {
+                            id = "wrld_test_bg",
+                            name = "星穹夜景",
+                            thumbnailImageUrl = "https://api.vrchat.cloud/api/1/file/file_world_bg/1/file"
+                        })
+                    }
+                }));
+            }
+            return Task.FromResult(JsonOk(new { ok = true, data = new { status = 200, data = "{}" } }));
+        });
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        var info = await client.FetchWorldSummaryAsync(cfg, "wrld_test_bg");
+        Assert.NotNull(info);
+        Assert.True(client.TryGetCachedWorldThumbnailUrl("wrld_test_bg", out string thumbUrl));
+        Assert.Contains("file_world_bg", thumbUrl);
+    }
+
+    [Fact]
+    public void WebParity_AutoFillTable_DefaultDensityZeroOverflow_AndSingleDigitDateBounds()
+    {
+        // Default 1380x860 Classic window (~708px table viewport) & Lookbook/Archive shell (~654px table viewport):
+        // Default "comfortable" density MUST fit all 20 rows + header + 2px outer border + 20*1px row dividers with ZERO scrollbar overflow.
+        foreach (double vp in new[] { 708.0, 654.0, 820.0, 1080.0 })
+        {
+            var m = Batch1ImageProcessor.ComputeAutoFillTableMetrics(vp, 20, "comfortable");
+            double renderedHeight = 2 + m.HeaderHeight + 20 * (m.RowHeight + 1);
+            Assert.True(renderedHeight <= vp, $"Expected 20-row comfortable table ({renderedHeight}px) <= viewport ({vp}px)");
+        }
+
+        // Density ordering matches DesktopThemeManager: compact < comfortable < standard
+        var compact = Batch1ImageProcessor.ComputeAutoFillTableMetrics(500, 20, "compact");
+        var comfortable = Batch1ImageProcessor.ComputeAutoFillTableMetrics(500, 20, "comfortable");
+        var standard = Batch1ImageProcessor.ComputeAutoFillTableMetrics(500, 20, "standard");
+        Assert.True(compact.HeaderHeight < comfortable.HeaderHeight && comfortable.HeaderHeight < standard.HeaderHeight);
+        Assert.True(compact.RowHeight < comfortable.RowHeight && comfortable.RowHeight < standard.RowHeight);
+
+        // Single-digit date & month bounds parsing
+        var (dFrom, dTo) = Batch1ImageProcessor.BuildLocalDayBoundsIso("2026-1-5");
+        Assert.EndsWith("Z", dFrom, StringComparison.Ordinal);
+        Assert.EndsWith("Z", dTo, StringComparison.Ordinal);
+        Assert.True(string.CompareOrdinal(dFrom, dTo) < 0);
+
+        var (mFrom, mTo) = Batch1ImageProcessor.BuildLocalMonthBoundsIso("2026-1");
+        Assert.EndsWith("Z", mFrom, StringComparison.Ordinal);
+        Assert.EndsWith("Z", mTo, StringComparison.Ordinal);
+        Assert.True(string.CompareOrdinal(mFrom, mTo) < 0);
+
+        // 7-day sessions date-range clamp validation
+        var tooWide = Batch1ImageProcessor.ValidateSessionsDateRange("2026-11-01", "2026-11-10");
+        Assert.False(tooWide.Ok);
+        Assert.Contains("7 天", tooWide.Error);
+
+        var validSeven = Batch1ImageProcessor.ValidateSessionsDateRange("2026-11-1", "2026-11-8");
+        Assert.True(validSeven.Ok);
+        Assert.Equal("2026-11-01", validSeven.NormalizedFrom);
+        Assert.Equal("2026-11-08", validSeven.NormalizedTo);
+    }
+
+    [Fact]
+    public async Task WebParity_HistoryDateNavigator_EpochRaceAndDaysPartialHydration()
+    {
+        // 1. 401 failure during EnsureInitializedAsync MUST NOT poison DateNavInitialized=true
+        int initCalls = 0;
+        var authCtrl = new VRCX.Desktop.ViewModels.HistoryTablePaginationController(
+            scope: "feed",
+            fetchDatesAsync: (scope, tz, month, ct) =>
+            {
+                initCalls++;
+                if (initCalls == 1)
+                {
+                    throw new CloudUnauthorizedException("401 unauthorized");
+                }
+                return Task.FromResult<HistoryDatesResponse?>(new HistoryDatesResponse
+                {
+                    Scope = scope,
+                    ActiveMonth = "2026-11",
+                    LatestDay = "2026-11-30",
+                    EarliestDay = "2026-10-05",
+                    DaysPartial = true, // simulate server budget cutoff returning empty days initially
+                    Months = new List<HistoryDateMonthItem>
+                    {
+                        new() { Month = "2026-10", ApproxRows = 50 },
+                        new() { Month = "2026-11", ApproxRows = 1200 } // deliberately unsorted input
+                    },
+                    Days = month == "2026-11"
+                        ? new List<string> { "2026-11-28", "2026-11-30" }
+                        : (month == "2026-10" ? new List<string> { "2026-10-05" } : new List<string>())
+                });
+            });
+
+        var failed = await authCtrl.EnsureInitializedAsync();
+        Assert.Null(failed);
+        Assert.False(authCtrl.DateNavInitialized);
+
+        // Subsequent login succeeds and sorts Months descending
+        var okBounds = await authCtrl.EnsureInitializedAsync();
+        Assert.NotNull(okBounds);
+        Assert.True(authCtrl.DateNavInitialized);
+        Assert.Equal("2026-11", authCtrl.RecordedMonths[0].Month);
+        Assert.Equal("2026-10", authCtrl.RecordedMonths[1].Month);
+        Assert.Equal("1.2k", authCtrl.YearMonthGroups[0].Months[0].ApproxRowsText);
+
+        // Opening popover when daysPartial=true must hydrate 2026-11 days immediately
+        await authCtrl.OnDatePopoverOpenedAsync();
+        Assert.Contains(authCtrl.CalendarDays, c => c.DateKey == "2026-11-30" && c.IsRecorded);
+        Assert.Contains("2 天有记录", authCtrl.CalendarStatusText);
+
+        // Switching to "all" mode MUST NOT close popover (user can still pick a day directly)
+        bool closedOnAll = false;
+        authCtrl.RequestCloseDatePopover += () => closedOnAll = true;
+        await authCtrl.SetDateNavModeAsync("all");
+        Assert.False(closedOnAll);
+        Assert.True(authCtrl.ShowCalendarDayGrid);
+
+        // 2. ResetDateNavigator() mid-flight during GoOlderDateAsync must drop stale result
+        var tcs = new TaskCompletionSource<HistoryDatesResponse?>();
+        int selectionCallbacks = 0;
+        var raceCtrl = new VRCX.Desktop.ViewModels.HistoryTablePaginationController(
+            scope: "gamelog",
+            fetchDatesAsync: (scope, tz, month, ct) => tcs.Task,
+            onDateSelectionChangedAsync: (_, _, _, _) => { selectionCallbacks++; return Task.CompletedTask; });
+        raceCtrl.ApplyOverviewResponse(new HistoryDatesResponse
+        {
+            Scope = "gamelog",
+            ActiveMonth = "2026-11",
+            LatestDay = "2026-11-30",
+            EarliestDay = "2026-10-15",
+            Months = new List<HistoryDateMonthItem>
+            {
+                new() { Month = "2026-11", ApproxRows = 20 },
+                new() { Month = "2026-10", ApproxRows = 10 }
+            },
+            Days = new List<string> { "2026-11-30" }
+        });
+        Task olderTask = raceCtrl.GoOlderDateAsync();
+        raceCtrl.ResetDateNavigator();
+        tcs.SetResult(new HistoryDatesResponse
+        {
+            Scope = "gamelog",
+            ActiveMonth = "2026-10",
+            Days = new List<string> { "2026-10-15" }
+        });
+        await olderTask;
+        Assert.Equal(0, selectionCallbacks);
+        Assert.Equal(string.Empty, raceCtrl.SelectedDate);
+    }
+
+    [Fact]
+    public async Task WebParity_DeleteGameLogFallback_AndLegacyQuery404Fallback()
+    {
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "gamelog-del-fallback"));
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://cloud.example.test",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            CloudAuthMode = DesktopCloudAuthModes.SyncKey
+        };
+
+        var seen = new List<(HttpMethod Method, string PathAndQuery)>();
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            seen.Add((req.Method, req.RequestUri!.PathAndQuery));
+            if (req.Method == HttpMethod.Post && req.RequestUri.AbsolutePath == "/api/gamelog/query")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)
+                {
+                    Content = new StringContent("{\"ok\":false,\"error\":\"not found\"}", Encoding.UTF8, "application/json")
+                });
+            }
+            if (req.Method == HttpMethod.Get && req.RequestUri.AbsolutePath == "/api/gamelog")
+            {
+                return Task.FromResult(JsonOk(new
+                {
+                    ok = true,
+                    data = new[]
+                    {
+                        new
+                        {
+                            id = -42,
+                            created_at = "2026-11-30T10:00:00.000Z",
+                            type = "VideoPlay",
+                            videoId = "yt_99",
+                            videoName = "Night City Radio",
+                            videoUrl = "https://youtu.be/yt_99",
+                            displayName = "DJ_Fox"
+                        }
+                    }
+                }));
+            }
+            return Task.FromResult(JsonOk(new { ok = true, data = new { deleted = 1 } }));
+        });
+        using var direct = new LocalVrcDirectClient(store);
+        using var client = new CloudWorkerClient(store, direct, new HttpClient(handler));
+
+        // 1. POST /api/gamelog/query 404 with filters & cursor must fall back to GET /api/gamelog with full query params
+        var rows = await client.FetchCloudGameLogPageAsync(cfg, new GameLogQueryRequest
+        {
+            Types = new[] { "VideoPlay" },
+            DateFrom = "2026-11-30T00:00:00.000Z",
+            DateTo = "2026-11-30T23:59:59.999Z",
+            BeforeCreatedAt = "2026-11-30T12:00:00.000Z",
+            BeforeInclusive = true,
+            Limit = 21
+        });
+        Assert.Single(rows);
+        Assert.Equal("yt_99: Night City Radio", rows[0].TableDetailText);
+        Assert.Contains(seen, s => s.Method == HttpMethod.Get &&
+                                   s.PathAndQuery.Contains("types=VideoPlay", StringComparison.Ordinal) &&
+                                   s.PathAndQuery.Contains("beforeCreatedAt=", StringComparison.Ordinal) &&
+                                   s.PathAndQuery.Contains("beforeInclusive=1", StringComparison.Ordinal));
+
+        // 2. Negative virtual rowId deletion fallback MUST carry videoUrl / data / message (zero silent fake delete)
+        var (okVideo, _) = await client.DeleteCloudGameLogRowAsync(cfg, rows[0]);
+        Assert.True(okVideo);
+        Assert.Contains(seen, s => s.Method == HttpMethod.Delete && s.PathAndQuery.Contains("videoUrl=https%3A%2F%2Fyoutu.be%2Fyt_99", StringComparison.Ordinal));
+
+        var (okEvent, _) = await client.DeleteCloudGameLogRowAsync(cfg, new GameLogRowItem
+        {
+            Id = -10,
+            Type = "Event",
+            CreatedAt = "2026-11-30T10:01:00.000Z",
+            Detail = "Shader loaded"
+        });
+        Assert.True(okEvent);
+        Assert.Contains(seen, s => s.Method == HttpMethod.Delete && s.PathAndQuery.Contains("data=Shader%20loaded", StringComparison.Ordinal));
+
+        var (okExt, _) = await client.DeleteCloudGameLogRowAsync(cfg, new GameLogRowItem
+        {
+            Id = 0,
+            Type = "External",
+            CreatedAt = "2026-11-30T10:02:00.000Z",
+            Detail = "OSC ping"
+        });
+        Assert.True(okExt);
+        Assert.Contains(seen, s => s.Method == HttpMethod.Delete && s.PathAndQuery.Contains("message=OSC%20ping", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void WebParity_FriendsLocations_ScaleNoClip_ConfigPersistence_AndTravelingBg()
+    {
+        // 1. Mathematical no-clip verification across 60%..100% scale for both online (with location) and active/offline cards
+        foreach (double scale in new[] { 60.0, 65.0, 75.0, 85.0, 100.0 })
+        {
+            foreach (bool showLoc in new[] { true, false })
+            {
+                var m = Batch1ImageProcessor.ComputeFriendsLocationCardLayoutMetrics(scale, showLoc);
+                double locEst = showLoc ? Math.Ceiling(m.MetaFontSize * 1.45 * 2.0) : 0;
+                double minRequired = 2 + (m.PaddingV * 2) + m.AvatarSize + m.HeaderBottomGap + m.RowMinHeight + (showLoc ? (m.BodySpacing + locEst) : 0);
+                Assert.True(m.CardMinHeight >= minRequired,
+                    $"Scale {scale}% showLoc={showLoc}: CardMinHeight {m.CardMinHeight} < required {minRequired}");
+            }
+        }
+
+        // 2. DesktopConfig persistence roundtrip for GameLogTablePageSize + 4 FriendsLocations gear preferences
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "fl-gear-persist"));
+        var cfg = new DesktopConfig
+        {
+            GameLogTablePageSize = 50,
+            FriendsLocationShowSameInstance = true,
+            FriendsLocationShowCosmetics = false,
+            FriendsLocationCardScale = 75,
+            FriendsLocationCardSpacing = 60
+        };
+        store.SaveConfig(cfg);
+        var loaded = store.LoadConfig();
+        Assert.Equal(50, loaded.GameLogTablePageSize);
+        Assert.True(loaded.FriendsLocationShowSameInstance);
+        Assert.False(loaded.FriendsLocationShowCosmetics);
+        Assert.Equal(75, loaded.FriendsLocationCardScale);
+        Assert.Equal(60, loaded.FriendsLocationCardSpacing);
+
+        // 3. ParseFriendObject parses travelingToLocation and guards ShowWorldBackgroundOnFriendCard
+        var travelingFriend = CloudWorkerClient.ParseFriendObject(JObject.Parse(@"{
+            ""id"": ""usr_travel"",
+            ""displayName"": ""Traveler"",
+            ""state"": ""online"",
+            ""status"": ""active"",
+            ""location"": ""traveling"",
+            ""travelingToLocation"": ""wrld_dest_777:12345~region(jp)""
+        }"));
+        Assert.Equal("wrld_dest_777", travelingFriend.EffectiveBackgroundWorldId);
+        Assert.False(travelingFriend.ShowWorldBackgroundOnFriendCard); // bitmap not yet loaded
+        travelingFriend.State = "offline";
+        travelingFriend.Location = "offline";
+        Assert.False(travelingFriend.ShowWorldBackgroundOnFriendCard);
+    }
+
     private static HttpResponseMessage JsonOk(object obj) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(JsonConvert.SerializeObject(obj), Encoding.UTF8, "application/json")

@@ -18,6 +18,7 @@ namespace VRCX.Desktop.ViewModels;
 public sealed partial class MainViewModel
 {
     private readonly ConcurrentDictionary<string, string> _friendFavoriteIds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string> _friendFavoriteGroups = new(StringComparer.OrdinalIgnoreCase);
     private volatile bool _hasLoadedRemoteFavorites;
     private int _worldEnrichInFlight;
     private int _durationTickCounter;
@@ -175,9 +176,14 @@ public sealed partial class MainViewModel
             await Task.WhenAll(onlineTask, offlineTask, favTask).ConfigureAwait(false);
 
             _friendFavoriteIds.Clear();
+            _friendFavoriteGroups.Clear();
             foreach (var kv in favTask.Result)
             {
                 _friendFavoriteIds[kv.Key] = kv.Value.FavoriteId;
+                if (!string.IsNullOrWhiteSpace(kv.Value.GroupTag))
+                {
+                    _friendFavoriteGroups[kv.Key] = kv.Value.GroupTag.Trim();
+                }
             }
             _hasLoadedRemoteFavorites = true;
 
@@ -239,10 +245,19 @@ public sealed partial class MainViewModel
         foreach (FriendItem f in friends)
         {
             if (string.IsNullOrWhiteSpace(f.UserId)) continue;
-            bool inFav = _friendFavoriteIds.ContainsKey(f.UserId) || localFavIds.Contains(f.UserId);
+            bool hasRemoteFav = _friendFavoriteIds.ContainsKey(f.UserId);
+            bool inFav = hasRemoteFav || localFavIds.Contains(f.UserId);
             if (_hasLoadedRemoteFavorites || inFav)
             {
                 f.IsFavorite = inFav;
+            }
+            if (_friendFavoriteGroups.TryGetValue(f.UserId, out string? groupTag) && !string.IsNullOrWhiteSpace(groupTag))
+            {
+                f.FavoriteGroup = groupTag;
+            }
+            else if (_hasLoadedRemoteFavorites && !hasRemoteFav)
+            {
+                f.FavoriteGroup = string.Empty;
             }
         }
     }
@@ -278,16 +293,20 @@ public sealed partial class MainViewModel
             foreach (FriendItem f in friendsSnapshot)
             {
                 ParsedLocationInfo parsed = VrchatLocationParser.ParseLocation(f.Location);
-                if (parsed.IsRealInstance && !string.IsNullOrWhiteSpace(parsed.WorldId))
+                string bgWorldId = f.EffectiveBackgroundWorldId;
+                if (!string.IsNullOrWhiteSpace(bgWorldId))
                 {
-                    if (_cloud.TryGetCachedWorldName(parsed.WorldId, out string cachedName))
+                    if (_cloud.TryGetCachedWorldName(bgWorldId, out string cachedName))
                     {
-                        cachedWorldNames[parsed.WorldId] = cachedName;
+                        cachedWorldNames[bgWorldId] = cachedName;
+                        if (!_cloud.TryGetCachedWorldThumbnailUrl(bgWorldId, out _))
+                        {
+                            worldIds.Add(bgWorldId);
+                        }
                     }
-                    else if (string.IsNullOrWhiteSpace(f.WorldName) ||
-                             string.Equals(f.WorldName, parsed.WorldId, StringComparison.OrdinalIgnoreCase))
+                    else
                     {
-                        worldIds.Add(parsed.WorldId);
+                        worldIds.Add(bgWorldId);
                     }
                 }
                 if (!string.IsNullOrWhiteSpace(parsed.GroupId))
@@ -354,22 +373,38 @@ public sealed partial class MainViewModel
                 foreach (FriendItem f in AllFriends)
                 {
                     ParsedLocationInfo p = VrchatLocationParser.ParseLocation(f.Location);
-                    if (!string.IsNullOrWhiteSpace(p.WorldId))
+                    string targetWorldId = !string.IsNullOrWhiteSpace(p.WorldId) ? p.WorldId : f.EffectiveBackgroundWorldId;
+                    if (!string.IsNullOrWhiteSpace(targetWorldId))
                     {
-                        if (resolvedWorlds.TryGetValue(p.WorldId, out WorldSummaryInfo? wi))
+                        if (resolvedWorlds.TryGetValue(targetWorldId, out WorldSummaryInfo? wi))
                         {
-                            f.WorldId = p.WorldId;
-                            f.WorldName = wi.Name;
+                            f.WorldId = targetWorldId;
+                            if (!string.IsNullOrWhiteSpace(p.WorldId))
+                            {
+                                f.WorldName = wi.Name;
+                            }
+                            string rawThumb = !string.IsNullOrWhiteSpace(wi.ThumbnailImageUrl) ? wi.ThumbnailImageUrl : wi.ImageUrl;
+                            string normThumb = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(rawThumb, 512);
+                            if (!string.IsNullOrWhiteSpace(normThumb) && !string.Equals(f.WorldThumbnailUrl, normThumb, StringComparison.Ordinal))
+                            {
+                                f.WorldThumbnailUrl = normThumb;
+                                f.WorldBackgroundBitmap = null;
+                            }
                         }
-                        else if (cachedWorldNames.TryGetValue(p.WorldId, out string? preCached) && !string.IsNullOrWhiteSpace(preCached))
+                        else if (!string.IsNullOrWhiteSpace(p.WorldId) && cachedWorldNames.TryGetValue(targetWorldId, out string? preCached) && !string.IsNullOrWhiteSpace(preCached))
                         {
-                            f.WorldId = p.WorldId;
+                            f.WorldId = targetWorldId;
                             f.WorldName = preCached;
                         }
-                        else if (_cloud.TryGetCachedWorldName(p.WorldId, out string cached))
+                        else if (!string.IsNullOrWhiteSpace(p.WorldId) && _cloud.TryGetCachedWorldName(targetWorldId, out string cached))
                         {
-                            f.WorldId = p.WorldId;
+                            f.WorldId = targetWorldId;
                             f.WorldName = cached;
+                        }
+                        if (string.IsNullOrWhiteSpace(f.WorldThumbnailUrl) &&
+                            _cloud.TryGetCachedWorldThumbnailUrl(targetWorldId, out string cachedThumb))
+                        {
+                            f.WorldThumbnailUrl = cachedThumb;
                         }
                     }
                     if (!string.IsNullOrWhiteSpace(p.GroupId) &&
@@ -379,6 +414,7 @@ public sealed partial class MainViewModel
                     }
                 }
                 RebuildFriendSidebarGroups();
+                RebuildLocationFriends();
                 foreach (ActiveGroupInstanceItem ag in ActiveGroupInstances)
                 {
                     if (resolvedGroups.TryGetValue(ag.GroupId, out GroupSummaryInfo? gi))
@@ -555,9 +591,12 @@ public sealed partial class MainViewModel
             if (ok || (hadLocalOnly && !_friendFavoriteIds.ContainsKey(friend.UserId)))
             {
                 _friendFavoriteIds.TryRemove(friend.UserId, out _);
+                _friendFavoriteGroups.TryRemove(friend.UserId, out _);
                 RemoveFriendFromLocalFavoriteBuckets(friend.UserId);
                 friend.IsFavorite = false;
+                friend.FavoriteGroup = string.Empty;
                 RebuildFriendSidebarGroups();
+                RebuildLocationFriends();
                 GlobalStatusMessage = $"已取消收藏：{friend.DisplayName}";
             }
             else
@@ -578,8 +617,11 @@ public sealed partial class MainViewModel
                 {
                     _friendFavoriteIds.TryAdd(friend.UserId, friend.UserId);
                 }
+                _friendFavoriteGroups[friend.UserId] = "group_0";
                 friend.IsFavorite = true;
+                friend.FavoriteGroup = "group_0";
                 RebuildFriendSidebarGroups();
+                RebuildLocationFriends();
                 GlobalStatusMessage = $"{msg}：{friend.DisplayName}";
                 _ = LoadDirectVrchatFriendsWithParityAsync();
             }

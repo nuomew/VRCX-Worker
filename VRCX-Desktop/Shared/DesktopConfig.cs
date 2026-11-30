@@ -115,6 +115,11 @@ public sealed class DesktopConfig
     public bool DiscordHidePrivateWorld { get; set; }
     public string TableDensity { get; set; } = "comfortable"; // standard (舒适) | comfortable (标准) | compact (紧凑)
     public int FeedTablePageSize { get; set; } = 20;
+    public int GameLogTablePageSize { get; set; } = 20;
+    public bool FriendsLocationShowSameInstance { get; set; }
+    public bool FriendsLocationShowCosmetics { get; set; } = true;
+    public double FriendsLocationCardScale { get; set; } = 100;
+    public double FriendsLocationCardSpacing { get; set; } = 100;
     public string HiddenNavKeysJson { get; set; } = string.Empty;
     public string SavedVrchatCredentialsJson { get; set; } = string.Empty;
     public string LocalFavoriteGroupsJson { get; set; } = string.Empty;
@@ -247,6 +252,11 @@ public sealed class DesktopConfig
         DiscordHidePrivateWorld = DiscordHidePrivateWorld,
         TableDensity = TableDensity,
         FeedTablePageSize = FeedTablePageSize is 10 or 15 or 20 or 25 or 50 or 100 ? FeedTablePageSize : 20,
+        GameLogTablePageSize = GameLogTablePageSize is 10 or 15 or 20 or 25 or 50 or 100 ? GameLogTablePageSize : 20,
+        FriendsLocationShowSameInstance = FriendsLocationShowSameInstance,
+        FriendsLocationShowCosmetics = FriendsLocationShowCosmetics,
+        FriendsLocationCardScale = Math.Clamp(FriendsLocationCardScale <= 0 ? 100 : FriendsLocationCardScale, 60, 100),
+        FriendsLocationCardSpacing = Math.Clamp(FriendsLocationCardSpacing <= 0 ? 100 : FriendsLocationCardSpacing, 25, 100),
         HiddenNavKeysJson = HiddenNavKeysJson,
         SavedVrchatCredentialsJson = SavedVrchatCredentialsJson,
         LocalFavoriteGroupsJson = LocalFavoriteGroupsJson,

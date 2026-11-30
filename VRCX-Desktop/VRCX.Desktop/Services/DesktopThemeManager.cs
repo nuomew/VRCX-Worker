@@ -187,6 +187,22 @@ public static class DesktopThemeManager
         SetOrUpdateBrush(res, "BadgePlatformIosBrush", p.IsDark ? "#F472B6" : "#BE185D");
         SetOrUpdateBrush(res, "BadgePlatformWebBrush", p.IsDark ? "#C084FC" : "#7E22CE");
 
+        // Adaptive world-thumbnail scrim for FriendsLocationsCard (keeps text >= 4.5:1 across dark AND light/lookbook/archive)
+        string scrimTopHex = p.IsDark ? "#38000000" : "#74FFFFFF";
+        string scrimBotHex = p.IsDark ? "#68000000" : "#C4FFFFFF";
+        SetOrUpdateBrush(res, "FriendCardBgScrimTopBrush", scrimTopHex);
+        SetOrUpdateBrush(res, "FriendCardBgScrimBottomBrush", scrimBotHex);
+        res["FriendCardBgScrimBrush"] = new LinearGradientBrush
+        {
+            StartPoint = new Avalonia.RelativePoint(0, 0, Avalonia.RelativeUnit.Relative),
+            EndPoint = new Avalonia.RelativePoint(0, 1, Avalonia.RelativeUnit.Relative),
+            GradientStops = new GradientStops
+            {
+                new GradientStop(Color.Parse(scrimTopHex), 0),
+                new GradientStop(Color.Parse(scrimBotHex), 1)
+            }
+        };
+
         // Align Fluent CheckBox / RadioButton / Slider / FlyoutPresenter resources across all 6 themes & brightness levels
         SetOrUpdateBrush(res, "FlyoutPresenterBackground", p.CardBg);
         SetOrUpdateBrush(res, "FlyoutBorderThemeBrush", p.Border);

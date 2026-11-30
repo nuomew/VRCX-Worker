@@ -1,0 +1,240 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="VRCX.Desktop.Views.Controls.TablePaginationBar">
+  <!-- 1:1 Web DataTableLayout.vue (L278-348) + HistoryDateNavigator.vue:
+       3-Zone Symmetric Footer: [Left: 每页显示行数 Select] | [Center: < 上一页  1 2 3 … N  下一页 >] | [Right: < [日期/按月/全部] >] -->
+  <Grid ColumnDefinitions="*,Auto,*" Margin="0,10,0,0" MinHeight="34">
+    <!-- Zone 1 (Left, right-aligned next to center pager) -->
+    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8"
+                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0">
+      <TextBlock Text="每页显示行数" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+      <ComboBox Width="70" Height="30" MinHeight="30" Padding="8,2" FontSize="12"
+                VerticalContentAlignment="Center"
+                ItemsSource="{Binding PageSizeOptions}"
+                SelectedItem="{Binding PageSize}" />
+    </StackPanel>
+
+    <!-- Zone 2 (Center: Numeric Page Pills + Prev / Next) -->
+    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3"
+                HorizontalAlignment="Center" VerticalAlignment="Center">
+      <Button Classes="page-nav-btn"
+              IsEnabled="{Binding CanGoPrevPage}"
+              Command="{Binding GoPrevPageCommand}">
+        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <PathIcon Width="11" Height="11" Data="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
+          <TextBlock Text="上一页" FontSize="12" VerticalAlignment="Center" />
+        </StackPanel>
+      </Button>
+
+      <ItemsControl ItemsSource="{Binding PageButtons}" VerticalAlignment="Center">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Orientation="Horizontal" Spacing="2" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Grid>
+              <Button IsVisible="{Binding IsPageButton}"
+                      Classes="page-num-btn"
+                      Classes.current="{Binding IsCurrent}"
+                      Content="{Binding Label}"
+                      Click="OnPageNumberClick"
+                      Tag="{Binding PageNumber}" />
+              <!-- 1:1 Web PaginationEllipsis MoreHorizontal centered icon -->
+              <Border IsVisible="{Binding IsEllipsis}" Width="28" Height="30"
+                      Background="Transparent" IsHitTestVisible="False">
+                <PathIcon Width="13" Height="13" Foreground="{DynamicResource TextMutedBrush}"
+                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                          Data="M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" />
+              </Border>
+            </Grid>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+
+      <Button Classes="page-nav-btn"
+              IsEnabled="{Binding CanGoNextPage}"
+              Command="{Binding GoNextPageCommand}">
+        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <TextBlock Text="下一页" FontSize="12" VerticalAlignment="Center" />
+          <PathIcon Width="11" Height="11" Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+        </StackPanel>
+      </Button>
+    </StackPanel>
+
+    <!-- Zone 3 (Right, left-aligned next to center pager): 1:1 HistoryDateNavigator or Fallback LoadMore -->
+    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4"
+                HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14,0,0,0">
+      <!-- 1:1 Web HistoryDateNavigator -->
+      <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"
+                  IsVisible="{Binding ShowDateNavigator}">
+        <Button Classes="pill-btn" Width="30" Height="30" MinHeight="30" Padding="0"
+                IsEnabled="{Binding CanGoOlder}"
+                Command="{Binding GoOlderDateCommand}"
+                ToolTip.Tip="上一个有记录的日期 / 月份">
+          <PathIcon Width="12" Height="12" Data="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
+        </Button>
+
+        <Button x:Name="DateNavTriggerBtn" Classes="pill-btn" Height="30" MinHeight="30" Padding="9,0"
+                IsEnabled="{Binding !IsDateNavBusy}" ToolTip.Tip="选择有记录的日期或月份">
+          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <PathIcon Width="13" Height="13" Foreground="{DynamicResource TextMutedBrush}"
+                      Data="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14v11z" />
+            <TextBlock Text="{Binding DisplayDateLabel}" FontSize="12"
+                       FontFamily="{StaticResource AppMonoFontFamily}" VerticalAlignment="Center" />
+          </StackPanel>
+          <Button.Flyout>
+            <Flyout Placement="TopEdgeAlignedRight" Opening="OnDateNavFlyoutOpening">
+              <StackPanel Width="298" Spacing="10" Margin="4">
+                <!-- Popover Header: Mode Switch + Jump Latest -->
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                  <Border CornerRadius="6" Padding="2" Background="{DynamicResource ControlBgBrush}"
+                          BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                      <Button Classes="seg-btn" MinHeight="24" Padding="8,2" FontSize="11.5" Content="按天"
+                              Classes.active="{Binding IsDayMode}"
+                              Command="{Binding SetDateNavModeCommand}" CommandParameter="day" />
+                      <Button Classes="seg-btn" MinHeight="24" Padding="8,2" FontSize="11.5" Content="按月"
+                              Classes.active="{Binding IsMonthMode}"
+                              Command="{Binding SetDateNavModeCommand}" CommandParameter="month" />
+                      <Button Classes="seg-btn" MinHeight="24" Padding="8,2" FontSize="11.5" Content="全部日期"
+                              IsVisible="{Binding AllowAllMode}"
+                              Classes.active="{Binding IsAllMode}"
+                              Command="{Binding SetDateNavModeCommand}" CommandParameter="all" />
+                    </StackPanel>
+                  </Border>
+
+                  <Button Grid.Column="2" Classes="ghost-btn" MinHeight="26" Padding="8,2" FontSize="11.5"
+                          Content="最新" IsEnabled="{Binding CanJumpToLatest}"
+                          Command="{Binding JumpToLatestCommand}" />
+                </Grid>
+
+                <!-- Day / All Mode: Month Dropdown + Prev/Next Month + 7-Column Recorded-Day Calendar + Footer Status -->
+                <StackPanel Spacing="8" IsVisible="{Binding ShowCalendarDayGrid}">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Button Classes="ghost-btn" Width="28" Height="28" MinHeight="28" Padding="0"
+                            IsEnabled="{Binding CanCalendarPrevMonth}"
+                            Command="{Binding CalendarPrevMonthCommand}" ToolTip.Tip="上个月">
+                      <PathIcon Width="11" Height="11" Data="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
+                    </Button>
+                    <ComboBox Grid.Column="1" Height="28" MinHeight="28" Margin="4,0" FontSize="11.5"
+                              HorizontalAlignment="Stretch"
+                              ItemsSource="{Binding RecordedMonths}"
+                              SelectedItem="{Binding SelectedMonthComboItem}">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate>
+                          <TextBlock Text="{Binding DisplayLabel}" FontSize="11.5" />
+                        </DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Button Grid.Column="2" Classes="ghost-btn" Width="28" Height="28" MinHeight="28" Padding="0"
+                            IsEnabled="{Binding CanCalendarNextMonth}"
+                            Command="{Binding CalendarNextMonthCommand}" ToolTip.Tip="下个月">
+                      <PathIcon Width="11" Height="11" Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+                    </Button>
+                  </Grid>
+
+                  <!-- Weekday Header -->
+                  <UniformGrid Columns="7">
+                    <TextBlock Text="一" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="二" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="三" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="四" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="五" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="六" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="日" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                  </UniformGrid>
+
+                  <!-- Calendar Day Cells -->
+                  <ItemsControl ItemsSource="{Binding CalendarDays}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <UniformGrid Columns="7" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Grid Height="30" Margin="1">
+                          <Button IsVisible="{Binding !IsPlaceholder}"
+                                  Classes="cal-day-btn"
+                                  Classes.selected="{Binding IsSelected}"
+                                  IsEnabled="{Binding IsEnabled}"
+                                  Content="{Binding DayText}"
+                                  Click="OnCalendarDayClick"
+                                  Tag="{Binding DateKey}" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+
+                  <!-- 1:1 Web HistoryDateNavigator Day-View Status Footer -->
+                  <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Padding="2,8,2,0">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Text="{Binding CalendarStatusText}" FontSize="11.5"
+                                 Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="1" IsVisible="{Binding IsAllMode}" Text="点击日期可快速跳转"
+                                 FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                    </Grid>
+                  </Border>
+                </StackPanel>
+
+                <!-- Month Mode: 1:1 Web Year-Grouped 3-Column Recorded Month Grid with Compact Row Counts -->
+                <ScrollViewer MaxHeight="256" VerticalScrollBarVisibility="Auto" IsVisible="{Binding IsMonthMode}">
+                  <ItemsControl ItemsSource="{Binding YearMonthGroups}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <StackPanel Spacing="5" Margin="0,0,0,10">
+                          <TextBlock Text="{Binding Year}" FontSize="11.5" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource TextMutedBrush}" Margin="2,0" />
+                          <ItemsControl ItemsSource="{Binding Months}">
+                            <ItemsControl.ItemsPanel>
+                              <ItemsPanelTemplate>
+                                <UniformGrid Columns="3" />
+                              </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate>
+                                <Button Classes="cal-month-btn"
+                                        Classes.selected="{Binding IsSelected}"
+                                        IsEnabled="{Binding IsRecorded}"
+                                        Margin="3"
+                                        Click="OnCalendarMonthClick"
+                                        Tag="{Binding MonthKey}">
+                                  <StackPanel Spacing="1" HorizontalAlignment="Center">
+                                    <TextBlock Text="{Binding Label}" FontSize="12" HorizontalAlignment="Center" />
+                                    <TextBlock IsVisible="{Binding HasApproxRows}" Text="{Binding ApproxRowsText}"
+                                               FontSize="10" Opacity="0.72" HorizontalAlignment="Center"
+                                               FontFamily="{StaticResource AppMonoFontFamily}" />
+                                  </StackPanel>
+                                </Button>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+
+        <Button Classes="pill-btn" Width="30" Height="30" MinHeight="30" Padding="0"
+                IsEnabled="{Binding CanGoNewer}"
+                Command="{Binding GoNewerDateCommand}"
+                ToolTip.Tip="下一个有记录的日期 / 月份">
+          <PathIcon Width="12" Height="12" Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+        </Button>
+      </StackPanel>
+
+      <!-- Fallback Load More Button (ONLY when Date Navigator is disabled/unavailable) -->
+      <Button Classes="pill-btn" Height="30" MinHeight="30" Padding="10,0" FontSize="12"
+              IsVisible="{Binding ShowFallbackLoadMore}"
+              IsEnabled="{Binding !IsLoadingMore}"
+              Content="{Binding LoadMoreText}"
+              Command="{Binding LoadMoreFallbackCommand}" />
+    </StackPanel>
+  </Grid>
+</UserControl>

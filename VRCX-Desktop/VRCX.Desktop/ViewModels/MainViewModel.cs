@@ -310,6 +310,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Notifications.CollectionChanged += _notificationsChangedHandler;
 
         HydrateFromConfig(_config);
+        InitializePaginationControllers();
         BuildNavItems();
 
         _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -781,6 +782,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Use24HourClock = cfg.Use24HourClock;
             DiscordHidePrivateWorld = cfg.DiscordHidePrivateWorld;
             FeedPageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(cfg.FeedTablePageSize);
+            GameLogPageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(cfg.GameLogTablePageSize);
+            FriendsLocationShowSameInstance = cfg.FriendsLocationShowSameInstance;
+            FriendsLocationShowCosmetics = cfg.FriendsLocationShowCosmetics;
+            FriendsLocationCardScale = Math.Clamp(cfg.FriendsLocationCardScale <= 0 ? 100 : cfg.FriendsLocationCardScale, 60, 100);
+            FriendsLocationCardSpacing = Math.Clamp(cfg.FriendsLocationCardSpacing <= 0 ? 100 : cfg.FriendsLocationCardSpacing, 25, 100);
             HydrateLocalFavoritesFromConfig(cfg);
             HydrateToolsConfig(cfg);
             HydrateGateAndMenuState(cfg);
@@ -967,6 +973,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 cfg.DiscordHidePrivateWorld = DiscordHidePrivateWorld;
                 cfg.TableDensity = TableDensity;
                 cfg.FeedTablePageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(FeedPageSize);
+                cfg.GameLogTablePageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(GameLogPageSize);
+                cfg.FriendsLocationShowSameInstance = FriendsLocationShowSameInstance;
+                cfg.FriendsLocationShowCosmetics = FriendsLocationShowCosmetics;
+                cfg.FriendsLocationCardScale = Math.Clamp(FriendsLocationCardScale, 60, 100);
+                cfg.FriendsLocationCardSpacing = Math.Clamp(FriendsLocationCardSpacing, 25, 100);
                 cfg.HiddenNavKeysJson = _hiddenNavKeys.Count == 0
                     ? string.Empty
                     : JsonConvert.SerializeObject(_hiddenNavKeys.OrderBy(x => x, StringComparer.Ordinal).ToList());
@@ -1301,6 +1312,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 {
                     item.GroupName = existing.GroupName;
                 }
+                if (string.IsNullOrWhiteSpace(item.WorldThumbnailUrl) &&
+                    !string.IsNullOrWhiteSpace(existing.WorldThumbnailUrl) &&
+                    string.Equals(existing.EffectiveBackgroundWorldId, item.EffectiveBackgroundWorldId, StringComparison.OrdinalIgnoreCase))
+                {
+                    item.WorldThumbnailUrl = existing.WorldThumbnailUrl;
+                    item.WorldBackgroundBitmap = existing.WorldBackgroundBitmap;
+                }
+                if (string.IsNullOrWhiteSpace(item.FavoriteGroup) && !string.IsNullOrWhiteSpace(existing.FavoriteGroup))
+                {
+                    item.FavoriteGroup = existing.FavoriteGroup;
+                }
                 if (item.OnlineForMs <= 0 && existing.OnlineForMs > 0) item.OnlineForMs = existing.OnlineForMs;
                 if (item.LocationAtMs <= 0 && existing.LocationAtMs > 0 &&
                     string.Equals(existing.Location, item.Location, StringComparison.OrdinalIgnoreCase))
@@ -1313,6 +1335,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 _cloud.TryGetCachedWorldName(item.WorldId, out string cachedWorldName))
             {
                 item.WorldName = cachedWorldName;
+            }
+            string bgWid = !string.IsNullOrWhiteSpace(item.EffectiveBackgroundWorldId) ? item.EffectiveBackgroundWorldId : item.WorldId;
+            if (string.IsNullOrWhiteSpace(item.WorldThumbnailUrl) &&
+                !string.IsNullOrWhiteSpace(bgWid) &&
+                _cloud.TryGetCachedWorldThumbnailUrl(bgWid, out string cachedWorldThumb))
+            {
+                item.WorldThumbnailUrl = cachedWorldThumb;
             }
             map[item.UserId] = item;
         }
@@ -1327,10 +1356,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         // Anti-flicker digest check: skip clearing/rebuilding visual collections when nothing actually changed.
         string digest = string.Join('|', ordered.Select(x =>
-            $"{x.UserId}:{x.DisplayName}:{x.State}:{x.Status}:{x.StatusDescription}:{x.Location}:{x.WorldName}:{x.GroupName}:{x.AvatarThumbnailUrl}:{x.IsFavorite}:{x.Memo}"));
+            $"{x.UserId}:{x.DisplayName}:{x.State}:{x.Status}:{x.StatusDescription}:{x.Location}:{x.TravelingToLocation}:{x.WorldName}:{x.GroupName}:{x.WorldThumbnailUrl}:{x.AvatarThumbnailUrl}:{x.IsFavorite}:{x.FavoriteGroup}:{x.Memo}"));
         if (string.Equals(digest, _lastFriendsDigest, StringComparison.Ordinal) && AllFriends.Count == ordered.Count)
         {
             EnsureMissingFriendAvatarsLoaded();
+            EnsureLocationCardWorldBackgroundsLoaded(AllFriends);
             return;
         }
         _lastFriendsDigest = digest;
@@ -1641,20 +1671,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public Task LoadFeedAsync() => LookupFeedTableAsync();
 
     [RelayCommand]
-    public async Task LoadGameLogAsync()
-    {
-        IsLoading = true;
-        try
-        {
-            var rows = await _cloud.FetchCloudGameLogAsync(_config, GameLogSearchQuery, GameLogTypeFilter, GameLogLimit, _lifeCts.Token);
-            GameLogEntries.Clear();
-            foreach (var r in rows) GameLogEntries.Add(r);
-            RebuildFilteredGameLog();
-        }
-        catch (OperationCanceledException) { /* ignore */ }
-        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
-        finally { IsLoading = false; }
-    }
+    public Task LoadGameLogAsync() =>
+        IsGameLogSessionsMode ? LoadGameLogSessionsAsync() : LookupGameLogTableAsync();
 
     [RelayCommand]
     public async Task LoadPlayerListAsync()
@@ -1873,6 +1891,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
                 FavoriteItems.Clear();
                 _friendFavoriteIds.Clear();
+                _friendFavoriteGroups.Clear();
                 foreach (FavoriteCardItem item in online.Items)
                 {
                     EnrichCard(item);
@@ -1880,9 +1899,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     if (item.IsFriend && !string.IsNullOrWhiteSpace(item.TargetId))
                     {
                         _friendFavoriteIds[item.TargetId] = item.Id;
+                        if (!string.IsNullOrWhiteSpace(item.GroupName))
+                        {
+                            _friendFavoriteGroups[item.TargetId] = item.GroupName.Trim();
+                        }
                     }
                 }
                 _hasLoadedRemoteFavorites = true;
+                ApplyLocalAndRemoteFavoriteFlags(AllFriends);
+                RebuildLocationFriends();
             }
             else if (!string.IsNullOrWhiteSpace(online.ErrorMessage))
             {
@@ -2004,6 +2029,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (cat == "friend")
             {
                 _friendFavoriteIds[cleanTarget] = string.IsNullOrWhiteSpace(favoriteRecordId) ? cleanTarget : favoriteRecordId.Trim();
+                if (!string.IsNullOrWhiteSpace(cleanGroup))
+                {
+                    _friendFavoriteGroups[cleanTarget] = cleanGroup;
+                }
             }
         }
         else
@@ -2019,11 +2048,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (cat == "friend" && !FavoriteItems.Any(x => !x.IsLocal && x.IsFriend && string.Equals(x.TargetId, cleanTarget, StringComparison.OrdinalIgnoreCase)))
             {
                 _friendFavoriteIds.TryRemove(cleanTarget, out _);
+                _friendFavoriteGroups.TryRemove(cleanTarget, out _);
             }
         }
 
         ApplyLocalAndRemoteFavoriteFlags(AllFriends);
         RebuildFriendSidebarGroups();
+        RebuildLocationFriends();
         RebuildFavoritesSplitView();
     }
 
@@ -3234,6 +3265,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             try { pendingFeedSearch.Cancel(); } catch { /* ignore */ }
             try { pendingFeedSearch.Dispose(); } catch { /* ignore */ }
+        }
+        CancellationTokenSource? pendingGlSearch = Interlocked.Exchange(ref _gameLogSearchDebounceCts, null);
+        if (pendingGlSearch != null)
+        {
+            try { pendingGlSearch.Cancel(); } catch { /* ignore */ }
+            try { pendingGlSearch.Dispose(); } catch { /* ignore */ }
         }
         try { _lifeCts.Cancel(); } catch { /* ignore */ }
         try { _lifeCts.Dispose(); } catch { /* ignore */ }

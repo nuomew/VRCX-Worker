@@ -1238,8 +1238,9 @@ public sealed partial class CloudWorkerClient : IDisposable
         }
         if (!res.IsSuccessStatusCode || root?["ok"]?.Value<bool>() == false)
         {
-            string? code = root?["error"]?["code"]?.Value<string>();
-            string? rawErr = root?["error"]?["message"]?.Value<string>();
+            JToken? errTok = root?["error"];
+            string? code = errTok is JObject errObj ? errObj["code"]?.Value<string>() : null;
+            string? rawErr = errTok is JObject errObj2 ? errObj2["message"]?.Value<string>() : errTok?.Value<string>();
             string msg = LocalizeAuthApiError(code, rawErr, res.StatusCode, isStaticGate: false);
             throw new CloudApiException(res.StatusCode, code, msg);
         }
@@ -2242,9 +2243,42 @@ public sealed partial class CloudWorkerClient : IDisposable
     {
         if (row == null || !cfg.IsConfigured) return (false, "云端未配置或记录无效");
         string kind = string.IsNullOrWhiteSpace(row.Type) ? "Event" : row.Type.Trim();
-        string path = row.Id > 0
-            ? $"/api/gamelog?kind={Uri.EscapeDataString(kind)}&rowId={row.Id}"
-            : $"/api/gamelog?kind={Uri.EscapeDataString(kind)}&createdAt={Uri.EscapeDataString(row.CreatedAt ?? string.Empty)}&location={Uri.EscapeDataString(row.Location ?? string.Empty)}&userId={Uri.EscapeDataString(row.UserId ?? string.Empty)}&displayName={Uri.EscapeDataString(row.DisplayName ?? string.Empty)}";
+        string path;
+        if (row.Id > 0)
+        {
+            path = $"/api/gamelog?kind={Uri.EscapeDataString(kind)}&rowId={row.Id}";
+        }
+        else
+        {
+            // 1:1 Web `src/services/database/cloud/index.js:2376-2380` & Worker `eventsData.ts:1968-1989`:
+            // legacy_gamelog_chunks uses negative virtual rowId (row.Id <= 0), which MUST include videoUrl / data / message
+            // for VideoPlay / Event / External or the Worker silently skips deletion while returning HTTP 200.
+            var qs = new List<string>
+            {
+                $"kind={Uri.EscapeDataString(kind)}",
+                $"createdAt={Uri.EscapeDataString(row.CreatedAt ?? string.Empty)}",
+                $"location={Uri.EscapeDataString(row.Location ?? string.Empty)}",
+                $"userId={Uri.EscapeDataString(row.UserId ?? string.Empty)}",
+                $"displayName={Uri.EscapeDataString(row.DisplayName ?? string.Empty)}"
+            };
+            if (!string.IsNullOrWhiteSpace(row.VideoUrl))
+            {
+                qs.Add($"videoUrl={Uri.EscapeDataString(row.VideoUrl)}");
+            }
+            if (string.Equals(kind, "Event", StringComparison.OrdinalIgnoreCase))
+            {
+                qs.Add($"data={Uri.EscapeDataString(row.Detail ?? string.Empty)}");
+            }
+            else if (string.Equals(kind, "External", StringComparison.OrdinalIgnoreCase))
+            {
+                qs.Add($"message={Uri.EscapeDataString(row.Detail ?? string.Empty)}");
+            }
+            else if (!string.IsNullOrWhiteSpace(row.Detail))
+            {
+                qs.Add($"data={Uri.EscapeDataString(row.Detail)}");
+            }
+            path = "/api/gamelog?" + string.Join("&", qs);
+        }
         try
         {
             await CloudRequestAsync(cfg, HttpMethod.Delete, path, ct: ct).ConfigureAwait(false);
@@ -2505,50 +2539,399 @@ public sealed partial class CloudWorkerClient : IDisposable
         }, ct);
     }
 
-    public async Task<List<GameLogRowItem>> FetchCloudGameLogAsync(DesktopConfig cfg, string? search = null, string? typeFilter = null, int limit = 60, CancellationToken ct = default)
+    /// <summary>
+    /// 1:1 Web `GET /api/history/dates?scope=...&amp;tzOffsetMinutes=...[&amp;month=YYYY-MM]` for recorded dates discovery.
+    /// </summary>
+    public async Task<HistoryDatesResponse?> FetchHistoryDatesAsync(
+        DesktopConfig cfg,
+        string scope,
+        int tzOffsetMinutes,
+        string? month = null,
+        CancellationToken ct = default)
     {
-        JToken? data;
-        if (!string.IsNullOrWhiteSpace(search))
+        string cleanScope = (scope ?? string.Empty).Trim().ToLowerInvariant();
+        if (cleanScope is not ("feed" or "gamelog" or "friendlog" or "notifications"))
         {
-            data = await CloudRequestAsync(cfg, HttpMethod.Get, $"/api/gamelog/search?q={Uri.EscapeDataString(search.Trim())}&limit={limit}", ct: ct).ConfigureAwait(false);
+            return null;
         }
-        else if (!string.IsNullOrWhiteSpace(typeFilter) && typeFilter != "All")
+        int clampedTz = Math.Clamp(tzOffsetMinutes, -840, 840);
+        var qs = new List<string>
         {
-            data = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/gamelog/query", new { types = new[] { typeFilter }, limit }, ct: ct).ConfigureAwait(false);
-        }
-        else
+            $"scope={Uri.EscapeDataString(cleanScope)}",
+            $"tzOffsetMinutes={clampedTz}"
+        };
+        if (!string.IsNullOrWhiteSpace(month))
         {
-            data = await CloudRequestAsync(cfg, HttpMethod.Get, $"/api/gamelog?limit={limit}", ct: ct).ConfigureAwait(false);
+            qs.Add($"month={Uri.EscapeDataString(month.Trim())}");
         }
 
-        var list = new List<GameLogRowItem>();
-        JArray? rows = data is JArray a ? a : data?["entries"] as JArray ?? data?["items"] as JArray;
-        if (rows == null) return list;
-        foreach (JToken t in rows)
+        JToken? data;
+        try
+        {
+            data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/history/dates?" + string.Join("&", qs), ct: ct).ConfigureAwait(false);
+        }
+        catch (CloudApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        if (data is not JObject obj) return null;
+
+        var res = new HistoryDatesResponse
+        {
+            Scope = obj.Value<string>("scope") ?? cleanScope,
+            MinMonth = obj.Value<string>("minMonth") ?? string.Empty,
+            MaxMonth = obj.Value<string>("maxMonth") ?? string.Empty,
+            ActiveMonth = obj.Value<string>("activeMonth") ?? string.Empty,
+            DaysPartial = obj.Value<bool?>("daysPartial") ?? false,
+            LatestDay = obj.Value<string>("latestDay") ?? string.Empty,
+            EarliestDay = obj.Value<string>("earliestDay") ?? string.Empty
+        };
+
+        if (obj["months"] is JArray monthsArr)
+        {
+            foreach (JToken t in monthsArr)
+            {
+                if (t is not JObject mo) continue;
+                string ym = (mo.Value<string>("month") ?? string.Empty).Trim();
+                if (ym.Length == 7)
+                {
+                    res.Months.Add(new HistoryDateMonthItem
+                    {
+                        Month = ym,
+                        ApproxRows = Math.Max(0, mo.Value<int?>("approxRows") ?? 0)
+                    });
+                }
+            }
+        }
+        if (obj["days"] is JArray daysArr)
+        {
+            foreach (JToken t in daysArr)
+            {
+                string d = (t?.Value<string>() ?? string.Empty).Trim();
+                if (d.Length == 10) res.Days.Add(d);
+            }
+        }
+        return res;
+    }
+
+    /// <summary>
+    /// 1:1 Web `lookupGameLogDatabase` / `searchGameLogDatabase` / `getGameLogByLocation`:
+    /// supports cursor pagination (`POST /api/gamelog/query`), 6-bucket search (`GET /api/gamelog/search`),
+    /// and world/group prefix lookup (`GET /api/gamelog/by-location`).
+    /// </summary>
+    public async Task<List<GameLogRowItem>> FetchCloudGameLogPageAsync(
+        DesktopConfig cfg,
+        GameLogQueryRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        int clampedLimit = Math.Clamp(request.Limit <= 0 ? 21 : request.Limit, 1, 200);
+        string search = (request.Search ?? string.Empty).Trim();
+        string excludeUserId = (request.ExcludeUserId ?? string.Empty).Trim();
+        var cleanTypes = (request.Types ?? Array.Empty<string>())
+            .Where(t => !string.IsNullOrWhiteSpace(t) && !string.Equals(t.Trim(), "All", StringComparison.OrdinalIgnoreCase))
+            .Select(t => t.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var cleanVips = (request.VipList ?? Array.Empty<string>())
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .Select(v => v.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(80)
+            .ToArray();
+        string dateFrom = (request.DateFrom ?? string.Empty).Trim();
+        string dateTo = (request.DateTo ?? string.Empty).Trim();
+        string beforeCreatedAt = (request.BeforeCreatedAt ?? string.Empty).Trim();
+
+        if (!string.IsNullOrEmpty(search))
+        {
+            if (search.StartsWith("wrld_", StringComparison.OrdinalIgnoreCase) ||
+                search.StartsWith("grp_", StringComparison.OrdinalIgnoreCase))
+            {
+                var locQs = new List<string>
+                {
+                    $"location={Uri.EscapeDataString(search)}",
+                    $"limit={Math.Min(clampedLimit, 100)}"
+                };
+                if (!string.IsNullOrEmpty(excludeUserId))
+                {
+                    locQs.Add($"excludeUserId={Uri.EscapeDataString(excludeUserId)}");
+                }
+                JToken? locData = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/gamelog/by-location?" + string.Join("&", locQs), ct: ct).ConfigureAwait(false);
+                var locRows = ParseGameLogRowsFromArray(locData);
+                return FilterGameLogSearchResultRows(locRows, cleanTypes, cleanVips);
+            }
+
+            var qs = new List<string>
+            {
+                $"q={Uri.EscapeDataString(search)}",
+                $"limit={Math.Min(clampedLimit, 100)}"
+            };
+            if (!string.IsNullOrEmpty(excludeUserId))
+            {
+                qs.Add($"excludeUserId={Uri.EscapeDataString(excludeUserId)}");
+            }
+            JToken? searchData = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/gamelog/search?" + string.Join("&", qs), ct: ct).ConfigureAwait(false);
+            var merged = ParseGameLogSearchObject(searchData);
+            return FilterGameLogSearchResultRows(merged, cleanTypes, cleanVips);
+        }
+
+        var body = new Dictionary<string, object>
+        {
+            ["types"] = cleanTypes,
+            ["vipList"] = cleanVips,
+            ["limit"] = clampedLimit
+        };
+        if (!string.IsNullOrEmpty(dateFrom)) body["dateFrom"] = dateFrom;
+        if (!string.IsNullOrEmpty(dateTo)) body["dateTo"] = dateTo;
+        if (!string.IsNullOrEmpty(beforeCreatedAt))
+        {
+            body["beforeCreatedAt"] = beforeCreatedAt;
+            body["beforeInclusive"] = request.BeforeInclusive;
+        }
+
+        JToken? data;
+        try
+        {
+            data = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/gamelog/query", body, ct: ct).ConfigureAwait(false);
+        }
+        catch (CloudApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound && cleanVips.Length == 0)
+        {
+            // Legacy Worker fallback (`GET /api/gamelog` supports limit, types, dateFrom, dateTo, beforeCreatedAt, beforeInclusive).
+            var legacyQs = new List<string> { $"limit={clampedLimit}" };
+            if (cleanTypes.Length > 0)
+            {
+                legacyQs.Add($"types={Uri.EscapeDataString(string.Join(",", cleanTypes))}");
+            }
+            if (!string.IsNullOrEmpty(dateFrom))
+            {
+                legacyQs.Add($"dateFrom={Uri.EscapeDataString(dateFrom)}");
+            }
+            if (!string.IsNullOrEmpty(dateTo))
+            {
+                legacyQs.Add($"dateTo={Uri.EscapeDataString(dateTo)}");
+            }
+            if (!string.IsNullOrEmpty(beforeCreatedAt))
+            {
+                legacyQs.Add($"beforeCreatedAt={Uri.EscapeDataString(beforeCreatedAt)}");
+                if (request.BeforeInclusive) legacyQs.Add("beforeInclusive=1");
+            }
+            data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/gamelog?" + string.Join("&", legacyQs), ct: ct).ConfigureAwait(false);
+        }
+
+        return ParseGameLogRowsFromArray(data);
+    }
+
+    public Task<List<GameLogRowItem>> FetchCloudGameLogAsync(DesktopConfig cfg, string? search = null, string? typeFilter = null, int limit = 60, CancellationToken ct = default)
+    {
+        var types = !string.IsNullOrWhiteSpace(typeFilter) && !string.Equals(typeFilter, "All", StringComparison.OrdinalIgnoreCase)
+            ? new[] { typeFilter.Trim() }
+            : Array.Empty<string>();
+        return FetchCloudGameLogPageAsync(cfg, new GameLogQueryRequest
+        {
+            Search = search ?? string.Empty,
+            Types = types,
+            Limit = limit
+        }, ct);
+    }
+
+    /// <summary>
+    /// 1:1 Web `getSessionsLocationSegments` / `getSessionsLocationSegmentsByAnchor`
+    /// (`GET /api/gamelog/stats?kind=sessions_segments&amp;beforeId=...&amp;limit=...[&amp;sinceDate=...]`).
+    /// </summary>
+    public async Task<List<Batch1ImageProcessor.GameLogLocationSegmentRaw>> FetchGameLogSessionsLocationsAsync(
+        DesktopConfig cfg,
+        long beforeId = 0,
+        int limit = 25,
+        string? sinceDate = null,
+        CancellationToken ct = default)
+    {
+        int clamped = Math.Clamp(limit <= 0 ? 25 : limit, 1, 200);
+        var qs = new List<string>
+        {
+            "kind=sessions_segments",
+            $"limit={clamped}"
+        };
+        if (beforeId > 0) qs.Add($"beforeId={beforeId}");
+        if (!string.IsNullOrWhiteSpace(sinceDate)) qs.Add($"sinceDate={Uri.EscapeDataString(sinceDate.Trim())}");
+
+        JToken? data = await CloudRequestAsync(cfg, HttpMethod.Get, "/api/gamelog/stats?" + string.Join("&", qs), ct: ct).ConfigureAwait(false);
+        var list = new List<Batch1ImageProcessor.GameLogLocationSegmentRaw>();
+        if (data is not JArray arr) return list;
+        foreach (JToken t in arr)
         {
             if (t is not JObject o) continue;
-            string type = o.Value<string>("type") ?? string.Empty;
-            string detail = type switch
+            list.Add(new Batch1ImageProcessor.GameLogLocationSegmentRaw
             {
-                "Location" => o.Value<string>("worldName") ?? o.Value<string>("world_name") ?? o.Value<string>("location") ?? string.Empty,
-                "VideoPlay" => o.Value<string>("videoName") ?? o.Value<string>("video_url") ?? o.Value<string>("videoUrl") ?? string.Empty,
-                "Event" => o.Value<string>("data") ?? string.Empty,
-                _ => o.Value<string>("displayName") ?? o.Value<string>("display_name") ?? o.Value<string>("data") ?? string.Empty
-            };
-            list.Add(new GameLogRowItem
-            {
-                Id = o.Value<long?>("id") ?? 0,
+                Id = o.Value<long?>("id") ?? o.Value<long?>("rowId") ?? 0,
                 CreatedAt = o.Value<string>("created_at") ?? o.Value<string>("createdAt") ?? string.Empty,
-                Type = type,
-                DisplayName = o.Value<string>("displayName") ?? o.Value<string>("display_name") ?? string.Empty,
-                UserId = o.Value<string>("userId") ?? o.Value<string>("user_id") ?? string.Empty,
-                WorldName = o.Value<string>("worldName") ?? o.Value<string>("world_name") ?? string.Empty,
                 Location = o.Value<string>("location") ?? string.Empty,
-                Detail = detail,
-                DurationSeconds = o.Value<int?>("time") ?? 0
+                WorldId = o.Value<string>("worldId") ?? o.Value<string>("world_id") ?? string.Empty,
+                WorldName = o.Value<string>("worldName") ?? o.Value<string>("world_name") ?? string.Empty,
+                GroupName = o.Value<string>("groupName") ?? o.Value<string>("group_name") ?? string.Empty,
+                TimeMs = Math.Max(0, o.Value<long?>("time") ?? 0)
             });
         }
         return list;
+    }
+
+    /// <summary>
+    /// 1:1 Web `getSessionsEventsForSegments` (`POST /api/gamelog/sessions/events`, chunked &lt;= 75 locations per call).
+    /// </summary>
+    public async Task<List<Batch1ImageProcessor.GameLogSessionRawEvent>> FetchGameLogSessionsEventsAsync(
+        DesktopConfig cfg,
+        IReadOnlyList<string> locationTags,
+        string afterDate,
+        string beforeDate,
+        string selfUserId = "",
+        CancellationToken ct = default)
+    {
+        var list = new List<Batch1ImageProcessor.GameLogSessionRawEvent>();
+        if (locationTags == null || locationTags.Count == 0) return list;
+        var unique = locationTags
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (unique.Count == 0) return list;
+
+        const int ChunkSize = 75;
+        for (int i = 0; i < unique.Count; i += ChunkSize)
+        {
+            var chunk = unique.Skip(i).Take(ChunkSize).ToArray();
+            var body = new Dictionary<string, object>
+            {
+                ["locations"] = chunk,
+                ["afterDate"] = afterDate ?? string.Empty,
+                ["beforeDate"] = beforeDate ?? string.Empty,
+                ["selfUserId"] = selfUserId ?? string.Empty
+            };
+            JToken? data = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/gamelog/sessions/events", body, ct: ct).ConfigureAwait(false);
+            if (data is not JArray arr) continue;
+            foreach (JToken t in arr)
+            {
+                if (t is not JObject o) continue;
+                list.Add(new Batch1ImageProcessor.GameLogSessionRawEvent
+                {
+                    Type = o.Value<string>("type") ?? string.Empty,
+                    CreatedAt = o.Value<string>("created_at") ?? o.Value<string>("createdAt") ?? string.Empty,
+                    DisplayName = o.Value<string>("displayName") ?? o.Value<string>("display_name") ?? string.Empty,
+                    UserId = o.Value<string>("userId") ?? o.Value<string>("user_id") ?? string.Empty,
+                    Location = o.Value<string>("location") ?? string.Empty,
+                    VideoUrl = o.Value<string>("videoUrl") ?? o.Value<string>("video_url") ?? string.Empty,
+                    VideoName = o.Value<string>("videoName") ?? o.Value<string>("video_name") ?? string.Empty,
+                    VideoId = o.Value<string>("videoId") ?? o.Value<string>("video_id") ?? string.Empty
+                });
+            }
+        }
+        return list;
+    }
+
+    private static List<GameLogRowItem> ParseGameLogRowsFromArray(JToken? data)
+    {
+        var list = new List<GameLogRowItem>();
+        JArray? rows = data as JArray ?? data?["entries"] as JArray ?? data?["items"] as JArray;
+        if (rows == null) return list;
+        foreach (JToken t in rows)
+        {
+            if (t is JObject o) list.Add(ParseGameLogRow(o));
+        }
+        return list;
+    }
+
+    private static List<GameLogRowItem> ParseGameLogSearchObject(JToken? data)
+    {
+        if (data is JArray) return ParseGameLogRowsFromArray(data);
+        if (data is not JObject obj) return new List<GameLogRowItem>();
+
+        var merged = new List<GameLogRowItem>();
+        static void AppendBucket(JToken? tok, string? forcedType, List<GameLogRowItem> dst)
+        {
+            if (tok is not JArray arr) return;
+            foreach (JToken t in arr)
+            {
+                if (t is JObject o) dst.Add(ParseGameLogRow(o, forcedType));
+            }
+        }
+
+        AppendBucket(obj["locationRows"], "Location", merged);
+        AppendBucket(obj["joinLeaveRows"], null, merged);
+        AppendBucket(obj["videoPlayRows"], "VideoPlay", merged);
+        AppendBucket(obj["eventRows"], "Event", merged);
+        AppendBucket(obj["portalSpawnRows"], "PortalSpawn", merged);
+        AppendBucket(obj["externalRows"], "External", merged);
+
+        merged.Sort((a, b) => string.CompareOrdinal(b.CreatedAt ?? string.Empty, a.CreatedAt ?? string.Empty));
+        return merged;
+    }
+
+    private static List<GameLogRowItem> FilterGameLogSearchResultRows(
+        List<GameLogRowItem> rows,
+        string[] cleanTypes,
+        string[] cleanVips)
+    {
+        if (cleanTypes.Length == 0 && cleanVips.Length == 0) return rows;
+        var typeSet = cleanTypes.Length > 0 ? new HashSet<string>(cleanTypes, StringComparer.OrdinalIgnoreCase) : null;
+        var vipSet = cleanVips.Length > 0 ? new HashSet<string>(cleanVips, StringComparer.OrdinalIgnoreCase) : null;
+        return rows.Where(r =>
+        {
+            if (typeSet != null && !typeSet.Contains(r.Type)) return false;
+            if (vipSet != null && !string.Equals(r.Type, "Location", StringComparison.OrdinalIgnoreCase) &&
+                !vipSet.Contains(r.UserId))
+            {
+                return false;
+            }
+            return true;
+        }).ToList();
+    }
+
+    private static GameLogRowItem ParseGameLogRow(JObject o, string? forcedType = null)
+    {
+        string type = !string.IsNullOrWhiteSpace(forcedType)
+            ? forcedType!
+            : (o.Value<string>("type") ?? string.Empty);
+        string worldName = o.Value<string>("worldName") ?? o.Value<string>("world_name") ?? string.Empty;
+        string worldId = o.Value<string>("worldId") ?? o.Value<string>("world_id") ?? string.Empty;
+        string groupName = o.Value<string>("groupName") ?? o.Value<string>("group_name") ?? string.Empty;
+        string location = o.Value<string>("location") ?? string.Empty;
+        string instanceId = o.Value<string>("instanceId") ?? o.Value<string>("instance_id") ?? string.Empty;
+        string videoUrl = o.Value<string>("videoUrl") ?? o.Value<string>("video_url") ?? string.Empty;
+        string videoName = o.Value<string>("videoName") ?? o.Value<string>("video_name") ?? string.Empty;
+        string videoId = o.Value<string>("videoId") ?? o.Value<string>("video_id") ?? string.Empty;
+        string resourceUrl = o.Value<string>("resourceUrl") ?? o.Value<string>("resource_url") ?? string.Empty;
+        string rawData = o.Value<string>("data") ?? o.Value<string>("message") ?? string.Empty;
+
+        // 1:1 Web GameLog/columns.jsx: NEVER populate Detail with displayName for OnPlayerJoined/OnPlayerLeft
+        string detail = type switch
+        {
+            "Location" => GameLogRowItem.FormatLocationDisplay(location, worldName, groupName),
+            "OnPlayerJoined" or "OnPlayerLeft" => string.Empty,
+            "VideoPlay" => !string.IsNullOrWhiteSpace(videoName) ? videoName : videoUrl,
+            "StringLoad" or "ImageLoad" => !string.IsNullOrWhiteSpace(resourceUrl) ? resourceUrl : rawData,
+            "Event" or "External" => rawData,
+            "PortalSpawn" => !string.IsNullOrWhiteSpace(worldName) ? worldName : GameLogRowItem.FormatLocationDisplay(location, worldName, groupName),
+            _ => rawData
+        };
+
+        return new GameLogRowItem
+        {
+            Id = o.Value<long?>("rowId") ?? o.Value<long?>("id") ?? 0,
+            CreatedAt = o.Value<string>("created_at") ?? o.Value<string>("createdAt") ?? string.Empty,
+            Type = type,
+            DisplayName = o.Value<string>("displayName") ?? o.Value<string>("display_name") ?? string.Empty,
+            UserId = o.Value<string>("userId") ?? o.Value<string>("user_id") ?? string.Empty,
+            WorldId = worldId,
+            WorldName = worldName,
+            GroupName = groupName,
+            Location = location,
+            InstanceId = instanceId,
+            VideoUrl = videoUrl,
+            VideoName = videoName,
+            VideoId = videoId,
+            ResourceUrl = resourceUrl,
+            Detail = detail,
+            DurationMs = Math.Max(0, o.Value<long?>("time") ?? 0)
+        };
     }
 
     public async Task<(string WorldName, string Location, List<InstancePlayerItem> Players)> FetchCurrentInstancePlayersAsync(DesktopConfig cfg, CancellationToken ct = default)
@@ -3538,7 +3921,12 @@ public sealed partial class CloudWorkerClient : IDisposable
             .Select(t => t["language_".Length..].ToUpperInvariant())
             .Take(3));
         string loc = o.Value<string>("location") ?? "offline";
-        string worldId = loc.StartsWith("wrld_", StringComparison.Ordinal) ? loc.Split(':')[0] : string.Empty;
+        string travelingTo = o.Value<string>("travelingToLocation") ?? o.Value<string>("traveling_to_location") ?? string.Empty;
+        string worldId = loc.StartsWith("wrld_", StringComparison.Ordinal)
+            ? loc.Split(':')[0]
+            : (string.Equals(loc, "traveling", StringComparison.OrdinalIgnoreCase) && travelingTo.StartsWith("wrld_", StringComparison.Ordinal)
+                ? travelingTo.Split(':')[0]
+                : string.Empty);
 
         string iconUrl = o.Value<string>("iconUrl") ?? string.Empty;
         string userIcon = o.Value<string>("userIcon") ?? string.Empty;
@@ -3561,6 +3949,7 @@ public sealed partial class CloudWorkerClient : IDisposable
             Status = o.Value<string>("status") ?? "offline",
             StatusDescription = o.Value<string>("statusDescription") ?? string.Empty,
             Location = loc,
+            TravelingToLocation = travelingTo,
             WorldId = worldId,
             WorldName = o.Value<string>("worldName") ?? string.Empty,
             Platform = o.Value<string>("platform") ?? string.Empty,

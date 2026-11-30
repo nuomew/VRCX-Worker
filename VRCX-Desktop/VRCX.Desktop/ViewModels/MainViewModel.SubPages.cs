@@ -53,77 +53,575 @@ public sealed partial class MainViewModel
         _pendingConfirmCallback = null;
     }
 
-    // --- 1. Friends Locations (1:1 Web FriendsLocations.vue Single-Friend 4-Col Grid + Same-Instance Grouping) ---
+    // --- 1. Friends Locations (1:1 Web FriendsLocations.vue + FriendsLocationsCard.vue: 4-Col Full-Width Grid + World BG + Grouping) ---
     public ObservableCollection<FriendItem> FilteredLocationFriends { get; } = new();
     public ObservableCollection<WorldLocationGroup> SameInstanceWorldGroups { get; } = new();
+    public ObservableCollection<FriendsLocationFavoriteGroup> FavoriteLocationGroups { get; } = new();
+    private readonly HashSet<string> _collapsedFavLocationGroups = new(StringComparer.OrdinalIgnoreCase);
+    private bool _hasMeasuredFriendsLocationViewport;
+    private int _favoriteGroupCatalogFetchInFlight;
+
     [ObservableProperty] private string _friendsLocationSegment = "online"; // online | favorite | same-instance | active | offline
     [ObservableProperty] private string _friendsLocationSearch = string.Empty;
     [ObservableProperty] private bool _friendsLocationShowSameInstance;
-    [ObservableProperty] private bool _friendsLocationShowStatusDesc = true;
-    [ObservableProperty] private double _friendsLocationCardScale = 100;
-    [ObservableProperty] private double _friendsLocationCardSpacing = 10;
-    public double FriendsLocationCardWidth => Math.Round(198.0 * Math.Clamp(FriendsLocationCardScale / 100.0, 0.65, 1.2));
-    public Thickness FriendsLocationCardMargin => new(0, 0, Math.Clamp(FriendsLocationCardSpacing, 4, 24), Math.Clamp(FriendsLocationCardSpacing, 4, 24));
-    public bool IsFriendsLocationSameInstanceSegment => string.Equals(FriendsLocationSegment, "same-instance", StringComparison.OrdinalIgnoreCase);
+    [ObservableProperty] private bool _friendsLocationShowCosmetics = true;
+    [ObservableProperty] private double _friendsLocationCardScale = 100;   // 60..100 (%)
+    [ObservableProperty] private double _friendsLocationCardSpacing = 100; // 25..100 (%)
+    [ObservableProperty] private double _friendsLocationViewportWidth = 920;
+
+    private Services.Batch1ImageProcessor.FriendsLocationCardLayoutMetrics CurrentFriendCardLayout =>
+        Services.Batch1ImageProcessor.ComputeFriendsLocationCardLayoutMetrics(FriendsLocationCardScale, ShowLocationRowOnFriendCard);
+
+    public int FriendsLocationColumns => Services.Batch1ImageProcessor.ComputeFriendsLocationGridMetrics(
+        FriendsLocationViewportWidth, FriendsLocationCardScale, FriendsLocationCardSpacing).Columns;
+    public double FriendsLocationCardGap => Services.Batch1ImageProcessor.ComputeFriendsLocationGridMetrics(
+        FriendsLocationViewportWidth, FriendsLocationCardScale, FriendsLocationCardSpacing).Gap;
+    public double FriendsLocationCardWidth => Services.Batch1ImageProcessor.ComputeFriendsLocationGridMetrics(
+        FriendsLocationViewportWidth, FriendsLocationCardScale, FriendsLocationCardSpacing).CardWidth;
+    public double FriendsLocationCardMinHeight => CurrentFriendCardLayout.CardMinHeight;
+    public Thickness FriendsLocationCardContentMargin
+    {
+        get
+        {
+            var m = CurrentFriendCardLayout;
+            return new Thickness(m.PaddingH, m.PaddingV, m.PaddingH, m.PaddingV);
+        }
+    }
+    public Thickness FriendsLocationHeaderMargin
+    {
+        get
+        {
+            var m = CurrentFriendCardLayout;
+            return new Thickness(0, 0, m.HeaderRightClearance, m.HeaderBottomGap);
+        }
+    }
+    public Thickness FriendsLocationDotMargin
+    {
+        get
+        {
+            double d = CurrentFriendCardLayout.DotMargin;
+            return new Thickness(0, d, d, 0);
+        }
+    }
+    public double FriendsLocationBodySpacing => CurrentFriendCardLayout.BodySpacing;
+    public double FriendsLocationRowMinHeight => CurrentFriendCardLayout.RowMinHeight;
+    public Thickness FriendsLocationCardMargin
+    {
+        get
+        {
+            double g = FriendsLocationCardGap;
+            return new Thickness(0, 0, g, g);
+        }
+    }
+    public Thickness FriendsLocationGridNegativeMargin
+    {
+        get
+        {
+            double g = FriendsLocationCardGap;
+            return new Thickness(0, 0, -g, 0);
+        }
+    }
+    public double FriendsLocationScaleRatio => CurrentFriendCardLayout.ScaleRatio;
+    public double FriendsLocationAvatarSize => CurrentFriendCardLayout.AvatarSize;
+    public CornerRadius FriendsLocationAvatarRadius => new(FriendsLocationAvatarSize / 2.0);
+    public double FriendsLocationDotSize => CurrentFriendCardLayout.DotSize;
+    public double FriendsLocationNameFontSize => CurrentFriendCardLayout.NameFontSize;
+    public double FriendsLocationMetaFontSize => CurrentFriendCardLayout.MetaFontSize;
+
+    public bool IsFriendsLocationSameInstanceSegment =>
+        string.IsNullOrWhiteSpace(FriendsLocationSearch) &&
+        string.Equals(FriendsLocationSegment, "same-instance", StringComparison.OrdinalIgnoreCase);
+    public bool IsFriendsLocationFavoriteGroupedView =>
+        string.IsNullOrWhiteSpace(FriendsLocationSearch) &&
+        string.Equals(FriendsLocationSegment, "favorite", StringComparison.OrdinalIgnoreCase) &&
+        FavoriteLocationGroups.Count > 0;
+    public bool IsFriendsLocationFlatGridView =>
+        !IsFriendsLocationSameInstanceSegment && !IsFriendsLocationFavoriteGroupedView;
+    public bool ShowLocationRowOnFriendCard =>
+        !string.Equals(FriendsLocationSegment, "active", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(FriendsLocationSegment, "offline", StringComparison.OrdinalIgnoreCase);
+    public bool HasAnyLocationFriendsResult =>
+        IsFriendsLocationSameInstanceSegment
+            ? SameInstanceWorldGroups.Count > 0
+            : (IsFriendsLocationFavoriteGroupedView ? FavoriteLocationGroups.Count > 0 : FilteredLocationFriends.Count > 0);
+
+    public void UpdateFriendsLocationViewportWidth(double width)
+    {
+        if (width < 120) return;
+        if (_hasMeasuredFriendsLocationViewport && Math.Abs(width - FriendsLocationViewportWidth) < 0.5) return;
+        _hasMeasuredFriendsLocationViewport = true;
+        FriendsLocationViewportWidth = width;
+    }
+
+    private void NotifyFriendsLocationGridMetrics()
+    {
+        OnPropertyChanged(nameof(FriendsLocationColumns));
+        OnPropertyChanged(nameof(FriendsLocationCardGap));
+        OnPropertyChanged(nameof(FriendsLocationCardWidth));
+        OnPropertyChanged(nameof(FriendsLocationCardMinHeight));
+        OnPropertyChanged(nameof(FriendsLocationCardContentMargin));
+        OnPropertyChanged(nameof(FriendsLocationHeaderMargin));
+        OnPropertyChanged(nameof(FriendsLocationDotMargin));
+        OnPropertyChanged(nameof(FriendsLocationBodySpacing));
+        OnPropertyChanged(nameof(FriendsLocationRowMinHeight));
+        OnPropertyChanged(nameof(FriendsLocationCardMargin));
+        OnPropertyChanged(nameof(FriendsLocationGridNegativeMargin));
+        OnPropertyChanged(nameof(FriendsLocationScaleRatio));
+        OnPropertyChanged(nameof(FriendsLocationAvatarSize));
+        OnPropertyChanged(nameof(FriendsLocationAvatarRadius));
+        OnPropertyChanged(nameof(FriendsLocationDotSize));
+        OnPropertyChanged(nameof(FriendsLocationNameFontSize));
+        OnPropertyChanged(nameof(FriendsLocationMetaFontSize));
+    }
+
+    private void NotifyFriendsLocationViewModes()
+    {
+        OnPropertyChanged(nameof(IsFriendsLocationSameInstanceSegment));
+        OnPropertyChanged(nameof(IsFriendsLocationFavoriteGroupedView));
+        OnPropertyChanged(nameof(IsFriendsLocationFlatGridView));
+        OnPropertyChanged(nameof(ShowLocationRowOnFriendCard));
+        OnPropertyChanged(nameof(FriendsLocationCardMinHeight));
+        OnPropertyChanged(nameof(HasAnyLocationFriendsResult));
+    }
 
     partial void OnFriendsLocationSegmentChanged(string value)
     {
-        OnPropertyChanged(nameof(IsFriendsLocationSameInstanceSegment));
         RebuildLocationFriends();
+        if (string.Equals(value, "favorite", StringComparison.OrdinalIgnoreCase) &&
+            _onlineFavoriteGroupsCatalog.Count == 0 &&
+            _config.IsConfigured &&
+            IsMainWorkspaceReady)
+        {
+            _ = EnsureFavoriteGroupCatalogHydratedAsync();
+        }
     }
     partial void OnFriendsLocationSearchChanged(string value) => RebuildLocationFriends();
     partial void OnFriendsLocationShowSameInstanceChanged(bool value)
     {
-        if (!value && FriendsLocationSegment == "same-instance") FriendsLocationSegment = "online";
+        if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+        if (!value && string.Equals(FriendsLocationSegment, "same-instance", StringComparison.OrdinalIgnoreCase))
+        {
+            FriendsLocationSegment = "online";
+            return;
+        }
         RebuildLocationFriends();
     }
-    partial void OnFriendsLocationCardScaleChanged(double value) => OnPropertyChanged(nameof(FriendsLocationCardWidth));
-    partial void OnFriendsLocationCardSpacingChanged(double value) => OnPropertyChanged(nameof(FriendsLocationCardMargin));
+    partial void OnFriendsLocationShowCosmeticsChanged(bool value)
+    {
+        if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+    }
+    partial void OnFriendsLocationCardScaleChanged(double value)
+    {
+        NotifyFriendsLocationGridMetrics();
+        if (!_isHydratingConfig) ScheduleDebouncedUiSave();
+    }
+    partial void OnFriendsLocationCardSpacingChanged(double value)
+    {
+        NotifyFriendsLocationGridMetrics();
+        if (!_isHydratingConfig) ScheduleDebouncedUiSave();
+    }
+    partial void OnFriendsLocationViewportWidthChanged(double value) => NotifyFriendsLocationGridMetrics();
+
+    private async Task EnsureFavoriteGroupCatalogHydratedAsync()
+    {
+        if (Interlocked.CompareExchange(ref _favoriteGroupCatalogFetchInFlight, 1, 0) != 0) return;
+        try
+        {
+            var online = await _cloud.FetchOnlineFavoritesBundleAsync(_config, _lifeCts.Token).ConfigureAwait(false);
+            if (!online.OnlineLoadSucceeded) return;
+            Dispatcher.UIThread.Post(() =>
+            {
+                _onlineFavoriteGroupsCatalog.Clear();
+                _onlineFavoriteGroupsCatalog.AddRange(online.Groups);
+                foreach (FavoriteCardItem item in online.Items)
+                {
+                    if (item.IsFriend && !string.IsNullOrWhiteSpace(item.TargetId))
+                    {
+                        _friendFavoriteIds[item.TargetId] = item.Id;
+                        if (!string.IsNullOrWhiteSpace(item.GroupName))
+                        {
+                            _friendFavoriteGroups[item.TargetId] = item.GroupName.Trim();
+                        }
+                    }
+                }
+                _hasLoadedRemoteFavorites = true;
+                ApplyLocalAndRemoteFavoriteFlags(AllFriends);
+                RebuildLocationFriends();
+            });
+        }
+        catch { /* non-fatal */ }
+        finally
+        {
+            Interlocked.Exchange(ref _favoriteGroupCatalogFetchInFlight, 0);
+        }
+    }
+
+    public void ToggleFavoriteLocationGroupCollapse(FriendsLocationFavoriteGroup? group)
+    {
+        if (group == null) return;
+        group.IsCollapsed = !group.IsCollapsed;
+        if (group.IsCollapsed) _collapsedFavLocationGroups.Add(group.GroupKey);
+        else _collapsedFavLocationGroups.Remove(group.GroupKey);
+    }
+
+    private void EnsureLocationCardWorldBackgroundsLoaded(IEnumerable<FriendItem> friends)
+    {
+        foreach (FriendItem f in friends)
+        {
+            if (!f.IsOnline) continue;
+            string bgWid = f.EffectiveBackgroundWorldId;
+            if (string.IsNullOrWhiteSpace(bgWid)) continue;
+            if (string.IsNullOrWhiteSpace(f.WorldThumbnailUrl) &&
+                _cloud.TryGetCachedWorldThumbnailUrl(bgWid, out string cachedThumb))
+            {
+                f.WorldThumbnailUrl = cachedThumb;
+            }
+            if (f.WorldBackgroundBitmap == null && !string.IsNullOrWhiteSpace(f.WorldThumbnailUrl))
+            {
+                FriendItem cap = f;
+                _imageCache.LoadInto(cap.WorldThumbnailUrl, _config, bmp => cap.WorldBackgroundBitmap = bmp);
+            }
+        }
+    }
 
     public void RebuildLocationFriends()
     {
         string q = (FriendsLocationSearch ?? string.Empty).Trim();
         FilteredLocationFriends.Clear();
-        IEnumerable<FriendItem> source = FriendsLocationSegment switch
+        SameInstanceWorldGroups.Clear();
+        FavoriteLocationGroups.Clear();
+
+        static bool MatchesLocationQuery(FriendItem f, string query)
         {
-            "favorite" => AllFriends.Where(f => f.IsFavorite && f.IsOnline),
-            "same-instance" => AllFriends.Where(f => f.IsOnline && !string.IsNullOrEmpty(CurrentInstanceLocation) && string.Equals(f.Location, CurrentInstanceLocation, StringComparison.OrdinalIgnoreCase)),
-            "active" => AllFriends.Where(f => f.IsActiveWeb),
-            "offline" => AllFriends.Where(f => !f.IsOnline && !f.IsActiveWeb),
-            _ => AllFriends.Where(f => f.IsOnline)
-        };
-        foreach (FriendItem f in source)
-        {
-            if (!string.IsNullOrEmpty(q) &&
-                !f.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) &&
-                !f.WorldName.Contains(q, StringComparison.OrdinalIgnoreCase) &&
-                !f.StatusDescription.Contains(q, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-            FilteredLocationFriends.Add(f);
+            if (string.IsNullOrEmpty(query)) return true;
+            return (f.DisplayName ?? string.Empty).Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   (f.WorldName ?? string.Empty).Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   (f.LocationDisplay ?? string.Empty).Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   (f.StatusDescription ?? string.Empty).Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   (f.Location ?? string.Empty).Contains(query, StringComparison.OrdinalIgnoreCase);
         }
 
-        SameInstanceWorldGroups.Clear();
-        foreach (var grp in FilteredLocationFriends.GroupBy(f => string.IsNullOrWhiteSpace(f.Location) ? "private" : f.Location, StringComparer.OrdinalIgnoreCase))
+        // Compute multi-friend same-instance groups (1:1 Web `friendsInSameInstance` — instances with >=2 friends or matching current user instance)
+        var onlineFriends = AllFriends.Where(f => f.IsOnline).ToList();
+        var instanceBuckets = new Dictionary<string, List<FriendItem>>(StringComparer.OrdinalIgnoreCase);
+        foreach (FriendItem f in onlineFriends)
         {
-            var first = grp.First();
-            var w = new WorldLocationGroup
+            if (!f.IsRealWorldLocation) continue;
+            if (!instanceBuckets.TryGetValue(f.Location, out List<FriendItem>? bucket))
             {
-                Location = grp.Key,
-                WorldId = first.WorldId,
-                WorldName = first.LocationDisplay,
-                InstanceLabel = grp.Key.Contains(':') ? "#" + grp.Key.Split(':')[1].Split('~')[0] : ""
-            };
-            foreach (var f in grp) w.Friends.Add(f);
-            SameInstanceWorldGroups.Add(w);
+                bucket = new List<FriendItem>();
+                instanceBuckets[f.Location] = bucket;
+            }
+            bucket.Add(f);
         }
+        var sameInstanceFriendIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var orderedSameInstances = instanceBuckets
+            .Where(kv => kv.Value.Count >= 2 ||
+                         (!string.IsNullOrWhiteSpace(CurrentInstanceLocation) &&
+                          string.Equals(kv.Key, CurrentInstanceLocation, StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(kv => kv.Value.Count)
+            .ThenBy(kv => kv.Value[0].WorldName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        foreach (var kv in orderedSameInstances)
+        {
+            foreach (FriendItem f in kv.Value) sameInstanceFriendIds.Add(f.UserId);
+        }
+
+        if (!string.IsNullOrEmpty(q))
+        {
+            // 1:1 Web FriendsLocations.vue: search spans ALL categories (favorites + online + active + offline), deduplicated
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (FriendItem f in AllFriends)
+            {
+                if (!seen.Add(f.UserId)) continue;
+                if (MatchesLocationQuery(f, q)) FilteredLocationFriends.Add(f);
+            }
+            EnsureLocationCardWorldBackgroundsLoaded(FilteredLocationFriends);
+            NotifyFriendsLocationViewModes();
+            return;
+        }
+
+        if (string.Equals(FriendsLocationSegment, "same-instance", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var kv in orderedSameInstances)
+            {
+                FriendItem first = kv.Value[0];
+                var grp = new WorldLocationGroup
+                {
+                    Location = kv.Key,
+                    WorldId = first.ParsedLocation.WorldId ?? first.WorldId,
+                    WorldName = !string.IsNullOrWhiteSpace(first.WorldName) ? first.WorldName : first.LocationDisplay,
+                    WorldDisplayTitle = first.LocationDisplay,
+                    InstanceLabel = string.IsNullOrWhiteSpace(first.ParsedLocation.InstanceName) ? "" : "#" + first.ParsedLocation.InstanceName,
+                    RegionCode = first.RegionCode,
+                    RegionColorHex = first.RegionColorHex
+                };
+                foreach (FriendItem f in kv.Value)
+                {
+                    grp.Friends.Add(f);
+                    FilteredLocationFriends.Add(f);
+                }
+                SameInstanceWorldGroups.Add(grp);
+            }
+            EnsureLocationCardWorldBackgroundsLoaded(FilteredLocationFriends);
+            NotifyFriendsLocationViewModes();
+            return;
+        }
+
+        if (string.Equals(FriendsLocationSegment, "favorite", StringComparison.OrdinalIgnoreCase))
+        {
+            // 1:1 Web FriendsLocations.vue (L420-460): merge remote VRChat friend favorite groups AND local friend favorite groups;
+            // a friend belonging to both a remote group and a local group appears under each respective collapsible section.
+            var onlineById = onlineFriends.ToDictionary(f => f.UserId, StringComparer.OrdinalIgnoreCase);
+            var favOnline = onlineFriends.Where(f => f.IsFavorite).ToList();
+            foreach (FriendItem f in favOnline) FilteredLocationFriends.Add(f);
+
+            var groupedBuckets = new Dictionary<string, (string Label, int SortOrder, List<FriendItem> Members)>(StringComparer.OrdinalIgnoreCase);
+
+            void AddToSection(string key, string label, int sortOrder, FriendItem member)
+            {
+                if (!groupedBuckets.TryGetValue(key, out var entry))
+                {
+                    entry = (label, sortOrder, new List<FriendItem>());
+                    groupedBuckets[key] = entry;
+                }
+                if (!entry.Members.Any(x => string.Equals(x.UserId, member.UserId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    entry.Members.Add(member);
+                }
+            }
+
+            // 1) Remote VRChat favorite groups (`group_0`, `group_1`, `group_2`, ...)
+            var assignedToAnyGroup = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (FriendItem f in favOnline)
+            {
+                string rawKey = !string.IsNullOrWhiteSpace(f.FavoriteGroup)
+                    ? f.FavoriteGroup.Trim()
+                    : (_friendFavoriteGroups.TryGetValue(f.UserId, out string? mapped) ? mapped : string.Empty);
+                if (!string.IsNullOrWhiteSpace(rawKey))
+                {
+                    AddToSection("remote:" + rawKey, ResolveFavoriteGroupDisplayName(rawKey), 0, f);
+                    assignedToAnyGroup.Add(f.UserId);
+                }
+            }
+
+            // 2) Local friend favorite buckets (`local:friend:<groupName>`)
+            const string localFriendPrefix = "local:friend:";
+            foreach (var kv in _localFavoriteBuckets.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                if (!kv.Key.StartsWith(localFriendPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                string localGroupName = kv.Key[localFriendPrefix.Length..].Trim();
+                if (string.IsNullOrEmpty(localGroupName)) localGroupName = "默认分组";
+                foreach (FavoriteCardItem card in kv.Value)
+                {
+                    if (string.IsNullOrWhiteSpace(card.TargetId)) continue;
+                    if (onlineById.TryGetValue(card.TargetId, out FriendItem? onlineFriend))
+                    {
+                        AddToSection("local:" + localGroupName, $"{localGroupName}（本地）", 1, onlineFriend);
+                        assignedToAnyGroup.Add(onlineFriend.UserId);
+                    }
+                }
+            }
+
+            // 3) Fallback bucket for any favorite online friend lacking explicit group tag
+            foreach (FriendItem f in favOnline)
+            {
+                if (!assignedToAnyGroup.Contains(f.UserId))
+                {
+                    AddToSection("default:fav", "常用收藏", 2, f);
+                }
+            }
+
+            foreach (var kv in groupedBuckets
+                         .OrderBy(x => x.Value.SortOrder)
+                         .ThenBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                var section = new FriendsLocationFavoriteGroup
+                {
+                    GroupKey = kv.Key,
+                    Label = kv.Value.Label,
+                    IsCollapsed = _collapsedFavLocationGroups.Contains(kv.Key)
+                };
+                foreach (FriendItem f in kv.Value.Members) section.Friends.Add(f);
+                FavoriteLocationGroups.Add(section);
+            }
+
+            EnsureLocationCardWorldBackgroundsLoaded(FilteredLocationFriends);
+            NotifyFriendsLocationViewModes();
+            return;
+        }
+
+        if (string.Equals(FriendsLocationSegment, "active", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (FriendItem f in AllFriends.Where(f => f.IsActiveWeb)) FilteredLocationFriends.Add(f);
+            NotifyFriendsLocationViewModes();
+            return;
+        }
+
+        if (string.Equals(FriendsLocationSegment, "offline", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (FriendItem f in AllFriends.Where(f => !f.IsOnline && !f.IsActiveWeb)) FilteredLocationFriends.Add(f);
+            NotifyFriendsLocationViewModes();
+            return;
+        }
+
+        // Default "online" segment (1:1 Web FriendsLocations.vue:491-512):
+        // when `showSameInstance == false`, place same-instance friends first followed by remaining online friends;
+        // when `showSameInstance == true`, exclude same-instance friends from "online" since they have their own tab.
+        var addedOnline = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!FriendsLocationShowSameInstance)
+        {
+            foreach (var kv in orderedSameInstances)
+            {
+                foreach (FriendItem f in kv.Value)
+                {
+                    if (addedOnline.Add(f.UserId)) FilteredLocationFriends.Add(f);
+                }
+            }
+        }
+        foreach (FriendItem f in onlineFriends)
+        {
+            if (FriendsLocationShowSameInstance && sameInstanceFriendIds.Contains(f.UserId)) continue;
+            if (addedOnline.Add(f.UserId)) FilteredLocationFriends.Add(f);
+        }
+        EnsureLocationCardWorldBackgroundsLoaded(FilteredLocationFriends);
+        NotifyFriendsLocationViewModes();
     }
 
-    // --- 2. Feed (1:1 Web Feed.vue + useFeedStore: PageSize=20, limit=pageSize+1, Cursor LoadMore, In-Row Expand) ---
+    private string ResolveFavoriteGroupDisplayName(string rawKey)
+    {
+        if (string.IsNullOrWhiteSpace(rawKey)) return "收藏好友";
+        FavoriteGroupSummary? match = _onlineFavoriteGroupsCatalog.FirstOrDefault(
+            g => string.Equals(g.Category, "friend", StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(g.GroupName, rawKey, StringComparison.OrdinalIgnoreCase));
+        if (match != null && !string.IsNullOrWhiteSpace(match.DisplayName)) return match.DisplayName;
+        return rawKey switch
+        {
+            "group_0" => "好友分组 1",
+            "group_1" => "好友分组 2",
+            "group_2" => "好友分组 3",
+            _ => rawKey
+        };
+    }
+
+    // --- Shared 1:1 Pagination Controllers & Auto-Fill Viewport Row Height Metrics ---
+    public HistoryTablePaginationController FeedPagination { get; private set; } = null!;
+    public HistoryTablePaginationController GameLogPagination { get; private set; } = null!;
+
+    private bool _hasMeasuredFeedTableViewport;
+    private bool _hasMeasuredGameLogTableViewport;
+    [ObservableProperty] private double _feedTableViewportHeight = 708;
+    [ObservableProperty] private double _gameLogTableViewportHeight = 708;
+
+    public double FeedAutoFillHeaderHeight => Services.Batch1ImageProcessor.ComputeAutoFillTableMetrics(
+        FeedTableViewportHeight, FeedPageSize, TableDensity).HeaderHeight;
+    public double FeedAutoFillRowHeight => Services.Batch1ImageProcessor.ComputeAutoFillTableMetrics(
+        FeedTableViewportHeight, FeedPageSize, TableDensity).RowHeight;
+    public double FeedAutoFillFontSize => Services.Batch1ImageProcessor.ComputeAutoFillTableMetrics(
+        FeedTableViewportHeight, FeedPageSize, TableDensity).CellFontSize;
+
+    public double GameLogAutoFillHeaderHeight => Services.Batch1ImageProcessor.ComputeAutoFillTableMetrics(
+        GameLogTableViewportHeight, GameLogPageSize, TableDensity).HeaderHeight;
+    public double GameLogAutoFillRowHeight => Services.Batch1ImageProcessor.ComputeAutoFillTableMetrics(
+        GameLogTableViewportHeight, GameLogPageSize, TableDensity).RowHeight;
+    public double GameLogAutoFillFontSize => Services.Batch1ImageProcessor.ComputeAutoFillTableMetrics(
+        GameLogTableViewportHeight, GameLogPageSize, TableDensity).CellFontSize;
+
+    public void UpdateFeedTableViewportHeight(double height)
+    {
+        if (height < 120) return;
+        if (_hasMeasuredFeedTableViewport && Math.Abs(height - FeedTableViewportHeight) < 0.5) return;
+        _hasMeasuredFeedTableViewport = true;
+        FeedTableViewportHeight = height;
+    }
+
+    public void UpdateGameLogTableViewportHeight(double height)
+    {
+        if (height < 120) return;
+        if (_hasMeasuredGameLogTableViewport && Math.Abs(height - GameLogTableViewportHeight) < 0.5) return;
+        _hasMeasuredGameLogTableViewport = true;
+        GameLogTableViewportHeight = height;
+    }
+
+    partial void OnFeedTableViewportHeightChanged(double value) => NotifyAutoFillTableMetrics();
+    partial void OnGameLogTableViewportHeightChanged(double value) => NotifyAutoFillTableMetrics();
+
+    private void NotifyAutoFillTableMetrics()
+    {
+        OnPropertyChanged(nameof(FeedAutoFillHeaderHeight));
+        OnPropertyChanged(nameof(FeedAutoFillRowHeight));
+        OnPropertyChanged(nameof(FeedAutoFillFontSize));
+        OnPropertyChanged(nameof(GameLogAutoFillHeaderHeight));
+        OnPropertyChanged(nameof(GameLogAutoFillRowHeight));
+        OnPropertyChanged(nameof(GameLogAutoFillFontSize));
+    }
+
+    private void InitializePaginationControllers()
+    {
+        FeedPagination = new HistoryTablePaginationController(
+            scope: "feed",
+            fetchDatesAsync: (scope, tz, month, ct) => _cloud.FetchHistoryDatesAsync(_config, scope, tz, month, ct),
+            onPageSizeChangedAsync: size =>
+            {
+                if (FeedPageSize != size) FeedPageSize = size;
+                return Task.CompletedTask;
+            },
+            onPageIndexChangedAsync: idx =>
+            {
+                if (FeedPageIndex != idx) FeedPageIndex = idx;
+                return Task.CompletedTask;
+            },
+            onLoadMoreForNextPageAsync: async () =>
+            {
+                int added = await LoadMoreFeedHistoryAsync();
+                return added > 0;
+            },
+            onDateSelectionChangedAsync: async (_, _, _, _) =>
+            {
+                if (_config.IsConfigured && IsMainWorkspaceReady)
+                {
+                    await LookupFeedTableAsync();
+                }
+            },
+            allowAllMode: true,
+            defaultMode: "day",
+            getLifetimeToken: () => _lifeCts.Token);
+        FeedPagination.SetPageSizeSilently(FeedPageSize);
+
+        GameLogPagination = new HistoryTablePaginationController(
+            scope: "gamelog",
+            fetchDatesAsync: (scope, tz, month, ct) => _cloud.FetchHistoryDatesAsync(_config, scope, tz, month, ct),
+            onPageSizeChangedAsync: size =>
+            {
+                if (GameLogPageSize != size) GameLogPageSize = size;
+                return Task.CompletedTask;
+            },
+            onPageIndexChangedAsync: idx =>
+            {
+                if (GameLogPageIndex != idx) GameLogPageIndex = idx;
+                return Task.CompletedTask;
+            },
+            onLoadMoreForNextPageAsync: async () =>
+            {
+                int added = await LoadMoreGameLogHistoryAsync();
+                return added > 0;
+            },
+            onDateSelectionChangedAsync: async (_, _, _, _) =>
+            {
+                if (_config.IsConfigured && IsMainWorkspaceReady && IsGameLogTableMode)
+                {
+                    await LookupGameLogTableAsync();
+                }
+            },
+            allowAllMode: true,
+            defaultMode: "day",
+            getLifetimeToken: () => _lifeCts.Token);
+        GameLogPagination.SetPageSizeSilently(GameLogPageSize);
+    }
+
+    // --- 2. Feed (1:1 Web Feed.vue + useFeedStore: PageSize=20, limit=pageSize+1, HistoryDateNavigator, Auto-Fill Row Height, In-Row Expand) ---
     public ObservableCollection<FeedEntryItem> FilteredFeedEntries { get; } = new();
     public ObservableCollection<FeedEntryItem> PagedFeedEntries { get; } = new();
-    public int[] FeedPageSizeOptions => Services.Batch1ImageProcessor.AllowedFeedPageSizes;
     private readonly HashSet<string> _selectedFeedTypes = new(StringComparer.OrdinalIgnoreCase);
     private int _feedLookupEpoch;
     private bool _feedLoadedFromCloud;
@@ -147,7 +645,7 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _feedDateValidationError = string.Empty;
 
     public bool HasFeedDateFilter => !string.IsNullOrWhiteSpace(FeedDateFromApplied) || !string.IsNullOrWhiteSpace(FeedDateToApplied);
-    public int FeedDateFilterCount => (string.IsNullOrWhiteSpace(FeedDateFromApplied) ? 0 : 1) + (string.IsNullOrWhiteSpace(FeedDateToApplied) ? 0 : 1);
+    public int FeedDateFilterCount => HasFeedDateFilter ? 1 : 0;
     public bool HasFeedDateValidationError => !string.IsNullOrWhiteSpace(FeedDateValidationError);
     public string FeedSortGlyph => FeedSortAscending ? "↑" : "↓";
     public string FeedEmptyStateText => FeedLoading ? "正在加载好友动态…" : "暂无好友动态记录";
@@ -161,15 +659,7 @@ public sealed partial class MainViewModel
 
     public int FeedCurrentPageDisplay => FeedPageIndex + 1;
     public int FeedTotalPagesDisplay => Math.Max(1, (int)Math.Ceiling(FilteredFeedEntries.Count / (double)Math.Max(1, FeedPageSize)));
-    public string FeedPageSummaryText => $"第 {FeedCurrentPageDisplay} / {FeedTotalPagesDisplay} 页";
-    public string FeedTotalCountText => FeedHasMore ? $"共 {FilteredFeedEntries.Count}+ 条" : $"共 {FilteredFeedEntries.Count} 条";
-    public string FeedLoadMoreButtonText => FeedLoadingMore ? "加载中…" : "加载更多";
     public bool HasFeedEntries => PagedFeedEntries.Count > 0;
-    public bool CanFeedPrevPage => FeedPageIndex > 0;
-    public bool CanFeedNextPage =>
-        (FeedPageIndex + 1 < FeedTotalPagesDisplay) ||
-        (FeedHasMore && !FeedLoading && !FeedLoadingMore && string.IsNullOrWhiteSpace(FeedSearchQuery));
-    public bool ShowFeedLoadMoreButton => FeedHasMore && string.IsNullOrWhiteSpace(FeedSearchQuery);
 
     partial void OnFeedPageSizeChanged(int value)
     {
@@ -179,7 +669,9 @@ public sealed partial class MainViewModel
             FeedPageSize = normalized;
             return;
         }
+        FeedPagination?.SetPageSizeSilently(normalized);
         FeedPageIndex = 0;
+        NotifyAutoFillTableMetrics();
         RebuildPagedFeedSlice();
         if (_isHydratingConfig) return;
         SaveUiPreferencesQuietly();
@@ -213,14 +705,16 @@ public sealed partial class MainViewModel
     {
         OnPropertyChanged(nameof(FeedCurrentPageDisplay));
         OnPropertyChanged(nameof(FeedTotalPagesDisplay));
-        OnPropertyChanged(nameof(FeedPageSummaryText));
-        OnPropertyChanged(nameof(FeedTotalCountText));
-        OnPropertyChanged(nameof(FeedLoadMoreButtonText));
         OnPropertyChanged(nameof(HasFeedEntries));
-        OnPropertyChanged(nameof(CanFeedPrevPage));
-        OnPropertyChanged(nameof(CanFeedNextPage));
-        OnPropertyChanged(nameof(ShowFeedLoadMoreButton));
         OnPropertyChanged(nameof(FeedEmptyStateText));
+        FeedPagination?.SyncPaginationSnapshot(
+            FilteredFeedEntries.Count,
+            FeedPageIndex,
+            FeedHasMore,
+            FeedLoading,
+            FeedLoadingMore,
+            isSearchActive: !string.IsNullOrWhiteSpace(FeedSearchQuery),
+            useCustomDateRange: HasFeedDateFilter);
     }
 
     private void CancelPendingFeedSearchDebounce()
@@ -292,33 +786,6 @@ public sealed partial class MainViewModel
         }
     }
 
-    [RelayCommand]
-    public void FeedPrevPage()
-    {
-        if (FeedPageIndex > 0)
-        {
-            FeedPageIndex--;
-        }
-    }
-
-    [RelayCommand]
-    public async Task FeedNextPageAsync()
-    {
-        if (FeedPageIndex + 1 < FeedTotalPagesDisplay)
-        {
-            FeedPageIndex++;
-            return;
-        }
-        if (FeedHasMore && !FeedLoadingMore && string.IsNullOrWhiteSpace(FeedSearchQuery))
-        {
-            int added = await LoadMoreFeedHistoryAsync();
-            if (added > 0 && FeedPageIndex + 1 < FeedTotalPagesDisplay)
-            {
-                FeedPageIndex++;
-            }
-        }
-    }
-
     private void NotifyFeedTypeFlags()
     {
         OnPropertyChanged(nameof(IsFeedTypeAll));
@@ -371,8 +838,7 @@ public sealed partial class MainViewModel
 
         int pageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(FeedPageSize);
         string search = (FeedSearchQuery ?? string.Empty).Trim();
-        string dateFrom = BuildFeedDateIsoBound(FeedDateFromApplied, isEndOfDay: false);
-        string dateTo = BuildFeedDateIsoBound(FeedDateToApplied, isEndOfDay: true);
+        bool isSearch = !string.IsNullOrEmpty(search);
         List<string> vipList = FeedVipOnly ? CollectFeedVipUserIds() : new List<string>();
 
         if (FeedVipOnly && vipList.Count == 0)
@@ -394,7 +860,19 @@ public sealed partial class MainViewModel
         IsLoading = true;
         try
         {
-            bool isSearch = !string.IsNullOrEmpty(search);
+            if (!isSearch && !HasFeedDateFilter && FeedPagination != null && FeedPagination.DateNavEnabled)
+            {
+                await FeedPagination.EnsureInitializedAsync(_lifeCts.Token);
+                if (epoch != Volatile.Read(ref _feedLookupEpoch)) return;
+            }
+
+            string dateFrom = HasFeedDateFilter
+                ? BuildFeedDateIsoBound(FeedDateFromApplied, isEndOfDay: false)
+                : (isSearch ? string.Empty : (FeedPagination?.ActiveDateFromIso ?? string.Empty));
+            string dateTo = HasFeedDateFilter
+                ? BuildFeedDateIsoBound(FeedDateToApplied, isEndOfDay: true)
+                : (isSearch ? string.Empty : (FeedPagination?.ActiveDateToIso ?? string.Empty));
+
             int requestLimit = isSearch ? 100 : Math.Min(200, pageSize + 1);
             var req = new FeedQueryRequest
             {
@@ -437,18 +915,30 @@ public sealed partial class MainViewModel
     /// <summary>
     /// 1:1 Web `useFeedStore.mergeRecentFeeds`: never dumps 80 RSS rows onto the paginated feed table.
     /// Empty-table hydration and unexpanded initial page always stay capped at `FeedPageSize` (20);
-    /// incremental RSS ticks only prepend strictly newer matching rows.
+    /// incremental RSS ticks only prepend strictly newer matching rows and never truncate >20 search results.
     /// </summary>
     public void MergeRecentFeedSnapshot(IReadOnlyList<FeedEntryItem> incoming)
     {
         if (incoming == null || incoming.Count == 0) return;
+        foreach (FeedEntryItem item in incoming)
+        {
+            if (item != null && !string.IsNullOrWhiteSpace(item.CreatedAt))
+            {
+                FeedPagination?.RegisterRecordedTimestamp(item.CreatedAt);
+            }
+        }
+
         int pageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(FeedPageSize);
         var favSet = FeedVipOnly
             ? new HashSet<string>(CollectFeedVipUserIds(), StringComparer.OrdinalIgnoreCase)
             : null;
         string q = (FeedSearchQuery ?? string.Empty).Trim();
-        string dateFromIso = BuildFeedDateIsoBound(FeedDateFromApplied, isEndOfDay: false);
-        string dateToIso = BuildFeedDateIsoBound(FeedDateToApplied, isEndOfDay: true);
+        string dateFromIso = HasFeedDateFilter
+            ? BuildFeedDateIsoBound(FeedDateFromApplied, isEndOfDay: false)
+            : (string.IsNullOrEmpty(q) ? (FeedPagination?.ActiveDateFromIso ?? string.Empty) : string.Empty);
+        string dateToIso = HasFeedDateFilter
+            ? BuildFeedDateIsoBound(FeedDateToApplied, isEndOfDay: true)
+            : (string.IsNullOrEmpty(q) ? (FeedPagination?.ActiveDateToIso ?? string.Empty) : string.Empty);
 
         bool MatchesCurrentFilter(FeedEntryItem item)
         {
@@ -461,13 +951,15 @@ public sealed partial class MainViewModel
         }
 
         bool wasEmpty = FeedEntries.Count == 0;
+        bool isSearchMode = _feedLastLookupWasServerSearch || !string.IsNullOrEmpty(q);
         var (mergedRows, hasMoreHint, changed) = Services.Batch1ImageProcessor.MergeRecentFeedRows(
             FeedEntries,
             incoming,
             pageSize,
             _feedLoadedFromCloud,
             MatchesCurrentFilter,
-            historyExpanded: _feedHistoryExpanded);
+            historyExpanded: _feedHistoryExpanded,
+            preserveExistingAbovePageSize: isSearchMode);
         if (!changed) return;
 
         FeedEntries.Clear();
@@ -493,23 +985,60 @@ public sealed partial class MainViewModel
         !string.Equals(CurrentInstanceWorldName, "未进入房间", StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(CurrentInstanceWorldName, "未检测到进行中的世界实例", StringComparison.OrdinalIgnoreCase);
 
-    // --- 3. GameLog (Web GameLog.vue + GameLogSessions.vue 1:1 Multi-Select + Session Date Filter + Real Delete) ---
+    // --- 3. GameLog (1:1 Web GameLog.vue + GameLogSessions.vue + GameLogSessionsSegment.vue + DataTableLayout + HistoryDateNavigator) ---
     public ObservableCollection<GameLogRowItem> FilteredGameLogEntries { get; } = new();
+    public ObservableCollection<GameLogRowItem> PagedGameLogEntries { get; } = new();
     public ObservableCollection<GameLogSessionGroup> GameLogSessions { get; } = new();
+
     private readonly HashSet<string> _selectedGameLogTypes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _selectedSessionsEventTypes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<Services.Batch1ImageProcessor.GameLogLocationSegmentRaw> _sessionsRawLocations = new();
+    private readonly List<Services.Batch1ImageProcessor.GameLogSessionRawEvent> _sessionsRawEvents = new();
+    private long _sessionsOldestLocationId;
+    private int _gameLogLookupEpoch;
+    private int _gameLogSessionsEpoch;
+    private bool _gameLogLastLookupWasServerSearch;
+    private bool _suppressGameLogPageSliceRebuild;
+    private bool _suppressGameLogTypeFilterRebuild;
+    private CancellationTokenSource? _gameLogSearchDebounceCts;
+
     [ObservableProperty] private string _gameLogViewMode = "sessions"; // sessions | table
     [ObservableProperty] private bool _gameLogVipOnly;
+    [ObservableProperty] private int _gameLogPageSize = 20;
+    [ObservableProperty] private int _gameLogPageIndex;
+    [ObservableProperty] private bool _gameLogHasMore;
+    [ObservableProperty] private bool _gameLogLoading;
+    [ObservableProperty] private bool _gameLogLoadingMore;
+    [ObservableProperty] private bool _gameLogSortAscending;
+    [ObservableProperty] private bool _gameLogSessionsLoading;
+    [ObservableProperty] private bool _gameLogSessionsHasMore;
     [ObservableProperty] private int _gameLogLimit = 100;
     [ObservableProperty] private string _gameLogDateFromText = string.Empty;
     [ObservableProperty] private string _gameLogDateToText = string.Empty;
+    [ObservableProperty] private string _gameLogDateFromApplied = string.Empty;
+    [ObservableProperty] private string _gameLogDateToApplied = string.Empty;
+    [ObservableProperty] private string _gameLogDateValidationError = string.Empty;
+
     public bool IsGameLogSessionsMode => string.Equals(GameLogViewMode, "sessions", StringComparison.OrdinalIgnoreCase);
     public bool IsGameLogTableMode => !IsGameLogSessionsMode;
-    public bool HasGameLogDateFilter => !string.IsNullOrWhiteSpace(GameLogDateFromText) || !string.IsNullOrWhiteSpace(GameLogDateToText);
+    public bool HasGameLogDateFilter => !string.IsNullOrWhiteSpace(GameLogDateFromApplied) || !string.IsNullOrWhiteSpace(GameLogDateToApplied);
+    public bool HasGameLogDateValidationError => !string.IsNullOrWhiteSpace(GameLogDateValidationError);
+    public string GameLogSortGlyph => GameLogSortAscending ? "↑" : "↓";
+    public bool HasGameLogTableEntries => PagedGameLogEntries.Count > 0;
+    public bool HasGameLogSessions => GameLogSessions.Count > 0;
+    public string GameLogEmptyStateText => GameLogLoading ? "正在加载游戏日志…" : "暂无游戏日志记录";
+    public string GameLogSessionsEmptyText => GameLogSessionsLoading ? "正在加载游戏会话…" : "暂无游戏会话记录";
+    public string GameLogSessionsLoadMoreText => GameLogSessionsLoading ? "加载中…" : "加载更多会话";
+    public bool ShowGameLogSessionsFooter => HasGameLogSessions || GameLogSessionsHasMore;
+    public int GameLogTotalPagesDisplay => Math.Max(1, (int)Math.Ceiling(FilteredGameLogEntries.Count / (double)Math.Max(1, GameLogPageSize)));
+
     public string GameLogTypeFilterSummary => _selectedGameLogTypes.Count == 0
         ? "全部类型"
         : $"已选 {_selectedGameLogTypes.Count} 项类型";
-    public bool IsGlTypeLocation => _selectedGameLogTypes.Contains("Location");
+
+    // Table mode multi-select flags (exact 8 Web types)
     public bool IsGlTypeAll => _selectedGameLogTypes.Count == 0;
+    public bool IsGlTypeLocation => _selectedGameLogTypes.Contains("Location");
     public bool IsGlTypeJoined => _selectedGameLogTypes.Contains("OnPlayerJoined");
     public bool IsGlTypeLeft => _selectedGameLogTypes.Contains("OnPlayerLeft");
     public bool IsGlTypeVideo => _selectedGameLogTypes.Contains("VideoPlay");
@@ -518,21 +1047,128 @@ public sealed partial class MainViewModel
     public bool IsGlTypeStringLoad => _selectedGameLogTypes.Contains("StringLoad");
     public bool IsGlTypeImageLoad => _selectedGameLogTypes.Contains("ImageLoad");
 
+    // Sessions mode multi-select flags (exact 3 Web session types: OnPlayerJoined / OnPlayerLeft / VideoPlay)
+    public bool IsSessTypeAll => _selectedSessionsEventTypes.Count == 0;
+    public bool IsSessTypeJoined => _selectedSessionsEventTypes.Contains("OnPlayerJoined");
+    public bool IsSessTypeLeft => _selectedSessionsEventTypes.Contains("OnPlayerLeft");
+    public bool IsSessTypeVideo => _selectedSessionsEventTypes.Contains("VideoPlay");
+
+    partial void OnGameLogPageSizeChanged(int value)
+    {
+        int normalized = Services.Batch1ImageProcessor.NormalizeFeedPageSize(value);
+        if (normalized != value)
+        {
+            GameLogPageSize = normalized;
+            return;
+        }
+        GameLogPagination?.SetPageSizeSilently(normalized);
+        GameLogPageIndex = 0;
+        NotifyAutoFillTableMetrics();
+        RebuildPagedGameLogSlice();
+        if (_isHydratingConfig) return;
+        SaveUiPreferencesQuietly();
+        if (_config.IsConfigured && IsMainWorkspaceReady && IsGameLogTableMode)
+        {
+            _ = LookupGameLogTableAsync();
+        }
+    }
+
+    partial void OnGameLogPageIndexChanged(int value)
+    {
+        if (_suppressGameLogPageSliceRebuild) return;
+        RebuildPagedGameLogSlice();
+    }
+
+    partial void OnGameLogHasMoreChanged(bool value) => NotifyGameLogPaginationFlags();
+    partial void OnGameLogLoadingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(GameLogEmptyStateText));
+        NotifyGameLogPaginationFlags();
+    }
+    partial void OnGameLogLoadingMoreChanged(bool value) => NotifyGameLogPaginationFlags();
+    partial void OnGameLogSessionsHasMoreChanged(bool value) => OnPropertyChanged(nameof(ShowGameLogSessionsFooter));
+    partial void OnGameLogSessionsLoadingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(GameLogSessionsEmptyText));
+        OnPropertyChanged(nameof(GameLogSessionsLoadMoreText));
+        OnPropertyChanged(nameof(ShowGameLogSessionsFooter));
+    }
+    partial void OnGameLogDateValidationErrorChanged(string value) => OnPropertyChanged(nameof(HasGameLogDateValidationError));
+    partial void OnGameLogSortAscendingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(GameLogSortGlyph));
+        RebuildFilteredGameLogTable();
+    }
+
+    private void NotifyGameLogPaginationFlags()
+    {
+        OnPropertyChanged(nameof(HasGameLogTableEntries));
+        OnPropertyChanged(nameof(GameLogTotalPagesDisplay));
+        OnPropertyChanged(nameof(GameLogEmptyStateText));
+        GameLogPagination?.SyncPaginationSnapshot(
+            FilteredGameLogEntries.Count,
+            GameLogPageIndex,
+            GameLogHasMore,
+            GameLogLoading,
+            GameLogLoadingMore,
+            isSearchActive: !string.IsNullOrWhiteSpace(GameLogSearchQuery),
+            useCustomDateRange: false);
+    }
+
+    private void CancelPendingGameLogSearchDebounce()
+    {
+        CancellationTokenSource? prev = Interlocked.Exchange(ref _gameLogSearchDebounceCts, null);
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { /* ignore */ }
+            try { prev.Dispose(); } catch { /* ignore */ }
+        }
+    }
+
+    [RelayCommand]
+    public void ToggleGameLogSortOrder() => GameLogSortAscending = !GameLogSortAscending;
+
     [RelayCommand]
     public void ToggleGameLogType(string? type)
     {
+        CancelPendingGameLogSearchDebounce();
         if (string.IsNullOrWhiteSpace(type) || string.Equals(type, "All", StringComparison.OrdinalIgnoreCase))
         {
             _selectedGameLogTypes.Clear();
-            GameLogTypeFilter = "All";
         }
         else
         {
             if (!_selectedGameLogTypes.Add(type)) _selectedGameLogTypes.Remove(type);
-            GameLogTypeFilter = _selectedGameLogTypes.Count == 1 ? _selectedGameLogTypes.First() : "All";
+            if (_selectedGameLogTypes.Count >= 8) _selectedGameLogTypes.Clear();
+        }
+        _suppressGameLogTypeFilterRebuild = true;
+        try { GameLogTypeFilter = _selectedGameLogTypes.Count == 1 ? _selectedGameLogTypes.First() : "All"; }
+        finally { _suppressGameLogTypeFilterRebuild = false; }
+        _suppressGameLogPageSliceRebuild = true;
+        try { GameLogPageIndex = 0; }
+        finally { _suppressGameLogPageSliceRebuild = false; }
+        NotifyGameLogTypeFlags();
+        RebuildFilteredGameLogTable();
+        if (!_isHydratingConfig && _config.IsConfigured && IsMainWorkspaceReady && IsGameLogTableMode)
+        {
+            _ = LookupGameLogTableAsync();
+        }
+    }
+
+    [RelayCommand]
+    public void ToggleGameLogSessionsType(string? type)
+    {
+        if (string.IsNullOrWhiteSpace(type) || string.Equals(type, "All", StringComparison.OrdinalIgnoreCase))
+        {
+            _selectedSessionsEventTypes.Clear();
+        }
+        else
+        {
+            if (!_selectedSessionsEventTypes.Add(type)) _selectedSessionsEventTypes.Remove(type);
+            if (_selectedSessionsEventTypes.Count >= 3) _selectedSessionsEventTypes.Clear();
         }
         NotifyGameLogTypeFlags();
-        RebuildFilteredGameLog();
+        RebuildGameLogSessionsFromRaw();
     }
 
     [RelayCommand]
@@ -540,15 +1176,483 @@ public sealed partial class MainViewModel
     {
         GameLogDateFromText = string.Empty;
         GameLogDateToText = string.Empty;
+        GameLogDateFromApplied = string.Empty;
+        GameLogDateToApplied = string.Empty;
+        GameLogDateValidationError = string.Empty;
         OnPropertyChanged(nameof(HasGameLogDateFilter));
-        RebuildFilteredGameLog();
+        if (_config.IsConfigured && IsMainWorkspaceReady && IsGameLogSessionsMode)
+        {
+            _ = LoadGameLogSessionsAsync();
+        }
+        else
+        {
+            RebuildGameLogSessionsFromRaw();
+        }
+    }
+
+    public bool TryApplyGameLogDateFilter()
+    {
+        var (ok, normFrom, normTo, err) = Services.Batch1ImageProcessor.ValidateSessionsDateRange(GameLogDateFromText, GameLogDateToText);
+        if (!ok)
+        {
+            GameLogDateValidationError = err;
+            return false;
+        }
+
+        GameLogDateValidationError = string.Empty;
+        GameLogDateFromText = normFrom;
+        GameLogDateToText = normTo;
+        GameLogDateFromApplied = normFrom;
+        GameLogDateToApplied = normTo;
+        OnPropertyChanged(nameof(HasGameLogDateFilter));
+        if (_config.IsConfigured && IsMainWorkspaceReady && IsGameLogSessionsMode)
+        {
+            _ = LoadGameLogSessionsAsync();
+        }
+        else
+        {
+            RebuildGameLogSessionsFromRaw();
+        }
+        return true;
     }
 
     [RelayCommand]
-    public void ApplyGameLogDateFilter()
+    public void ApplyGameLogDateFilter() => _ = TryApplyGameLogDateFilter();
+
+    [RelayCommand]
+    public async Task JumpGameLogSessionsAnchorAsync(string? hoursText)
     {
+        if (!int.TryParse(hoursText, out int hours) || hours <= 0) return;
+        DateTime localEnd = DateTime.Now;
+        DateTime localStart = localEnd.AddHours(-hours);
+        GameLogDateFromText = localStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        GameLogDateToText = localEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        GameLogDateFromApplied = GameLogDateFromText;
+        GameLogDateToApplied = GameLogDateToText;
+        GameLogDateValidationError = string.Empty;
         OnPropertyChanged(nameof(HasGameLogDateFilter));
-        RebuildFilteredGameLog();
+        if (_config.IsConfigured && IsMainWorkspaceReady)
+        {
+            await LoadGameLogSessionsAsync();
+        }
+        else
+        {
+            RebuildGameLogSessionsFromRaw();
+        }
+    }
+
+    public void HydrateGameLogSessionsForView(
+        IReadOnlyList<Services.Batch1ImageProcessor.GameLogLocationSegmentRaw> locations,
+        IReadOnlyList<Services.Batch1ImageProcessor.GameLogSessionRawEvent> events,
+        bool hasMore = false)
+    {
+        _sessionsRawLocations.Clear();
+        _sessionsRawLocations.AddRange(locations);
+        _sessionsRawEvents.Clear();
+        _sessionsRawEvents.AddRange(events);
+        EnrichSessionsEventsRelationFlags(_sessionsRawEvents);
+        _sessionsOldestLocationId = locations.Count > 0 ? locations[^1].Id : 0;
+        GameLogSessionsHasMore = hasMore;
+        RebuildGameLogSessionsFromRaw();
+    }
+
+    private void EnrichGameLogRowRelationFlags(IEnumerable<GameLogRowItem> rows)
+    {
+        var friendIds = new HashSet<string>(AllFriends.Select(f => f.UserId), StringComparer.OrdinalIgnoreCase);
+        var favIds = new HashSet<string>(CollectFeedVipUserIds(), StringComparer.OrdinalIgnoreCase);
+        foreach (GameLogRowItem r in rows)
+        {
+            if (string.IsNullOrWhiteSpace(r.UserId)) continue;
+            r.IsFriend = friendIds.Contains(r.UserId);
+            r.IsFavorite = favIds.Contains(r.UserId);
+        }
+    }
+
+    private void EnrichSessionsEventsRelationFlags(IEnumerable<Services.Batch1ImageProcessor.GameLogSessionRawEvent> events)
+    {
+        var friendIds = new HashSet<string>(AllFriends.Select(f => f.UserId), StringComparer.OrdinalIgnoreCase);
+        var favIds = new HashSet<string>(CollectFeedVipUserIds(), StringComparer.OrdinalIgnoreCase);
+        foreach (var ev in events)
+        {
+            if (string.IsNullOrWhiteSpace(ev.UserId)) continue;
+            ev.IsFriend = friendIds.Contains(ev.UserId);
+            ev.IsFavorite = favIds.Contains(ev.UserId);
+        }
+    }
+
+    public async Task LoadGameLogSessionsAsync()
+    {
+        if (!_config.IsConfigured)
+        {
+            RebuildGameLogSessionsFromRaw();
+            return;
+        }
+        int epoch = Interlocked.Increment(ref _gameLogSessionsEpoch);
+        GameLogSessionsLoading = true;
+        IsLoading = true;
+        try
+        {
+            string searchQ = (GameLogSearchQuery ?? string.Empty).Trim();
+            bool hasSearch = !string.IsNullOrEmpty(searchQ);
+            string fromIso = BuildFeedDateIsoBound(GameLogDateFromApplied, isEndOfDay: false);
+            string toIso = BuildFeedDateIsoBound(GameLogDateToApplied, isEndOfDay: true);
+            bool hasDateRange = !string.IsNullOrEmpty(fromIso) || !string.IsNullOrEmpty(toIso);
+
+            // 1:1 Web `src/stores/gameLog/index.js`:
+            // - Global search expands batch budget to 50 and scans up to 3 batches until matching segments appear.
+            // - Historical date range walks backward via `beforeId` (up to 12 batches) until hitting the window or passing `fromIso`.
+            int batchBudget = hasSearch ? 50 : 20;
+            int maxBatches = hasDateRange ? 12 : (hasSearch ? 3 : 1);
+            int fetchCount = batchBudget + 1;
+
+            _sessionsRawLocations.Clear();
+            _sessionsRawEvents.Clear();
+            _sessionsOldestLocationId = 0;
+
+            long cursorBeforeId = 0;
+            bool hasMore = false;
+
+            for (int batch = 0; batch < maxBatches; batch++)
+            {
+                var locations = await _cloud.FetchGameLogSessionsLocationsAsync(
+                    _config,
+                    beforeId: cursorBeforeId,
+                    limit: fetchCount,
+                    sinceDate: (cursorBeforeId == 0 && !string.IsNullOrEmpty(fromIso)) ? fromIso : null,
+                    ct: _lifeCts.Token);
+                if (epoch != Volatile.Read(ref _gameLogSessionsEpoch)) return;
+
+                if (locations.Count == 0)
+                {
+                    hasMore = false;
+                    break;
+                }
+
+                bool hasExtraTail = locations.Count >= fetchCount;
+                if (hasExtraTail) locations.RemoveAt(locations.Count - 1);
+
+                long lastId = locations[^1].Id;
+                string oldestTs = locations[^1].CreatedAt ?? string.Empty;
+                bool passedDateFrom = !string.IsNullOrEmpty(fromIso) &&
+                                      !string.IsNullOrEmpty(oldestTs) &&
+                                      string.CompareOrdinal(oldestTs, fromIso) < 0;
+
+                // Only fetch events for segments that could overlap the requested date range (skip newer-than-toIso segments quickly).
+                var relevantLocations = string.IsNullOrEmpty(toIso)
+                    ? locations
+                    : locations.Where(l => string.IsNullOrEmpty(l.CreatedAt) || string.CompareOrdinal(l.CreatedAt, toIso) <= 0).ToList();
+
+                if (relevantLocations.Count > 0)
+                {
+                    var events = await FetchEventsForSessionLocationsAsync(relevantLocations, _lifeCts.Token);
+                    if (epoch != Volatile.Read(ref _gameLogSessionsEpoch)) return;
+                    _sessionsRawLocations.AddRange(relevantLocations);
+                    _sessionsRawEvents.AddRange(events);
+                }
+
+                _sessionsOldestLocationId = lastId;
+                hasMore = hasExtraTail && !passedDateFrom && lastId > 0;
+                EnrichSessionsEventsRelationFlags(_sessionsRawEvents);
+                GameLogSessionsHasMore = hasMore;
+                RebuildGameLogSessionsFromRaw();
+
+                if (GameLogSessions.Count > 0 || !hasMore || lastId <= 0 || lastId == cursorBeforeId)
+                {
+                    break;
+                }
+                cursorBeforeId = lastId;
+            }
+
+            if (_sessionsRawLocations.Count == 0)
+            {
+                GameLogSessionsHasMore = hasMore;
+                RebuildGameLogSessionsFromRaw();
+            }
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally
+        {
+            if (epoch == Volatile.Read(ref _gameLogSessionsEpoch))
+            {
+                GameLogSessionsLoading = false;
+                IsLoading = false;
+            }
+        }
+    }
+
+    [RelayCommand]
+    public async Task LoadMoreGameLogSessionsAsync()
+    {
+        if (!_config.IsConfigured || GameLogSessionsLoading || !GameLogSessionsHasMore || _sessionsOldestLocationId <= 0)
+        {
+            return;
+        }
+        int epoch = Volatile.Read(ref _gameLogSessionsEpoch);
+        GameLogSessionsLoading = true;
+        try
+        {
+            const int batchBudget = 12;
+            int fetchCount = batchBudget + 1;
+            var moreLocations = await _cloud.FetchGameLogSessionsLocationsAsync(
+                _config,
+                beforeId: _sessionsOldestLocationId,
+                limit: fetchCount,
+                sinceDate: null,
+                ct: _lifeCts.Token);
+            if (epoch != Volatile.Read(ref _gameLogSessionsEpoch)) return;
+
+            if (moreLocations.Count == 0)
+            {
+                GameLogSessionsHasMore = false;
+                return;
+            }
+
+            bool hasExtraTail = moreLocations.Count >= fetchCount;
+            if (hasExtraTail) moreLocations.RemoveAt(moreLocations.Count - 1);
+
+            string fromIso = BuildFeedDateIsoBound(GameLogDateFromApplied, isEndOfDay: false);
+            string oldestTs = moreLocations[^1].CreatedAt ?? string.Empty;
+            bool passedDateFrom = !string.IsNullOrEmpty(fromIso) &&
+                                  !string.IsNullOrEmpty(oldestTs) &&
+                                  string.CompareOrdinal(oldestTs, fromIso) < 0;
+
+            var moreEvents = await FetchEventsForSessionLocationsAsync(moreLocations, _lifeCts.Token);
+            if (epoch != Volatile.Read(ref _gameLogSessionsEpoch)) return;
+
+            _sessionsRawLocations.AddRange(moreLocations);
+            _sessionsRawEvents.AddRange(moreEvents);
+            EnrichSessionsEventsRelationFlags(_sessionsRawEvents);
+            _sessionsOldestLocationId = moreLocations[^1].Id;
+            GameLogSessionsHasMore = hasExtraTail && !passedDateFrom;
+            RebuildGameLogSessionsFromRaw();
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally
+        {
+            if (epoch == Volatile.Read(ref _gameLogSessionsEpoch))
+            {
+                GameLogSessionsLoading = false;
+            }
+        }
+    }
+
+    private async Task<List<Services.Batch1ImageProcessor.GameLogSessionRawEvent>> FetchEventsForSessionLocationsAsync(
+        IReadOnlyList<Services.Batch1ImageProcessor.GameLogLocationSegmentRaw> locations,
+        CancellationToken ct)
+    {
+        var tags = locations
+            .Select(l => l.Location)
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (tags.Count == 0) return new List<Services.Batch1ImageProcessor.GameLogSessionRawEvent>();
+
+        DateTimeOffset minDt = DateTimeOffset.MaxValue;
+        DateTimeOffset maxDt = DateTimeOffset.MinValue;
+        foreach (var l in locations)
+        {
+            if (DateTimeOffset.TryParse(l.CreatedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset dt))
+            {
+                if (dt < minDt) minDt = dt;
+                if (dt > maxDt) maxDt = dt;
+            }
+        }
+        string afterDate = minDt < DateTimeOffset.MaxValue
+            ? minDt.AddDays(-1).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture)
+            : string.Empty;
+        string beforeDate = maxDt > DateTimeOffset.MinValue
+            ? maxDt.AddDays(1).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture)
+            : string.Empty;
+
+        return await _cloud.FetchGameLogSessionsEventsAsync(
+            _config,
+            tags,
+            afterDate,
+            beforeDate,
+            CurrentUser?.UserId ?? string.Empty,
+            ct);
+    }
+
+    public async Task LookupGameLogTableAsync()
+    {
+        CancelPendingGameLogSearchDebounce();
+        if (!_config.IsConfigured)
+        {
+            _gameLogLastLookupWasServerSearch = false;
+            RebuildFilteredGameLogTable();
+            return;
+        }
+        int epoch = Interlocked.Increment(ref _gameLogLookupEpoch);
+        GameLogLoadingMore = false;
+
+        int pageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(GameLogPageSize);
+        string search = (GameLogSearchQuery ?? string.Empty).Trim();
+        bool isSearch = !string.IsNullOrEmpty(search);
+        List<string> vipList = GameLogVipOnly ? CollectFeedVipUserIds() : new List<string>();
+
+        if (GameLogVipOnly && vipList.Count == 0)
+        {
+            GameLogEntries.Clear();
+            GameLogHasMore = false;
+            GameLogLoading = false;
+            IsLoading = false;
+            _gameLogLastLookupWasServerSearch = false;
+            _suppressGameLogPageSliceRebuild = true;
+            try { GameLogPageIndex = 0; }
+            finally { _suppressGameLogPageSliceRebuild = false; }
+            RebuildFilteredGameLogTable();
+            return;
+        }
+
+        GameLogLoading = true;
+        IsLoading = true;
+        try
+        {
+            if (!isSearch && GameLogPagination != null && GameLogPagination.DateNavEnabled)
+            {
+                await GameLogPagination.EnsureInitializedAsync(_lifeCts.Token);
+                if (epoch != Volatile.Read(ref _gameLogLookupEpoch)) return;
+            }
+
+            string dateFrom = isSearch ? string.Empty : (GameLogPagination?.ActiveDateFromIso ?? string.Empty);
+            string dateTo = isSearch ? string.Empty : (GameLogPagination?.ActiveDateToIso ?? string.Empty);
+            int requestLimit = isSearch ? 100 : Math.Min(200, pageSize + 1);
+
+            List<GameLogRowItem> raw = await _cloud.FetchCloudGameLogPageAsync(_config, new GameLogQueryRequest
+            {
+                Types = _selectedGameLogTypes.ToArray(),
+                VipList = vipList,
+                Search = search,
+                ExcludeUserId = CurrentUser?.UserId ?? string.Empty,
+                Limit = requestLimit,
+                DateFrom = dateFrom,
+                DateTo = dateTo
+            }, _lifeCts.Token);
+            if (epoch != Volatile.Read(ref _gameLogLookupEpoch)) return;
+
+            bool hasMore = !isSearch && (raw.Count > pageSize || (pageSize >= 200 && raw.Count >= requestLimit));
+            List<GameLogRowItem> finalRows = (!isSearch && raw.Count > pageSize) ? raw.Take(pageSize).ToList() : raw;
+            EnrichGameLogRowRelationFlags(finalRows);
+
+            GameLogEntries.Clear();
+            foreach (GameLogRowItem row in finalRows) GameLogEntries.Add(row);
+            _gameLogLastLookupWasServerSearch = isSearch;
+            _suppressGameLogPageSliceRebuild = true;
+            try { GameLogPageIndex = 0; }
+            finally { _suppressGameLogPageSliceRebuild = false; }
+            GameLogHasMore = hasMore;
+            RebuildFilteredGameLogTable();
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally
+        {
+            if (epoch == Volatile.Read(ref _gameLogLookupEpoch))
+            {
+                GameLogLoading = false;
+                IsLoading = false;
+            }
+        }
+    }
+
+    public async Task<int> LoadMoreGameLogHistoryAsync()
+    {
+        if (!_config.IsConfigured || GameLogLoading || GameLogLoadingMore || !GameLogHasMore || !string.IsNullOrWhiteSpace(GameLogSearchQuery))
+        {
+            return 0;
+        }
+        var (oldest, sameTsCount) = Services.Batch1ImageProcessor.GetOldestGameLogCreatedAtCursor(GameLogEntries);
+        if (string.IsNullOrEmpty(oldest))
+        {
+            GameLogHasMore = false;
+            return 0;
+        }
+
+        int epoch = Volatile.Read(ref _gameLogLookupEpoch);
+        int pageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(GameLogPageSize);
+        string dateFrom = GameLogPagination?.ActiveDateFromIso ?? string.Empty;
+        string dateTo = GameLogPagination?.ActiveDateToIso ?? string.Empty;
+        List<string> vipList = GameLogVipOnly ? CollectFeedVipUserIds() : new List<string>();
+        if (GameLogVipOnly && vipList.Count == 0)
+        {
+            GameLogHasMore = false;
+            return 0;
+        }
+
+        GameLogLoadingMore = true;
+        try
+        {
+            var existingKeys = new HashSet<string>(
+                GameLogEntries.Select(Services.Batch1ImageProcessor.BuildGameLogRowDedupKey),
+                StringComparer.Ordinal);
+            int requestLimit = Math.Min(200, pageSize + Math.Min(sameTsCount, 80) + 1);
+            List<GameLogRowItem> fetched = await _cloud.FetchCloudGameLogPageAsync(_config, new GameLogQueryRequest
+            {
+                Types = _selectedGameLogTypes.ToArray(),
+                VipList = vipList,
+                Limit = requestLimit,
+                DateFrom = dateFrom,
+                DateTo = dateTo,
+                BeforeCreatedAt = oldest,
+                BeforeInclusive = true
+            }, _lifeCts.Token);
+            if (epoch != Volatile.Read(ref _gameLogLookupEpoch)) return 0;
+
+            var newRows = new List<GameLogRowItem>();
+            foreach (GameLogRowItem row in fetched)
+            {
+                if (existingKeys.Add(Services.Batch1ImageProcessor.BuildGameLogRowDedupKey(row))) newRows.Add(row);
+            }
+
+            if (newRows.Count == 0 && fetched.Count >= requestLimit)
+            {
+                requestLimit = Math.Min(200, pageSize + 1);
+                fetched = await _cloud.FetchCloudGameLogPageAsync(_config, new GameLogQueryRequest
+                {
+                    Types = _selectedGameLogTypes.ToArray(),
+                    VipList = vipList,
+                    Limit = requestLimit,
+                    DateFrom = dateFrom,
+                    DateTo = dateTo,
+                    BeforeCreatedAt = oldest,
+                    BeforeInclusive = false
+                }, _lifeCts.Token);
+                if (epoch != Volatile.Read(ref _gameLogLookupEpoch)) return 0;
+                foreach (GameLogRowItem row in fetched)
+                {
+                    if (existingKeys.Add(Services.Batch1ImageProcessor.BuildGameLogRowDedupKey(row))) newRows.Add(row);
+                }
+            }
+
+            if (newRows.Count > 0)
+            {
+                bool hasExtraInBatch = newRows.Count > pageSize;
+                List<GameLogRowItem> pageRows = hasExtraInBatch ? newRows.Take(pageSize).ToList() : newRows;
+                EnrichGameLogRowRelationFlags(pageRows);
+                foreach (GameLogRowItem r in pageRows) GameLogEntries.Add(r);
+                GameLogHasMore = hasExtraInBatch || fetched.Count >= requestLimit;
+                RebuildFilteredGameLogTable();
+                return pageRows.Count;
+            }
+
+            GameLogHasMore = false;
+            return 0;
+        }
+        catch (OperationCanceledException) { return 0; }
+        catch (Exception ex)
+        {
+            HandleCloudOrGeneralError(ex);
+            return 0;
+        }
+        finally
+        {
+            if (epoch == Volatile.Read(ref _gameLogLookupEpoch))
+            {
+                GameLogLoadingMore = false;
+            }
+        }
     }
 
     private void NotifyGameLogTypeFlags()
@@ -563,6 +1667,10 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(IsGlTypeExternal));
         OnPropertyChanged(nameof(IsGlTypeStringLoad));
         OnPropertyChanged(nameof(IsGlTypeImageLoad));
+        OnPropertyChanged(nameof(IsSessTypeAll));
+        OnPropertyChanged(nameof(IsSessTypeJoined));
+        OnPropertyChanged(nameof(IsSessTypeLeft));
+        OnPropertyChanged(nameof(IsSessTypeVideo));
     }
 
     // --- 4. PlayerList (Web PlayerList.vue 1:1) ---
@@ -751,6 +1859,7 @@ public sealed partial class MainViewModel
                         if (item.IsFriend && !string.IsNullOrWhiteSpace(item.TargetId))
                         {
                             _friendFavoriteIds.TryRemove(item.TargetId, out _);
+                            _friendFavoriteGroups.TryRemove(item.TargetId, out _);
                         }
                         removed++;
                     }
@@ -763,6 +1872,7 @@ public sealed partial class MainViewModel
             SaveUiPreferencesQuietly();
             ApplyLocalAndRemoteFavoriteFlags(AllFriends);
             RebuildFriendSidebarGroups();
+            RebuildLocationFriends();
             RebuildFavoritesSplitView();
             GlobalStatusMessage = failed > 0
                 ? $"已取消收藏 {removed} 个项目，{failed} 个同步失败"
@@ -806,10 +1916,12 @@ public sealed partial class MainViewModel
                 if (item.IsFriend && !string.IsNullOrWhiteSpace(item.TargetId))
                 {
                     _friendFavoriteIds.TryRemove(item.TargetId, out _);
+                    _friendFavoriteGroups.TryRemove(item.TargetId, out _);
                 }
             }
             ApplyLocalAndRemoteFavoriteFlags(AllFriends);
             RebuildFriendSidebarGroups();
+            RebuildLocationFriends();
             RebuildFavoritesSplitView();
             GlobalStatusMessage = $"已取消收藏：{item.Name}";
         });
@@ -1278,10 +2390,127 @@ public sealed partial class MainViewModel
     {
         OnPropertyChanged(nameof(IsGameLogSessionsMode));
         OnPropertyChanged(nameof(IsGameLogTableMode));
+        if (_isHydratingConfig || !_config.IsConfigured || !IsMainWorkspaceReady) return;
+        if (IsGameLogSessionsMode)
+        {
+            if (_sessionsRawLocations.Count == 0) _ = LoadGameLogSessionsAsync();
+            else RebuildGameLogSessionsFromRaw();
+        }
+        else
+        {
+            _ = LookupGameLogTableAsync();
+        }
     }
-    partial void OnGameLogVipOnlyChanged(bool value) => RebuildFilteredGameLog();
-    partial void OnGameLogTypeFilterChanged(string value) => RebuildFilteredGameLog();
-    partial void OnGameLogSearchQueryChanged(string value) => RebuildFilteredGameLog();
+    partial void OnGameLogVipOnlyChanged(bool value)
+    {
+        if (IsGameLogSessionsMode)
+        {
+            RebuildGameLogSessionsFromRaw();
+            return;
+        }
+        _suppressGameLogPageSliceRebuild = true;
+        try { GameLogPageIndex = 0; }
+        finally { _suppressGameLogPageSliceRebuild = false; }
+        RebuildFilteredGameLogTable();
+        if (!_isHydratingConfig && _config.IsConfigured && IsMainWorkspaceReady)
+        {
+            _ = LookupGameLogTableAsync();
+        }
+    }
+    partial void OnGameLogTypeFilterChanged(string value)
+    {
+        if (_suppressGameLogTypeFilterRebuild) return;
+        RebuildFilteredGameLogTable();
+    }
+    partial void OnGameLogSearchQueryChanged(string value)
+    {
+        if (IsGameLogSessionsMode)
+        {
+            RebuildGameLogSessionsFromRaw();
+            if (_isHydratingConfig || !_config.IsConfigured || !IsMainWorkspaceReady) return;
+            // 1:1 Web `src/stores/gameLog/index.js`: when global search finds 0 matches in the loaded window (or query cleared), fetch batches from cloud.
+            if (string.IsNullOrWhiteSpace(value) || (GameLogSessions.Count == 0 && GameLogSessionsHasMore))
+            {
+                ScheduleDebouncedGameLogLookup(string.IsNullOrWhiteSpace(value) ? 0 : 320);
+            }
+            return;
+        }
+        _gameLogLastLookupWasServerSearch = false;
+        _suppressGameLogPageSliceRebuild = true;
+        try { GameLogPageIndex = 0; }
+        finally { _suppressGameLogPageSliceRebuild = false; }
+        RebuildFilteredGameLogTable();
+        if (_isHydratingConfig || !_config.IsConfigured || !IsMainWorkspaceReady) return;
+        ScheduleDebouncedGameLogLookup(string.IsNullOrWhiteSpace(value) ? 0 : 320);
+    }
+
+    public void TriggerImmediateGameLogSearch()
+    {
+        CancelPendingGameLogSearchDebounce();
+        if (IsGameLogSessionsMode)
+        {
+            RebuildGameLogSessionsFromRaw();
+            if (_config.IsConfigured && IsMainWorkspaceReady)
+            {
+                _ = LoadGameLogSessionsAsync();
+            }
+            return;
+        }
+        _suppressGameLogPageSliceRebuild = true;
+        try { GameLogPageIndex = 0; }
+        finally { _suppressGameLogPageSliceRebuild = false; }
+        if (_config.IsConfigured && IsMainWorkspaceReady)
+        {
+            _ = LookupGameLogTableAsync();
+        }
+        else
+        {
+            _gameLogLastLookupWasServerSearch = false;
+            RebuildFilteredGameLogTable();
+        }
+    }
+
+    private void ScheduleDebouncedGameLogLookup(int delayMs)
+    {
+        CancellationTokenSource? next = delayMs > 0 ? new CancellationTokenSource() : null;
+        CancellationToken token = next?.Token ?? default;
+        CancellationTokenSource? prev = Interlocked.Exchange(ref _gameLogSearchDebounceCts, next);
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { /* ignore */ }
+            try { prev.Dispose(); } catch { /* ignore */ }
+        }
+        if (next == null)
+        {
+            _ = IsGameLogSessionsMode ? LoadGameLogSessionsAsync() : LookupGameLogTableAsync();
+            return;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delayMs, token).ConfigureAwait(false);
+                if (!token.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
+                {
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!token.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
+                        {
+                            _ = IsGameLogSessionsMode ? LoadGameLogSessionsAsync() : LookupGameLogTableAsync();
+                        }
+                    });
+                }
+            }
+            catch { /* ignore cancellation */ }
+            finally
+            {
+                if (ReferenceEquals(Interlocked.CompareExchange(ref _gameLogSearchDebounceCts, null, next), next))
+                {
+                    try { next.Dispose(); } catch { /* ignore */ }
+                }
+            }
+        });
+    }
 
     partial void OnFriendListVipOnlyChanged(bool value) => RebuildFilteredFriendTable();
 
@@ -1433,8 +2662,12 @@ public sealed partial class MainViewModel
     {
         var favSet = new HashSet<string>(CollectFeedVipUserIds(), StringComparer.OrdinalIgnoreCase);
         string q = (FeedSearchQuery ?? string.Empty).Trim();
-        string dateFromIso = BuildFeedDateIsoBound(FeedDateFromApplied, isEndOfDay: false);
-        string dateToIso = BuildFeedDateIsoBound(FeedDateToApplied, isEndOfDay: true);
+        string dateFromIso = HasFeedDateFilter
+            ? BuildFeedDateIsoBound(FeedDateFromApplied, isEndOfDay: false)
+            : (string.IsNullOrEmpty(q) ? (FeedPagination?.ActiveDateFromIso ?? string.Empty) : string.Empty);
+        string dateToIso = HasFeedDateFilter
+            ? BuildFeedDateIsoBound(FeedDateToApplied, isEndOfDay: true)
+            : (string.IsNullOrEmpty(q) ? (FeedPagination?.ActiveDateToIso ?? string.Empty) : string.Empty);
 
         var list = new List<FeedEntryItem>(FeedEntries.Count);
         foreach (FeedEntryItem item in FeedEntries)
@@ -1500,53 +2733,248 @@ public sealed partial class MainViewModel
 
     public void RebuildFilteredGameLog()
     {
-        var favSet = new HashSet<string>(AllFriends.Where(f => f.IsFavorite).Select(f => f.UserId), StringComparer.OrdinalIgnoreCase);
-        string q = (GameLogSearchQuery ?? string.Empty).Trim();
-        bool hasFrom = DateTimeOffset.TryParse(GameLogDateFromText, out DateTimeOffset fromDate);
-        bool hasTo = DateTimeOffset.TryParse(GameLogDateToText, out DateTimeOffset toDate);
+        RebuildFilteredGameLogTable();
+        RebuildGameLogSessionsFromRaw();
+    }
 
-        FilteredGameLogEntries.Clear();
+    public void RebuildFilteredGameLogTable()
+    {
+        var favSet = new HashSet<string>(CollectFeedVipUserIds(), StringComparer.OrdinalIgnoreCase);
+        string q = (GameLogSearchQuery ?? string.Empty).Trim();
+        string dateFromIso = string.IsNullOrEmpty(q) ? (GameLogPagination?.ActiveDateFromIso ?? string.Empty) : string.Empty;
+        string dateToIso = string.IsNullOrEmpty(q) ? (GameLogPagination?.ActiveDateToIso ?? string.Empty) : string.Empty;
+
+        var list = new List<GameLogRowItem>(GameLogEntries.Count);
         foreach (GameLogRowItem row in GameLogEntries)
         {
-            if (GameLogVipOnly && !string.IsNullOrEmpty(row.UserId) && !favSet.Contains(row.UserId) && row.Type != "Location") continue;
-            if (_selectedGameLogTypes.Count > 0 && !_selectedGameLogTypes.Contains(row.Type)) continue;
-            if ((hasFrom || hasTo) && DateTimeOffset.TryParse(row.CreatedAt, out DateTimeOffset rowTime))
+            if (GameLogVipOnly &&
+                !string.Equals(row.Type, "Location", StringComparison.OrdinalIgnoreCase) &&
+                !favSet.Contains(row.UserId))
             {
-                DateTime localDate = rowTime.ToLocalTime().Date;
-                if (hasFrom && localDate < fromDate.ToLocalTime().Date) continue;
-                if (hasTo && localDate > toDate.ToLocalTime().Date) continue;
+                continue;
             }
-            if (!string.IsNullOrEmpty(q) &&
-                !row.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) &&
-                !row.WorldName.Contains(q, StringComparison.OrdinalIgnoreCase) &&
-                !row.Detail.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
-            FilteredGameLogEntries.Add(row);
+            if (_selectedGameLogTypes.Count > 0 && !_selectedGameLogTypes.Contains(row.Type)) continue;
+            if (!string.IsNullOrEmpty(dateFromIso) && !string.IsNullOrEmpty(row.CreatedAt) &&
+                string.CompareOrdinal(row.CreatedAt, dateFromIso) < 0) continue;
+            if (!string.IsNullOrEmpty(dateToIso) && !string.IsNullOrEmpty(row.CreatedAt) &&
+                string.CompareOrdinal(row.CreatedAt, dateToIso) > 0) continue;
+            if (!_gameLogLastLookupWasServerSearch && !string.IsNullOrEmpty(q) &&
+                !(row.DisplayName ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                !(row.WorldName ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                !(row.LocationDisplayText ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                !(row.TableDetailText ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                !(row.Location ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            list.Add(row);
         }
 
-        // Build Web GameLogSessions.vue style grouped session timeline (strictly join/leave/video events inside sessions)
-        GameLogSessions.Clear();
-        GameLogSessionGroup? current = null;
-        foreach (GameLogRowItem row in FilteredGameLogEntries)
+        if (GameLogSortAscending)
         {
-            if (string.Equals(row.Type, "Location", StringComparison.OrdinalIgnoreCase) || current == null)
-            {
-                current = new GameLogSessionGroup
-                {
-                    WorldName = !string.IsNullOrWhiteSpace(row.WorldName) ? row.WorldName : (!string.IsNullOrWhiteSpace(row.Detail) ? row.Detail : "VRChat 世界实例"),
-                    Location = row.Location,
-                    StartTimeText = row.LocalTimeText,
-                    DurationText = string.IsNullOrWhiteSpace(row.DurationText) ? "进行中" : row.DurationText
-                };
-                GameLogSessions.Add(current);
-            }
-            if (row.Type is "OnPlayerJoined" or "OnPlayerLeft" or "VideoPlay")
-            {
-                current.Events.Add(row);
-                if (row.Type == "OnPlayerJoined") { current.PlayerEventCount++; current.JoinCount++; }
-                else if (row.Type == "OnPlayerLeft") { current.PlayerEventCount++; current.LeaveCount++; }
-                else if (row.Type == "VideoPlay") { current.VideoCount++; }
-            }
+            list.Sort((a, b) => string.CompareOrdinal(a.CreatedAt ?? string.Empty, b.CreatedAt ?? string.Empty));
         }
+        else
+        {
+            list.Sort((a, b) => string.CompareOrdinal(b.CreatedAt ?? string.Empty, a.CreatedAt ?? string.Empty));
+        }
+
+        FilteredGameLogEntries.Clear();
+        foreach (GameLogRowItem item in list) FilteredGameLogEntries.Add(item);
+
+        int maxPageIndex = Math.Max(0, GameLogTotalPagesDisplay - 1);
+        if (GameLogPageIndex > maxPageIndex)
+        {
+            _suppressGameLogPageSliceRebuild = true;
+            try { GameLogPageIndex = maxPageIndex; }
+            finally { _suppressGameLogPageSliceRebuild = false; }
+        }
+        RebuildPagedGameLogSlice();
+    }
+
+    private void RebuildPagedGameLogSlice()
+    {
+        int pageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(GameLogPageSize);
+        int maxPageIndex = Math.Max(0, GameLogTotalPagesDisplay - 1);
+        int idx = Math.Clamp(GameLogPageIndex, 0, maxPageIndex);
+        if (idx != GameLogPageIndex)
+        {
+            _suppressGameLogPageSliceRebuild = true;
+            try { GameLogPageIndex = idx; }
+            finally { _suppressGameLogPageSliceRebuild = false; }
+        }
+
+        PagedGameLogEntries.Clear();
+        int start = idx * pageSize;
+        int end = Math.Min(FilteredGameLogEntries.Count, start + pageSize);
+        for (int i = start; i < end; i++)
+        {
+            PagedGameLogEntries.Add(FilteredGameLogEntries[i]);
+        }
+        NotifyGameLogPaginationFlags();
+    }
+
+    /// <summary>
+    /// 1:1 Web `useGameLogStore.rebuildSessions`: builds session segments exclusively from true `Location` segments
+    /// (falling back to `Location` rows in `GameLogEntries` only when raw session segments are not yet fetched),
+    /// applies VIP / event-type / date-range / search filters without EVER turning a player's displayName into a world header.
+    /// </summary>
+    public void RebuildGameLogSessionsFromRaw()
+    {
+        IReadOnlyList<Services.Batch1ImageProcessor.GameLogLocationSegmentRaw> rawLocs = _sessionsRawLocations;
+        IReadOnlyList<Services.Batch1ImageProcessor.GameLogSessionRawEvent> rawEvs = _sessionsRawEvents;
+
+        if (rawLocs.Count == 0 && GameLogEntries.Count > 0)
+        {
+            var derivedLocs = new List<Services.Batch1ImageProcessor.GameLogLocationSegmentRaw>();
+            var derivedEvs = new List<Services.Batch1ImageProcessor.GameLogSessionRawEvent>();
+            foreach (GameLogRowItem row in GameLogEntries)
+            {
+                if (string.Equals(row.Type, "Location", StringComparison.OrdinalIgnoreCase))
+                {
+                    derivedLocs.Add(new Services.Batch1ImageProcessor.GameLogLocationSegmentRaw
+                    {
+                        Id = row.Id,
+                        CreatedAt = row.CreatedAt,
+                        Location = row.Location,
+                        WorldId = row.WorldId,
+                        WorldName = row.WorldName,
+                        GroupName = row.GroupName,
+                        TimeMs = row.DurationMs
+                    });
+                }
+                else if (row.Type is "OnPlayerJoined" or "OnPlayerLeft" or "VideoPlay")
+                {
+                    derivedEvs.Add(new Services.Batch1ImageProcessor.GameLogSessionRawEvent
+                    {
+                        Type = row.Type,
+                        CreatedAt = row.CreatedAt,
+                        DisplayName = row.DisplayName,
+                        UserId = row.UserId,
+                        Location = row.Location,
+                        VideoUrl = row.VideoUrl,
+                        VideoName = row.VideoName,
+                        VideoId = row.VideoId,
+                        IsFriend = row.IsFriend,
+                        IsFavorite = row.IsFavorite
+                    });
+                }
+            }
+            rawLocs = derivedLocs;
+            rawEvs = derivedEvs;
+        }
+
+        // Filter events (1:1 Web `filterSessionsEventsByFilters`)
+        IEnumerable<Services.Batch1ImageProcessor.GameLogSessionRawEvent> filteredEvents = rawEvs;
+        if (GameLogVipOnly)
+        {
+            filteredEvents = filteredEvents.Where(e => e.Type == "VideoPlay" || e.IsFavorite);
+        }
+        if (_selectedSessionsEventTypes.Count > 0)
+        {
+            filteredEvents = filteredEvents.Where(e => _selectedSessionsEventTypes.Contains(e.Type));
+        }
+
+        List<GameLogSessionGroup> built = Services.Batch1ImageProcessor.BuildGameLogSessions(
+            rawLocs,
+            filteredEvents.ToList(),
+            isGameRunning: VrcRunning);
+
+        // Date range filter on location segments (1:1 Web `filterSessionsSegmentsByDateRange`)
+        string fromIso = BuildFeedDateIsoBound(GameLogDateFromApplied, isEndOfDay: false);
+        string toIso = BuildFeedDateIsoBound(GameLogDateToApplied, isEndOfDay: true);
+        if (!string.IsNullOrEmpty(fromIso) || !string.IsNullOrEmpty(toIso))
+        {
+            built = built.Where(seg =>
+            {
+                if (!string.IsNullOrEmpty(fromIso) && string.CompareOrdinal(seg.CreatedAt, fromIso) < 0) return false;
+                if (!string.IsNullOrEmpty(toIso) && string.CompareOrdinal(seg.CreatedAt, toIso) > 0) return false;
+                return true;
+            }).ToList();
+        }
+
+        // Search filter (1:1 Web `applySessionsSearchFilter`)
+        string q = (GameLogSearchQuery ?? string.Empty).Trim();
+        if (!string.IsNullOrEmpty(q))
+        {
+            var matchedSegments = new List<GameLogSessionGroup>();
+            foreach (GameLogSessionGroup seg in built)
+            {
+                bool headerMatch =
+                    seg.WorldName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    seg.LocationDisplayText.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    seg.Location.Contains(q, StringComparison.OrdinalIgnoreCase);
+                if (headerMatch)
+                {
+                    matchedSegments.Add(seg);
+                    continue;
+                }
+
+                var matchedEvents = new List<GameLogSessionEventItem>();
+                foreach (GameLogSessionEventItem ev in seg.Events)
+                {
+                    if (ev.IsAggregatedGroup)
+                    {
+                        foreach (GameLogSessionMemberItem member in ev.Members)
+                        {
+                            if (member.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase))
+                            {
+                                matchedEvents.Add(new GameLogSessionEventItem
+                                {
+                                    Type = ev.IsJoinGroup ? "OnPlayerJoined" : "OnPlayerLeft",
+                                    CreatedAt = member.CreatedAt,
+                                    DisplayName = member.DisplayName,
+                                    UserId = member.UserId,
+                                    Location = seg.Location,
+                                    IsFriend = member.IsFriend,
+                                    IsFavorite = member.IsFavorite
+                                });
+                            }
+                        }
+                    }
+                    else if (ev.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                             ev.VideoName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                             ev.VideoUrl.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchedEvents.Add(ev);
+                    }
+                }
+
+                if (matchedEvents.Count > 0)
+                {
+                    var clone = new GameLogSessionGroup
+                    {
+                        Id = seg.Id,
+                        CreatedAt = seg.CreatedAt,
+                        Location = seg.Location,
+                        WorldId = seg.WorldId,
+                        WorldName = seg.WorldName,
+                        GroupName = seg.GroupName,
+                        DurationMs = seg.DurationMs,
+                        IsLatest = seg.IsLatest,
+                        IsGameRunning = seg.IsGameRunning
+                    };
+                    int j = 0, l = 0, v = 0;
+                    foreach (var mev in matchedEvents)
+                    {
+                        clone.Events.Add(mev);
+                        if (mev.IsSingleJoin) j++;
+                        else if (mev.IsSingleLeft) l++;
+                        else if (mev.IsVideoPlay) v++;
+                    }
+                    clone.JoinCount = j;
+                    clone.LeaveCount = l;
+                    clone.VideoCount = v;
+                    matchedSegments.Add(clone);
+                }
+            }
+            built = matchedSegments;
+        }
+
+        GameLogSessions.Clear();
+        foreach (GameLogSessionGroup seg in built) GameLogSessions.Add(seg);
+        OnPropertyChanged(nameof(HasGameLogSessions));
+        OnPropertyChanged(nameof(ShowGameLogSessionsFooter));
     }
 
     public void EnsureActiveFavoriteThumbnailsLoaded()
@@ -1880,8 +3308,12 @@ public sealed partial class MainViewModel
 
         int epoch = Volatile.Read(ref _feedLookupEpoch);
         int pageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(FeedPageSize);
-        string dateFrom = BuildFeedDateIsoBound(FeedDateFromApplied, isEndOfDay: false);
-        string dateTo = BuildFeedDateIsoBound(FeedDateToApplied, isEndOfDay: true);
+        string dateFrom = HasFeedDateFilter
+            ? BuildFeedDateIsoBound(FeedDateFromApplied, isEndOfDay: false)
+            : (FeedPagination?.ActiveDateFromIso ?? string.Empty);
+        string dateTo = HasFeedDateFilter
+            ? BuildFeedDateIsoBound(FeedDateToApplied, isEndOfDay: true)
+            : (FeedPagination?.ActiveDateToIso ?? string.Empty);
         List<string> vipList = FeedVipOnly ? CollectFeedVipUserIds() : new List<string>();
         if (FeedVipOnly && vipList.Count == 0)
         {
@@ -1969,19 +3401,18 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task LoadMoreGameLogAsync()
     {
-        GameLogLimit = Math.Min(500, GameLogLimit + 100);
-        if (!_config.IsConfigured) return;
-        IsLoading = true;
-        try
+        if (IsGameLogSessionsMode)
         {
-            var rows = await _cloud.FetchCloudGameLogAsync(_config, GameLogSearchQuery, GameLogTypeFilter, GameLogLimit, _lifeCts.Token);
-            GameLogEntries.Clear();
-            foreach (var r in rows) GameLogEntries.Add(r);
-            RebuildFilteredGameLog();
+            await LoadMoreGameLogSessionsAsync();
+            return;
         }
-        catch (OperationCanceledException) { /* ignore */ }
-        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
-        finally { IsLoading = false; }
+        bool wasOnLastPage = GameLogPageIndex + 1 >= GameLogTotalPagesDisplay;
+        int prevTotalPages = GameLogTotalPagesDisplay;
+        int added = await LoadMoreGameLogHistoryAsync();
+        if (added > 0 && wasOnLastPage && GameLogTotalPagesDisplay > prevTotalPages)
+        {
+            GameLogPageIndex = Math.Min(GameLogPageIndex + 1, GameLogTotalPagesDisplay - 1);
+        }
     }
 
     [RelayCommand]
@@ -2263,6 +3694,7 @@ public sealed partial class MainViewModel
         FeedDateFromApplied = string.Empty;
         FeedDateToApplied = string.Empty;
         FeedDateValidationError = string.Empty;
+        FeedPagination?.ResetDateNavigator();
         _suppressFeedPageSliceRebuild = true;
         try { FeedPageIndex = 0; }
         finally { _suppressFeedPageSliceRebuild = false; }
@@ -2343,6 +3775,15 @@ public sealed partial class MainViewModel
                 return;
             }
             GameLogEntries.Remove(row);
+            if (_sessionsRawEvents.Count > 0)
+            {
+                _sessionsRawEvents.RemoveAll(ev =>
+                    string.Equals(ev.Type, row.Type, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(ev.CreatedAt, row.CreatedAt, StringComparison.Ordinal) &&
+                    (string.IsNullOrEmpty(row.VideoUrl) || string.Equals(ev.VideoUrl, row.VideoUrl, StringComparison.Ordinal)) &&
+                    (string.IsNullOrEmpty(row.DisplayName) || string.Equals(ev.DisplayName, row.DisplayName, StringComparison.Ordinal)));
+                RebuildGameLogSessionsFromRaw();
+            }
             RebuildFilteredGameLog();
             GlobalStatusMessage = "已从云端删除该条游戏日志";
         });

@@ -45,6 +45,7 @@ public sealed partial class FriendItem : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsOnline))]
     [NotifyPropertyChangedFor(nameof(IsActiveWeb))]
     [NotifyPropertyChangedFor(nameof(StatusColorHex))]
+    [NotifyPropertyChangedFor(nameof(LocationCardDotColorHex))]
     [NotifyPropertyChangedFor(nameof(StatusLabelZh))]
     [NotifyPropertyChangedFor(nameof(StatusOrDescription))]
     [NotifyPropertyChangedFor(nameof(LocationDisplay))]
@@ -52,18 +53,21 @@ public sealed partial class FriendItem : ObservableObject
     [NotifyPropertyChangedFor(nameof(SidebarSubtitleGrouped))]
     [NotifyPropertyChangedFor(nameof(HasSidebarSubtitleFlat))]
     [NotifyPropertyChangedFor(nameof(HasSidebarSubtitleGrouped))]
+    [NotifyPropertyChangedFor(nameof(ShowWorldBackgroundOnFriendCard))]
     private string _state = string.Empty; // online | active | offline
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsOnline))]
     [NotifyPropertyChangedFor(nameof(IsActiveWeb))]
     [NotifyPropertyChangedFor(nameof(StatusColorHex))]
+    [NotifyPropertyChangedFor(nameof(LocationCardDotColorHex))]
     [NotifyPropertyChangedFor(nameof(StatusLabelZh))]
     [NotifyPropertyChangedFor(nameof(StatusOrDescription))]
     private string _status = "offline"; // active | join me | ask me | busy | offline
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusOrDescription))]
+    [NotifyPropertyChangedFor(nameof(HasStatusDescription))]
     [NotifyPropertyChangedFor(nameof(SidebarSubtitleFlat))]
     [NotifyPropertyChangedFor(nameof(SidebarSubtitleGrouped))]
     [NotifyPropertyChangedFor(nameof(HasSidebarSubtitleFlat))]
@@ -74,6 +78,7 @@ public sealed partial class FriendItem : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsOnline))]
     [NotifyPropertyChangedFor(nameof(IsActiveWeb))]
     [NotifyPropertyChangedFor(nameof(StatusColorHex))]
+    [NotifyPropertyChangedFor(nameof(LocationCardDotColorHex))]
     [NotifyPropertyChangedFor(nameof(StatusLabelZh))]
     [NotifyPropertyChangedFor(nameof(LocationDisplay))]
     [NotifyPropertyChangedFor(nameof(ParsedLocation))]
@@ -82,12 +87,20 @@ public sealed partial class FriendItem : ObservableObject
     [NotifyPropertyChangedFor(nameof(AccessTypeLabelZh))]
     [NotifyPropertyChangedFor(nameof(HasRegionBadge))]
     [NotifyPropertyChangedFor(nameof(IsRealWorldLocation))]
+    [NotifyPropertyChangedFor(nameof(HasRealWorldId))]
     [NotifyPropertyChangedFor(nameof(CanInviteSelfToInstance))]
     [NotifyPropertyChangedFor(nameof(SidebarSubtitleFlat))]
     [NotifyPropertyChangedFor(nameof(SidebarSubtitleGrouped))]
     [NotifyPropertyChangedFor(nameof(HasSidebarSubtitleFlat))]
     [NotifyPropertyChangedFor(nameof(HasSidebarSubtitleGrouped))]
+    [NotifyPropertyChangedFor(nameof(EffectiveBackgroundWorldId))]
+    [NotifyPropertyChangedFor(nameof(ShowWorldBackgroundOnFriendCard))]
     private string _location = "offline";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EffectiveBackgroundWorldId))]
+    [NotifyPropertyChangedFor(nameof(ShowWorldBackgroundOnFriendCard))]
+    private string _travelingToLocation = string.Empty;
 
     [ObservableProperty] private string _worldId = string.Empty;
     [ObservableProperty]
@@ -98,12 +111,18 @@ public sealed partial class FriendItem : ObservableObject
     [NotifyPropertyChangedFor(nameof(LocationDisplay))]
     [NotifyPropertyChangedFor(nameof(SidebarSubtitleFlat))]
     private string _groupName = string.Empty;
+    [ObservableProperty] private string _worldThumbnailUrl = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasWorldBackground))]
+    [NotifyPropertyChangedFor(nameof(ShowWorldBackgroundOnFriendCard))]
+    private Bitmap? _worldBackgroundBitmap;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsOnline))]
     [NotifyPropertyChangedFor(nameof(IsActiveWeb))]
     [NotifyPropertyChangedFor(nameof(PlatformLabel))]
     [NotifyPropertyChangedFor(nameof(HasPlatformBadge))]
+    [NotifyPropertyChangedFor(nameof(ShowWorldBackgroundOnFriendCard))]
     private string _platform = string.Empty;
     [ObservableProperty] private string _lastPlatform = string.Empty;
     [ObservableProperty] private string _bio = string.Empty;
@@ -155,11 +174,32 @@ public sealed partial class FriendItem : ObservableObject
     public string LastLoginShort => FeedEntryItem.FormatShortTime(LastLogin);
     public string TrustRankZh => ResolveTrustRankZh(TrustRank);
     public string StatusOrDescription => !string.IsNullOrWhiteSpace(StatusDescription) ? StatusDescription : StatusLabelZh;
+    public bool HasStatusDescription => !string.IsNullOrWhiteSpace(StatusDescription);
+    public bool HasWorldBackground => WorldBackgroundBitmap != null;
+    public string EffectiveBackgroundWorldId
+    {
+        get
+        {
+            if (IsRealWorldLocation && !string.IsNullOrWhiteSpace(ParsedLocation.WorldId))
+            {
+                return ParsedLocation.WorldId;
+            }
+            if (string.Equals(Location, "traveling", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(TravelingToLocation))
+            {
+                return VrchatLocationParser.ParseLocation(TravelingToLocation).WorldId ?? string.Empty;
+            }
+            return string.Empty;
+        }
+    }
+    public bool ShowWorldBackgroundOnFriendCard =>
+        IsOnline && !string.IsNullOrWhiteSpace(EffectiveBackgroundWorldId) && WorldBackgroundBitmap != null;
     public ParsedLocationInfo ParsedLocation => VrchatLocationParser.ParseLocation(Location);
     public string RegionCode => ParsedLocation.RegionUpper;
     public string RegionColorHex => ParsedLocation.RegionColorHex;
     public string AccessTypeLabelZh => ParsedLocation.AccessTypeLabelZh;
     public bool IsRealWorldLocation => ParsedLocation.IsRealInstance;
+    public bool HasRealWorldId => !string.IsNullOrWhiteSpace(ParsedLocation.WorldId);
     public bool CanInviteSelfToInstance => VrchatLocationParser.CanInviteSelf(Location);
     public bool HasRegionBadge => IsOnline && !string.IsNullOrWhiteSpace(RegionCode);
     public bool HasPlatformBadge => IsOnline && !string.IsNullOrWhiteSpace(PlatformLabel);
@@ -167,6 +207,23 @@ public sealed partial class FriendItem : ObservableObject
     public string OnlineDurationText => LocationAtMs > 0
         ? VrchatLocationParser.FormatElapsedSinceMs(LocationAtMs)
         : (OnlineForMs > 0 ? VrchatLocationParser.FormatElapsedSinceMs(OnlineForMs) : string.Empty);
+
+    /// <summary>1:1 Web `FriendsLocationsCard.vue` dot color (including status-tinted hollow ring for active web users).</summary>
+    public string LocationCardDotColorHex
+    {
+        get
+        {
+            if (!IsOnline && !IsActiveWeb) return "#737F8D";
+            return (Status ?? string.Empty).Trim().ToLowerInvariant() switch
+            {
+                "join me" => "#00B8FF",
+                "ask me" => "#E97C03",
+                "busy" => "#C80928",
+                "active" => "#2ED319",
+                _ => IsActiveWeb ? "#2ED319" : "#2ED319"
+            };
+        }
+    }
 
     public string StatusLabelZh
     {
@@ -313,6 +370,7 @@ public sealed partial class WorldLocationGroup : ObservableObject
     public string WorldId { get; set; } = string.Empty;
     public string GroupId { get; set; } = string.Empty;
     [ObservableProperty] private string _worldName = string.Empty;
+    [ObservableProperty] private string _worldDisplayTitle = string.Empty;
     [ObservableProperty] private string _instanceLabel = string.Empty;
     [ObservableProperty] private string _accessTypeLabel = string.Empty;
     [ObservableProperty] private string _regionCode = string.Empty;
@@ -324,6 +382,7 @@ public sealed partial class WorldLocationGroup : ObservableObject
     public ObservableCollection<FriendItem> Friends { get; } = new();
     public int FriendCount => Friends.Count;
     public string CountText => $"({Friends.Count})";
+    public string EffectiveDisplayTitle => !string.IsNullOrWhiteSpace(WorldDisplayTitle) ? WorldDisplayTitle : WorldName;
     public bool HasRegion => !string.IsNullOrWhiteSpace(RegionCode);
     public bool HasAccessType => !string.IsNullOrWhiteSpace(AccessTypeLabel);
     public bool CanLaunch => VrchatLocationParser.CanInviteSelf(Location);
@@ -538,19 +597,144 @@ public sealed partial class FeedEntryItem : ObservableObject
     }
 }
 
+public sealed class GameLogQueryRequest
+{
+    public IReadOnlyList<string> Types { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> VipList { get; init; } = Array.Empty<string>();
+    public string Search { get; init; } = string.Empty;
+    public string ExcludeUserId { get; init; } = string.Empty;
+    public int Limit { get; init; } = 21;
+    public string DateFrom { get; init; } = string.Empty;
+    public string DateTo { get; init; } = string.Empty;
+    public string BeforeCreatedAt { get; init; } = string.Empty;
+    public bool BeforeInclusive { get; init; }
+}
+
+public sealed class HistoryDateMonthItem
+{
+    public string Month { get; init; } = string.Empty; // YYYY-MM
+    public int ApproxRows { get; init; }
+    public string DisplayLabel => ApproxRows > 0 ? $"{Month}（约 {ApproxRows} 条）" : Month;
+}
+
+public sealed class HistoryDatesResponse
+{
+    public string Scope { get; init; } = string.Empty;
+    public List<HistoryDateMonthItem> Months { get; init; } = new();
+    public string MinMonth { get; init; } = string.Empty;
+    public string MaxMonth { get; init; } = string.Empty;
+    public string ActiveMonth { get; init; } = string.Empty;
+    public List<string> Days { get; init; } = new();
+    public bool DaysPartial { get; init; }
+    public string LatestDay { get; init; } = string.Empty;
+    public string EarliestDay { get; init; } = string.Empty;
+}
+
+public sealed class PaginationPageButtonItem
+{
+    public int PageNumber { get; init; }
+    public bool IsEllipsis { get; init; }
+    public bool IsCurrent { get; init; }
+    public string Label => IsEllipsis ? "…" : PageNumber.ToString();
+    public bool IsPageButton => !IsEllipsis;
+}
+
+public sealed class CalendarDayCellItem
+{
+    public string DateKey { get; init; } = string.Empty; // YYYY-MM-DD or "" for padding cell
+    public string DayText { get; init; } = string.Empty;
+    public bool IsPlaceholder { get; init; }
+    public bool IsRecorded { get; init; }
+    public bool IsSelected { get; init; }
+    public bool IsEnabled => !IsPlaceholder && IsRecorded;
+}
+
+public sealed class CalendarMonthCellItem
+{
+    public string MonthKey { get; init; } = string.Empty; // YYYY-MM
+    public string Label { get; init; } = string.Empty;    // 1月 .. 12月
+    public int ApproxRows { get; init; }
+    public bool IsRecorded { get; init; }
+    public bool IsSelected { get; init; }
+    public bool HasApproxRows => ApproxRows > 0;
+    public string ApproxRowsText => ApproxRows >= 10000
+        ? $"{ApproxRows / 1000.0:F0}k"
+        : (ApproxRows >= 1000 ? $"{ApproxRows / 1000.0:F1}k" : (ApproxRows > 0 ? ApproxRows.ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty));
+}
+
+public sealed class CalendarYearMonthGroupItem
+{
+    public string Year { get; init; } = string.Empty;
+    public List<CalendarMonthCellItem> Months { get; init; } = new();
+}
+
+public sealed partial class FriendsLocationFavoriteGroup : ObservableObject
+{
+    public string GroupKey { get; init; } = string.Empty;
+    public string Label { get; init; } = string.Empty;
+    [ObservableProperty] private bool _isCollapsed;
+    public ObservableCollection<FriendItem> Friends { get; } = new();
+    public int FriendCount => Friends.Count;
+    public string CountText => $"({Friends.Count})";
+    public bool IsExpanded => !IsCollapsed;
+    partial void OnIsCollapsedChanged(bool value) => OnPropertyChanged(nameof(IsExpanded));
+}
+
 public sealed class GameLogRowItem
 {
     public long Id { get; set; }
     public string CreatedAt { get; set; } = string.Empty;
     public string LocalTimeText => FeedEntryItem.FormatShortTime(CreatedAt);
+    public string FullLocalTimeText => FeedEntryItem.FormatFullTime(CreatedAt);
     public string Type { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
     public string UserId { get; set; } = string.Empty;
+    public string WorldId { get; set; } = string.Empty;
     public string WorldName { get; set; } = string.Empty;
+    public string GroupName { get; set; } = string.Empty;
     public string Location { get; set; } = string.Empty;
+    public string InstanceId { get; set; } = string.Empty;
+    public string VideoUrl { get; set; } = string.Empty;
+    public string VideoName { get; set; } = string.Empty;
+    public string VideoId { get; set; } = string.Empty;
+    public string ResourceUrl { get; set; } = string.Empty;
     public string Detail { get; set; } = string.Empty;
-    public int DurationSeconds { get; set; }
-    public string DurationText => DurationSeconds > 0 ? TimeSpan.FromSeconds(DurationSeconds).ToString(@"hh\:mm\:ss") : "";
+    public long DurationMs { get; set; }
+    public int DurationSeconds
+    {
+        get => (int)Math.Clamp(DurationMs / 1000L, 0L, int.MaxValue);
+        set => DurationMs = Math.Max(0, value) * 1000L;
+    }
+    public bool IsFriend { get; set; }
+    public bool IsFavorite { get; set; }
+    public string DurationText => Services.Batch1ImageProcessor.FormatGameLogDurationMs(DurationMs);
+
+    public bool IsLocationRow => string.Equals(Type, "Location", StringComparison.OrdinalIgnoreCase);
+    public bool IsVideoPlayRow => string.Equals(Type, "VideoPlay", StringComparison.OrdinalIgnoreCase);
+    public bool IsJoinOrLeaveRow =>
+        string.Equals(Type, "OnPlayerJoined", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(Type, "OnPlayerLeft", StringComparison.OrdinalIgnoreCase);
+    public bool IsResourceLoadRow =>
+        string.Equals(Type, "StringLoad", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(Type, "ImageLoad", StringComparison.OrdinalIgnoreCase);
+
+    public string LocationDisplayText => FormatLocationDisplay(Location, WorldName, GroupName);
+    public bool CanOpenLocation => IsLocationRow && !string.IsNullOrWhiteSpace(VrchatLocationParser.ParseLocation(Location).WorldId);
+    public bool HasClickableBadgeLocation => !IsLocationRow && !string.IsNullOrWhiteSpace(VrchatLocationParser.ParseLocation(Location).WorldId);
+    public bool CanOpenVideoUrl =>
+        IsVideoPlayRow &&
+        !string.IsNullOrWhiteSpace(VideoUrl) &&
+        !string.Equals(VideoId, "PopcornPalace", StringComparison.OrdinalIgnoreCase);
+    public bool CanOpenResourceUrl => IsResourceLoadRow && !string.IsNullOrWhiteSpace(ResourceUrl);
+
+    /// <summary>1:1 Web `GameLog/columns.jsx`: detail column is intentionally blank for OnPlayerJoined/OnPlayerLeft.</summary>
+    public string TableDetailText => Services.Batch1ImageProcessor.FormatGameLogTableDetail(this);
+    public bool ShowPlainTableDetail => !CanOpenLocation && !CanOpenVideoUrl && !CanOpenResourceUrl && !string.IsNullOrWhiteSpace(TableDetailText);
+
+    public bool ShowUserButton => !string.IsNullOrWhiteSpace(DisplayName);
+    public bool HasUserRelation => IsFriend || IsFavorite;
+    public string UserRelationGlyph => IsFavorite ? "★" : (IsFriend ? "●" : string.Empty);
+    public string UserRelationColorHex => IsFavorite ? "#F59E0B" : "#22C55E";
 
     public string TypeColorHex => Type switch
     {
@@ -559,7 +743,7 @@ public sealed class GameLogRowItem
         "OnPlayerLeft" => "#EF4444",
         "PortalSpawn" => "#A855F7",
         "VideoPlay" => "#E97C03",
-        _ => "#64748B"
+        _ => "#94A3B8"
     };
 
     public string TypeLabelZh => Type switch
@@ -575,12 +759,31 @@ public sealed class GameLogRowItem
         "PortalSpawn" => "传送门",
         _ => Type
     };
+
     public bool CanDeleteRow =>
         !string.Equals(Type, "OnPlayerJoined", StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(Type, "OnPlayerLeft", StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(Type, "Location", StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(Type, "PortalSpawn", StringComparison.OrdinalIgnoreCase);
-    public bool IsLocationRow => string.Equals(Type, "Location", StringComparison.OrdinalIgnoreCase);
+
+    internal static string FormatLocationDisplay(string? location, string? worldName, string? groupName)
+    {
+        string raw = (location ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(raw)) return (worldName ?? string.Empty).Trim();
+        if (string.Equals(raw, "private", StringComparison.OrdinalIgnoreCase)) return "私人房间";
+        if (string.Equals(raw, "traveling", StringComparison.OrdinalIgnoreCase)) return "正在传送";
+        if (string.Equals(raw, "offline", StringComparison.OrdinalIgnoreCase)) return "离线";
+        var parsed = VrchatLocationParser.ParseLocation(raw);
+        string title = !string.IsNullOrWhiteSpace(worldName)
+            ? worldName.Trim()
+            : (!string.IsNullOrWhiteSpace(parsed.WorldId) ? parsed.WorldId : raw);
+        var suffix = new List<string>();
+        if (!string.IsNullOrWhiteSpace(parsed.InstanceName)) suffix.Add("#" + parsed.InstanceName);
+        if (!string.IsNullOrWhiteSpace(parsed.AccessTypeLabelZh)) suffix.Add(parsed.AccessTypeLabelZh);
+        if (!string.IsNullOrWhiteSpace(parsed.RegionUpper)) suffix.Add(parsed.RegionUpper);
+        if (!string.IsNullOrWhiteSpace(groupName)) suffix.Add(groupName.Trim());
+        return suffix.Count > 0 ? $"{title} ({string.Join(" · ", suffix)})" : title;
+    }
 }
 
 public sealed partial class InstancePlayerItem : ObservableObject
@@ -705,18 +908,110 @@ public sealed partial class NotificationRowItem : ObservableObject
         string.Equals(Type, "requestInvite", StringComparison.OrdinalIgnoreCase);
 }
 
-public sealed class GameLogSessionGroup
+public sealed class GameLogSessionMemberItem
 {
+    public string DisplayName { get; init; } = string.Empty;
+    public string UserId { get; init; } = string.Empty;
+    public string CreatedAt { get; init; } = string.Empty;
+    public bool IsFriend { get; init; }
+    public bool IsFavorite { get; init; }
+    public bool HasRelation => IsFriend || IsFavorite;
+    public string RelationGlyph => IsFavorite ? "★" : (IsFriend ? "●" : string.Empty);
+    public string RelationColorHex => IsFavorite ? "#F59E0B" : "#22C55E";
+}
+
+public sealed partial class GameLogSessionEventItem : ObservableObject
+{
+    public string Type { get; init; } = string.Empty; // JoinGroup | LeftGroup | OnPlayerJoined | OnPlayerLeft | VideoPlay
+    public string CreatedAt { get; init; } = string.Empty;
+    public string LocalTimeText => FeedEntryItem.FormatShortTime(CreatedAt);
+    public string FullLocalTimeText => FeedEntryItem.FormatFullTime(CreatedAt);
+    public string DisplayName { get; init; } = string.Empty;
+    public string UserId { get; init; } = string.Empty;
+    public string Location { get; init; } = string.Empty;
+    public string VideoUrl { get; init; } = string.Empty;
+    public string VideoName { get; init; } = string.Empty;
+    public string VideoId { get; init; } = string.Empty;
+    public int PlayCount { get; init; } = 1;
+    public int Count { get; init; }
+    public bool IsFriend { get; init; }
+    public bool IsFavorite { get; init; }
+    public ObservableCollection<GameLogSessionMemberItem> Members { get; } = new();
+
+    [ObservableProperty] private bool _isExpanded;
+
+    public bool IsJoinGroup => string.Equals(Type, "JoinGroup", StringComparison.Ordinal);
+    public bool IsLeftGroup => string.Equals(Type, "LeftGroup", StringComparison.Ordinal);
+    public bool IsAggregatedGroup => IsJoinGroup || IsLeftGroup;
+    public bool IsSingleJoin => string.Equals(Type, "OnPlayerJoined", StringComparison.Ordinal);
+    public bool IsSingleLeft => string.Equals(Type, "OnPlayerLeft", StringComparison.Ordinal);
+    public bool IsVideoPlay => string.Equals(Type, "VideoPlay", StringComparison.Ordinal);
+    public bool IsMutedStyle => IsLeftGroup || IsSingleLeft;
+
+    public string BadgeLabel => Type switch
+    {
+        "JoinGroup" or "OnPlayerJoined" => "玩家加入",
+        "LeftGroup" or "OnPlayerLeft" => "玩家离开",
+        "VideoPlay" => "视频播放",
+        _ => Type
+    };
+
+    public string GroupSummaryText => IsJoinGroup
+        ? $"{Count} 位玩家加入"
+        : (IsLeftGroup ? $"{Count} 位玩家离开" : string.Empty);
+
+    public string VideoLabel => !string.IsNullOrWhiteSpace(VideoName) ? VideoName : VideoUrl;
+    public bool CanOpenVideoUrl =>
+        IsVideoPlay &&
+        !string.IsNullOrWhiteSpace(VideoUrl) &&
+        !string.Equals(VideoId, "PopcornPalace", StringComparison.OrdinalIgnoreCase);
+    public bool HasMultiplePlays => IsVideoPlay && PlayCount > 1;
+    public string PlayCountBadgeText => $"×{PlayCount}";
+    public bool HasDisplayName => !string.IsNullOrWhiteSpace(DisplayName);
+    public bool HasRelation => IsFriend || IsFavorite;
+    public string RelationGlyph => IsFavorite ? "★" : (IsFriend ? "●" : string.Empty);
+    public string RelationColorHex => IsFavorite ? "#F59E0B" : "#22C55E";
+}
+
+public sealed partial class GameLogSessionGroup : ObservableObject
+{
+    public long Id { get; set; }
+    public string CreatedAt { get; set; } = string.Empty;
+    public string WorldId { get; set; } = string.Empty;
     public string WorldName { get; set; } = string.Empty;
+    public string GroupName { get; set; } = string.Empty;
     public string Location { get; set; } = string.Empty;
-    public string StartTimeText { get; set; } = string.Empty;
-    public string DurationText { get; set; } = string.Empty;
-    public int PlayerEventCount { get; set; }
+    public long DurationMs { get; set; }
+    public bool IsLatest { get; set; }
+    public bool IsGameRunning { get; set; }
+
+    [ObservableProperty] private bool _isCollapsed;
+
+    public string LocationDisplayText => GameLogRowItem.FormatLocationDisplay(Location, WorldName, GroupName);
+    public string StartTimeText => FeedEntryItem.FormatFullTime(CreatedAt);
+    public string DurationText => Services.Batch1ImageProcessor.FormatGameLogDurationMs(DurationMs);
+    public bool HasDuration => DurationMs > 0 && !string.IsNullOrWhiteSpace(DurationText);
+    public bool ShowCurrentBadge => IsLatest && IsGameRunning && !HasDuration;
+    public bool HasEvents => Events.Count > 0;
+    public bool ShowEventsList => !IsCollapsed && Events.Count > 0;
+    public bool ShowCollapsedChevron => IsCollapsed && Events.Count > 0;
+    public bool CanOpenLocation => !string.IsNullOrWhiteSpace(VrchatLocationParser.ParseLocation(Location).WorldId);
+    public bool CanLaunch => !string.IsNullOrWhiteSpace(Location) && Location.StartsWith("wrld_", StringComparison.Ordinal);
+
     public int JoinCount { get; set; }
     public int LeaveCount { get; set; }
     public int VideoCount { get; set; }
-    public ObservableCollection<GameLogRowItem> Events { get; } = new();
-    public bool CanLaunch => !string.IsNullOrWhiteSpace(Location) && Location.StartsWith("wrld_", StringComparison.Ordinal);
+    public int PlayerEventCount => JoinCount + LeaveCount;
+    public bool HasJoinCount => JoinCount > 0;
+    public bool HasLeaveCount => LeaveCount > 0;
+    public bool HasVideoCount => VideoCount > 0;
+    public ObservableCollection<GameLogSessionEventItem> Events { get; } = new();
+
+    partial void OnIsCollapsedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowEventsList));
+        OnPropertyChanged(nameof(ShowCollapsedChevron));
+    }
 }
 
 public sealed partial class FavoriteGroupSummary : ObservableObject

@@ -74,6 +74,22 @@ public sealed partial class CloudWorkerClient
         return false;
     }
 
+    public bool TryGetCachedWorldThumbnailUrl(string? worldId, out string thumbnailUrl)
+    {
+        thumbnailUrl = string.Empty;
+        if (string.IsNullOrWhiteSpace(worldId)) return false;
+        if (_worldSummaryCache.TryGetValue(worldId.Trim(), out WorldSummaryInfo? info))
+        {
+            string raw = !string.IsNullOrWhiteSpace(info.ThumbnailImageUrl) ? info.ThumbnailImageUrl : info.ImageUrl;
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                thumbnailUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(raw, 512);
+                return !string.IsNullOrWhiteSpace(thumbnailUrl);
+            }
+        }
+        return false;
+    }
+
     public async Task<WorldSummaryInfo?> FetchWorldSummaryAsync(
         DesktopConfig cfg,
         string worldId,

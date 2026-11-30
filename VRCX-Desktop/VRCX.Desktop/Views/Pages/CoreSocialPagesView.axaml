@@ -1,50 +1,140 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:conv="using:VRCX.Desktop.Views.Converters"
+             xmlns:ctrl="using:VRCX.Desktop.Views.Controls"
              x:Class="VRCX.Desktop.Views.Pages.CoreSocialPagesView">
   <UserControl.Resources>
-    <!-- Single-Friend Card Template (1:1 Web FriendsLocationsCard.vue) -->
+    <!-- 1:1 Web FriendsLocationsCard.vue: Full-Width 4-Col Card + Adaptive World Thumbnail BG + Top-Right Status Dot + Pencil Status + Clickable Location + ContextMenu -->
     <DataTemplate x:Key="LocationFriendCardTemplate">
-      <Button Classes="tool-card"
+      <Border Classes="fl-card"
               Width="{Binding $parent[UserControl].DataContext.FriendsLocationCardWidth}"
+              MinHeight="{Binding $parent[UserControl].DataContext.FriendsLocationCardMinHeight}"
               Margin="{Binding $parent[UserControl].DataContext.FriendsLocationCardMargin}"
-              Padding="10"
-              Click="OnFriendItemClick" Tag="{Binding}">
-        <StackPanel Spacing="7">
-          <Grid ColumnDefinitions="40,*">
-            <Grid Width="36" Height="36">
-              <Border CornerRadius="18" ClipToBounds="True" Background="{DynamicResource ControlBgBrush}"
-                      BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+              PointerPressed="OnFriendCardPointerPressed"
+              Tag="{Binding}"
+              Cursor="Hand">
+        <Border.ContextMenu>
+          <ContextMenu Opening="OnFriendCardContextMenuOpening">
+            <MenuItem Header="查看用户资料" Click="OnFriendCardCtxActionClick" Tag="profile" />
+            <Separator />
+            <MenuItem Header="在 VRChat 中加入房间" IsVisible="{Binding IsRealWorldLocation}" Click="OnFriendCardCtxActionClick" Tag="join" />
+            <MenuItem Header="邀请自己前往该房间" IsVisible="{Binding CanInviteSelfToInstance}" Click="OnFriendCardCtxActionClick" Tag="self_invite" />
+            <MenuItem Header="发送加入申请" IsVisible="{Binding IsOnline}" Click="OnFriendCardCtxActionClick" Tag="request_invite" />
+            <MenuItem Header="发送邀请到当前房间" Click="OnFriendCardCtxActionClick" Tag="invite" />
+            <MenuItem Header="发送戳一戳" Click="OnFriendCardCtxActionClick" Tag="boop" />
+            <Separator />
+            <MenuItem Header="收藏 / 取消收藏" Click="OnFriendCardCtxActionClick" Tag="toggle_fav" />
+            <MenuItem Header="复制昵称" Click="OnFriendCardCtxActionClick" Tag="copy_name" />
+            <MenuItem Header="复制玩家编号" Click="OnFriendCardCtxActionClick" Tag="copy_id" />
+          </ContextMenu>
+        </Border.ContextMenu>
+        <Grid>
+          <!-- Layer 0: Full-Bleed World Thumbnail Background (Opacity 0.30 + Theme-Aware Scrim; guarded by IsOnline + EffectiveBackgroundWorldId) -->
+          <Grid IsVisible="{Binding $parent[UserControl].DataContext.FriendsLocationShowCosmetics}" IsHitTestVisible="False">
+            <Grid IsVisible="{Binding $parent[UserControl].DataContext.ShowLocationRowOnFriendCard}">
+              <Grid IsVisible="{Binding ShowWorldBackgroundOnFriendCard}">
+                <Image Source="{Binding WorldBackgroundBitmap}" Stretch="UniformToFill" Opacity="0.30" />
+                <Border Background="{DynamicResource FriendCardBgScrimBrush}" />
+              </Grid>
+            </Grid>
+          </Grid>
+
+          <!-- Layer 1: Top-Right Status Dot (12px * scale; hollow ring for active web users, solid dot for online/offline) -->
+          <Grid HorizontalAlignment="Right" VerticalAlignment="Top"
+                Margin="{Binding $parent[UserControl].DataContext.FriendsLocationDotMargin}"
+                IsHitTestVisible="False">
+            <Ellipse Width="{Binding $parent[UserControl].DataContext.FriendsLocationDotSize}"
+                     Height="{Binding $parent[UserControl].DataContext.FriendsLocationDotSize}"
+                     IsVisible="{Binding !IsActiveWeb}"
+                     Fill="{Binding LocationCardDotColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+            <Ellipse Width="{Binding $parent[UserControl].DataContext.FriendsLocationDotSize}"
+                     Height="{Binding $parent[UserControl].DataContext.FriendsLocationDotSize}"
+                     IsVisible="{Binding IsActiveWeb}"
+                     Fill="Transparent"
+                     StrokeThickness="2"
+                     Stroke="{Binding LocationCardDotColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+          </Grid>
+
+          <!-- Layer 2: Card Header (Avatar + DisplayName) & Body (Pencil + StatusDescription + Location), fully proportional to scale -->
+          <Grid RowDefinitions="Auto,*" Margin="{Binding $parent[UserControl].DataContext.FriendsLocationCardContentMargin}">
+            <!-- Header (Right margin scales with dot clearance) -->
+            <Grid ColumnDefinitions="Auto,*" Margin="{Binding $parent[UserControl].DataContext.FriendsLocationHeaderMargin}">
+              <Border Width="{Binding $parent[UserControl].DataContext.FriendsLocationAvatarSize}"
+                      Height="{Binding $parent[UserControl].DataContext.FriendsLocationAvatarSize}"
+                      CornerRadius="{Binding $parent[UserControl].DataContext.FriendsLocationAvatarRadius}"
+                      ClipToBounds="True"
+                      Background="{DynamicResource ControlBgBrush}"
+                      BorderBrush="{DynamicResource AppBorderBrush}"
+                      BorderThickness="1">
                 <Grid>
-                  <PathIcon Width="15" Height="15" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
+                  <PathIcon Width="13" Height="13" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.55"
                             Data="M12 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.42 0 8 1.79 8 4v3H4v-3c0-2.21 3.58-4 8-4z" />
                   <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
                 </Grid>
               </Border>
-              <Ellipse Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                       Stroke="{DynamicResource CardBgBrush}" StrokeThickness="1.8"
-                       Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+              <TextBlock Grid.Column="1"
+                         Margin="8,0,0,0"
+                         VerticalAlignment="Center"
+                         Text="{Binding DisplayName}"
+                         FontSize="{Binding $parent[UserControl].DataContext.FriendsLocationNameFontSize}"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource TextPrimaryBrush}"
+                         TextTrimming="CharacterEllipsis" />
             </Grid>
-            <StackPanel Grid.Column="1" Margin="8,0,2,0" VerticalAlignment="Center" Spacing="2">
-              <TextBlock Text="{Binding DisplayName}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-              <TextBlock Text="{Binding StatusDescription}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
-                         TextTrimming="CharacterEllipsis"
-                         IsVisible="{Binding $parent[UserControl].DataContext.FriendsLocationShowStatusDesc}" />
+
+            <!-- Body: Pencil Status Row + Clickable World/Location Row -->
+            <StackPanel Grid.Row="1"
+                        Spacing="{Binding $parent[UserControl].DataContext.FriendsLocationBodySpacing}"
+                        VerticalAlignment="Bottom">
+              <!-- Proportional-Height Status Description Row -->
+              <Grid MinHeight="{Binding $parent[UserControl].DataContext.FriendsLocationRowMinHeight}">
+                <Grid ColumnDefinitions="Auto,*" VerticalAlignment="Center"
+                      IsVisible="{Binding HasStatusDescription}">
+                  <PathIcon Width="10" Height="10" Margin="0,0,5,0"
+                            Foreground="{DynamicResource TextMutedBrush}" Opacity="0.8"
+                            Data="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z" />
+                  <TextBlock Grid.Column="1"
+                             Text="{Binding StatusDescription}"
+                             FontSize="{Binding $parent[UserControl].DataContext.FriendsLocationMetaFontSize}"
+                             Foreground="{DynamicResource TextMutedBrush}"
+                             TextTrimming="CharacterEllipsis"
+                             VerticalAlignment="Center" />
+                </Grid>
+              </Grid>
+
+              <!-- Location Row (Hidden on Active / Offline tabs, matching Web displayInstanceInfo) -->
+              <Grid IsVisible="{Binding $parent[UserControl].DataContext.ShowLocationRowOnFriendCard}">
+                <Button Classes="ghost-btn" Padding="0"
+                        MinHeight="{Binding $parent[UserControl].DataContext.FriendsLocationRowMinHeight}"
+                        HorizontalAlignment="Left" HorizontalContentAlignment="Left"
+                        IsVisible="{Binding HasRealWorldId}"
+                        Click="OnFriendCardLocationClick" Tag="{Binding}" Cursor="Hand"
+                        ToolTip.Tip="点击查看所在世界详情">
+                  <TextBlock Text="{Binding LocationDisplay}"
+                             FontSize="{Binding $parent[UserControl].DataContext.FriendsLocationMetaFontSize}"
+                             Foreground="{DynamicResource TextPrimaryBrush}"
+                             Opacity="0.92"
+                             TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                </Button>
+                <TextBlock IsVisible="{Binding !HasRealWorldId}"
+                           Text="{Binding LocationDisplay}"
+                           FontSize="{Binding $parent[UserControl].DataContext.FriendsLocationMetaFontSize}"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+              </Grid>
             </StackPanel>
           </Grid>
-          <Border Height="1" Background="{DynamicResource AppBorderBrush}" Opacity="0.55" />
-          <TextBlock Text="{Binding LocationDisplay}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
-        </StackPanel>
-      </Button>
+        </Grid>
+      </Border>
     </DataTemplate>
   </UserControl.Resources>
 
   <Grid>
     <!-- =========================================================================
-         1. FRIENDS LOCATIONS (1:1 Web FriendsLocations.vue: Single-Row Tabs + Search + Gear + 4-Col Grid + Same-Instance Grouping)
+         1. FRIENDS LOCATIONS (1:1 Web FriendsLocations.vue: Single-Row Tabs + Search + Gear + Full-Width 4-Col Grid + Same-Instance & Favorite Groups)
          ========================================================================= -->
     <DockPanel IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=friends_locations}">
-      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,10">
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,12">
         <!-- Segmented Tabs -->
         <Border CornerRadius="8" Padding="3" Background="{DynamicResource ControlBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
           <StackPanel Orientation="Horizontal" Spacing="2">
@@ -62,37 +152,38 @@
           </StackPanel>
         </Border>
 
-        <!-- Right Search + Settings Gear Popover -->
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-          <TextBox Width="220" MinHeight="30" FontSize="12" Watermark="搜索好友…" Text="{Binding FriendsLocationSearch}" />
-          <Button Classes="ghost-btn" Width="30" Height="30" Padding="0" CornerRadius="15"
-                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTip.Tip="设置">
+        <!-- Right Search + Settings Gear Popover (Exact 1:1 Web 4 Controls) -->
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <TextBox Width="240" MinHeight="32" FontSize="12" Watermark="搜索好友…" Text="{Binding FriendsLocationSearch}" />
+          <Button Classes="pill-btn" Width="32" Height="32" MinHeight="32" Padding="0" CornerRadius="16"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTip.Tip="显示设置">
             <PathIcon Width="14" Height="14"
                       Data="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.49.49 0 0 0 .12.61l2.03 1.58c-.05.31-.07.63-.07.94s.02.63.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z" />
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedRight">
-                <StackPanel Width="264" Spacing="10" Margin="4">
+                <StackPanel Width="272" Spacing="10" Margin="4">
                   <Grid ColumnDefinitions="*,Auto">
                     <TextBlock Text="分开显示同一房间的好友" FontSize="12" VerticalAlignment="Center" />
                     <ToggleSwitch Grid.Column="1" IsChecked="{Binding FriendsLocationShowSameInstance}" />
                   </Grid>
                   <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Text="显示状态签名" FontSize="12" VerticalAlignment="Center" />
-                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding FriendsLocationShowStatusDesc}" />
+                    <TextBlock Text="显示装扮与世界底图" FontSize="12" VerticalAlignment="Center" />
+                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding FriendsLocationShowCosmetics}" />
                   </Grid>
+                  <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
                   <StackPanel Spacing="3">
                     <Grid ColumnDefinitions="*,Auto">
-                      <TextBlock Text="卡片缩放" FontSize="12" />
+                      <TextBlock Text="缩放" FontSize="12" />
                       <TextBlock Grid.Column="1" Text="{Binding FriendsLocationCardScale, StringFormat='{}{0:F0}%'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
                     </Grid>
-                    <Slider Minimum="65" Maximum="120" Value="{Binding FriendsLocationCardScale}" />
+                    <Slider Minimum="60" Maximum="100" Value="{Binding FriendsLocationCardScale}" />
                   </StackPanel>
                   <StackPanel Spacing="3">
                     <Grid ColumnDefinitions="*,Auto">
-                      <TextBlock Text="卡片间距" FontSize="12" />
-                      <TextBlock Grid.Column="1" Text="{Binding FriendsLocationCardSpacing, StringFormat='{}{0:F0}px'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                      <TextBlock Text="间距" FontSize="12" />
+                      <TextBlock Grid.Column="1" Text="{Binding FriendsLocationCardSpacing, StringFormat='{}{0:F0}%'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
                     </Grid>
-                    <Slider Minimum="4" Maximum="20" Value="{Binding FriendsLocationCardSpacing}" />
+                    <Slider Minimum="25" Maximum="100" Value="{Binding FriendsLocationCardSpacing}" />
                   </StackPanel>
                 </StackPanel>
               </Flyout>
@@ -101,17 +192,21 @@
         </StackPanel>
       </Grid>
 
-      <!-- Single-Friend 4-Col Card Grid (or Grouped by World Instance when in Same-Instance tab) -->
-      <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <Grid>
-          <TextBlock IsVisible="{Binding !FilteredLocationFriends.Count}" Margin="0,48"
+      <!-- Responsive Full-Width 4-Col Card Grid / Same-Instance Groups / Favorite Collapsible Groups -->
+      <ScrollViewer x:Name="FriendsLocationScrollViewer"
+                    VerticalScrollBarVisibility="Auto">
+        <!-- Measure inner host width (scrollbar already subtracted) so 20+ friends never cause WrapPanel 4->3+1 wrap -->
+        <Grid x:Name="FriendsLocationsContentHost"
+              SizeChanged="OnFriendsLocationViewportSizeChanged">
+          <TextBlock IsVisible="{Binding !HasAnyLocationFriendsResult}" Margin="0,56"
                      HorizontalAlignment="Center" FontSize="13" Foreground="{DynamicResource TextMutedBrush}"
-                     Text="无匹配数据" />
+                     Text="暂无匹配的好友位置" />
 
-          <!-- Flat 4-Col Grid -->
+          <!-- Mode A: Flat Full-Width 4-Col Grid (Online / Active / Offline / Search) -->
           <ItemsControl ItemsSource="{Binding FilteredLocationFriends}"
                         ItemTemplate="{StaticResource LocationFriendCardTemplate}"
-                        IsVisible="{Binding !IsFriendsLocationSameInstanceSegment}">
+                        Margin="{Binding FriendsLocationGridNegativeMargin}"
+                        IsVisible="{Binding IsFriendsLocationFlatGridView}">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate>
                 <WrapPanel Orientation="Horizontal" />
@@ -119,20 +214,55 @@
             </ItemsControl.ItemsPanel>
           </ItemsControl>
 
-          <!-- Instance-Grouped View for Same-Instance Tab -->
+          <!-- Mode B: Instance-Grouped View (Same-Instance Tab) -->
           <ItemsControl ItemsSource="{Binding SameInstanceWorldGroups}"
                         IsVisible="{Binding IsFriendsLocationSameInstanceSegment}">
             <ItemsControl.ItemTemplate>
               <DataTemplate>
-                <StackPanel Spacing="6" Margin="0,0,0,12">
-                  <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Button Background="Transparent" BorderThickness="0" Padding="0" Click="OnSameInstanceWorldClick" Tag="{Binding}" Cursor="Hand">
-                      <TextBlock Text="{Binding WorldName}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                <StackPanel Spacing="8" Margin="0,0,0,14">
+                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button Classes="ghost-btn" Padding="2,1" MinHeight="22" Click="OnSameInstanceWorldClick" Tag="{Binding}" Cursor="Hand">
+                      <TextBlock Text="{Binding EffectiveDisplayTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
                     </Button>
-                    <TextBlock Text="{Binding InstanceLabel}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding FriendCount, StringFormat='({0})'}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding CountText}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                   </StackPanel>
-                  <ItemsControl ItemsSource="{Binding Friends}" ItemTemplate="{StaticResource LocationFriendCardTemplate}">
+                  <ItemsControl ItemsSource="{Binding Friends}"
+                                ItemTemplate="{StaticResource LocationFriendCardTemplate}"
+                                Margin="{Binding $parent[UserControl].DataContext.FriendsLocationGridNegativeMargin}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                  </ItemsControl>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <!-- Mode C: Collapsible Group-Header View (Favorite Tab) -->
+          <ItemsControl ItemsSource="{Binding FavoriteLocationGroups}"
+                        IsVisible="{Binding IsFriendsLocationFavoriteGroupedView}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <StackPanel Spacing="8" Margin="0,0,0,14">
+                  <Button Classes="ghost-btn" Padding="4,3" HorizontalAlignment="Left"
+                          Click="OnFavoriteLocationGroupHeaderClick" Tag="{Binding}" Cursor="Hand">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <PathIcon Width="11" Height="11" IsVisible="{Binding IsExpanded}"
+                                Foreground="{DynamicResource TextMutedBrush}"
+                                Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                      <PathIcon Width="11" Height="11" IsVisible="{Binding IsCollapsed}"
+                                Foreground="{DynamicResource TextMutedBrush}"
+                                Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+                      <TextBlock Text="{Binding Label}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                      <TextBlock Text="{Binding CountText}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                  <ItemsControl ItemsSource="{Binding Friends}"
+                                ItemTemplate="{StaticResource LocationFriendCardTemplate}"
+                                Margin="{Binding $parent[UserControl].DataContext.FriendsLocationGridNegativeMargin}"
+                                IsVisible="{Binding IsExpanded}">
                     <ItemsControl.ItemsPanel>
                       <ItemsPanelTemplate>
                         <WrapPanel Orientation="Horizontal" />
@@ -148,10 +278,10 @@
     </DockPanel>
 
     <!-- =========================================================================
-         2. SOCIAL FEED (1:1 Web Feed.vue: Multi-Select ToggleGroup + Date Range Badge + Expandable Row Detail)
+         2. SOCIAL FEED (1:1 Web Feed.vue + DataTableLayout.vue: Multi-Select + Auto-Fill Viewport Row Height + 1:1 Pagination & HistoryDateNavigator)
          ========================================================================= -->
     <DockPanel IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=feed}">
-      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,0,0,8">
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,0,0,10">
         <!-- Date Range Filter Popover with Active Count Badge -->
         <Button x:Name="FeedDateFilterBtn" Classes="pill-btn" Margin="0,0,6,0" Padding="9,4" MinHeight="30">
           <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
@@ -199,75 +329,50 @@
           </StackPanel>
         </ScrollViewer>
 
-        <TextBox Grid.Column="3" Width="210" MinHeight="30" Margin="8,0,0,0" FontSize="12"
+        <TextBox Grid.Column="3" Width="216" MinHeight="30" Margin="8,0,0,0" FontSize="12"
                  Watermark="搜索" Text="{Binding FeedSearchQuery}" KeyDown="OnFeedSearchKeyDown" />
       </Grid>
 
-      <!-- 1:1 Web DataTableLayout Bottom Pagination Bar (每页行数 | 共 N 条 | 加载更多 | 上一页 第 X / Y 页 下一页) -->
-      <Grid DockPanel.Dock="Bottom" ColumnDefinitions="Auto,*,Auto" Margin="2,8,2,0">
-        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="每页" />
-          <ComboBox Width="72" MinHeight="26" Padding="8,2" FontSize="11.5"
-                    ItemsSource="{Binding FeedPageSizeOptions}"
-                    SelectedItem="{Binding FeedPageSize}" />
-          <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                     Text="{Binding FeedTotalCountText}" />
-        </StackPanel>
+      <!-- 1:1 Web DataTableLayout Bottom Pagination + HistoryDateNavigator -->
+      <ctrl:TablePaginationBar DockPanel.Dock="Bottom" DataContext="{Binding FeedPagination}" />
 
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-          <Button Classes="pill-btn" Padding="10,3" MinHeight="26" FontSize="11.5"
-                  IsVisible="{Binding ShowFeedLoadMoreButton}"
-                  IsEnabled="{Binding !FeedLoadingMore}"
-                  Content="{Binding FeedLoadMoreButtonText}"
-                  Command="{Binding LoadMoreFeedCommand}" />
-          <Button Classes="pill-btn" Padding="10,3" MinHeight="26" FontSize="11.5"
-                  Content="上一页"
-                  IsEnabled="{Binding CanFeedPrevPage}"
-                  Command="{Binding FeedPrevPageCommand}" />
-          <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                     Margin="4,0" Text="{Binding FeedPageSummaryText}" />
-          <Button Classes="pill-btn" Padding="10,3" MinHeight="26" FontSize="11.5"
-                  Content="下一页"
-                  IsEnabled="{Binding CanFeedNextPage}"
-                  Command="{Binding FeedNextPageCommand}" />
-        </StackPanel>
-      </Grid>
-
-      <!-- 1:1 Web Feed Table (Expand Chevron | Sortable 时间 | 类型 | Clickable 玩家 | Rich 详细信息 + True In-Row Expand) -->
-      <Border Background="{DynamicResource CardBgBrush}"
+      <!-- 1:1 Web Feed Table (Auto-Fill Row Height + True In-Row Expand) -->
+      <Border x:Name="FeedTableContainer"
+              Background="{DynamicResource CardBgBrush}"
               BorderBrush="{DynamicResource AppBorderBrush}"
               BorderThickness="1"
               CornerRadius="6"
-              ClipToBounds="True">
+              ClipToBounds="True"
+              SizeChanged="OnFeedTableContainerSizeChanged">
         <DockPanel>
           <!-- Table Header -->
           <Border DockPanel.Dock="Top"
-                  Height="34"
-                  Background="{DynamicResource SurfaceBgBrush}"
+                  Height="{Binding FeedAutoFillHeaderHeight}"
+                  Background="{DynamicResource TableHeadBgBrush}"
                   BorderBrush="{DynamicResource AppBorderBrush}"
                   BorderThickness="0,0,0,1"
                   Padding="4,0">
-            <Grid ColumnDefinitions="36,144,96,176,*">
+            <Grid ColumnDefinitions="36,148,104,180,*">
               <Button Grid.Column="1" Classes="ghost-btn" Padding="4,2" HorizontalAlignment="Left" VerticalAlignment="Center"
                       Command="{Binding ToggleFeedSortOrderCommand}" ToolTip.Tip="点击切换时间升降序">
                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                  <TextBlock Text="时间" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                  <TextBlock Text="时间" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
                   <TextBlock Text="{Binding FeedSortGlyph}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
                 </StackPanel>
               </Button>
-              <TextBlock Grid.Column="2" Text="类型" FontSize="12" FontWeight="SemiBold"
+              <TextBlock Grid.Column="2" Text="类型" FontSize="12.5" FontWeight="SemiBold"
                          Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="6,0" />
-              <TextBlock Grid.Column="3" Text="玩家" FontSize="12" FontWeight="SemiBold"
+              <TextBlock Grid.Column="3" Text="用户" FontSize="12.5" FontWeight="SemiBold"
                          Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="6,0" />
-              <TextBlock Grid.Column="4" Text="详细信息" FontSize="12" FontWeight="SemiBold"
+              <TextBlock Grid.Column="4" Text="详细信息" FontSize="12.5" FontWeight="SemiBold"
                          Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="6,0" />
             </Grid>
           </Border>
 
           <!-- Table Body -->
-          <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <ScrollViewer x:Name="FeedTableScrollViewer" VerticalScrollBarVisibility="Auto">
             <Grid>
-              <TextBlock IsVisible="{Binding !HasFeedEntries}" Margin="0,48"
+              <TextBlock IsVisible="{Binding !HasFeedEntries}" Margin="0,56"
                          HorizontalAlignment="Center" FontSize="13" Foreground="{DynamicResource TextMutedBrush}"
                          Text="{Binding FeedEmptyStateText}" />
 
@@ -276,10 +381,12 @@
                   <DataTemplate>
                     <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
                       <StackPanel>
-                        <!-- Primary Row -->
-                        <Grid ColumnDefinitions="36,144,96,176,*" MinHeight="36" Margin="4,0">
+                        <!-- Primary Row (Auto-Fill Viewport Height) -->
+                        <Grid ColumnDefinitions="36,148,104,180,*"
+                              Height="{Binding $parent[UserControl].DataContext.FeedAutoFillRowHeight}"
+                              Margin="4,0">
                           <!-- Col 0: Expand Chevron -->
-                          <Button Classes="ghost-btn" Width="24" Height="24" Padding="0"
+                          <Button Classes="ghost-btn" Width="22" Height="22" MinHeight="22" Padding="0"
                                   HorizontalAlignment="Center" VerticalAlignment="Center"
                                   HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                   Click="OnFeedExpandRowClick" Tag="{Binding}" ToolTip.Tip="展开 / 收起详情">
@@ -298,19 +405,22 @@
                                      Foreground="{DynamicResource TextMutedBrush}"
                                      VerticalAlignment="Center" Margin="4,0" />
 
-                          <!-- Col 2: Outline Type Badge -->
-                          <Border Grid.Column="2" CornerRadius="5" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0"
+                          <!-- Col 2: Outline Type Badge (1:1 Web Feed/columns.jsx Badge variant="outline" text-muted-foreground) -->
+                          <Border Grid.Column="2" CornerRadius="5" Padding="8,1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0"
                                   Background="Transparent" BorderThickness="1"
-                                  BorderBrush="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}">
-                            <TextBlock Text="{Binding TypeLabelZh}" FontSize="11" FontWeight="Medium"
-                                       Foreground="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                                  BorderBrush="{DynamicResource AppBorderBrush}">
+                            <TextBlock Text="{Binding TypeLabelZh}" FontSize="11.5" FontWeight="Medium"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
                           </Border>
 
-                          <!-- Col 3: Clickable Player Name -->
-                          <Button Grid.Column="3" Classes="ghost-btn" Padding="6,2" HorizontalAlignment="Left" VerticalAlignment="Center"
+                          <!-- Col 3: Clickable User Name -->
+                          <Button Grid.Column="3" Classes="ghost-btn" Padding="6,0" MinHeight="20" HorizontalAlignment="Left" VerticalAlignment="Center"
                                   Cursor="Hand" Click="OnFeedUserClick" Tag="{Binding}" ToolTip.Tip="查看玩家资料">
-                            <TextBlock Text="{Binding DisplayName}" FontSize="12.5" FontWeight="Medium"
-                                       MaxWidth="160" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding DisplayName}"
+                                       FontSize="{Binding $parent[UserControl].DataContext.FeedAutoFillFontSize}"
+                                       FontWeight="Medium"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       MaxWidth="164" TextTrimming="CharacterEllipsis" />
                           </Button>
 
                           <!-- Col 4: Rich Type-Accurate Detail Cell (1:1 Web columns.jsx) -->
@@ -320,17 +430,19 @@
                               <Button Classes="ghost-btn" Padding="2,1" HorizontalAlignment="Left" Cursor="Hand"
                                       IsVisible="{Binding CanOpenLocation}"
                                       Click="OnFeedLocationClick" Tag="{Binding}">
-                                <TextBlock Text="{Binding LocationDisplayText}" FontSize="12.5"
+                                <TextBlock Text="{Binding LocationDisplayText}"
+                                           FontSize="{Binding $parent[UserControl].DataContext.FeedAutoFillFontSize}"
                                            Foreground="{DynamicResource AccentBrush}"
                                            TextTrimming="CharacterEllipsis" />
                               </Button>
                               <TextBlock IsVisible="{Binding !CanOpenLocation}"
-                                         Text="{Binding LocationDisplayText}" FontSize="12.5"
+                                         Text="{Binding LocationDisplayText}"
+                                         FontSize="{Binding $parent[UserControl].DataContext.FeedAutoFillFontSize}"
                                          Foreground="{DynamicResource TextMutedBrush}"
                                          TextTrimming="CharacterEllipsis" />
                             </Grid>
 
-                            <!-- Status: dot -> dot when description unchanged; dot + description otherwise -->
+                            <!-- Status -->
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsVisible="{Binding IsStatusOnlyDotChange}">
                               <Ellipse Width="9" Height="9" VerticalAlignment="Center"
                                        Fill="{Binding PreviousStatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
@@ -341,17 +453,25 @@
                             <Grid ColumnDefinitions="Auto,*" VerticalAlignment="Center" IsVisible="{Binding IsStatusWithDescription}">
                               <Ellipse Width="9" Height="9" VerticalAlignment="Center" Margin="0,0,6,0"
                                        Fill="{Binding StatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
-                              <TextBlock Grid.Column="1" Text="{Binding StatusDescription}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Grid.Column="1" Text="{Binding StatusDescription}"
+                                         FontSize="{Binding $parent[UserControl].DataContext.FeedAutoFillFontSize}"
+                                         TextTrimming="CharacterEllipsis" />
                             </Grid>
 
                             <!-- Avatar -->
-                            <TextBlock IsVisible="{Binding IsAvatarType}" Text="{Binding Detail}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                            <TextBlock IsVisible="{Binding IsAvatarType}" Text="{Binding Detail}"
+                                       FontSize="{Binding $parent[UserControl].DataContext.FeedAutoFillFontSize}"
+                                       TextTrimming="CharacterEllipsis" />
 
                             <!-- Bio -->
-                            <TextBlock IsVisible="{Binding IsBioType}" Text="{Binding BioSnippetText}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                            <TextBlock IsVisible="{Binding IsBioType}" Text="{Binding BioSnippetText}"
+                                       FontSize="{Binding $parent[UserControl].DataContext.FeedAutoFillFontSize}"
+                                       TextTrimming="CharacterEllipsis" />
 
                             <!-- Unknown / Fallback Type -->
-                            <TextBlock IsVisible="{Binding IsOtherType}" Text="{Binding Detail}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                            <TextBlock IsVisible="{Binding IsOtherType}" Text="{Binding Detail}"
+                                       FontSize="{Binding $parent[UserControl].DataContext.FeedAutoFillFontSize}"
+                                       TextTrimming="CharacterEllipsis" />
                           </Grid>
                         </Grid>
 
@@ -362,7 +482,7 @@
                                 BorderThickness="0,1,0,0"
                                 Padding="42,8,14,10">
                           <StackPanel Spacing="6">
-                            <!-- GPS Expanded: previousLocation + duration -> down arrow -> location -->
+                            <!-- GPS Expanded -->
                             <StackPanel Spacing="4" IsVisible="{Binding IsGpsType}">
                               <StackPanel Spacing="3" IsVisible="{Binding HasPreviousLocation}">
                                 <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -391,7 +511,7 @@
                               </WrapPanel>
                             </StackPanel>
 
-                            <!-- Offline Expanded: location + duration -->
+                            <!-- Offline Expanded -->
                             <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" IsVisible="{Binding IsOfflineType}">
                               <Button Classes="ghost-btn" Padding="2,1" Cursor="Hand" Margin="0,0,6,0"
                                       IsVisible="{Binding CanOpenLocation}"
@@ -406,7 +526,7 @@
                               </Border>
                             </WrapPanel>
 
-                            <!-- Online Expanded: location -->
+                            <!-- Online Expanded -->
                             <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" IsVisible="{Binding IsOnlineType}">
                               <Button Classes="ghost-btn" Padding="2,1" Cursor="Hand"
                                       IsVisible="{Binding CanOpenLocation}"
@@ -417,7 +537,7 @@
                                          Text="{Binding LocationDisplayText}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" />
                             </WrapPanel>
 
-                            <!-- Status Expanded: previousStatus + prevDesc -> status + desc -->
+                            <!-- Status Expanded -->
                             <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" IsVisible="{Binding IsStatusType}">
                               <Ellipse Width="9" Height="9" VerticalAlignment="Center" Margin="0,0,5,0"
                                        Fill="{Binding PreviousStatusColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
@@ -428,7 +548,7 @@
                               <TextBlock Text="{Binding StatusDescription}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
                             </WrapPanel>
 
-                            <!-- Avatar Expanded: optional previous thumb+name -> current thumb+name (clickable fullscreen preview) -->
+                            <!-- Avatar Expanded -->
                             <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" IsVisible="{Binding IsAvatarType}">
                               <StackPanel Spacing="3" Width="136" Margin="0,0,8,0" IsVisible="{Binding HasPreviousAvatar}">
                                 <Button Background="Transparent" BorderThickness="0" Padding="0" Cursor="Hand"
@@ -452,27 +572,27 @@
                               </StackPanel>
                             </WrapPanel>
 
-                            <!-- Bio Expanded: previous vs current diff + clickable diff links -->
+                            <!-- Bio Expanded (Grid ColumnDefinitions="Auto,*" ensures long diff URLs wrap cleanly) -->
                             <StackPanel Spacing="4" IsVisible="{Binding IsBioType}">
                               <TextBlock Text="{Binding BioDiffText}" FontSize="12" TextWrapping="Wrap" />
                               <ItemsControl IsVisible="{Binding HasBioLinkDiffItems}" ItemsSource="{Binding BioLinkDiffItems}">
                                 <ItemsControl.ItemTemplate>
                                   <DataTemplate>
-                                    <Button Classes="ghost-btn" Padding="2,1" HorizontalAlignment="Left" Cursor="Hand"
+                                    <Button Classes="ghost-btn" Padding="2,1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Cursor="Hand"
                                             Click="OnFeedBioLinkClick" Tag="{Binding Url}">
-                                      <StackPanel Orientation="Horizontal" Spacing="2">
-                                        <TextBlock Text="{Binding Prefix}" FontSize="11" FontWeight="SemiBold"
+                                      <Grid ColumnDefinitions="Auto,*">
+                                        <TextBlock Text="{Binding Prefix}" FontSize="11" FontWeight="SemiBold" Margin="0,0,2,0"
                                                    Foreground="{Binding ColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
-                                        <TextBlock Text="{Binding Url}" FontSize="11" TextWrapping="Wrap"
+                                        <TextBlock Grid.Column="1" Text="{Binding Url}" FontSize="11" TextWrapping="Wrap"
                                                    Foreground="{Binding ColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
-                                      </StackPanel>
+                                      </Grid>
                                     </Button>
                                   </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                               </ItemsControl>
                             </StackPanel>
 
-                            <!-- Fallback Expanded Content for Unknown / Empty Types -->
+                            <!-- Fallback Expanded Content -->
                             <TextBlock IsVisible="{Binding ShowExpandFallback}"
                                        Text="{Binding ExpandFallbackText}"
                                        FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
@@ -490,10 +610,10 @@
     </DockPanel>
 
     <!-- =========================================================================
-         3. GAME LOG (1:1 Web GameLog.vue + GameLogSessions.vue: Date Filter + Multi-Select Type Popover + Accurate Action Rules)
+         3. GAME LOG (1:1 Web GameLog.vue + GameLogSessions.vue + GameLogSessionsSegment.vue + GameLogSessionsEvent.vue + DataTableLayout)
          ========================================================================= -->
     <DockPanel IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=game_log}">
-      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,*,Auto" Margin="0,0,0,8">
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,*,Auto" Margin="0,0,0,10">
         <!-- Icon-Only Sessions / Table ToggleGroup -->
         <StackPanel Orientation="Horizontal" Spacing="2" Margin="0,0,6,0" VerticalAlignment="Center">
           <Button Classes="seg-btn" Width="30" Height="30" Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
@@ -506,44 +626,58 @@
           </Button>
         </StackPanel>
 
-        <!-- Date Range Popover -->
-        <Button Grid.Column="1" Classes="pill-btn" Margin="0,0,6,0" Padding="9,4" MinHeight="30">
+        <!-- Icon-Only Star Toggle (1:1 Web GameLogSessions.vue order: ViewToggle -> VIP -> DateRange -> TypeFilters) -->
+        <Button Grid.Column="1" Classes="seg-btn" Classes.active="{Binding GameLogVipOnly}" Width="30" Height="30" Padding="0"
+                Margin="0,0,6,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                Click="OnToggleGameLogVipClick" ToolTip.Tip="仅收藏好友">
+          <PathIcon Width="13" Height="13" Data="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+        </Button>
+
+        <!-- Sessions Date Range Popover (Web GameLogSessions.vue; Table mode uses bottom HistoryDateNavigator) -->
+        <Button x:Name="GameLogDateFilterBtn" Grid.Column="2" Classes="pill-btn" Margin="0,0,8,0" Padding="9,4" MinHeight="30"
+                IsVisible="{Binding IsGameLogSessionsMode}">
           <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
             <PathIcon Width="13" Height="13" Data="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14v11z" />
-            <TextBlock Text="日期" FontSize="12" />
+            <TextBlock Text="日期范围" FontSize="12" />
+            <Border IsVisible="{Binding HasGameLogDateFilter}" CornerRadius="6" Width="7" Height="7" Background="{DynamicResource AccentBrush}" />
           </StackPanel>
           <Button.Flyout>
             <Flyout Placement="BottomEdgeAlignedLeft">
-              <StackPanel Width="256" Spacing="8" Margin="4">
-                <TextBlock Text="按日期范围筛选" FontSize="12" FontWeight="SemiBold" />
-                <TextBox Watermark="起始日期（例如 2026-11-01）" Text="{Binding GameLogDateFromText}" />
+              <StackPanel Width="264" Spacing="8" Margin="4">
+                <TextBlock Text="按日期范围筛选会话（最多 7 天）" FontSize="12" FontWeight="SemiBold" />
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <Button Classes="pill-btn" MinHeight="26" Padding="8,2" FontSize="11" Content="近 24 小时"
+                          Click="OnGameLogQuickAnchorClick" Tag="24" />
+                  <Button Classes="pill-btn" MinHeight="26" Padding="8,2" FontSize="11" Content="近 3 天"
+                          Click="OnGameLogQuickAnchorClick" Tag="72" />
+                  <Button Classes="pill-btn" MinHeight="26" Padding="8,2" FontSize="11" Content="近 7 天"
+                          Click="OnGameLogQuickAnchorClick" Tag="168" />
+                </StackPanel>
+                <TextBox Watermark="起始日期（例如 2026-11-24）" Text="{Binding GameLogDateFromText}" />
                 <TextBox Watermark="结束日期（例如 2026-11-30）" Text="{Binding GameLogDateToText}" />
+                <TextBlock IsVisible="{Binding HasGameLogDateValidationError}"
+                           Text="{Binding GameLogDateValidationError}"
+                           FontSize="11" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
-                  <Button Classes="ghost-btn" Content="清空" Command="{Binding ClearGameLogDateFilterCommand}" />
-                  <Button Classes="primary-btn" Content="应用" Command="{Binding ApplyGameLogDateFilterCommand}" />
+                  <Button Classes="ghost-btn" Content="清空" Click="OnClearGameLogDateFilterClick" />
+                  <Button Classes="primary-btn" Content="应用" Click="OnApplyGameLogDateFilterClick" />
                 </StackPanel>
               </StackPanel>
             </Flyout>
           </Button.Flyout>
         </Button>
 
-        <!-- Icon-Only Star Toggle -->
-        <Button Grid.Column="2" Classes="seg-btn" Classes.active="{Binding GameLogVipOnly}" Width="30" Height="30" Padding="0"
-                Margin="0,0,8,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                Click="OnToggleGameLogVipClick" ToolTip.Tip="仅收藏好友">
-          <PathIcon Width="13" Height="13" Data="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
-        </Button>
-
         <!-- Mode-Accurate Multi-Select Filters -->
         <Grid Grid.Column="3">
+          <!-- Sessions Mode Filter Group (1:1 Web GameLogSessions.vue: All / Join / Leave / VideoPlay) -->
           <StackPanel IsVisible="{Binding IsGameLogSessionsMode}" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-            <Button Classes="seg-btn" Content="所有" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="All" Classes.active="{Binding IsGlTypeAll}" />
-            <Button Classes="seg-btn" Content="玩家加入" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="OnPlayerJoined" Classes.active="{Binding IsGlTypeJoined}" />
-            <Button Classes="seg-btn" Content="玩家离开" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="OnPlayerLeft" Classes.active="{Binding IsGlTypeLeft}" />
-            <Button Classes="seg-btn" Content="视频播放" Command="{Binding ToggleGameLogTypeCommand}" CommandParameter="VideoPlay" Classes.active="{Binding IsGlTypeVideo}" />
+            <Button Classes="seg-btn" Content="所有" Command="{Binding ToggleGameLogSessionsTypeCommand}" CommandParameter="All" Classes.active="{Binding IsSessTypeAll}" />
+            <Button Classes="seg-btn" Content="玩家加入" Command="{Binding ToggleGameLogSessionsTypeCommand}" CommandParameter="OnPlayerJoined" Classes.active="{Binding IsSessTypeJoined}" />
+            <Button Classes="seg-btn" Content="玩家离开" Command="{Binding ToggleGameLogSessionsTypeCommand}" CommandParameter="OnPlayerLeft" Classes.active="{Binding IsSessTypeLeft}" />
+            <Button Classes="seg-btn" Content="视频播放" Command="{Binding ToggleGameLogSessionsTypeCommand}" CommandParameter="VideoPlay" Classes.active="{Binding IsSessTypeVideo}" />
           </StackPanel>
 
-          <!-- Multi-Select Type Dropdown Popover for Table Mode (Exact 8 Web GameLog types, NO PortalSpawn) -->
+          <!-- Table Mode Multi-Select Dropdown Popover (Exact 8 Web GameLog types, NO PortalSpawn) -->
           <Button IsVisible="{Binding IsGameLogTableMode}" Classes="pill-btn" HorizontalAlignment="Left" Padding="10,4" MinHeight="30">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <TextBlock Text="{Binding GameLogTypeFilterSummary}" FontSize="12" />
@@ -568,110 +702,384 @@
           </Button>
         </Grid>
 
-        <TextBox Grid.Column="4" Width="210" MinHeight="30" Margin="8,0,0,0" FontSize="12"
-                 Watermark="搜索" Text="{Binding GameLogSearchQuery}" />
+        <TextBox Grid.Column="4" Width="216" MinHeight="30" Margin="8,0,0,0" FontSize="12"
+                 Watermark="搜索" Text="{Binding GameLogSearchQuery}" KeyDown="OnGameLogSearchKeyDown" />
       </Grid>
 
-      <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto" Margin="2,6,2,0" IsVisible="{Binding IsGameLogTableMode}">
-        <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                   Text="{Binding FilteredGameLogEntries.Count, StringFormat='共 {0} 条'}" />
-        <Button Grid.Column="1" Classes="ghost-btn" Padding="10,3" MinHeight="24" FontSize="11.5"
-                Content="加载更多" Command="{Binding LoadMoreGameLogCommand}" />
-      </Grid>
+      <!-- Table Mode 1:1 Web DataTableLayout Bottom Pagination + HistoryDateNavigator -->
+      <ctrl:TablePaginationBar DockPanel.Dock="Bottom"
+                               DataContext="{Binding GameLogPagination}"
+                               IsVisible="{Binding $parent[UserControl].DataContext.IsGameLogTableMode}" />
 
       <Grid>
-        <!-- View A: Collapsible Sessions Headers with Join/Leave/Video Counters -->
-        <ScrollViewer IsVisible="{Binding IsGameLogSessionsMode}" VerticalScrollBarVisibility="Auto">
-          <StackPanel Spacing="4">
-            <TextBlock IsVisible="{Binding !GameLogSessions.Count}" Margin="0,48"
-                       HorizontalAlignment="Center" FontSize="13" Foreground="{DynamicResource TextMutedBrush}"
-                       Text="暂无数据" />
+        <!-- =====================================================================
+             View A: 1:1 Web GameLogSessions.vue + GameLogSessionsSegment.vue + GameLogSessionsEvent.vue
+             ===================================================================== -->
+        <Border IsVisible="{Binding IsGameLogSessionsMode}"
+                Background="{DynamicResource CardBgBrush}"
+                BorderBrush="{DynamicResource AppBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                ClipToBounds="True">
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+              <TextBlock IsVisible="{Binding !HasGameLogSessions}" Margin="0,56"
+                         HorizontalAlignment="Center" FontSize="13" Foreground="{DynamicResource TextMutedBrush}"
+                         Text="{Binding GameLogSessionsEmptyText}" />
 
-            <ItemsControl ItemsSource="{Binding GameLogSessions}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                  <Expander Classes="clean-group" IsExpanded="True" Margin="0,0,0,4">
-                    <Expander.Header>
-                      <Grid ColumnDefinitions="Auto,*,Auto">
-                        <TextBlock Text="{Binding WorldName}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" Margin="10,0,0,0" Text="{Binding StartTimeText}" FontSize="11.5"
-                                   Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                          <TextBlock Text="{Binding DurationText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
-                          <TextBlock Text="{Binding JoinCount, StringFormat='加入 {0}'}" FontSize="11" Foreground="#2ED319" />
-                          <TextBlock Text="{Binding LeaveCount, StringFormat='离开 {0}'}" FontSize="11" Foreground="#EF4444" />
-                          <TextBlock Text="{Binding VideoCount, StringFormat='视频 {0}'}" FontSize="11" Foreground="#E97C03" />
-                        </StackPanel>
-                      </Grid>
-                    </Expander.Header>
-                    <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Padding="8,4,4,6">
-                      <ItemsControl ItemsSource="{Binding Events}">
-                        <ItemsControl.ItemTemplate>
-                          <DataTemplate>
-                            <Grid ColumnDefinitions="112,92,165,*" Margin="0,3">
-                              <TextBlock Text="{Binding LocalTimeText}" FontSize="11.5" FontFamily="{StaticResource AppMonoFontFamily}" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                              <Border Grid.Column="1" CornerRadius="4" Padding="6,1" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                      Background="Transparent" BorderThickness="1"
-                                      BorderBrush="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}">
-                                <TextBlock Text="{Binding TypeLabelZh}" FontSize="10.5"
-                                           Foreground="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
-                              </Border>
-                              <TextBlock Grid.Column="2" Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                              <TextBlock Grid.Column="3" Text="{Binding Detail}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <ItemsControl ItemsSource="{Binding GameLogSessions}" IsVisible="{Binding HasGameLogSessions}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
+                      <StackPanel>
+                        <!-- 1:1 Web GameLogSessionsSegment Header Bar -->
+                        <Button Classes="session-header-btn" Click="OnGameLogSessionHeaderToggleClick" Tag="{Binding}">
+                          <Grid ColumnDefinitions="Auto,*,Auto">
+                            <!-- Collapse Chevron (invisible placeholder when segment has 0 events) -->
+                            <Grid Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center">
+                              <PathIcon Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}"
+                                        IsVisible="{Binding ShowEventsList}"
+                                        Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                              <PathIcon Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}"
+                                        IsVisible="{Binding ShowCollapsedChevron}"
+                                        Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
                             </Grid>
-                          </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                      </ItemsControl>
-                    </Border>
-                  </Expander>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </StackPanel>
-        </ScrollViewer>
 
-        <!-- View B: Exact 5-Column Web GameLog Table (Accurate Per-Type Action Visibility) -->
-        <DataGrid IsVisible="{Binding IsGameLogTableMode}" ItemsSource="{Binding FilteredGameLogEntries}" AutoGenerateColumns="False">
-          <DataGrid.Columns>
-            <DataGridTextColumn Header="时间" Binding="{Binding LocalTimeText}" Width="144" />
-            <DataGridTemplateColumn Header="类型" Width="102">
-              <DataGridTemplateColumn.CellTemplate>
-                <DataTemplate>
-                  <Border CornerRadius="5" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0"
-                          Background="Transparent" BorderThickness="1"
-                          BorderBrush="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}">
-                    <TextBlock Text="{Binding TypeLabelZh}" FontSize="11" FontWeight="Medium"
-                               Foreground="{Binding TypeColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
-                  </Border>
-                </DataTemplate>
-              </DataGridTemplateColumn.CellTemplate>
-            </DataGridTemplateColumn>
-            <DataGridTextColumn Header="玩家" Binding="{Binding DisplayName}" Width="168" />
-            <DataGridTextColumn Header="详细信息" Binding="{Binding Detail}" Width="*" />
-            <DataGridTemplateColumn Header="操作" Width="68">
-              <DataGridTemplateColumn.CellTemplate>
-                <DataTemplate>
-                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="2">
-                    <Button Classes="ghost-btn" Width="26" Height="26" Padding="0"
-                            IsVisible="{Binding IsLocationRow}"
-                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                            Command="{Binding $parent[UserControl].DataContext.InspectGameLogLocationCommand}" CommandParameter="{Binding}"
-                            ToolTip.Tip="查看该房间历史访客与世界详情">
-                      <PathIcon Width="13" Height="13" Data="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z" />
-                    </Button>
-                    <Button Classes="ghost-btn" Width="26" Height="26" Padding="0"
-                            IsVisible="{Binding CanDeleteRow}"
-                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                            Command="{Binding $parent[UserControl].DataContext.DeleteGameLogRowCommand}" CommandParameter="{Binding}"
-                            ToolTip.Tip="删除">
-                      <PathIcon Width="13" Height="13" Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
-                    </Button>
+                            <!-- World Location + Timestamp + Duration / Current Session Outline Badge -->
+                            <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                              <Button Classes="ghost-btn" Padding="2,1" MinHeight="22" Margin="0,0,8,0"
+                                      IsVisible="{Binding CanOpenLocation}"
+                                      Click="OnGameLogSessionLocationClick" Tag="{Binding}" Cursor="Hand">
+                                <TextBlock Text="{Binding LocationDisplayText}" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                              </Button>
+                              <TextBlock IsVisible="{Binding !CanOpenLocation}" Margin="0,0,8,0" VerticalAlignment="Center"
+                                         Text="{Binding LocationDisplayText}" FontSize="13" FontWeight="SemiBold"
+                                         Foreground="{DynamicResource TextPrimaryBrush}" />
+                              <TextBlock Text="{Binding StartTimeText}" FontSize="11.5"
+                                         FontFamily="{StaticResource AppMonoFontFamily}"
+                                         Foreground="{DynamicResource TextMutedBrush}"
+                                         VerticalAlignment="Center" Margin="0,0,8,0" />
+                              <Border IsVisible="{Binding HasDuration}" CornerRadius="4" Padding="6,1" VerticalAlignment="Center"
+                                      Background="Transparent" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                                <TextBlock Text="{Binding DurationText}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                              </Border>
+                              <Border IsVisible="{Binding ShowCurrentBadge}" CornerRadius="4" Padding="6,1" VerticalAlignment="Center"
+                                      Background="Transparent" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1">
+                                <TextBlock Text="当前会话" FontSize="10.5" Foreground="{DynamicResource AccentBrush}" />
+                              </Border>
+                            </WrapPanel>
+
+                            <!-- Right-Aligned Join / Leave / Video Counters (1:1 Web icons + counts) -->
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" Margin="10,0,0,0"
+                                        VerticalAlignment="Center" IsVisible="{Binding HasEvents}">
+                              <StackPanel Orientation="Horizontal" Spacing="3" IsVisible="{Binding HasJoinCount}" ToolTip.Tip="玩家加入数">
+                                <PathIcon Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}"
+                                          Data="M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+                                <TextBlock Text="{Binding JoinCount}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                              </StackPanel>
+                              <StackPanel Orientation="Horizontal" Spacing="3" IsVisible="{Binding HasLeaveCount}" ToolTip.Tip="玩家离开数">
+                                <PathIcon Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}"
+                                          Data="M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2H1v2h8v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+                                <TextBlock Text="{Binding LeaveCount}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                              </StackPanel>
+                              <StackPanel Orientation="Horizontal" Spacing="3" IsVisible="{Binding HasVideoCount}" ToolTip.Tip="视频播放数">
+                                <PathIcon Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}"
+                                          Data="M8 5v14l11-7z" />
+                                <TextBlock Text="{Binding VideoCount}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                              </StackPanel>
+                            </StackPanel>
+                          </Grid>
+                        </Button>
+
+                        <!-- 1:1 Web GameLogSessionsEvent List (Zero Duplicate Player Names + Collapsible JoinGroup/LeftGroup) -->
+                        <ItemsControl IsVisible="{Binding ShowEventsList}" ItemsSource="{Binding Events}" Margin="6,4">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <StackPanel Margin="0,1">
+                                <!-- Aggregated JoinGroup / LeftGroup Row -->
+                                <StackPanel IsVisible="{Binding IsAggregatedGroup}">
+                                  <Button Classes="ghost-btn" Padding="8,3" MinHeight="28"
+                                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                          Click="OnGameLogSessionGroupToggleClick" Tag="{Binding}">
+                                    <Grid ColumnDefinitions="114,96,*,Auto">
+                                      <TextBlock Text="{Binding LocalTimeText}" ToolTip.Tip="{Binding FullLocalTimeText}"
+                                                 FontSize="12" FontFamily="{StaticResource AppMonoFontFamily}"
+                                                 Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                      <Border Grid.Column="1" CornerRadius="4" Padding="7,1" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                              Background="Transparent" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                                        <TextBlock Text="{Binding BadgeLabel}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                                      </Border>
+                                      <TextBlock Grid.Column="2" Text="{Binding GroupSummaryText}" FontSize="12.5" FontWeight="Medium"
+                                                 Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                      <PathIcon Grid.Column="3" Width="11" Height="11" IsVisible="{Binding !IsExpanded}"
+                                                Foreground="{DynamicResource TextMutedBrush}"
+                                                Data="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+                                      <PathIcon Grid.Column="3" Width="11" Height="11" IsVisible="{Binding IsExpanded}"
+                                                Foreground="{DynamicResource TextMutedBrush}"
+                                                Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                                    </Grid>
+                                  </Button>
+                                  <!-- Expanded Member List -->
+                                  <ItemsControl IsVisible="{Binding IsExpanded}" ItemsSource="{Binding Members}" Margin="218,2,8,4">
+                                    <ItemsControl.ItemTemplate>
+                                      <DataTemplate>
+                                        <Button Classes="ghost-btn" Padding="6,2" MinHeight="24" HorizontalAlignment="Left"
+                                                Click="OnGameLogSessionMemberClick" Tag="{Binding}" Cursor="Hand">
+                                          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding DisplayName}" FontSize="12.5" />
+                                            <TextBlock IsVisible="{Binding HasRelation}" Text="{Binding RelationGlyph}" FontSize="11"
+                                                       Foreground="{Binding RelationColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                                          </StackPanel>
+                                        </Button>
+                                      </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                                </StackPanel>
+
+                                <!-- Single OnPlayerJoined Row -->
+                                <Grid ColumnDefinitions="114,96,*" MinHeight="28" Margin="8,0" IsVisible="{Binding IsSingleJoin}">
+                                  <TextBlock Text="{Binding LocalTimeText}" ToolTip.Tip="{Binding FullLocalTimeText}"
+                                             FontSize="12" FontFamily="{StaticResource AppMonoFontFamily}"
+                                             Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                  <Border Grid.Column="1" CornerRadius="4" Padding="7,1" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          Background="Transparent" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                                    <TextBlock Text="{Binding BadgeLabel}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                                  </Border>
+                                  <Button Grid.Column="2" Classes="ghost-btn" Padding="4,1" MinHeight="24"
+                                          HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          Click="OnGameLogSessionEventUserClick" Tag="{Binding}" Cursor="Hand">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                      <PathIcon Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}"
+                                                Data="M11 7L9.6 8.4l2.6 2.6H2v2h10.2l-2.6 2.6L11 17l5-5-5-5zm9 12h-8v2h8c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2h-8v2h8v14z" />
+                                      <TextBlock Text="{Binding DisplayName}" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                      <TextBlock IsVisible="{Binding HasRelation}" Text="{Binding RelationGlyph}" FontSize="11"
+                                                 Foreground="{Binding RelationColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                                    </StackPanel>
+                                  </Button>
+                                </Grid>
+
+                                <!-- Single OnPlayerLeft Row -->
+                                <Grid ColumnDefinitions="114,96,*" MinHeight="28" Margin="8,0" IsVisible="{Binding IsSingleLeft}">
+                                  <TextBlock Text="{Binding LocalTimeText}" ToolTip.Tip="{Binding FullLocalTimeText}"
+                                             FontSize="12" FontFamily="{StaticResource AppMonoFontFamily}"
+                                             Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                  <Border Grid.Column="1" CornerRadius="4" Padding="7,1" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          Background="Transparent" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                                    <TextBlock Text="{Binding BadgeLabel}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                                  </Border>
+                                  <Button Grid.Column="2" Classes="ghost-btn" Padding="4,1" MinHeight="24"
+                                          HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          Click="OnGameLogSessionEventUserClick" Tag="{Binding}" Cursor="Hand">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                      <PathIcon Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}" Opacity="0.75"
+                                                Data="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z" />
+                                      <TextBlock Text="{Binding DisplayName}" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                      <TextBlock IsVisible="{Binding HasRelation}" Text="{Binding RelationGlyph}" FontSize="11"
+                                                 Foreground="{Binding RelationColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                                    </StackPanel>
+                                  </Button>
+                                </Grid>
+
+                                <!-- VideoPlay Row -->
+                                <Grid ColumnDefinitions="114,96,*,Auto" MinHeight="28" Margin="8,0" IsVisible="{Binding IsVideoPlay}">
+                                  <TextBlock Text="{Binding LocalTimeText}" ToolTip.Tip="{Binding FullLocalTimeText}"
+                                             FontSize="12" FontFamily="{StaticResource AppMonoFontFamily}"
+                                             Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                  <Border Grid.Column="1" CornerRadius="4" Padding="7,1" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          Background="Transparent" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                                    <TextBlock Text="{Binding BadgeLabel}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                                  </Border>
+                                  <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <PathIcon Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}" Data="M8 5v14l11-7z" />
+                                    <Button Classes="ghost-btn" Padding="2,1" MinHeight="22"
+                                            IsVisible="{Binding CanOpenVideoUrl}"
+                                            Click="OnGameLogSessionVideoLinkClick" Tag="{Binding}" Cursor="Hand">
+                                      <TextBlock Text="{Binding VideoLabel}" FontSize="12.5" Foreground="{DynamicResource AccentBrush}" TextTrimming="CharacterEllipsis" />
+                                    </Button>
+                                    <TextBlock IsVisible="{Binding !CanOpenVideoUrl}" Text="{Binding VideoLabel}" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    <Border IsVisible="{Binding HasMultiplePlays}" CornerRadius="4" Padding="5,1" VerticalAlignment="Center"
+                                            Background="{DynamicResource SecondaryBgBrush}">
+                                      <TextBlock Text="{Binding PlayCountBadgeText}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                    </Border>
+                                  </StackPanel>
+                                  <TextBlock Grid.Column="3" IsVisible="{Binding HasDisplayName}" Text="{Binding DisplayName}"
+                                             FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                             VerticalAlignment="Center" Margin="8,0,0,0" />
+                                </Grid>
+                              </StackPanel>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <!-- Sessions Load-More / End Footer (always visible while HasMore so 0-match filters never trap the user) -->
+              <Grid Margin="0,12,0,14" IsVisible="{Binding ShowGameLogSessionsFooter}">
+                <Button Classes="pill-btn" HorizontalAlignment="Center" Padding="16,5"
+                        IsVisible="{Binding GameLogSessionsHasMore}"
+                        IsEnabled="{Binding !GameLogSessionsLoading}"
+                        Content="{Binding GameLogSessionsLoadMoreText}"
+                        Command="{Binding LoadMoreGameLogSessionsCommand}" />
+                <TextBlock IsVisible="{Binding !GameLogSessionsHasMore}" HorizontalAlignment="Center"
+                           FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="没有更多会话记录了" />
+              </Grid>
+            </StackPanel>
+          </ScrollViewer>
+        </Border>
+
+        <!-- =====================================================================
+             View B: 1:1 Web GameLog.vue Table Mode (Auto-Fill Row Height + Exact 5 Columns + Empty Detail for Join/Leave)
+             ===================================================================== -->
+        <Border x:Name="GameLogTableContainer"
+                IsVisible="{Binding IsGameLogTableMode}"
+                Background="{DynamicResource CardBgBrush}"
+                BorderBrush="{DynamicResource AppBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                ClipToBounds="True"
+                SizeChanged="OnGameLogTableContainerSizeChanged">
+          <DockPanel>
+            <!-- Table Header -->
+            <Border DockPanel.Dock="Top"
+                    Height="{Binding GameLogAutoFillHeaderHeight}"
+                    Background="{DynamicResource TableHeadBgBrush}"
+                    BorderBrush="{DynamicResource AppBorderBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="8,0">
+              <Grid ColumnDefinitions="148,108,184,*,76">
+                <Button Classes="ghost-btn" Padding="4,2" HorizontalAlignment="Left" VerticalAlignment="Center"
+                        Command="{Binding ToggleGameLogSortOrderCommand}" ToolTip.Tip="点击切换时间升降序">
+                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Text="时间" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                    <TextBlock Text="{Binding GameLogSortGlyph}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
                   </StackPanel>
-                </DataTemplate>
-              </DataGridTemplateColumn.CellTemplate>
-            </DataGridTemplateColumn>
-          </DataGrid.Columns>
-        </DataGrid>
+                </Button>
+                <TextBlock Grid.Column="1" Text="类型" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="6,0" />
+                <TextBlock Grid.Column="2" Text="用户" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="6,0" />
+                <TextBlock Grid.Column="3" Text="详细信息" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="6,0" />
+                <TextBlock Grid.Column="4" Text="操作" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0" />
+              </Grid>
+            </Border>
+
+            <!-- Table Body -->
+            <ScrollViewer x:Name="GameLogTableScrollViewer" VerticalScrollBarVisibility="Auto">
+              <Grid>
+                <TextBlock IsVisible="{Binding !HasGameLogTableEntries}" Margin="0,56"
+                           HorizontalAlignment="Center" FontSize="13" Foreground="{DynamicResource TextMutedBrush}"
+                           Text="{Binding GameLogEmptyStateText}" />
+
+                <ItemsControl ItemsSource="{Binding PagedGameLogEntries}" IsVisible="{Binding HasGameLogTableEntries}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
+                        <Grid ColumnDefinitions="148,108,184,*,76"
+                              Height="{Binding $parent[UserControl].DataContext.GameLogAutoFillRowHeight}"
+                              Margin="8,0">
+                          <!-- Col 0: Time -->
+                          <TextBlock Text="{Binding LocalTimeText}" ToolTip.Tip="{Binding FullLocalTimeText}"
+                                     FontSize="12" FontFamily="{StaticResource AppMonoFontFamily}"
+                                     Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="4,0" />
+
+                          <!-- Col 1: Outline Type Badge (clickable to open world when non-Location row carries a world location, 1:1 Web columns.jsx) -->
+                          <Grid Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="6,0">
+                            <Button Classes="ghost-btn" Padding="0" MinHeight="20"
+                                    IsVisible="{Binding HasClickableBadgeLocation}"
+                                    Click="OnGameLogTableLocationClick" Tag="{Binding}" Cursor="Hand"
+                                    ToolTip.Tip="点击查看发生该事件的世界详情">
+                              <Border CornerRadius="5" Padding="8,1"
+                                      Background="Transparent" BorderThickness="1"
+                                      BorderBrush="{DynamicResource AppBorderBrush}">
+                                <TextBlock Text="{Binding TypeLabelZh}" FontSize="11.5" FontWeight="Medium"
+                                           Foreground="{DynamicResource TextMutedBrush}" />
+                              </Border>
+                            </Button>
+                            <Border IsVisible="{Binding !HasClickableBadgeLocation}"
+                                    CornerRadius="5" Padding="8,1"
+                                    Background="Transparent" BorderThickness="1"
+                                    BorderBrush="{DynamicResource AppBorderBrush}">
+                              <TextBlock Text="{Binding TypeLabelZh}" FontSize="11.5" FontWeight="Medium"
+                                         Foreground="{DynamicResource TextMutedBrush}" />
+                            </Border>
+                          </Grid>
+
+                          <!-- Col 2: Clickable User + Friend/Favorite Marker -->
+                          <Button Grid.Column="2" Classes="ghost-btn" Padding="6,0" MinHeight="20" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                  IsVisible="{Binding ShowUserButton}"
+                                  Click="OnGameLogTableUserClick" Tag="{Binding}" Cursor="Hand">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding DisplayName}"
+                                         FontSize="{Binding $parent[UserControl].DataContext.GameLogAutoFillFontSize}"
+                                         FontWeight="Medium"
+                                         Foreground="{DynamicResource TextPrimaryBrush}"
+                                         MaxWidth="148" TextTrimming="CharacterEllipsis" />
+                              <TextBlock IsVisible="{Binding HasUserRelation}" Text="{Binding UserRelationGlyph}" FontSize="11"
+                                         Foreground="{Binding UserRelationColorHex, Converter={x:Static conv:HexToBrushConverter.Instance}}" />
+                            </StackPanel>
+                          </Button>
+
+                          <!-- Col 3: Detail (EMPTY for OnPlayerJoined / OnPlayerLeft per Web GameLog/columns.jsx) -->
+                          <Grid Grid.Column="3" VerticalAlignment="Center" Margin="6,0">
+                            <Button Classes="ghost-btn" Padding="2,0" MinHeight="20" HorizontalAlignment="Left" Cursor="Hand"
+                                    IsVisible="{Binding CanOpenLocation}"
+                                    Click="OnGameLogTableLocationClick" Tag="{Binding}">
+                              <TextBlock Text="{Binding LocationDisplayText}"
+                                         FontSize="{Binding $parent[UserControl].DataContext.GameLogAutoFillFontSize}"
+                                         Foreground="{DynamicResource AccentBrush}" TextTrimming="CharacterEllipsis" />
+                            </Button>
+                            <Button Classes="ghost-btn" Padding="2,0" MinHeight="20" HorizontalAlignment="Left" Cursor="Hand"
+                                    IsVisible="{Binding CanOpenVideoUrl}"
+                                    Click="OnGameLogTableExternalUrlClick" Tag="{Binding VideoUrl}">
+                              <TextBlock Text="{Binding TableDetailText}"
+                                         FontSize="{Binding $parent[UserControl].DataContext.GameLogAutoFillFontSize}"
+                                         Foreground="{DynamicResource AccentBrush}" TextTrimming="CharacterEllipsis" />
+                            </Button>
+                            <Button Classes="ghost-btn" Padding="2,0" MinHeight="20" HorizontalAlignment="Left" Cursor="Hand"
+                                    IsVisible="{Binding CanOpenResourceUrl}"
+                                    Click="OnGameLogTableExternalUrlClick" Tag="{Binding ResourceUrl}">
+                              <TextBlock Text="{Binding TableDetailText}"
+                                         FontSize="{Binding $parent[UserControl].DataContext.GameLogAutoFillFontSize}"
+                                         Foreground="{DynamicResource AccentBrush}" TextTrimming="CharacterEllipsis" />
+                            </Button>
+                            <TextBlock IsVisible="{Binding ShowPlainTableDetail}"
+                                       Text="{Binding TableDetailText}"
+                                       FontSize="{Binding $parent[UserControl].DataContext.GameLogAutoFillFontSize}"
+                                       Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                          </Grid>
+
+                          <!-- Col 4: Action (Previous Instances Info for Location; Delete for Actionable Rows) -->
+                          <StackPanel Grid.Column="4" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="2">
+                            <Button Classes="ghost-btn" Width="24" Height="24" MinHeight="24" Padding="0"
+                                    IsVisible="{Binding IsLocationRow}"
+                                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                    Command="{Binding $parent[UserControl].DataContext.InspectGameLogLocationCommand}" CommandParameter="{Binding}"
+                                    ToolTip.Tip="查看该房间历史访客与世界详情">
+                              <PathIcon Width="13" Height="13" Data="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z" />
+                            </Button>
+                            <Button Classes="ghost-btn" Width="24" Height="24" MinHeight="24" Padding="0"
+                                    IsVisible="{Binding CanDeleteRow}"
+                                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                    Command="{Binding $parent[UserControl].DataContext.DeleteGameLogRowCommand}" CommandParameter="{Binding}"
+                                    ToolTip.Tip="删除">
+                              <PathIcon Width="13" Height="13" Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+                            </Button>
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </Grid>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
       </Grid>
     </DockPanel>
 

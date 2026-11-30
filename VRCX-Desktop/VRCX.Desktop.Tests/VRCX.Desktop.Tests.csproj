@@ -20,6 +20,7 @@
     <Compile Include="..\VRCX.Desktop\Models\CloudModels.cs" Link="Desktop\CloudModels.cs" />
     <Compile Include="..\VRCX.Desktop\Models\UserDetailModels.cs" Link="Desktop\UserDetailModels.cs" />
     <Compile Include="..\VRCX.Desktop\Models\Batch1DialogModels.cs" Link="Desktop\Batch1DialogModels.cs" />
+    <Compile Include="..\VRCX.Desktop\ViewModels\HistoryTablePaginationController.cs" Link="Desktop\HistoryTablePaginationController.cs" />
     <Compile Include="..\VRCX.Desktop\Shared\VrchatParityHelpers.cs" Link="Desktop\VrchatParityHelpers.cs" />
     <Compile Include="..\VRCX.Desktop\Services\DesktopLocaleService.cs" Link="Desktop\DesktopLocaleService.cs" />
     <Compile Include="..\VRCX.Desktop\Services\DesktopThemeManager.cs" Link="Desktop\DesktopThemeManager.cs" />

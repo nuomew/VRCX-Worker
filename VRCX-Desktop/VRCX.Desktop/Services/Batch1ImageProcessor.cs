@@ -912,7 +912,7 @@ public static partial class Batch1ImageProcessor
     {
         string s = (raw ?? string.Empty).Trim();
         if (string.IsNullOrEmpty(s)) return string.Empty;
-        if (DateTime.TryParseExact(s, new[] { "yyyy-MM-dd", "yyyy/MM/dd" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime dateOnly))
+        if (DateTime.TryParseExact(s, new[] { "yyyy-MM-dd", "yyyy/MM/dd", "yyyy-M-d", "yyyy/M/d" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime dateOnly))
         {
             DateTime local = isEndOfDay
                 ? dateOnly.Date.AddDays(1).AddMilliseconds(-1)
@@ -974,7 +974,8 @@ public static partial class Batch1ImageProcessor
         int rawPageSize,
         bool alreadyLoadedFromCloud,
         Func<FeedEntryItem, bool>? predicate = null,
-        bool historyExpanded = false)
+        bool historyExpanded = false,
+        bool preserveExistingAbovePageSize = false)
     {
         int pageSize = NormalizeFeedPageSize(rawPageSize);
         if (incoming == null || incoming.Count == 0)
@@ -994,9 +995,9 @@ public static partial class Batch1ImageProcessor
             {
                 if (!seen.Add(BuildFeedRowDedupKey(item))) continue;
                 deduped.Add(item);
-                if (deduped.Count >= pageSize) break;
+                if (!preserveExistingAbovePageSize && deduped.Count >= pageSize) break;
             }
-            bool hasMore = matched.Count > deduped.Count || (!alreadyLoadedFromCloud && incoming.Count > pageSize);
+            bool hasMore = matched.Count > deduped.Count || (!alreadyLoadedFromCloud && !preserveExistingAbovePageSize && incoming.Count > pageSize);
             return (deduped, hasMore, deduped.Count > 0);
         }
 
@@ -1033,12 +1034,805 @@ public static partial class Batch1ImageProcessor
         merged.AddRange(existing);
 
         bool trimmedByCap = false;
-        if (!historyExpanded && merged.Count > pageSize)
+        if (!historyExpanded && !preserveExistingAbovePageSize && merged.Count > pageSize)
         {
             merged = merged.Take(pageSize).ToList();
             trimmedByCap = true;
         }
         return (merged, trimmedByCap, true);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 1:1 Web DataTableLayout Pagination, Auto-Fill Row Height & Date Bounds
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Exact Reka-UI / Web `DataTableLayout.vue` pagination token builder (`siblingCount = 1`, `showEdges = true`).
+    /// </summary>
+    public static List<PaginationPageButtonItem> BuildPaginationPageTokens(int currentPage, int totalPages, int siblingCount = 1)
+    {
+        int total = Math.Max(1, totalPages);
+        int current = Math.Clamp(currentPage, 1, total);
+        int sib = Math.Max(0, siblingCount);
+        var items = new List<PaginationPageButtonItem>();
+
+        int totalSlots = sib * 2 + 5; // first + leftEllipsis + leftSibs + current + rightSibs + rightEllipsis + last
+        if (total <= totalSlots)
+        {
+            for (int p = 1; p <= total; p++)
+            {
+                items.Add(new PaginationPageButtonItem { PageNumber = p, IsCurrent = p == current });
+            }
+            return items;
+        }
+
+        int leftSibling = Math.Max(current - sib, 1);
+        int rightSibling = Math.Min(current + sib, total);
+        bool showLeftDots = leftSibling > 2;
+        bool showRightDots = rightSibling < total - 1;
+
+        if (!showLeftDots && showRightDots)
+        {
+            int leftCount = 3 + 2 * sib;
+            for (int p = 1; p <= leftCount; p++)
+            {
+                items.Add(new PaginationPageButtonItem { PageNumber = p, IsCurrent = p == current });
+            }
+            items.Add(new PaginationPageButtonItem { IsEllipsis = true });
+            items.Add(new PaginationPageButtonItem { PageNumber = total, IsCurrent = total == current });
+            return items;
+        }
+
+        if (showLeftDots && !showRightDots)
+        {
+            items.Add(new PaginationPageButtonItem { PageNumber = 1, IsCurrent = current == 1 });
+            items.Add(new PaginationPageButtonItem { IsEllipsis = true });
+            int rightCount = 3 + 2 * sib;
+            for (int p = total - rightCount + 1; p <= total; p++)
+            {
+                items.Add(new PaginationPageButtonItem { PageNumber = p, IsCurrent = p == current });
+            }
+            return items;
+        }
+
+        items.Add(new PaginationPageButtonItem { PageNumber = 1, IsCurrent = current == 1 });
+        items.Add(new PaginationPageButtonItem { IsEllipsis = true });
+        for (int p = leftSibling; p <= rightSibling; p++)
+        {
+            items.Add(new PaginationPageButtonItem { PageNumber = p, IsCurrent = p == current });
+        }
+        items.Add(new PaginationPageButtonItem { IsEllipsis = true });
+        items.Add(new PaginationPageButtonItem { PageNumber = total, IsCurrent = total == current });
+        return items;
+    }
+
+    /// <summary>
+    /// Exact parity with Web `DataTableLayout.vue:767-866` (`dt-auto-fill` CSS):
+    /// dynamically stretches row height across the available viewport so 20 rows cleanly fill the table
+    /// without leaving a large empty void on tall screens or crushing text on shorter windows.
+    /// </summary>
+    public static (double HeaderHeight, double RowHeight, double CellFontSize) ComputeAutoFillTableMetrics(
+        double viewportHeight,
+        int pageSize,
+        string? tableDensity)
+    {
+        int rows = Math.Max(1, pageSize);
+        string density = (tableDensity ?? "comfortable").Trim().ToLowerInvariant();
+        // Align 1:1 with DesktopThemeManager.ApplyTableDensity:
+        // compact = 紧凑, comfortable = 标准 (default), standard = 舒适
+        double headerH;
+        double minRow;
+        double maxRow;
+        double baseFont;
+        switch (density)
+        {
+            case "compact":
+                headerH = 30;
+                minRow = 25;
+                maxRow = 56;
+                baseFont = 12.0;
+                break;
+            case "standard":
+                headerH = 38;
+                minRow = 33;
+                maxRow = 76;
+                baseFont = 13.5;
+                break;
+            default: // comfortable (标准, default)
+                headerH = 34;
+                minRow = 29;
+                maxRow = 68;
+                baseFont = 13.0;
+                break;
+        }
+
+        if (viewportHeight <= headerH + 40)
+        {
+            return (headerH, minRow, baseFont);
+        }
+
+        // Subtract header, outer border (2px), and per-row 1px bottom dividers, and floor to whole integer pixels
+        // so Avalonia 96-DPI UseLayoutRounding never rounds *.5 up by +0.5px/row (+10px across 20 rows).
+        double usable = Math.Max(0, viewportHeight - headerH - 2 - rows);
+        double ideal = Math.Floor(usable / rows);
+        double rowH = Math.Clamp(ideal, minRow, maxRow);
+        double font = density == "compact"
+            ? (rowH < 28 ? 11.5 : baseFont)
+            : (rowH >= 58 ? 14.5 : (rowH < 32 ? 12.0 : baseFont));
+        return (headerH, rowH, font);
+    }
+
+    public readonly record struct FriendsLocationCardLayoutMetrics(
+        double ScaleRatio,
+        double PaddingH,
+        double PaddingV,
+        double HeaderBottomGap,
+        double HeaderRightClearance,
+        double BodySpacing,
+        double AvatarSize,
+        double DotSize,
+        double DotMargin,
+        double NameFontSize,
+        double MetaFontSize,
+        double RowMinHeight,
+        double CardMinHeight);
+
+    /// <summary>
+    /// Computes proportional card layout metrics across 60%–100% scale so scaled cards NEVER clip text or collide with the avatar.
+    /// </summary>
+    public static FriendsLocationCardLayoutMetrics ComputeFriendsLocationCardLayoutMetrics(
+        double cardScalePercent,
+        bool showLocationRow)
+    {
+        double s = Math.Clamp(cardScalePercent / 100.0, 0.60, 1.0);
+        double padH = Math.Round(14.0 * s);
+        double padV = Math.Round(10.0 * s);
+        double headerGap = Math.Round(7.0 * s);
+        double bodySpacing = Math.Round(5.0 * s);
+        double avatar = Math.Round(36.0 * s);
+        double dot = Math.Round(12.0 * s);
+        double dotMargin = Math.Round(10.0 * s);
+        double headerRightClearance = Math.Ceiling(dot + dotMargin * 0.8);
+        double nameFont = Math.Max(9.5, Math.Round(13.0 * s, 1));
+        double metaFont = Math.Max(9.0, Math.Round(12.0 * s, 1));
+        double rowMinH = Math.Ceiling(metaFont * 1.35);
+        double locEstH = showLocationRow ? Math.Ceiling(metaFont * 1.45 * 2.0) : 0;
+        double contentMinH = 2.0 + (padV * 2.0) + avatar + headerGap + rowMinH + (showLocationRow ? (bodySpacing + locEstH) : 0);
+        double targetMinH = Math.Round((showLocationRow ? 126.0 : 94.0) * s);
+        double cardMinH = Math.Max(targetMinH, contentMinH);
+        return new FriendsLocationCardLayoutMetrics(
+            s, padH, padV, headerGap, headerRightClearance, bodySpacing,
+            avatar, dot, dotMargin, nameFont, metaFont, rowMinH, cardMinH);
+    }
+
+    /// <summary>
+    /// Exact parity with Web `FriendsLocations.vue` 4-column responsive full-width grid math.
+    /// </summary>
+    public static (int Columns, double Gap, double CardWidth, double CardMinHeight) ComputeFriendsLocationGridMetrics(
+        double viewportWidth,
+        double cardScalePercent,
+        double cardSpacingPercent)
+    {
+        double scale = Math.Clamp(cardScalePercent / 100.0, 0.60, 1.0);
+        double spacing = Math.Clamp(cardSpacingPercent / 100.0, 0.25, 1.0);
+        double available = Math.Max(220, viewportWidth);
+        int cols = available >= 680 ? 4 : available >= 500 ? 3 : available >= 340 ? 2 : 1;
+        double gap = Math.Max(6, Math.Round((14.0 + (scale - 1.0) * 10.0) * spacing));
+        // Measured from the inner ScrollViewer content host (scrollbar width already excluded);
+        // keep a 2px subpixel rounding cushion so WrapPanel never wraps column 4 onto a new row.
+        double inner = Math.Max(180, available - 2);
+        double cardWidth = Math.Floor((inner - gap * (cols - 1)) / cols);
+        cardWidth = Math.Max(150, cardWidth);
+        double cardMinHeight = ComputeFriendsLocationCardLayoutMetrics(cardScalePercent, showLocationRow: true).CardMinHeight;
+        return (cols, gap, cardWidth, cardMinHeight);
+    }
+
+    public static int GetLocalJsTimezoneOffsetMinutes() =>
+        -(int)Math.Round(TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow).TotalMinutes);
+
+    private static string ToSafeLocalUtcIso(DateTime localTime)
+    {
+        DateTime safeLocal = DateTime.SpecifyKind(localTime, DateTimeKind.Unspecified);
+        if (TimeZoneInfo.Local.IsInvalidTime(safeLocal))
+        {
+            safeLocal = safeLocal.AddHours(1);
+        }
+        TimeSpan offset = TimeZoneInfo.Local.GetUtcOffset(safeLocal);
+        return new DateTimeOffset(safeLocal, offset)
+            .UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+    }
+
+    public static (string DateFrom, string DateTo) BuildLocalDayBoundsIso(string? yyyyMmDd)
+    {
+        string clean = (yyyyMmDd ?? string.Empty).Trim();
+        string[] formats = { "yyyy-MM-dd", "yyyy-M-d", "yyyy/MM/dd", "yyyy/M/d" };
+        if (!DateTime.TryParseExact(clean, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime day))
+        {
+            return (string.Empty, string.Empty);
+        }
+        DateTime startLocal = day.Date;
+        DateTime endLocal = day.Date.AddDays(1).AddMilliseconds(-1);
+        return (ToSafeLocalUtcIso(startLocal), ToSafeLocalUtcIso(endLocal));
+    }
+
+    public static (string DateFrom, string DateTo) BuildLocalMonthBoundsIso(string? yyyyMm)
+    {
+        string clean = (yyyyMm ?? string.Empty).Trim();
+        string[] formats = { "yyyy-MM-dd", "yyyy-M-dd", "yyyy/MM/dd", "yyyy/M/dd" };
+        if (!DateTime.TryParseExact(clean + "-01", formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime firstDay))
+        {
+            return (string.Empty, string.Empty);
+        }
+        DateTime startLocal = firstDay.Date;
+        DateTime endLocal = firstDay.Date.AddMonths(1).AddMilliseconds(-1);
+        return (ToSafeLocalUtcIso(startLocal), ToSafeLocalUtcIso(endLocal));
+    }
+
+    /// <summary>
+    /// Validates and enforces the 1:1 Web 7-day maximum window for GameLog Sessions date-range queries.
+    /// </summary>
+    public static (bool Ok, string NormalizedFrom, string NormalizedTo, string Error) ValidateSessionsDateRange(string? rawFrom, string? rawTo)
+    {
+        string from = (rawFrom ?? string.Empty).Trim();
+        string to = (rawTo ?? string.Empty).Trim();
+        string[] formats = { "yyyy-MM-dd", "yyyy-M-d", "yyyy/MM/dd", "yyyy/M/d" };
+        DateTime? parsedFrom = null;
+        DateTime? parsedTo = null;
+        if (!string.IsNullOrEmpty(from))
+        {
+            if (!DateTime.TryParseExact(from, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime d))
+            {
+                return (false, string.Empty, string.Empty, "起始日期格式无效，请使用 YYYY-MM-DD");
+            }
+            parsedFrom = d.Date;
+        }
+        if (!string.IsNullOrEmpty(to))
+        {
+            if (!DateTime.TryParseExact(to, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime d))
+            {
+                return (false, string.Empty, string.Empty, "结束日期格式无效，请使用 YYYY-MM-DD");
+            }
+            parsedTo = d.Date;
+        }
+        if (parsedFrom.HasValue && parsedTo.HasValue)
+        {
+            if (parsedFrom.Value > parsedTo.Value)
+            {
+                return (false, string.Empty, string.Empty, "起始日期不能晚于结束日期");
+            }
+            double spanDays = (parsedTo.Value - parsedFrom.Value).TotalDays;
+            if (spanDays > 7.0)
+            {
+                return (false, string.Empty, string.Empty, "会话日期范围最多选择 7 天，请缩小起止区间");
+            }
+        }
+        return (
+            true,
+            parsedFrom.HasValue ? parsedFrom.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : string.Empty,
+            parsedTo.HasValue ? parsedTo.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : string.Empty,
+            string.Empty);
+    }
+
+    public static List<CalendarDayCellItem> BuildCalendarMonthGrid(
+        string? yyyyMm,
+        IReadOnlyCollection<string> recordedDays,
+        string? selectedDate)
+    {
+        var cells = new List<CalendarDayCellItem>();
+        string clean = (yyyyMm ?? string.Empty).Trim();
+        if (!DateTime.TryParseExact(clean + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime firstDay))
+        {
+            return cells;
+        }
+        var recordedSet = new HashSet<string>(recordedDays ?? Array.Empty<string>(), StringComparer.Ordinal);
+        // Monday = 0 .. Sunday = 6 (matches Chinese calendar convention)
+        int leadingBlanks = ((int)firstDay.DayOfWeek + 6) % 7;
+        for (int i = 0; i < leadingBlanks; i++)
+        {
+            cells.Add(new CalendarDayCellItem { IsPlaceholder = true });
+        }
+        int daysInMonth = DateTime.DaysInMonth(firstDay.Year, firstDay.Month);
+        for (int d = 1; d <= daysInMonth; d++)
+        {
+            string key = $"{firstDay.Year:0000}-{firstDay.Month:00}-{d:00}";
+            cells.Add(new CalendarDayCellItem
+            {
+                DateKey = key,
+                DayText = d.ToString(CultureInfo.InvariantCulture),
+                IsRecorded = recordedSet.Contains(key),
+                IsSelected = string.Equals(key, selectedDate, StringComparison.Ordinal)
+            });
+        }
+        while (cells.Count % 7 != 0)
+        {
+            cells.Add(new CalendarDayCellItem { IsPlaceholder = true });
+        }
+        return cells;
+    }
+
+    public static List<CalendarYearMonthGroupItem> BuildCalendarYearMonthGroups(
+        IReadOnlyList<HistoryDateMonthItem> recordedMonths,
+        string? selectedMonth)
+    {
+        var result = new List<CalendarYearMonthGroupItem>();
+        if (recordedMonths == null || recordedMonths.Count == 0) return result;
+        // 1:1 Web HistoryDateNavigator.vue (L147-177): group recorded months by year (descending), 3-column grid with compact row counts.
+        var grouped = recordedMonths
+            .Where(m => !string.IsNullOrWhiteSpace(m.Month) && m.Month.Length >= 7 && m.Month[4] == '-')
+            .GroupBy(m => m.Month[..4], StringComparer.Ordinal)
+            .OrderByDescending(g => g.Key, StringComparer.Ordinal);
+
+        foreach (var yearGroup in grouped)
+        {
+            var group = new CalendarYearMonthGroupItem { Year = yearGroup.Key + " 年" };
+            foreach (HistoryDateMonthItem item in yearGroup
+                         .GroupBy(x => x.Month, StringComparer.Ordinal)
+                         .Select(g => g.First())
+                         .OrderByDescending(x => x.Month, StringComparer.Ordinal))
+            {
+                int monthNum = int.TryParse(item.Month.Substring(5, 2), NumberStyles.None, CultureInfo.InvariantCulture, out int m) ? m : 0;
+                group.Months.Add(new CalendarMonthCellItem
+                {
+                    MonthKey = item.Month,
+                    Label = monthNum > 0 ? $"{monthNum}月" : item.Month,
+                    ApproxRows = item.ApproxRows,
+                    IsRecorded = true,
+                    IsSelected = string.Equals(item.Month, selectedMonth, StringComparison.Ordinal)
+                });
+            }
+            if (group.Months.Count > 0) result.Add(group);
+        }
+        return result;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 1:1 Web GameLog Table Formatting & Sessions Segmentation (`buildGameLogSessions.js`)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    public static string FormatGameLogDurationMs(long durationMs)
+    {
+        if (durationMs <= 0) return string.Empty;
+        long totalSeconds = durationMs / 1000L;
+        if (totalSeconds <= 0) return string.Empty;
+        var parts = new List<string>(3);
+        long days = totalSeconds / 86400;
+        totalSeconds %= 86400;
+        long hours = totalSeconds / 3600;
+        totalSeconds %= 3600;
+        long minutes = totalSeconds / 60;
+        long seconds = totalSeconds % 60;
+        if (days > 0) parts.Add($"{days}天");
+        if (hours > 0) parts.Add($"{hours}小时");
+        if (minutes > 0) parts.Add($"{minutes}分钟");
+        if (parts.Count == 0 && seconds > 0) parts.Add($"{seconds}秒");
+        return string.Join(" ", parts);
+    }
+
+    /// <summary>
+    /// Exact parity with Web `src/views/GameLog/columns.jsx`:
+    /// `OnPlayerJoined` and `OnPlayerLeft` MUST render an EMPTY Detail cell (user is already in the User column).
+    /// </summary>
+    public static string FormatGameLogTableDetail(GameLogRowItem? row)
+    {
+        if (row == null) return string.Empty;
+        return row.Type switch
+        {
+            "Location" => row.LocationDisplayText,
+            "OnPlayerJoined" or "OnPlayerLeft" => string.Empty,
+            "PortalSpawn" => !string.IsNullOrWhiteSpace(row.InstanceId)
+                ? GameLogRowItem.FormatLocationDisplay(row.InstanceId, row.WorldName, row.GroupName)
+                : (!string.IsNullOrWhiteSpace(row.WorldName)
+                    ? row.WorldName
+                    : (!string.IsNullOrWhiteSpace(row.Detail) ? row.Detail : row.LocationDisplayText)),
+            "VideoPlay" => FormatVideoPlayTableDetail(row),
+            "StringLoad" or "ImageLoad" => !string.IsNullOrWhiteSpace(row.ResourceUrl) ? row.ResourceUrl : row.Detail,
+            "Event" or "External" => row.Detail ?? string.Empty,
+            _ => row.Detail ?? string.Empty
+        };
+    }
+
+    private static string FormatVideoPlayTableDetail(GameLogRowItem row)
+    {
+        string label = !string.IsNullOrWhiteSpace(row.VideoName)
+            ? row.VideoName.Trim()
+            : (!string.IsNullOrWhiteSpace(row.VideoUrl) ? row.VideoUrl.Trim() : (row.Detail ?? string.Empty).Trim());
+        string vid = (row.VideoId ?? string.Empty).Trim();
+        if (!string.IsNullOrEmpty(vid) &&
+            !string.Equals(vid, "PopcornPalace", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrEmpty(label) &&
+            !label.StartsWith(vid + ":", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(vid, label, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{vid}: {label}";
+        }
+        return label;
+    }
+
+    public static string BuildGameLogRowDedupKey(GameLogRowItem? r)
+    {
+        if (r == null) return string.Empty;
+        string type = r.Type ?? string.Empty;
+        string created = r.CreatedAt ?? string.Empty;
+        return type switch
+        {
+            "Location" => $"Location|{created}|{r.Location ?? string.Empty}",
+            "OnPlayerJoined" or "OnPlayerLeft" => $"{type}|{created}|{r.DisplayName ?? string.Empty}",
+            "PortalSpawn" => $"PortalSpawn|{created}|{r.DisplayName ?? string.Empty}",
+            "VideoPlay" => $"VideoPlay|{created}|{r.VideoUrl ?? string.Empty}",
+            "Event" => $"Event|{created}|{r.Detail ?? string.Empty}",
+            "External" => $"External|{created}|{r.Detail ?? string.Empty}",
+            _ => $"{type}|{created}|{r.Id}"
+        };
+    }
+
+    public static (string Oldest, int SameTsCount) GetOldestGameLogCreatedAtCursor(IEnumerable<GameLogRowItem> rows)
+    {
+        string oldest = string.Empty;
+        var list = rows as IReadOnlyList<GameLogRowItem> ?? rows.ToList();
+        foreach (GameLogRowItem r in list)
+        {
+            string ts = (r.CreatedAt ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(ts)) continue;
+            if (string.IsNullOrEmpty(oldest) || string.CompareOrdinal(ts, oldest) < 0)
+            {
+                oldest = ts;
+            }
+        }
+        if (string.IsNullOrEmpty(oldest)) return (string.Empty, 0);
+        int sameCount = 0;
+        foreach (GameLogRowItem r in list)
+        {
+            if (string.Equals((r.CreatedAt ?? string.Empty).Trim(), oldest, StringComparison.Ordinal))
+            {
+                sameCount++;
+            }
+        }
+        return (oldest, sameCount);
+    }
+
+    public sealed class GameLogLocationSegmentRaw
+    {
+        public long Id { get; init; }
+        public string CreatedAt { get; init; } = string.Empty;
+        public string Location { get; init; } = string.Empty;
+        public string WorldId { get; init; } = string.Empty;
+        public string WorldName { get; init; } = string.Empty;
+        public string GroupName { get; init; } = string.Empty;
+        public long TimeMs { get; init; }
+    }
+
+    public sealed class GameLogSessionRawEvent
+    {
+        public string Type { get; init; } = string.Empty; // OnPlayerJoined | OnPlayerLeft | VideoPlay
+        public string CreatedAt { get; init; } = string.Empty;
+        public string DisplayName { get; init; } = string.Empty;
+        public string UserId { get; init; } = string.Empty;
+        public string Location { get; init; } = string.Empty;
+        public string VideoUrl { get; init; } = string.Empty;
+        public string VideoName { get; init; } = string.Empty;
+        public string VideoId { get; init; } = string.Empty;
+        public bool IsFriend { get; set; }
+        public bool IsFavorite { get; set; }
+    }
+
+    private sealed class MutableSessionEvent
+    {
+        public string Type = string.Empty;
+        public string CreatedAt = string.Empty;
+        public long EpochMs;
+        public string DisplayName = string.Empty;
+        public string UserId = string.Empty;
+        public string Location = string.Empty;
+        public string VideoUrl = string.Empty;
+        public string VideoName = string.Empty;
+        public string VideoId = string.Empty;
+        public int PlayCount = 1;
+        public int Count;
+        public bool IsFriend;
+        public bool IsFavorite;
+        public List<GameLogSessionMemberItem>? Members;
+    }
+
+    private sealed class MutableSessionSegment
+    {
+        public long Id;
+        public string CreatedAt = string.Empty;
+        public long EpochMs;
+        public string Location = string.Empty;
+        public string WorldId = string.Empty;
+        public string WorldName = string.Empty;
+        public string GroupName = string.Empty;
+        public long DurationMs;
+        public List<MutableSessionEvent> Events = new();
+    }
+
+    /// <summary>
+    /// 1:1 port of Web `src/views/GameLog/sessions/buildGameLogSessions.js`:
+    /// Builds world session segments exclusively from real `Location` rows (never using a player's displayName as a world header),
+    /// matches events by location + 1000ms tolerance, removes 5s join-burst duplicate leaves, aggregates >=5 joins/leaves within 5s
+    /// into collapsible `JoinGroup`/`LeftGroup`, merges consecutive duplicate `VideoPlay` into `PlayCount`, and reverses to newest-first.
+    /// </summary>
+    public static List<GameLogSessionGroup> BuildGameLogSessions(
+        IReadOnlyList<GameLogLocationSegmentRaw> locationSegments,
+        IReadOnlyList<GameLogSessionRawEvent> flatEvents,
+        bool isGameRunning = false)
+    {
+        const long ToleranceMs = 1000;
+        const int AggregateThreshold = 5;
+        const long AggregateWindowMs = 5000;
+
+        if (locationSegments == null || locationSegments.Count == 0)
+        {
+            return new List<GameLogSessionGroup>();
+        }
+
+        static long ParseEpochMs(string? dateStr)
+        {
+            if (string.IsNullOrWhiteSpace(dateStr)) return 0;
+            return DateTimeOffset.TryParse(dateStr, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset dto)
+                ? dto.ToUnixTimeMilliseconds()
+                : 0;
+        }
+
+        var segmentsAsc = locationSegments
+            .Select(loc => new MutableSessionSegment
+            {
+                Id = loc.Id,
+                CreatedAt = loc.CreatedAt ?? string.Empty,
+                EpochMs = ParseEpochMs(loc.CreatedAt),
+                Location = loc.Location ?? string.Empty,
+                WorldId = loc.WorldId ?? string.Empty,
+                WorldName = loc.WorldName ?? string.Empty,
+                GroupName = loc.GroupName ?? string.Empty,
+                DurationMs = loc.TimeMs > 0 ? loc.TimeMs : 0
+            })
+            .OrderBy(s => s.EpochMs)
+            .ToList();
+
+        var dedupedEvents = new List<GameLogSessionRawEvent>();
+        if (flatEvents != null && flatEvents.Count > 0)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (GameLogSessionRawEvent e in flatEvents)
+            {
+                if (e == null) continue;
+                string key = $"{e.Type}\0{e.CreatedAt}\0{e.UserId}\0{e.Location}\0{e.VideoUrl}";
+                if (seen.Add(key)) dedupedEvents.Add(e);
+            }
+        }
+
+        var locationMap = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        for (int i = 0; i < segmentsAsc.Count; i++)
+        {
+            string loc = segmentsAsc[i].Location;
+            if (!locationMap.TryGetValue(loc, out List<int>? list))
+            {
+                list = new List<int>();
+                locationMap[loc] = list;
+            }
+            list.Add(i);
+        }
+
+        int FindSegmentIndex(long eventEpoch)
+        {
+            long target = eventEpoch + ToleranceMs;
+            for (int i = segmentsAsc.Count - 1; i >= 0; i--)
+            {
+                if (segmentsAsc[i].EpochMs <= target) return i;
+            }
+            return 0;
+        }
+
+        foreach (GameLogSessionRawEvent ev in dedupedEvents)
+        {
+            long evEpoch = ParseEpochMs(ev.CreatedAt);
+            int idx;
+            if (!string.IsNullOrEmpty(ev.Location) &&
+                locationMap.TryGetValue(ev.Location, out List<int>? candidates) &&
+                candidates.Count > 0)
+            {
+                idx = candidates[0];
+                if (candidates.Count > 1)
+                {
+                    for (int j = candidates.Count - 1; j >= 0; j--)
+                    {
+                        if (segmentsAsc[candidates[j]].EpochMs <= evEpoch + ToleranceMs)
+                        {
+                            idx = candidates[j];
+                            break;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                idx = FindSegmentIndex(evEpoch);
+            }
+
+            segmentsAsc[idx].Events.Add(new MutableSessionEvent
+            {
+                Type = ev.Type ?? string.Empty,
+                CreatedAt = ev.CreatedAt ?? string.Empty,
+                EpochMs = evEpoch,
+                DisplayName = ev.DisplayName ?? string.Empty,
+                UserId = ev.UserId ?? string.Empty,
+                Location = ev.Location ?? string.Empty,
+                VideoUrl = ev.VideoUrl ?? string.Empty,
+                VideoName = ev.VideoName ?? string.Empty,
+                VideoId = ev.VideoId ?? string.Empty,
+                IsFriend = ev.IsFriend,
+                IsFavorite = ev.IsFavorite,
+                PlayCount = 1
+            });
+        }
+
+        static MutableSessionEvent MakeGroup(string groupType, List<MutableSessionEvent> batch)
+        {
+            return new MutableSessionEvent
+            {
+                Type = groupType,
+                CreatedAt = batch[0].CreatedAt,
+                EpochMs = batch[0].EpochMs,
+                Count = batch.Count,
+                Members = batch.Select(e => new GameLogSessionMemberItem
+                {
+                    DisplayName = e.DisplayName,
+                    UserId = e.UserId,
+                    CreatedAt = e.CreatedAt,
+                    IsFriend = e.IsFriend,
+                    IsFavorite = e.IsFavorite
+                }).ToList()
+            };
+        }
+
+        static void AggregateTail(List<MutableSessionEvent> events, string matchType, string groupType)
+        {
+            if (events.Count == 0) return;
+            int lastIdx = -1;
+            for (int i = events.Count - 1; i >= 0; i--)
+            {
+                if (events[i].Type == matchType) { lastIdx = i; break; }
+            }
+            if (lastIdx == -1) return;
+            long windowStart = events[lastIdx].EpochMs - AggregateWindowMs;
+            var indices = new List<int>();
+            for (int i = lastIdx; i >= 0; i--)
+            {
+                if (events[i].EpochMs < windowStart) break;
+                if (events[i].Type == matchType) indices.Insert(0, i);
+            }
+            if (indices.Count < AggregateThreshold) return;
+            var batch = indices.Select(i => events[i]).ToList();
+            var group = MakeGroup(groupType, batch);
+            for (int i = indices.Count - 1; i >= 0; i--) events.RemoveAt(indices[i]);
+            events.Insert(indices[0], group);
+        }
+
+        static void AggregateHead(List<MutableSessionEvent> events, string matchType, string groupType)
+        {
+            if (events.Count == 0) return;
+            int firstIdx = -1;
+            for (int i = 0; i < events.Count; i++)
+            {
+                if (events[i].Type == matchType) { firstIdx = i; break; }
+            }
+            if (firstIdx == -1) return;
+            long windowEnd = events[firstIdx].EpochMs + AggregateWindowMs;
+            var indices = new List<int>();
+            for (int i = firstIdx; i < events.Count; i++)
+            {
+                if (events[i].EpochMs > windowEnd) break;
+                if (events[i].Type == matchType) indices.Add(i);
+            }
+            if (indices.Count < AggregateThreshold) return;
+            var batch = indices.Select(i => events[i]).ToList();
+            var group = MakeGroup(groupType, batch);
+            for (int i = indices.Count - 1; i >= 0; i--) events.RemoveAt(indices[i]);
+            events.Insert(indices[0], group);
+        }
+
+        foreach (MutableSessionSegment seg in segmentsAsc)
+        {
+            seg.Events.Sort((a, b) => a.EpochMs.CompareTo(b.EpochMs));
+            long cutoff = seg.EpochMs - ToleranceMs;
+            seg.Events = seg.Events.Where(e => e.EpochMs >= cutoff).ToList();
+
+            long joinWindowEnd = seg.EpochMs + AggregateWindowMs;
+            var joinedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (MutableSessionEvent e in seg.Events)
+            {
+                if (e.EpochMs > joinWindowEnd) break;
+                if (e.Type == "OnPlayerJoined" && !string.IsNullOrEmpty(e.UserId))
+                {
+                    joinedIds.Add(e.UserId);
+                }
+            }
+            if (joinedIds.Count > 0)
+            {
+                for (int i = seg.Events.Count - 1; i >= 0; i--)
+                {
+                    MutableSessionEvent e = seg.Events[i];
+                    if (e.EpochMs > joinWindowEnd) continue;
+                    if (e.Type == "OnPlayerLeft" && !string.IsNullOrEmpty(e.UserId) && joinedIds.Contains(e.UserId))
+                    {
+                        seg.Events.RemoveAt(i);
+                    }
+                }
+            }
+
+            AggregateTail(seg.Events, "OnPlayerLeft", "LeftGroup");
+            AggregateTail(seg.Events, "OnPlayerJoined", "JoinGroup");
+            AggregateHead(seg.Events, "OnPlayerJoined", "JoinGroup");
+
+            // Deduplicate adjacent identical VideoPlay events
+            for (int i = seg.Events.Count - 1; i > 0; i--)
+            {
+                MutableSessionEvent curr = seg.Events[i];
+                MutableSessionEvent prev = seg.Events[i - 1];
+                string currKey = !string.IsNullOrEmpty(curr.VideoUrl) ? curr.VideoUrl : curr.VideoName;
+                string prevKey = !string.IsNullOrEmpty(prev.VideoUrl) ? prev.VideoUrl : prev.VideoName;
+                if (curr.Type == "VideoPlay" && prev.Type == "VideoPlay" && string.Equals(currKey, prevKey, StringComparison.Ordinal))
+                {
+                    prev.PlayCount = Math.Max(1, prev.PlayCount) + Math.Max(1, curr.PlayCount);
+                    seg.Events.RemoveAt(i);
+                }
+            }
+            seg.Events.Reverse();
+        }
+
+        segmentsAsc.Reverse();
+        var output = new List<GameLogSessionGroup>(segmentsAsc.Count);
+        for (int i = 0; i < segmentsAsc.Count; i++)
+        {
+            MutableSessionSegment seg = segmentsAsc[i];
+            int joins = 0, leaves = 0, videos = 0;
+            var grp = new GameLogSessionGroup
+            {
+                Id = seg.Id,
+                CreatedAt = seg.CreatedAt,
+                Location = seg.Location,
+                WorldId = seg.WorldId,
+                WorldName = seg.WorldName,
+                GroupName = seg.GroupName,
+                DurationMs = seg.DurationMs,
+                IsLatest = i == 0,
+                IsGameRunning = isGameRunning
+            };
+            foreach (MutableSessionEvent e in seg.Events)
+            {
+                if (e.Type == "OnPlayerJoined") joins++;
+                else if (e.Type == "JoinGroup") joins += e.Count;
+                else if (e.Type == "OnPlayerLeft") leaves++;
+                else if (e.Type == "LeftGroup") leaves += e.Count;
+                else if (e.Type == "VideoPlay") videos++;
+
+                var evItem = new GameLogSessionEventItem
+                {
+                    Type = e.Type,
+                    CreatedAt = e.CreatedAt,
+                    DisplayName = e.DisplayName,
+                    UserId = e.UserId,
+                    Location = e.Location,
+                    VideoUrl = e.VideoUrl,
+                    VideoName = e.VideoName,
+                    VideoId = e.VideoId,
+                    PlayCount = Math.Max(1, e.PlayCount),
+                    Count = e.Count,
+                    IsFriend = e.IsFriend,
+                    IsFavorite = e.IsFavorite
+                };
+                if (e.Members != null)
+                {
+                    foreach (GameLogSessionMemberItem m in e.Members) evItem.Members.Add(m);
+                }
+                grp.Events.Add(evItem);
+            }
+            grp.JoinCount = joins;
+            grp.LeaveCount = leaves;
+            grp.VideoCount = videos;
+            output.Add(grp);
+        }
+        return output;
     }
 
     // ─────────────────────────────────────────────────────────────────────────

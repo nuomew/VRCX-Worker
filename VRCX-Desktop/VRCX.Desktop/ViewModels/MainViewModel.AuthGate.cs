@@ -509,6 +509,7 @@ public sealed partial class MainViewModel
         OfflineFriends.Clear();
         FilteredFriendTable.Clear();
         _friendFavoriteIds.Clear();
+        _friendFavoriteGroups.Clear();
         _hasLoadedRemoteFavorites = false;
         _sessionFreeStoreCache.Clear();
         _sessionInventoryBundleCache.Clear();
@@ -519,6 +520,8 @@ public sealed partial class MainViewModel
         ActiveGroupInstances.Clear();
         FilteredLocationFriends.Clear();
         SameInstanceWorldGroups.Clear();
+        FavoriteLocationGroups.Clear();
+        _collapsedFavLocationGroups.Clear();
         FeedEntries.Clear();
         FilteredFeedEntries.Clear();
         PagedFeedEntries.Clear();
@@ -535,15 +538,40 @@ public sealed partial class MainViewModel
         FeedDateFromApplied = string.Empty;
         FeedDateToApplied = string.Empty;
         FeedDateValidationError = string.Empty;
+        FeedPagination?.ResetDateNavigator();
         _suppressFeedPageSliceRebuild = true;
         try { FeedPageIndex = 0; }
         finally { _suppressFeedPageSliceRebuild = false; }
         OnPropertyChanged(nameof(HasFeedDateFilter));
         OnPropertyChanged(nameof(FeedDateFilterCount));
         NotifyFeedPaginationFlags();
+        CancelPendingGameLogSearchDebounce();
+        Interlocked.Increment(ref _gameLogLookupEpoch);
+        Interlocked.Increment(ref _gameLogSessionsEpoch);
         GameLogEntries.Clear();
         FilteredGameLogEntries.Clear();
+        PagedGameLogEntries.Clear();
         GameLogSessions.Clear();
+        _sessionsRawLocations.Clear();
+        _sessionsRawEvents.Clear();
+        _sessionsOldestLocationId = 0;
+        GameLogSessionsHasMore = false;
+        GameLogSessionsLoading = false;
+        GameLogHasMore = false;
+        GameLogLoading = false;
+        GameLogLoadingMore = false;
+        _gameLogLastLookupWasServerSearch = false;
+        GameLogDateFromText = string.Empty;
+        GameLogDateToText = string.Empty;
+        GameLogDateFromApplied = string.Empty;
+        GameLogDateToApplied = string.Empty;
+        GameLogDateValidationError = string.Empty;
+        OnPropertyChanged(nameof(HasGameLogDateFilter));
+        GameLogPagination?.ResetDateNavigator();
+        _suppressGameLogPageSliceRebuild = true;
+        try { GameLogPageIndex = 0; }
+        finally { _suppressGameLogPageSliceRebuild = false; }
+        NotifyGameLogPaginationFlags();
         InstancePlayers.Clear();
         SearchResults.Clear();
         Interlocked.Increment(ref _favoritesLoadEpoch);
@@ -842,6 +870,7 @@ public sealed partial class MainViewModel
         };
         TableDensity = normalized;
         DesktopThemeManager.ApplyTableDensity(Application.Current, normalized);
+        NotifyAutoFillTableMetrics();
         if (!_isHydratingConfig)
         {
             SaveUiPreferencesQuietly();
