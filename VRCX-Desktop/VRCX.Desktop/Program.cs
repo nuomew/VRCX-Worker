@@ -9,7 +9,7 @@ namespace VRCX.Desktop;
 public static class Program
 {
     public const string WebInterFontUri = "avares://Avalonia.Fonts.Inter/Assets#Inter";
-    public const string WebNotoSansScFontUri = "avares://VRCX.Desktop/Assets/Fonts#Noto Sans SC";
+    public const string WebNotoSansScFontUri = "avares://云VRCXD/Assets/Fonts#Noto Sans SC";
 
     public static string? CustomDataDir { get; private set; }
 

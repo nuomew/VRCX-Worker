@@ -230,12 +230,15 @@ internal sealed class PluginTrayContext : ApplicationContext
                 }
             }
 
-            // Locate parent VRCX.Desktop.exe (plugin sits in <appDir>\plugins\VRCX.SyncPlugin.exe or <appDir>\)
+            // Locate parent 云VRCXD.exe (plugin sits in <appDir>\plugins\VRCX.SyncPlugin.exe or <appDir>\; keep legacy fallback)
             string pluginDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string parentDir = Directory.GetParent(pluginDir)?.FullName ?? pluginDir;
             string[] candidates =
             {
+                Path.Combine(pluginDir, "云VRCXD.exe"),
+                Path.Combine(parentDir, "云VRCXD.exe"),
                 Path.Combine(pluginDir, "VRCX.Desktop.exe"),
-                Path.Combine(Directory.GetParent(pluginDir)?.FullName ?? pluginDir, "VRCX.Desktop.exe")
+                Path.Combine(parentDir, "VRCX.Desktop.exe")
             };
             foreach (string candidate in candidates)
             {

@@ -262,7 +262,7 @@ public sealed partial class App : Application
     {
         try
         {
-            using Stream s = AssetLoader.Open(new Uri("avares://VRCX.Desktop/Assets/VRCX.ico"));
+            using Stream s = AssetLoader.Open(new Uri("avares://云VRCXD/Assets/VRCX.ico"));
             return new WindowIcon(s);
         }
         catch

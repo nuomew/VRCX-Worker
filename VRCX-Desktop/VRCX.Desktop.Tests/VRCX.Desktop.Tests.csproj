@@ -20,7 +20,15 @@
     <Compile Include="..\VRCX.Desktop\Models\CloudModels.cs" Link="Desktop\CloudModels.cs" />
     <Compile Include="..\VRCX.Desktop\Models\UserDetailModels.cs" Link="Desktop\UserDetailModels.cs" />
     <Compile Include="..\VRCX.Desktop\Models\Batch1DialogModels.cs" Link="Desktop\Batch1DialogModels.cs" />
+    <Compile Include="..\VRCX.Desktop\Views\Icons\NavIcons.cs" Link="Desktop\NavIcons.cs" />
     <Compile Include="..\VRCX.Desktop\ViewModels\HistoryTablePaginationController.cs" Link="Desktop\HistoryTablePaginationController.cs" />
+    <Compile Include="..\VRCX.Desktop\ViewModels\MainViewModel.cs" Link="Desktop\MainViewModel.cs" />
+    <Compile Include="..\VRCX.Desktop\ViewModels\MainViewModel.AuthGate.cs" Link="Desktop\MainViewModel.AuthGate.cs" />
+    <Compile Include="..\VRCX.Desktop\ViewModels\MainViewModel.ChatTranslator.cs" Link="Desktop\MainViewModel.ChatTranslator.cs" />
+    <Compile Include="..\VRCX.Desktop\ViewModels\MainViewModel.CloudSettingsAndPresence.cs" Link="Desktop\MainViewModel.CloudSettingsAndPresence.cs" />
+    <Compile Include="..\VRCX.Desktop\ViewModels\MainViewModel.FriendsParity.cs" Link="Desktop\MainViewModel.FriendsParity.cs" />
+    <Compile Include="..\VRCX.Desktop\ViewModels\MainViewModel.SubPages.cs" Link="Desktop\MainViewModel.SubPages.cs" />
+    <Compile Include="..\VRCX.Desktop\ViewModels\MainViewModel.Tools.cs" Link="Desktop\MainViewModel.Tools.cs" />
     <Compile Include="..\VRCX.Desktop\Shared\VrchatParityHelpers.cs" Link="Desktop\VrchatParityHelpers.cs" />
     <Compile Include="..\VRCX.Desktop\Services\DesktopLocaleService.cs" Link="Desktop\DesktopLocaleService.cs" />
     <Compile Include="..\VRCX.Desktop\Services\DesktopThemeManager.cs" Link="Desktop\DesktopThemeManager.cs" />
@@ -54,6 +62,7 @@
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.2.5" />
+    <PackageReference Include="Avalonia.Headless" Version="11.2.5" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />

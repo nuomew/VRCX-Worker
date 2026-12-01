@@ -531,6 +531,12 @@ public sealed partial class MainViewModel
     [ObservableProperty] private int _cloudEmergencyTokensTotal;
     [ObservableProperty] private string _emergencyResetPassphraseInput = string.Empty;
     [ObservableProperty] private string _emergencyResetTotpInput = string.Empty;
+    [ObservableProperty] private bool _isTwoFactorDisableFormOpen;
+    [ObservableProperty] private bool _isStaticPasscodeEnableFormOpen;
+    [ObservableProperty] private bool _isStaticPasscodeChangeFormOpen;
+    [ObservableProperty] private bool _isStaticPasscodeDisableFormOpen;
+    [ObservableProperty] private bool _isEmergencyResetFormOpen;
+
     public ObservableCollection<string> FreshEmergencyBackupTokens { get; } = new();
     public bool HasFreshEmergencyBackupTokens => FreshEmergencyBackupTokens.Count > 0;
     public string CloudEmergencyTokensSummaryText => CloudEmergencyTokensEnabled
@@ -540,17 +546,67 @@ public sealed partial class MainViewModel
         : "尚未生成紧急备用令牌（可随时生成 10 枚一次性应急口令）";
     public string CloudTwoFactorBadgeText => CloudTwoFactorEnabled ? "已启用" : "未启用";
     public string CloudStaticPasscodeBadgeText => CloudStaticPasscodeEnabled ? "已启用" : "未启用";
+    public string CloudEmergencyTokensBadgeText => CloudEmergencyTokensEnabled
+        ? (CloudEmergencyTokensRemaining > 0 ? $"剩余 {CloudEmergencyTokensRemaining}/{CloudEmergencyTokensTotal}" : "已用完")
+        : "未启用";
 
-    partial void OnCloudTwoFactorEnabledChanged(bool value) => OnPropertyChanged(nameof(CloudTwoFactorBadgeText));
-    partial void OnCloudStaticPasscodeEnabledChanged(bool value) => OnPropertyChanged(nameof(CloudStaticPasscodeBadgeText));
-    partial void OnCloudEmergencyTokensEnabledChanged(bool value) => OnPropertyChanged(nameof(CloudEmergencyTokensSummaryText));
+    // Mutual exclusion & state-consistent visibility guards (1:1 Web CloudTwoFactorSettings / CloudStaticPasscodeSettings / CloudEmergencyTokensSettings)
+    public bool CanShowTwoFactorSetupCard => !CloudTwoFactorEnabled && IsTwoFactorSetupInProgress;
+    public bool CanStartTwoFactorSetup => !CloudTwoFactorEnabled && !CloudStaticPasscodeEnabled && !IsTwoFactorSetupInProgress && !IsCloudSecurityLoading;
+    public bool CanShowStaticPasscodeEnableCard => !CloudStaticPasscodeEnabled && !CloudTwoFactorEnabled && !IsTwoFactorSetupInProgress && IsStaticPasscodeEnableFormOpen;
+    public bool CanOpenStaticPasscodeEnable => !CloudStaticPasscodeEnabled && !CloudTwoFactorEnabled && !IsTwoFactorSetupInProgress && !IsCloudSecurityLoading;
+    public bool CanShowEmergencyResetCard => CloudEmergencyTokensEnabled && IsEmergencyResetFormOpen;
+
+    private void NotifySecurityFormGuards()
+    {
+        OnPropertyChanged(nameof(CanShowTwoFactorSetupCard));
+        OnPropertyChanged(nameof(CanStartTwoFactorSetup));
+        OnPropertyChanged(nameof(CanShowStaticPasscodeEnableCard));
+        OnPropertyChanged(nameof(CanOpenStaticPasscodeEnable));
+        OnPropertyChanged(nameof(CanShowEmergencyResetCard));
+    }
+
+    partial void OnIsCloudSecurityLoadingChanged(bool value) => NotifySecurityFormGuards();
+    partial void OnIsTwoFactorSetupInProgressChanged(bool value) => NotifySecurityFormGuards();
+    partial void OnIsStaticPasscodeEnableFormOpenChanged(bool value) => NotifySecurityFormGuards();
+    partial void OnIsEmergencyResetFormOpenChanged(bool value) => NotifySecurityFormGuards();
+
+    partial void OnCloudTwoFactorEnabledChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CloudTwoFactorBadgeText));
+        NotifySecurityFormGuards();
+    }
+    partial void OnCloudStaticPasscodeEnabledChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CloudStaticPasscodeBadgeText));
+        NotifySecurityFormGuards();
+    }
+    partial void OnCloudEmergencyTokensEnabledChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CloudEmergencyTokensSummaryText));
+        OnPropertyChanged(nameof(CloudEmergencyTokensBadgeText));
+        NotifySecurityFormGuards();
+    }
     partial void OnCloudEmergencyTokensKeyAvailableChanged(bool value) => OnPropertyChanged(nameof(CloudEmergencyTokensSummaryText));
-    partial void OnCloudEmergencyTokensRemainingChanged(int value) => OnPropertyChanged(nameof(CloudEmergencyTokensSummaryText));
-    partial void OnCloudEmergencyTokensTotalChanged(int value) => OnPropertyChanged(nameof(CloudEmergencyTokensSummaryText));
+    partial void OnCloudEmergencyTokensRemainingChanged(int value)
+    {
+        OnPropertyChanged(nameof(CloudEmergencyTokensSummaryText));
+        OnPropertyChanged(nameof(CloudEmergencyTokensBadgeText));
+    }
+    partial void OnCloudEmergencyTokensTotalChanged(int value)
+    {
+        OnPropertyChanged(nameof(CloudEmergencyTokensSummaryText));
+        OnPropertyChanged(nameof(CloudEmergencyTokensBadgeText));
+    }
 
     public void ClearSensitiveSecurityState()
     {
         IsTwoFactorSetupInProgress = false;
+        IsTwoFactorDisableFormOpen = false;
+        IsStaticPasscodeEnableFormOpen = false;
+        IsStaticPasscodeChangeFormOpen = false;
+        IsStaticPasscodeDisableFormOpen = false;
+        IsEmergencyResetFormOpen = false;
         TwoFactorSetupToken = string.Empty;
         TwoFactorSetupSecret = string.Empty;
         TwoFactorSetupOtpauthUrl = string.Empty;
@@ -574,35 +630,182 @@ public sealed partial class MainViewModel
     }
 
     [RelayCommand]
+    public void CancelCloudTwoFactorSetup()
+    {
+        IsTwoFactorSetupInProgress = false;
+        TwoFactorSetupToken = string.Empty;
+        TwoFactorSetupSecret = string.Empty;
+        TwoFactorSetupOtpauthUrl = string.Empty;
+        TwoFactorCodeInput = string.Empty;
+    }
+
+    [RelayCommand]
+    public void ToggleTwoFactorDisableForm()
+    {
+        TwoFactorCodeInput = string.Empty;
+        TwoFactorDisableEmergencyInput = string.Empty;
+        IsTwoFactorDisableFormOpen = CloudTwoFactorEnabled && !IsTwoFactorDisableFormOpen;
+    }
+
+    [RelayCommand]
+    public void ToggleStaticPasscodeEnableForm()
+    {
+        StaticPassphraseInput = string.Empty;
+        StaticPassphraseConfirmInput = string.Empty;
+        bool open = !CloudStaticPasscodeEnabled && !CloudTwoFactorEnabled && !IsStaticPasscodeEnableFormOpen;
+        if (open && IsTwoFactorSetupInProgress)
+        {
+            CancelCloudTwoFactorSetup();
+        }
+        IsStaticPasscodeEnableFormOpen = open;
+    }
+
+    [RelayCommand]
+    public void ToggleStaticPasscodeChangeForm()
+    {
+        StaticPassphraseCurrentInput = string.Empty;
+        StaticPassphraseInput = string.Empty;
+        StaticPassphraseConfirmInput = string.Empty;
+        StaticPassphraseDisableInput = string.Empty;
+        StaticPassphraseDisableEmergencyInput = string.Empty;
+        bool open = CloudStaticPasscodeEnabled && !IsStaticPasscodeChangeFormOpen;
+        IsStaticPasscodeChangeFormOpen = open;
+        if (open) IsStaticPasscodeDisableFormOpen = false;
+    }
+
+    [RelayCommand]
+    public void ToggleStaticPasscodeDisableForm()
+    {
+        StaticPassphraseCurrentInput = string.Empty;
+        StaticPassphraseInput = string.Empty;
+        StaticPassphraseConfirmInput = string.Empty;
+        StaticPassphraseDisableInput = string.Empty;
+        StaticPassphraseDisableEmergencyInput = string.Empty;
+        bool open = CloudStaticPasscodeEnabled && !IsStaticPasscodeDisableFormOpen;
+        IsStaticPasscodeDisableFormOpen = open;
+        if (open) IsStaticPasscodeChangeFormOpen = false;
+    }
+
+    [RelayCommand]
+    public void ToggleEmergencyResetForm()
+    {
+        EmergencyResetPassphraseInput = string.Empty;
+        EmergencyResetTotpInput = string.Empty;
+        IsEmergencyResetFormOpen = CloudEmergencyTokensEnabled && !IsEmergencyResetFormOpen;
+    }
+
+    [RelayCommand]
+    public void HideFreshEmergencyTokens()
+    {
+        if (FreshEmergencyBackupTokens.Count > 0)
+        {
+            FreshEmergencyBackupTokens.Clear();
+            OnPropertyChanged(nameof(HasFreshEmergencyBackupTokens));
+        }
+    }
+
+    private void ReconcileSecurityFormsWithRemoteState()
+    {
+        if (CloudTwoFactorEnabled)
+        {
+            if (IsTwoFactorSetupInProgress)
+            {
+                IsTwoFactorSetupInProgress = false;
+                TwoFactorSetupToken = string.Empty;
+                TwoFactorSetupSecret = string.Empty;
+                TwoFactorSetupOtpauthUrl = string.Empty;
+                TwoFactorCodeInput = string.Empty;
+            }
+            if (IsStaticPasscodeEnableFormOpen)
+            {
+                IsStaticPasscodeEnableFormOpen = false;
+                StaticPassphraseInput = string.Empty;
+                StaticPassphraseConfirmInput = string.Empty;
+            }
+        }
+        else if (IsTwoFactorDisableFormOpen)
+        {
+            IsTwoFactorDisableFormOpen = false;
+            TwoFactorCodeInput = string.Empty;
+            TwoFactorDisableEmergencyInput = string.Empty;
+        }
+
+        if (CloudStaticPasscodeEnabled)
+        {
+            if (IsStaticPasscodeEnableFormOpen)
+            {
+                IsStaticPasscodeEnableFormOpen = false;
+                StaticPassphraseInput = string.Empty;
+                StaticPassphraseConfirmInput = string.Empty;
+            }
+            if (IsTwoFactorSetupInProgress)
+            {
+                IsTwoFactorSetupInProgress = false;
+                TwoFactorSetupToken = string.Empty;
+                TwoFactorSetupSecret = string.Empty;
+                TwoFactorSetupOtpauthUrl = string.Empty;
+                TwoFactorCodeInput = string.Empty;
+            }
+        }
+        else
+        {
+            if (IsStaticPasscodeChangeFormOpen || IsStaticPasscodeDisableFormOpen)
+            {
+                IsStaticPasscodeChangeFormOpen = false;
+                IsStaticPasscodeDisableFormOpen = false;
+                StaticPassphraseCurrentInput = string.Empty;
+                StaticPassphraseInput = string.Empty;
+                StaticPassphraseConfirmInput = string.Empty;
+                StaticPassphraseDisableInput = string.Empty;
+                StaticPassphraseDisableEmergencyInput = string.Empty;
+            }
+        }
+
+        if (!CloudEmergencyTokensEnabled && IsEmergencyResetFormOpen)
+        {
+            IsEmergencyResetFormOpen = false;
+            EmergencyResetPassphraseInput = string.Empty;
+            EmergencyResetTotpInput = string.Empty;
+        }
+    }
+
+    private async Task LoadCloudSecurityStatusCoreAsync()
+    {
+        CancellationToken ct = SnapshotLifeToken();
+        var t1 = _cloud.FetchCloudTwoFactorStatusAsync(_config, ct);
+        var t2 = _cloud.FetchCloudStaticPasscodeStatusAsync(_config, ct);
+        var t3 = _cloud.FetchCloudEmergencyTokensStatusAsync(_config, ct);
+        await Task.WhenAll(t1, t2, t3);
+
+        var tf = t1.Result;
+        CloudTwoFactorEnabled = tf.Enabled;
+        CloudTwoFactorEnvConfigured = tf.EnvTotpConfigured;
+        CloudTwoFactorTrustDays = Math.Clamp(tf.DefaultTrustSeconds / 86400, 0, 30);
+        CloudTwoFactorTrustExpiresText = string.IsNullOrWhiteSpace(tf.TrustExpiresAt) ? "—" : FeedEntryItem.FormatShortTime(tf.TrustExpiresAt);
+
+        var sp = t2.Result;
+        CloudStaticPasscodeEnabled = sp.Enabled;
+        CloudStaticPasscodeTrustDays = Math.Clamp(sp.DefaultTrustSeconds / 86400, 0, 30);
+        CloudStaticPasscodeTrustExpiresText = string.IsNullOrWhiteSpace(sp.TrustExpiresAt) ? "—" : FeedEntryItem.FormatShortTime(sp.TrustExpiresAt);
+
+        var et = t3.Result;
+        CloudEmergencyTokensEnabled = et.Enabled;
+        CloudEmergencyTokensKeyAvailable = et.KeyAvailable;
+        CloudEmergencyTokensRemaining = et.RemainingCount;
+        CloudEmergencyTokensTotal = et.TotalCount;
+
+        ReconcileSecurityFormsWithRemoteState();
+    }
+
+    [RelayCommand]
     public async Task LoadCloudSecurityStatusAsync()
     {
-        if (!_config.IsConfigured || !IsCloudAuthenticated) return;
+        if (!_config.IsConfigured || !IsCloudAuthenticated || IsCloudSecurityLoading) return;
         IsCloudSecurityLoading = true;
         CloudSecurityStatusMessage = string.Empty;
         try
         {
-            CancellationToken ct = SnapshotLifeToken();
-            var t1 = _cloud.FetchCloudTwoFactorStatusAsync(_config, ct);
-            var t2 = _cloud.FetchCloudStaticPasscodeStatusAsync(_config, ct);
-            var t3 = _cloud.FetchCloudEmergencyTokensStatusAsync(_config, ct);
-            await Task.WhenAll(t1, t2, t3);
-
-            var tf = t1.Result;
-            CloudTwoFactorEnabled = tf.Enabled;
-            CloudTwoFactorEnvConfigured = tf.EnvTotpConfigured;
-            CloudTwoFactorTrustDays = Math.Clamp(tf.DefaultTrustSeconds / 86400, 0, 30);
-            CloudTwoFactorTrustExpiresText = string.IsNullOrWhiteSpace(tf.TrustExpiresAt) ? "—" : FeedEntryItem.FormatShortTime(tf.TrustExpiresAt);
-
-            var sp = t2.Result;
-            CloudStaticPasscodeEnabled = sp.Enabled;
-            CloudStaticPasscodeTrustDays = Math.Clamp(sp.DefaultTrustSeconds / 86400, 0, 30);
-            CloudStaticPasscodeTrustExpiresText = string.IsNullOrWhiteSpace(sp.TrustExpiresAt) ? "—" : FeedEntryItem.FormatShortTime(sp.TrustExpiresAt);
-
-            var et = t3.Result;
-            CloudEmergencyTokensEnabled = et.Enabled;
-            CloudEmergencyTokensKeyAvailable = et.KeyAvailable;
-            CloudEmergencyTokensRemaining = et.RemainingCount;
-            CloudEmergencyTokensTotal = et.TotalCount;
+            await LoadCloudSecurityStatusCoreAsync();
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (OperationCanceledException) { /* ignore */ }
@@ -613,7 +816,10 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task StartCloudTwoFactorSetupAsync()
     {
-        if (!_config.IsConfigured || !IsCloudAuthenticated) return;
+        if (!_config.IsConfigured || !IsCloudAuthenticated || IsCloudSecurityLoading || CloudTwoFactorEnabled || CloudStaticPasscodeEnabled) return;
+        IsStaticPasscodeEnableFormOpen = false;
+        StaticPassphraseInput = string.Empty;
+        StaticPassphraseConfirmInput = string.Empty;
         IsCloudSecurityLoading = true;
         try
         {
@@ -633,6 +839,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task ConfirmEnableCloudTwoFactorAsync()
     {
+        if (IsCloudSecurityLoading) return;
         if (string.IsNullOrWhiteSpace(TwoFactorSetupToken) || string.IsNullOrWhiteSpace(TwoFactorCodeInput))
         {
             CloudSecurityStatusMessage = "请填写 6 位动态验证码。";
@@ -649,7 +856,7 @@ public sealed partial class MainViewModel
             TwoFactorSetupOtpauthUrl = string.Empty;
             TwoFactorCodeInput = string.Empty;
             CloudSecurityStatusMessage = "双因素验证（2FA）已开启。";
-            await LoadCloudSecurityStatusAsync();
+            await LoadCloudSecurityStatusCoreAsync();
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (Exception ex) { CloudSecurityStatusMessage = $"开启 2FA 失败：{FormatFriendlyError(ex)}"; }
@@ -659,13 +866,14 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task SaveCloudTwoFactorTrustAsync()
     {
+        if (IsCloudSecurityLoading) return;
         IsCloudSecurityLoading = true;
         try
         {
             int secs = Math.Clamp(CloudTwoFactorTrustDays, 0, 30) * 86400;
             await _cloud.SaveCloudTwoFactorSettingsAsync(_config, secs, applyToCurrentBrowser: true, SnapshotLifeToken());
             CloudSecurityStatusMessage = "2FA 信任期限已保存。";
-            await LoadCloudSecurityStatusAsync();
+            await LoadCloudSecurityStatusCoreAsync();
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (Exception ex) { CloudSecurityStatusMessage = $"保存失败：{FormatFriendlyError(ex)}"; }
@@ -675,6 +883,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task DisableCloudTwoFactorAsync()
     {
+        if (IsCloudSecurityLoading) return;
         if (string.IsNullOrWhiteSpace(TwoFactorCodeInput) && string.IsNullOrWhiteSpace(TwoFactorDisableEmergencyInput))
         {
             CloudSecurityStatusMessage = "关闭 2FA 需输入当前 6 位验证码或一枚紧急备用令牌。";
@@ -686,8 +895,9 @@ public sealed partial class MainViewModel
             await _cloud.DisableCloudTwoFactorAsync(_config, TwoFactorCodeInput, TwoFactorDisableEmergencyInput, SnapshotLifeToken());
             TwoFactorCodeInput = string.Empty;
             TwoFactorDisableEmergencyInput = string.Empty;
+            IsTwoFactorDisableFormOpen = false;
             CloudSecurityStatusMessage = "双因素验证（2FA）已关闭。";
-            await LoadCloudSecurityStatusAsync();
+            await LoadCloudSecurityStatusCoreAsync();
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (Exception ex) { CloudSecurityStatusMessage = $"关闭 2FA 失败：{FormatFriendlyError(ex)}"; }
@@ -697,11 +907,13 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task RevokeAllCloudTwoFactorTrustAsync()
     {
+        if (IsCloudSecurityLoading) return;
         IsCloudSecurityLoading = true;
         try
         {
             await _cloud.RevokeAllCloudTwoFactorTrustAsync(_config, SnapshotLifeToken());
             CloudSecurityStatusMessage = "已撤销所有设备的 2FA 信任记录。";
+            await LoadCloudSecurityStatusCoreAsync();
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (Exception ex) { CloudSecurityStatusMessage = $"操作失败：{FormatFriendlyError(ex)}"; }
@@ -711,6 +923,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task EnableCloudStaticPasscodeAsync()
     {
+        if (IsCloudSecurityLoading || CloudTwoFactorEnabled) return;
         if (string.IsNullOrWhiteSpace(StaticPassphraseInput) || StaticPassphraseInput != StaticPassphraseConfirmInput)
         {
             CloudSecurityStatusMessage = "请填写两次一致的静态访问口令。";
@@ -723,8 +936,9 @@ public sealed partial class MainViewModel
             await _cloud.EnableCloudStaticPasscodeAsync(_config, StaticPassphraseInput, StaticPassphraseConfirmInput, secs, SnapshotLifeToken());
             StaticPassphraseInput = string.Empty;
             StaticPassphraseConfirmInput = string.Empty;
+            IsStaticPasscodeEnableFormOpen = false;
             CloudSecurityStatusMessage = "静态访问口令已启用。";
-            await LoadCloudSecurityStatusAsync();
+            await LoadCloudSecurityStatusCoreAsync();
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (Exception ex) { CloudSecurityStatusMessage = $"启用失败：{FormatFriendlyError(ex)}"; }
@@ -734,6 +948,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task ChangeCloudStaticPasscodeAsync()
     {
+        if (IsCloudSecurityLoading) return;
         if (string.IsNullOrWhiteSpace(StaticPassphraseCurrentInput) ||
             string.IsNullOrWhiteSpace(StaticPassphraseInput) ||
             StaticPassphraseInput != StaticPassphraseConfirmInput)
@@ -748,7 +963,9 @@ public sealed partial class MainViewModel
             StaticPassphraseCurrentInput = string.Empty;
             StaticPassphraseInput = string.Empty;
             StaticPassphraseConfirmInput = string.Empty;
+            IsStaticPasscodeChangeFormOpen = false;
             CloudSecurityStatusMessage = "静态访问口令已更新。";
+            await LoadCloudSecurityStatusCoreAsync();
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (Exception ex) { CloudSecurityStatusMessage = $"修改失败：{FormatFriendlyError(ex)}"; }
@@ -758,13 +975,14 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task SaveCloudStaticPasscodeTrustAsync()
     {
+        if (IsCloudSecurityLoading) return;
         IsCloudSecurityLoading = true;
         try
         {
             int secs = Math.Clamp(CloudStaticPasscodeTrustDays, 0, 30) * 86400;
             await _cloud.SaveCloudStaticPasscodeSettingsAsync(_config, secs, applyToCurrentBrowser: true, SnapshotLifeToken());
             CloudSecurityStatusMessage = "静态口令信任期限已保存。";
-            await LoadCloudSecurityStatusAsync();
+            await LoadCloudSecurityStatusCoreAsync();
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (Exception ex) { CloudSecurityStatusMessage = $"保存信任期限失败：{FormatFriendlyError(ex)}"; }
@@ -774,6 +992,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task DisableCloudStaticPasscodeAsync()
     {
+        if (IsCloudSecurityLoading) return;
         if (string.IsNullOrWhiteSpace(StaticPassphraseDisableInput) &&
             string.IsNullOrWhiteSpace(StaticPassphraseDisableEmergencyInput))
         {
@@ -786,8 +1005,9 @@ public sealed partial class MainViewModel
             await _cloud.DisableCloudStaticPasscodeAsync(_config, StaticPassphraseDisableInput, StaticPassphraseDisableEmergencyInput, SnapshotLifeToken());
             StaticPassphraseDisableInput = string.Empty;
             StaticPassphraseDisableEmergencyInput = string.Empty;
+            IsStaticPasscodeDisableFormOpen = false;
             CloudSecurityStatusMessage = "静态访问口令已关闭。";
-            await LoadCloudSecurityStatusAsync();
+            await LoadCloudSecurityStatusCoreAsync();
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (Exception ex) { CloudSecurityStatusMessage = $"关闭失败：{FormatFriendlyError(ex)}"; }
@@ -797,11 +1017,13 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task RevokeAllCloudStaticPasscodeTrustAsync()
     {
+        if (IsCloudSecurityLoading) return;
         IsCloudSecurityLoading = true;
         try
         {
             await _cloud.RevokeAllCloudStaticPasscodeTrustAsync(_config, SnapshotLifeToken());
             CloudSecurityStatusMessage = "已撤销所有设备的静态口令信任记录。";
+            await LoadCloudSecurityStatusCoreAsync();
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (Exception ex) { CloudSecurityStatusMessage = $"操作失败：{FormatFriendlyError(ex)}"; }
@@ -811,6 +1033,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task GenerateCloudEmergencyTokensAsync()
     {
+        if (IsCloudSecurityLoading) return;
         IsCloudSecurityLoading = true;
         try
         {
@@ -831,12 +1054,14 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task ResetCloudEmergencyTokensAsync()
     {
+        if (IsCloudSecurityLoading) return;
         IsCloudSecurityLoading = true;
         try
         {
             var res = await _cloud.ResetCloudEmergencyTokensAsync(_config, EmergencyResetPassphraseInput, EmergencyResetTotpInput, SnapshotLifeToken());
             EmergencyResetPassphraseInput = string.Empty;
             EmergencyResetTotpInput = string.Empty;
+            IsEmergencyResetFormOpen = false;
             FreshEmergencyBackupTokens.Clear();
             foreach (string t in res.Tokens) FreshEmergencyBackupTokens.Add(t);
             OnPropertyChanged(nameof(HasFreshEmergencyBackupTokens));
@@ -861,7 +1086,7 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _cloudMigrationDeviceId = string.Empty;
     [ObservableProperty] private string _cloudMigrationAccountPrefix = string.Empty;
     [ObservableProperty] private int _cloudMigrationConcurrency = 2;
-    [ObservableProperty] private string _cloudExportSummaryText = "点击「获取云端导出摘要」统计可导出记录";
+    [ObservableProperty] private string _cloudExportSummaryText = "点击「获取导出摘要」统计可导出记录";
 
     [RelayCommand]
     public async Task LoadCloudMigrationStateAsync()
@@ -982,10 +1207,12 @@ public sealed partial class MainViewModel
     }
 
     // Tab 4: Cloud Storage (D1 + External MySQL 5.7+ + R2/B2 + Compaction/Cleanup)
+    private bool _isHydratingCloudStorage;
     [ObservableProperty] private bool _isCloudStorageExtraLoading;
     [ObservableProperty] private string _cloudStorageStatusMessage = string.Empty;
 
     [ObservableProperty] private bool _mysqlEnabled;
+    [ObservableProperty] private bool _mysqlSavedEnabled;
     [ObservableProperty] private string _mysqlMode = "new_writes_only";
     [ObservableProperty] private string _mysqlConnectionType = "direct";
     [ObservableProperty] private bool _mysqlHyperdriveBound;
@@ -999,8 +1226,87 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _mysqlTablePrefix = "vrcx_";
     [ObservableProperty] private string _mysqlRuntimeSummary = "未启用外部 MySQL";
 
+    public bool IsMysqlHybridMode => !string.Equals(MysqlMode, "full_migrate", StringComparison.OrdinalIgnoreCase);
+    public bool IsMysqlFullMigrateMode => string.Equals(MysqlMode, "full_migrate", StringComparison.OrdinalIgnoreCase);
+    public bool IsMysqlPendingDisable => MysqlSavedEnabled && !MysqlEnabled;
+    public bool IsMysqlBadgeEnabled => MysqlSavedEnabled && MysqlEnabled;
+    public bool IsMysqlUnsavedBadge => (MysqlEnabled && !MysqlSavedEnabled) || IsMysqlPendingDisable;
+    public bool IsMysqlLegacySkipVerifyVisible => string.Equals(MysqlSslMode, "skip_verify", StringComparison.OrdinalIgnoreCase);
+    public string MysqlStatusBadgeText => IsMysqlPendingDisable
+        ? "待停用"
+        : MysqlSavedEnabled
+            ? (IsMysqlFullMigrateMode ? "全量迁移模式" : "混合兼容模式")
+            : (MysqlEnabled ? "待保存" : "未启用");
+
+    partial void OnMysqlEnabledChanged(bool value)
+    {
+        if (!value) MysqlPasswordInput = string.Empty;
+        OnPropertyChanged(nameof(IsMysqlPendingDisable));
+        OnPropertyChanged(nameof(IsMysqlBadgeEnabled));
+        OnPropertyChanged(nameof(IsMysqlUnsavedBadge));
+        OnPropertyChanged(nameof(MysqlStatusBadgeText));
+        if (!_isHydratingCloudStorage && MysqlSavedEnabled && !value && _config.IsConfigured && IsCloudAuthenticated)
+        {
+            _ = DisableCloudMysqlAsync();
+        }
+    }
+    partial void OnMysqlSavedEnabledChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsMysqlPendingDisable));
+        OnPropertyChanged(nameof(IsMysqlBadgeEnabled));
+        OnPropertyChanged(nameof(IsMysqlUnsavedBadge));
+        OnPropertyChanged(nameof(MysqlStatusBadgeText));
+    }
+    partial void OnMysqlModeChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsMysqlHybridMode));
+        OnPropertyChanged(nameof(IsMysqlFullMigrateMode));
+        OnPropertyChanged(nameof(MysqlStatusBadgeText));
+    }
+    partial void OnMysqlSslModeChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsMysqlLegacySkipVerifyVisible));
+    }
+
+    [RelayCommand]
+    public void SelectMysqlMode(string mode)
+    {
+        MysqlMode = string.Equals(mode, "full_migrate", StringComparison.OrdinalIgnoreCase)
+            ? "full_migrate"
+            : "new_writes_only";
+    }
+
+    [ObservableProperty] private bool _r2Bound;
     [ObservableProperty] private string _r2UsageSummary = "未绑定 R2 存储桶";
     [ObservableProperty] private bool _b2Enabled;
+    [ObservableProperty] private bool _b2SavedEnabled;
+    public string R2StatusBadgeText => R2Bound ? "已绑定" : "未绑定";
+    public bool IsB2PendingDisable => B2SavedEnabled && !B2Enabled;
+    public bool IsB2BadgeEnabled => B2SavedEnabled && B2Enabled;
+    public bool IsB2UnsavedBadge => (B2Enabled && !B2SavedEnabled) || IsB2PendingDisable;
+    public string B2StatusBadgeText => IsB2PendingDisable
+        ? "待停用"
+        : (B2SavedEnabled ? "已启用" : (B2Enabled ? "待保存" : "未启用"));
+    partial void OnR2BoundChanged(bool value) => OnPropertyChanged(nameof(R2StatusBadgeText));
+    partial void OnB2EnabledChanged(bool value)
+    {
+        if (!value) B2SecretAccessKeyInput = string.Empty;
+        OnPropertyChanged(nameof(IsB2PendingDisable));
+        OnPropertyChanged(nameof(IsB2BadgeEnabled));
+        OnPropertyChanged(nameof(IsB2UnsavedBadge));
+        OnPropertyChanged(nameof(B2StatusBadgeText));
+        if (!_isHydratingCloudStorage && B2SavedEnabled && !value && _config.IsConfigured && IsCloudAuthenticated)
+        {
+            _ = DisableCloudB2Async();
+        }
+    }
+    partial void OnB2SavedEnabledChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsB2PendingDisable));
+        OnPropertyChanged(nameof(IsB2BadgeEnabled));
+        OnPropertyChanged(nameof(IsB2UnsavedBadge));
+        OnPropertyChanged(nameof(B2StatusBadgeText));
+    }
     [ObservableProperty] private int _b2ThresholdGb = 9;
     [ObservableProperty] private string _b2Endpoint = string.Empty;
     [ObservableProperty] private string _b2Bucket = string.Empty;
@@ -1011,22 +1317,22 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _b2KeyPrefix = string.Empty;
     [ObservableProperty] private bool _b2UseWorkerDirectProxy = true;
     [ObservableProperty] private string _b2RuntimeSummary = "未启用 Backblaze B2 溢出存储";
-    [ObservableProperty] private string _cloudCleanupPreviewText = "点击「预览可清理数据」评估 12 个月前的历史记录";
+    [ObservableProperty] private string _cloudCleanupPreviewText = "点击「预览清理（12 个月前）」评估历史记录";
 
-    [RelayCommand]
-    public async Task LoadCloudStorageDetailsAsync()
+    private async Task LoadCloudStorageDetailsCoreAsync()
     {
-        if (!_config.IsConfigured || !IsCloudAuthenticated) return;
-        IsCloudStorageExtraLoading = true;
+        CancellationToken ct = SnapshotLifeToken();
+        var tHub = LoadCloudHubAsync();
+        var tMysql = _cloud.FetchCloudMysqlStatusAsync(_config, forceRefresh: false, ct);
+        var tObj = _cloud.FetchCloudObjectStorageStatusAsync(_config, forceRefresh: false, ct);
+        await Task.WhenAll(tHub, tMysql, tObj);
+
+        bool prevHydrating = _isHydratingCloudStorage;
+        _isHydratingCloudStorage = true;
         try
         {
-            CancellationToken ct = SnapshotLifeToken();
-            var tHub = LoadCloudHubAsync();
-            var tMysql = _cloud.FetchCloudMysqlStatusAsync(_config, forceRefresh: false, ct);
-            var tObj = _cloud.FetchCloudObjectStorageStatusAsync(_config, forceRefresh: false, ct);
-            await Task.WhenAll(tHub, tMysql, tObj);
-
             var m = tMysql.Result;
+            MysqlSavedEnabled = m.SavedEnabled;
             MysqlEnabled = m.SavedEnabled;
             MysqlMode = string.IsNullOrWhiteSpace(m.Mode) ? "new_writes_only" : m.Mode;
             MysqlConnectionType = string.Equals(m.ConnectionType, "hyperdrive", StringComparison.OrdinalIgnoreCase) ? "hyperdrive" : "direct";
@@ -1046,11 +1352,13 @@ public sealed partial class MainViewModel
                 : "未启用外部 MySQL 5.7+（当前默认写入 Cloudflare D1）";
 
             var o = tObj.Result;
+            R2Bound = o.R2Bound;
             R2UsageSummary = o.R2Bound
                 ? $"Cloudflare R2 已绑定 · {CloudDbQuotaItem.FormatBytes(o.R2Bytes)}（{o.R2Objects:N0} 个对象）" + (o.OverflowActive ? " · 已触发 B2 溢出" : "")
                 : "Cloudflare R2 未绑定";
+            B2SavedEnabled = o.B2Enabled;
             B2Enabled = o.B2Enabled;
-            B2ThresholdGb = o.ThresholdGb;
+            B2ThresholdGb = Math.Clamp(o.ThresholdGb, 1, 10);
             B2Endpoint = o.Endpoint;
             B2Bucket = o.Bucket;
             B2Region = o.Region;
@@ -1060,8 +1368,23 @@ public sealed partial class MainViewModel
             B2UseWorkerDirectProxy = o.UseWorkerDirectProxy;
             B2SecretAccessKeyInput = string.Empty;
             B2RuntimeSummary = o.B2Enabled
-                ? $"Backblaze B2 已启用（阈值 {o.ThresholdGb} GB）· 已存 {CloudDbQuotaItem.FormatBytes(o.B2Bytes)}（{o.B2Objects:N0} 个对象）"
+                ? $"Backblaze B2 已启用（阈值 {B2ThresholdGb} GB）· 已存 {CloudDbQuotaItem.FormatBytes(o.B2Bytes)}（{o.B2Objects:N0} 个对象）"
                 : "未启用 Backblaze B2 溢出存储";
+        }
+        finally
+        {
+            _isHydratingCloudStorage = prevHydrating;
+        }
+    }
+
+    [RelayCommand]
+    public async Task LoadCloudStorageDetailsAsync()
+    {
+        if (!_config.IsConfigured || !IsCloudAuthenticated || IsCloudStorageExtraLoading) return;
+        IsCloudStorageExtraLoading = true;
+        try
+        {
+            await LoadCloudStorageDetailsCoreAsync();
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (OperationCanceledException) { /* ignore */ }
@@ -1072,6 +1395,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task TestCloudMysqlAsync()
     {
+        if (IsCloudStorageExtraLoading) return;
         IsCloudStorageExtraLoading = true;
         try
         {
@@ -1087,13 +1411,14 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task SaveCloudMysqlAsync()
     {
+        if (IsCloudStorageExtraLoading) return;
         IsCloudStorageExtraLoading = true;
         try
         {
             await _cloud.SaveCloudMysqlConfigAsync(_config, MysqlEnabled, MysqlMode, MysqlConnectionType, MysqlHost, MysqlPort, MysqlDatabase, MysqlUsername, MysqlPasswordInput, MysqlSslMode, MysqlTablePrefix, SnapshotLifeToken());
             MysqlPasswordInput = string.Empty;
-            CloudStorageStatusMessage = "外部 MySQL 配置已保存至云端。";
-            await LoadCloudStorageDetailsAsync();
+            CloudStorageStatusMessage = MysqlEnabled ? "外部 MySQL 配置已保存至云端。" : "外部 MySQL 已停用，业务写入已回切 Cloudflare D1。";
+            await LoadCloudStorageDetailsCoreAsync();
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (Exception ex) { CloudStorageStatusMessage = $"保存 MySQL 失败：{FormatFriendlyError(ex)}"; }
@@ -1101,14 +1426,64 @@ public sealed partial class MainViewModel
     }
 
     [RelayCommand]
+    public async Task DisableCloudMysqlAsync()
+    {
+        if (IsCloudStorageExtraLoading || !MysqlSavedEnabled) return;
+        IsCloudStorageExtraLoading = true;
+        bool disabledOnCloud = false;
+        try
+        {
+            await _cloud.DisableCloudMysqlConfigAsync(_config, SnapshotLifeToken());
+            disabledOnCloud = true;
+            MysqlPasswordInput = string.Empty;
+            MysqlSavedEnabled = false;
+            RollbackMysqlEnabledWithoutTrigger(false);
+            MysqlRuntimeSummary = "未启用外部 MySQL 5.7+（当前默认写入 Cloudflare D1）";
+            CloudStorageStatusMessage = "外部 MySQL 已停用，业务写入已回切 Cloudflare D1。";
+        }
+        catch (CloudUnauthorizedException uex)
+        {
+            MysqlPasswordInput = string.Empty;
+            RollbackMysqlEnabledWithoutTrigger(true);
+            HandleCloudUnauthorized(uex.Message);
+        }
+        catch (Exception ex)
+        {
+            MysqlPasswordInput = string.Empty;
+            RollbackMysqlEnabledWithoutTrigger(true);
+            CloudStorageStatusMessage = $"停用 MySQL 失败：{FormatFriendlyError(ex)}";
+        }
+        finally
+        {
+            if (disabledOnCloud)
+            {
+                try { await LoadCloudStorageDetailsCoreAsync(); }
+                catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
+                catch (OperationCanceledException) { /* already disabled on cloud */ }
+                catch { /* already disabled on cloud; never roll back toggle on transient refresh error */ }
+            }
+            IsCloudStorageExtraLoading = false;
+        }
+    }
+
+    private void RollbackMysqlEnabledWithoutTrigger(bool value)
+    {
+        bool prev = _isHydratingCloudStorage;
+        _isHydratingCloudStorage = true;
+        try { MysqlEnabled = value; }
+        finally { _isHydratingCloudStorage = prev; }
+    }
+
+    [RelayCommand]
     public async Task RunCloudMysqlMigrateBatchAsync()
     {
+        if (IsCloudStorageExtraLoading) return;
         IsCloudStorageExtraLoading = true;
         try
         {
             await _cloud.RunCloudMysqlMigrateBatchAsync(_config, SnapshotLifeToken());
             CloudStorageStatusMessage = "已执行一批 D1 → MySQL 历史切片迁移。";
-            await LoadCloudStorageDetailsAsync();
+            await LoadCloudStorageDetailsCoreAsync();
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (Exception ex) { CloudStorageStatusMessage = $"迁移切片失败：{FormatFriendlyError(ex)}"; }
@@ -1118,6 +1493,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task TestCloudB2Async()
     {
+        if (IsCloudStorageExtraLoading) return;
         IsCloudStorageExtraLoading = true;
         try
         {
@@ -1132,13 +1508,14 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task SaveCloudB2Async()
     {
+        if (IsCloudStorageExtraLoading) return;
         IsCloudStorageExtraLoading = true;
         try
         {
-            await _cloud.SaveCloudObjectStorageConfigAsync(_config, B2Enabled, B2ThresholdGb, B2Endpoint, B2Bucket, B2Region, B2AccessKeyId, B2SecretAccessKeyInput, B2KeyPrefix, B2UseWorkerDirectProxy, SnapshotLifeToken());
+            await _cloud.SaveCloudObjectStorageConfigAsync(_config, B2Enabled, Math.Clamp(B2ThresholdGb, 1, 10), B2Endpoint, B2Bucket, B2Region, B2AccessKeyId, B2SecretAccessKeyInput, B2KeyPrefix, B2UseWorkerDirectProxy, SnapshotLifeToken());
             B2SecretAccessKeyInput = string.Empty;
-            CloudStorageStatusMessage = "对象存储溢出配置已保存至云端。";
-            await LoadCloudStorageDetailsAsync();
+            CloudStorageStatusMessage = B2Enabled ? "对象存储溢出配置已保存至云端。" : "Backblaze B2 溢出存储已停用。";
+            await LoadCloudStorageDetailsCoreAsync();
         }
         catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
         catch (Exception ex) { CloudStorageStatusMessage = $"保存 B2 失败：{FormatFriendlyError(ex)}"; }
@@ -1146,8 +1523,58 @@ public sealed partial class MainViewModel
     }
 
     [RelayCommand]
+    public async Task DisableCloudB2Async()
+    {
+        if (IsCloudStorageExtraLoading || !B2SavedEnabled) return;
+        IsCloudStorageExtraLoading = true;
+        bool disabledOnCloud = false;
+        try
+        {
+            await _cloud.DisableCloudObjectStorageConfigAsync(_config, SnapshotLifeToken());
+            disabledOnCloud = true;
+            B2SecretAccessKeyInput = string.Empty;
+            B2SavedEnabled = false;
+            RollbackB2EnabledWithoutTrigger(false);
+            B2RuntimeSummary = "未启用 Backblaze B2 溢出存储";
+            CloudStorageStatusMessage = "Backblaze B2 溢出存储已停用。";
+        }
+        catch (CloudUnauthorizedException uex)
+        {
+            B2SecretAccessKeyInput = string.Empty;
+            RollbackB2EnabledWithoutTrigger(true);
+            HandleCloudUnauthorized(uex.Message);
+        }
+        catch (Exception ex)
+        {
+            B2SecretAccessKeyInput = string.Empty;
+            RollbackB2EnabledWithoutTrigger(true);
+            CloudStorageStatusMessage = $"停用 B2 失败：{FormatFriendlyError(ex)}";
+        }
+        finally
+        {
+            if (disabledOnCloud)
+            {
+                try { await LoadCloudStorageDetailsCoreAsync(); }
+                catch (CloudUnauthorizedException uex) { HandleCloudUnauthorized(uex.Message); }
+                catch (OperationCanceledException) { /* already disabled on cloud */ }
+                catch { /* already disabled on cloud; never roll back toggle on transient refresh error */ }
+            }
+            IsCloudStorageExtraLoading = false;
+        }
+    }
+
+    private void RollbackB2EnabledWithoutTrigger(bool value)
+    {
+        bool prev = _isHydratingCloudStorage;
+        _isHydratingCloudStorage = true;
+        try { B2Enabled = value; }
+        finally { _isHydratingCloudStorage = prev; }
+    }
+
+    [RelayCommand]
     public async Task RunCloudCompactBatchAsync()
     {
+        if (IsCloudStorageExtraLoading) return;
         IsCloudStorageExtraLoading = true;
         try
         {
@@ -1175,6 +1602,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public async Task PreviewCloudCleanupAsync()
     {
+        if (IsCloudStorageExtraLoading) return;
         IsCloudStorageExtraLoading = true;
         try
         {
@@ -1221,6 +1649,8 @@ public sealed partial class MainViewModel
     [ObservableProperty] private bool _queueReadyAlarm = true;
     [ObservableProperty] private string _notificationTtsCondition = "Never";
     [ObservableProperty] private bool _notificationTtsUseNickname;
+    public bool CanToggleTtsUseNickname =>
+        !string.Equals(NotificationTtsCondition, "Never", StringComparison.OrdinalIgnoreCase);
     public bool IsCurrentUserBusyForNotifWarning =>
         string.Equals(CurrentUser?.Status, "busy", StringComparison.OrdinalIgnoreCase);
 
@@ -1232,6 +1662,8 @@ public sealed partial class MainViewModel
     [ObservableProperty] private bool _discordShowImages = true;
     [ObservableProperty] private bool _discordMediaImage = true;
     [ObservableProperty] private bool _discordWorldNameAsStatus;
+    public bool CanToggleDiscordPlatform => DiscordRpcEnabled && DiscordInstance;
+    public bool CanToggleDiscordMediaCover => DiscordRpcEnabled && DiscordShowImages;
     [ObservableProperty] private bool _youTubeApiEnabled;
     [ObservableProperty] private string _youTubeApiKeyInput = string.Empty;
 
@@ -1339,7 +1771,11 @@ public sealed partial class MainViewModel
         SyncCloudPrefIfUserEdit("VRCX_desktopToast", value);
     }
     partial void OnQueueReadyAlarmChanged(bool value) => SyncCloudPrefIfUserEdit("VRCX_queueReadyAlarm", value ? "true" : "false");
-    partial void OnNotificationTtsConditionChanged(string value) => SyncCloudPrefIfUserEdit("VRCX_notificationTTS", value);
+    partial void OnNotificationTtsConditionChanged(string value)
+    {
+        OnPropertyChanged(nameof(CanToggleTtsUseNickname));
+        SyncCloudPrefIfUserEdit("VRCX_notificationTTS", value);
+    }
     partial void OnNotificationTtsUseNicknameChanged(bool value) => SyncCloudPrefIfUserEdit("VRCX_notificationTTSNickName", value ? "true" : "false");
     partial void OnDiscordWorldIntegrationChanged(bool value)
     {
@@ -1348,6 +1784,7 @@ public sealed partial class MainViewModel
     }
     partial void OnDiscordInstanceChanged(bool value)
     {
+        OnPropertyChanged(nameof(CanToggleDiscordPlatform));
         if (!_isHydratingConfig) UpdateLocalDiscordFromState();
         SyncCloudPrefIfUserEdit("discordInstance", value ? "true" : "false");
     }
@@ -1363,6 +1800,7 @@ public sealed partial class MainViewModel
     }
     partial void OnDiscordShowImagesChanged(bool value)
     {
+        OnPropertyChanged(nameof(CanToggleDiscordMediaCover));
         if (!_isHydratingConfig) UpdateLocalDiscordFromState();
         SyncCloudPrefIfUserEdit("discordHideImage", (!value) ? "true" : "false");
     }
@@ -1385,10 +1823,10 @@ public sealed partial class MainViewModel
             if (Avalonia.Application.Current == null) return;
             string fontName = CloudWorkerClient.NormalizeCloudFontFamilyKey(rawFont) switch
             {
-                "noto_sans" => "avares://VRCX.Desktop/Assets/Fonts#Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei UI, Segoe UI, sans-serif",
-                "system_ui" => "Segoe UI, Microsoft YaHei UI, avares://VRCX.Desktop/Assets/Fonts#Noto Sans SC, sans-serif",
-                "jetbrains_mono" => "Cascadia Mono, Consolas, JetBrains Mono, avares://VRCX.Desktop/Assets/Fonts#Noto Sans SC, monospace",
-                _ => "avares://Avalonia.Fonts.Inter/Assets#Inter, avares://VRCX.Desktop/Assets/Fonts#Noto Sans SC, Segoe UI Emoji, sans-serif"
+                "noto_sans" => "avares://云VRCXD/Assets/Fonts#Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei UI, Segoe UI, sans-serif",
+                "system_ui" => "Segoe UI, Microsoft YaHei UI, avares://云VRCXD/Assets/Fonts#Noto Sans SC, sans-serif",
+                "jetbrains_mono" => "Cascadia Mono, Consolas, JetBrains Mono, avares://云VRCXD/Assets/Fonts#Noto Sans SC, monospace",
+                _ => "avares://Avalonia.Fonts.Inter/Assets#Inter, avares://云VRCXD/Assets/Fonts#Noto Sans SC, Segoe UI Emoji, sans-serif"
             };
             Avalonia.Application.Current.Resources["AppFontFamily"] = new Avalonia.Media.FontFamily(fontName);
         }
@@ -1453,6 +1891,8 @@ public sealed partial class MainViewModel
             AccessibleStatusIndicators = ReadBool(cfgs, "VRCX_accessibleStatusIndicators", AccessibleStatusIndicators);
             SortFavoritesByDate = ReadBool(cfgs, "VRCX_sortFavorites", SortFavoritesByDate);
             InstanceUsersSortAlphabetical = ReadBool(cfgs, "VRCX_instanceUsersSortAlphabetical", InstanceUsersSortAlphabetical);
+            if (TryGetCloudPref(cfgs, "VRCX_dtHour12", out _))
+                Use24HourClock = !ReadBool(cfgs, "VRCX_dtHour12", !Use24HourClock);
             ForceIsoDateFormat = ReadBool(cfgs, "VRCX_dtIsoFormat", ForceIsoDateFormat);
             if (TryGetCloudPref(cfgs, "VRCX_weekStartsOn", out string ws) && ws is "0" or "1" or "6")
                 WeekStartsOn = ws;
@@ -1484,6 +1924,18 @@ public sealed partial class MainViewModel
         }
         OnPropertyChanged(nameof(SettingsTranslationApiEnabled));
     }
+
+    [RelayCommand]
+    public void SetSortFavoritesByDate(string raw) =>
+        SortFavoritesByDate = string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase);
+
+    [RelayCommand]
+    public void SetInstanceUsersSortAlphabetical(string raw) =>
+        InstanceUsersSortAlphabetical = string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase);
+
+    [RelayCommand]
+    public void SetUse24HourClock(string raw) =>
+        Use24HourClock = string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase);
 
     [RelayCommand]
     public async Task SaveYouTubeApiKeyAsync()

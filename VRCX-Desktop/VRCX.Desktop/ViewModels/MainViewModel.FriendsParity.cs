@@ -541,6 +541,7 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(CurrentUser));
             OnPropertyChanged(nameof(CurrentUserStatusText));
             OnPropertyChanged(nameof(CurrentUserStatusColorHex));
+            OnPropertyChanged(nameof(IsCurrentUserBusyForNotifWarning));
             GlobalStatusMessage = $"已切换个人状态为：{FriendItem.ResolveStatusLabelZh(normalized)}";
         }
         else

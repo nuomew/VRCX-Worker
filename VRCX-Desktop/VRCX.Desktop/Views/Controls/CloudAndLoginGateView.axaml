@@ -28,7 +28,7 @@
           <StackPanel Spacing="14">
             <StackPanel Spacing="5">
               <StackPanel Orientation="Horizontal" Spacing="9">
-                <Image Source="avares://VRCX.Desktop/Assets/AppIcon.png" Width="28" Height="28" VerticalAlignment="Center" />
+                <Image Source="avares://云VRCXD/Assets/AppIcon.png" Width="28" Height="28" VerticalAlignment="Center" />
                 <TextBlock Text="{Binding L[gate.title]}" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" />
               </StackPanel>
               <TextBlock Text="{Binding L[gate.subtitle]}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />

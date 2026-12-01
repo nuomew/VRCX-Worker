@@ -127,7 +127,7 @@
         <Button Classes="nav-sub-btn" Padding="6,6" HorizontalContentAlignment="Left"
                 Click="OnOpenSupportUrlClick" PointerEntered="OnOverlayMenuNonSubmenuEntered" Tag="github">
           <StackPanel Orientation="Horizontal" Spacing="9">
-            <Image Width="24" Height="24" Source="avares://VRCX.Desktop/Assets/AppIcon.png"
+            <Image Width="24" Height="24" Source="avares://云VRCXD/Assets/AppIcon.png"
                    RenderOptions.BitmapInterpolationMode="HighQuality" VerticalAlignment="Center" />
             <StackPanel VerticalAlignment="Center" Spacing="1">
               <TextBlock Text="云VRCXD" FontSize="13" FontWeight="Bold" />
@@ -172,7 +172,7 @@
         <Button Classes="nav-sub-btn" Padding="6,6" HorizontalContentAlignment="Left"
                 Click="OnOpenSupportUrlClick" PointerEntered="OnOverlayMenuNonSubmenuEntered" Tag="github">
           <StackPanel Orientation="Horizontal" Spacing="9">
-            <Image Width="24" Height="24" Source="avares://VRCX.Desktop/Assets/AppIcon.png"
+            <Image Width="24" Height="24" Source="avares://云VRCXD/Assets/AppIcon.png"
                    RenderOptions.BitmapInterpolationMode="HighQuality" VerticalAlignment="Center" />
             <StackPanel VerticalAlignment="Center" Spacing="1">
               <TextBlock Text="云VRCXD" FontSize="13" FontWeight="Bold" />
@@ -237,7 +237,7 @@
         <Grid ColumnDefinitions="Auto,*,Auto">
           <!-- Minimal App Brand -->
           <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center" Margin="11,0,0,0">
-            <Image Width="16" Height="16" Source="avares://VRCX.Desktop/Assets/AppIcon.png"
+            <Image Width="16" Height="16" Source="avares://云VRCXD/Assets/AppIcon.png"
                    RenderOptions.BitmapInterpolationMode="HighQuality" VerticalAlignment="Center" />
             <TextBlock Text="{Binding L[app.title]}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
           </StackPanel>

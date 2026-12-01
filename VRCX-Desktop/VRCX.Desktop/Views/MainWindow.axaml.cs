@@ -635,6 +635,7 @@ public sealed partial class MainWindow : Window
             if (cfg.MinimizeToTrayOnClose)
             {
                 e.Cancel = true;
+                _vm?.ClearSensitiveSecurityState();
                 Hide();
                 return;
             }

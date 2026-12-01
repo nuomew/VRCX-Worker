@@ -14,9 +14,6 @@ public sealed partial class AnalyticsToolsSettingsView : UserControl
     public AnalyticsToolsSettingsView()
     {
         InitializeComponent();
-        string uniqueGroup = $"SettingsSyncMode_{Guid.NewGuid():N}";
-        ModeOnOpenRadio.GroupName = uniqueGroup;
-        ModeBackgroundRadio.GroupName = uniqueGroup;
         MainActivityTimelineChart.YAxisWorldClicked += OnMainActivityYAxisWorldClicked;
     }
 

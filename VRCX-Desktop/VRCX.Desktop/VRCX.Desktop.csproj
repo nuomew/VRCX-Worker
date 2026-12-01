@@ -6,7 +6,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
-    <AssemblyName>VRCX.Desktop</AssemblyName>
+    <AssemblyName>云VRCXD</AssemblyName>
     <RootNamespace>VRCX.Desktop</RootNamespace>
     <Product>云VRCXD</Product>
     <Description>100% Pure Native Windows Desktop Application 云VRCXD for VRCX-Worker (Avalonia UI Direct2D/Skia, zero WebView2/browser engine) with built-in background sync plugin</Description>

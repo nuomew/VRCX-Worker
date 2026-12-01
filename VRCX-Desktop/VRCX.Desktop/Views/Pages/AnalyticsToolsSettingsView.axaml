@@ -338,934 +338,1650 @@
     <pages:ToolsWorkspaceView IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=gallery_tools}" />
 
     <!-- =========================================================================
-         15. SETTINGS (1:1 Web Settings.vue: Responsive max-w-2xl, Clean Header, Official 9 Cloud Tabs)
+         15. SETTINGS (1:1 Web Settings.vue: Centered max-w-2xl [672px], TabsUnderline, SettingsGroup Cards + SettingsItem Rows)
          ========================================================================= -->
     <ScrollViewer IsVisible="{Binding ActiveNavKey, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=settings}"
-                  VerticalScrollBarVisibility="Auto">
-      <Border Padding="8,2,8,28" HorizontalAlignment="Stretch">
-        <StackPanel MaxWidth="740" HorizontalAlignment="Stretch" Spacing="14">
-          <TextBlock Text="{Binding L[nav.settings]}" FontSize="18" FontWeight="SemiBold" />
+                  VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled">
+      <Border Padding="18,14,18,42" HorizontalAlignment="Stretch">
+        <StackPanel MaxWidth="672" HorizontalAlignment="Stretch" Spacing="10">
+          <!-- Page Title (1:1 Web `p-1.5 text-lg font-semibold`) -->
+          <TextBlock Text="{Binding L[nav.settings]}" FontSize="18" FontWeight="SemiBold" Margin="6,2,6,2" />
 
-          <!-- Official 9 Web Cloud Settings Underline Tabs (Exact Order of Settings.vue when isWeb=true) -->
-          <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
-            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-              <StackPanel Orientation="Horizontal" Spacing="2">
-                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsSystemTab}" Content="{Binding L[settings.tab_system]}" Click="OnSettingsTabClick" Tag="system" />
-                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsSecurityTab}" Content="{Binding L[settings.tab_security]}" Click="OnSettingsTabClick" Tag="security" />
-                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsDesktopMigrationTab}" Content="{Binding L[settings.tab_desktop_migration]}" Click="OnSettingsTabClick" Tag="desktop_migration" />
-                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsStorageTab}" Content="{Binding L[settings.tab_storage]}" Click="OnSettingsTabClick" Tag="storage" />
-                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsInterfaceTab}" Content="{Binding L[settings.tab_interface]}" Click="OnSettingsTabClick" Tag="interface" />
-                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsSocialTab}" Content="{Binding L[settings.tab_social]}" Click="OnSettingsTabClick" Tag="social" />
-                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsNotificationsTab}" Content="{Binding L[settings.tab_notifications]}" Click="OnSettingsTabClick" Tag="notifications" />
-                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsIntegrationsTab}" Content="{Binding L[settings.tab_integrations]}" Click="OnSettingsTabClick" Tag="integrations" />
-                <Button Classes="tab-underline" Classes.active="{Binding IsSettingsAdvancedTab}" Content="{Binding L[settings.tab_advanced]}" Click="OnSettingsTabClick" Tag="advanced" />
-              </StackPanel>
-            </ScrollViewer>
+          <!-- Official 9 Web Cloud Settings Underline Tabs (1:1 Web TabsUnderline.vue `h-10 border-b`, wraps cleanly if ultra-narrow so no tab is ever hidden) -->
+          <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1" Margin="0,0,0,10">
+            <WrapPanel Orientation="Horizontal">
+              <Button Classes="settings-tab" Classes.active="{Binding IsSettingsSystemTab}" Content="{Binding L[settings.tab_system]}" Click="OnSettingsTabClick" Tag="system" />
+              <Button Classes="settings-tab" Classes.active="{Binding IsSettingsSecurityTab}" Content="{Binding L[settings.tab_security]}" Click="OnSettingsTabClick" Tag="security" />
+              <Button Classes="settings-tab" Classes.active="{Binding IsSettingsDesktopMigrationTab}" Content="{Binding L[settings.tab_desktop_migration]}" Click="OnSettingsTabClick" Tag="desktop_migration" />
+              <Button Classes="settings-tab" Classes.active="{Binding IsSettingsStorageTab}" Content="{Binding L[settings.tab_storage]}" Click="OnSettingsTabClick" Tag="storage" />
+              <Button Classes="settings-tab" Classes.active="{Binding IsSettingsInterfaceTab}" Content="{Binding L[settings.tab_interface]}" Click="OnSettingsTabClick" Tag="interface" />
+              <Button Classes="settings-tab" Classes.active="{Binding IsSettingsSocialTab}" Content="{Binding L[settings.tab_social]}" Click="OnSettingsTabClick" Tag="social" />
+              <Button Classes="settings-tab" Classes.active="{Binding IsSettingsNotificationsTab}" Content="{Binding L[settings.tab_notifications]}" Click="OnSettingsTabClick" Tag="notifications" />
+              <Button Classes="settings-tab" Classes.active="{Binding IsSettingsIntegrationsTab}" Content="{Binding L[settings.tab_integrations]}" Click="OnSettingsTabClick" Tag="integrations" />
+              <Button Classes="settings-tab" Classes.active="{Binding IsSettingsAdvancedTab}" Content="{Binding L[settings.tab_advanced]}" Click="OnSettingsTabClick" Tag="advanced" />
+            </WrapPanel>
           </Border>
 
-          <!-- TAB 1: 系统 (1:1 Web SystemTab.vue + Desktop Dual Sync Mode) -->
-          <StackPanel Spacing="18" IsVisible="{Binding IsSettingsSystemTab}">
-            <StackPanel Spacing="10">
-              <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="常规" />
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="1" VerticalAlignment="Center">
-                  <TextBlock FontSize="12.5" Text="应用版本" />
-                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding AppVersionDisplay}" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                  <Button Classes="ghost-btn" Content="开源仓库" Command="{Binding OpenProjectRepositoryCommand}" />
-                  <Button Classes="pill-btn" Content="云端连接管理" Command="{Binding OpenConnectionDialogCommand}" />
-                </StackPanel>
-              </Grid>
+          <!-- ===============================================================
+               TAB 1: 系统 (1:1 Web SystemTab.vue: 3 SettingsGroup Cards)
+               =============================================================== -->
+          <StackPanel Spacing="28" IsVisible="{Binding IsSettingsSystemTab}">
+            <!-- Group 1: 常规 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="常规" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="2">
+                  <Border Classes="settings-item">
+                    <StackPanel Spacing="2">
+                      <TextBlock FontSize="13.5" FontWeight="Medium" Text="版本" />
+                      <TextBlock FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding AppVersionDisplay}" />
+                    </StackPanel>
+                  </Border>
 
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="1" VerticalAlignment="Center">
-                  <TextBlock FontSize="12.5" Text="云端同步间隔" />
-                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="控制云端数据后台同步频率，并立即写入云端配置" />
-                </StackPanel>
-                <ComboBox Grid.Column="1" Width="170" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding CloudWebSyncIntervalTag}">
-                  <ComboBoxItem Tag="60" Content="1 分钟（60 秒）" />
-                  <ComboBoxItem Tag="120" Content="2 分钟（120 秒）" />
-                  <ComboBoxItem Tag="300" Content="5 分钟（默认）" />
-                  <ComboBoxItem Tag="600" Content="10 分钟" />
-                  <ComboBoxItem Tag="900" Content="15 分钟" />
-                  <ComboBoxItem Tag="1800" Content="30 分钟" />
-                  <ComboBoxItem Tag="3600" Content="1 小时" />
-                </ComboBox>
-              </Grid>
+                  <Button Classes="settings-link-row" Command="{Binding OpenProjectRepositoryCommand}">
+                    <StackPanel Spacing="2">
+                      <TextBlock FontSize="13.5" FontWeight="Medium" Text="开源仓库" />
+                      <TextBlock FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="https://github.com/nuomew/VRCX-Worker" />
+                    </StackPanel>
+                  </Button>
 
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="1" VerticalAlignment="Center">
-                  <TextBlock FontSize="12.5" Text="关闭窗口时最小化到系统托盘" />
-                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="开启后点击关闭按钮将隐藏到系统托盘，否则直接退出程序" />
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,20,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="云端同步间隔" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="控制云端后台同步频率，更改后立即写入云端" />
+                      </StackPanel>
+                      <ComboBox Grid.Column="1" Width="172" VerticalAlignment="Center"
+                                SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding CloudWebSyncIntervalTag}">
+                        <ComboBoxItem Tag="60" Content="1 分钟（60 秒）" />
+                        <ComboBoxItem Tag="120" Content="2 分钟（120 秒）" />
+                        <ComboBoxItem Tag="300" Content="5 分钟（默认）" />
+                        <ComboBoxItem Tag="600" Content="10 分钟" />
+                        <ComboBoxItem Tag="900" Content="15 分钟" />
+                        <ComboBoxItem Tag="1800" Content="30 分钟" />
+                        <ComboBoxItem Tag="3600" Content="1 小时" />
+                      </ComboBox>
+                    </Grid>
+                  </Border>
+
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,20,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="云端连接与同步中心" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="管理云端 Worker 地址、同步密钥或访问口令连接配置" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Classes="pill-btn" VerticalAlignment="Center" Content="管理连接" Command="{Binding OpenConnectionDialogCommand}" />
+                    </Grid>
+                  </Border>
+
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,20,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="关闭窗口时最小化到系统托盘" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="开启后点击关闭按钮将隐藏到系统托盘，否则直接退出程序" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding MinimizeToTrayOnClose}" />
+                    </Grid>
+                  </Border>
                 </StackPanel>
-                <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding MinimizeToTrayOnClose}" />
-              </Grid>
+              </Border>
             </StackPanel>
 
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+            <!-- Group 2: 桌面同步模式 (1:1 Web Mode Card Aesthetic) -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="桌面同步模式" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="12">
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,20,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="后台同步运行方式" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="按需选择跟随软件启停，或由轻量内置插件在系统后台持续同步" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Classes="pill-btn" VerticalAlignment="Center" Content="立即同步" Command="{Binding TriggerParallelSyncNowCommand}" />
+                    </Grid>
+                  </Border>
 
-            <StackPanel Spacing="10">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Text="桌面同步模式" />
-                <Button Grid.Column="1" Classes="pill-btn" Content="立即同步" Command="{Binding TriggerParallelSyncNowCommand}" />
-              </Grid>
+                  <Grid ColumnDefinitions="*,12,*">
+                    <Button Grid.Column="0" Classes="mode-card" Classes.active="{Binding IsOnOpenSyncMode}" Click="OnSetModeOpenClick">
+                      <StackPanel Spacing="5">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <TextBlock FontSize="12.5" FontWeight="SemiBold" Text="模式 1：仅开启软件后同步" TextWrapping="Wrap" />
+                          <Ellipse Grid.Column="1" Classes="mode-dot" Width="10" Height="10" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        </Grid>
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="仅在运行桌面软件期间同步数据，关闭主窗口后立即停止同步。" />
+                      </StackPanel>
+                    </Button>
 
-              <RadioButton x:Name="ModeOnOpenRadio" HorizontalAlignment="Stretch" VerticalContentAlignment="Top"
-                           IsChecked="{Binding IsOnOpenSyncMode, Mode=OneWay}" Click="OnSetModeOpenClick">
-                <StackPanel Spacing="2" Margin="4,-1,0,0">
-                  <TextBlock FontSize="12.5" FontWeight="Medium" Text="模式 1：仅开启软件后同步" />
-                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                             Text="仅在运行桌面软件期间同步数据；关闭软件即停止同步。" />
-                </StackPanel>
-              </RadioButton>
+                    <Button Grid.Column="2" Classes="mode-card" Classes.active="{Binding IsBackgroundSyncMode}" Click="OnSetModeBgClick">
+                      <StackPanel Spacing="5">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <TextBlock FontSize="12.5" FontWeight="SemiBold" Text="模式 2：后台插件开机自启" TextWrapping="Wrap" />
+                          <Ellipse Grid.Column="1" Classes="mode-dot" Width="10" Height="10" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        </Grid>
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="内置轻量同步插件随系统自启，关闭主窗口后仍保持后台同步。" />
+                      </StackPanel>
+                    </Button>
+                  </Grid>
 
-              <RadioButton x:Name="ModeBackgroundRadio" HorizontalAlignment="Stretch" VerticalContentAlignment="Top"
-                           IsChecked="{Binding IsBackgroundSyncMode, Mode=OneWay}" Click="OnSetModeBgClick">
-                <StackPanel Spacing="2" Margin="4,-1,0,0">
-                  <TextBlock FontSize="12.5" FontWeight="Medium" Text="模式 2：后台同步插件开机自启" />
-                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                             Text="后台同步插件随系统自启，关闭主窗口后继续在后台同步数据。" />
+                  <Border Classes="settings-subcard">
+                    <Grid ColumnDefinitions="*,*,*">
+                      <StackPanel Spacing="2" Margin="0,0,10,0">
+                        <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="云端地址" />
+                        <TextBlock Text="{Binding CloudUrlDisplay}" FontSize="12" FontFamily="{DynamicResource AppMonoFontFamily}" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Spacing="2" Margin="0,0,10,0">
+                        <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="后台插件状态" />
+                        <TextBlock Text="{Binding PluginStatusText}" FontSize="12" FontWeight="Medium" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" Spacing="2">
+                        <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="最近同步" />
+                        <TextBlock Text="{Binding LastUploadAtText}" FontSize="12" FontFamily="{DynamicResource AppMonoFontFamily}" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
                 </StackPanel>
-              </RadioButton>
-
-              <Grid ColumnDefinitions="*,*,*" Margin="0,4,0,0">
-                <StackPanel Spacing="1" Margin="0,0,8,0">
-                  <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="云端地址" />
-                  <TextBlock Text="{Binding CloudUrlDisplay}" FontSize="12" TextTrimming="CharacterEllipsis" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Spacing="1">
-                  <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="后台插件状态" />
-                  <TextBlock Text="{Binding PluginStatusText}" FontSize="12" />
-                </StackPanel>
-                <StackPanel Grid.Column="2" Spacing="1">
-                  <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="最近同步" />
-                  <TextBlock Text="{Binding LastUploadAtText}" FontSize="12" />
-                </StackPanel>
-              </Grid>
+              </Border>
             </StackPanel>
 
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <StackPanel Spacing="6">
-              <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="法律声明" />
-              <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                         Text="云VRCXD 基于开源项目 vrcx-team/VRCX 衍生构建，面向云端多端实时同步场景。" />
-              <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                         Text="© 2019-2026 pypy &amp; Natsumi &amp; Map1en · 本应用为独立第三方工具，未受 VRChat Inc. 官方认可或隶属，所有 VRChat 相关商标归原权利人所有。" />
+            <!-- Group 3: 法律声明 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="法律声明" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="8" Margin="0,4">
+                  <TextBlock FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                             Text="云VRCXD 基于开源项目 vrcx-team/VRCX 衍生构建，面向云端多端实时同步场景。" />
+                  <TextBlock FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                             Text="© 2019-2026 pypy &amp; Natsumi &amp; Map1en" />
+                  <TextBlock FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                             Text="本应用为独立第三方工具，未受 VRChat Inc. 官方认可、赞助或隶属，所有 VRChat 相关商标及素材归原权利人所有。" />
+                </StackPanel>
+              </Border>
             </StackPanel>
           </StackPanel>
 
-          <!-- TAB 2: 安全 (1:1 Web SecurityTab.vue: 2FA / Static Passphrase / Emergency Backup Tokens) -->
-          <StackPanel Spacing="16" IsVisible="{Binding IsSettingsSecurityTab}">
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Text="双因素验证（2FA / TOTP）" />
-              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                <Border CornerRadius="10" Padding="8,2" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
-                  <TextBlock FontSize="11.5" Text="{Binding CloudTwoFactorBadgeText}" />
-                </Border>
-                <Button Classes="pill-btn" Content="刷新" Command="{Binding LoadCloudSecurityStatusCommand}" />
-              </StackPanel>
-            </Grid>
-
-            <Border Classes="card" Padding="12" IsVisible="{Binding CloudSecurityStatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+          <!-- ===============================================================
+               TAB 2: 安全 (1:1 Web SecurityTab.vue: 3 Clean SettingsGroup Cards with Expandable Subcards)
+               =============================================================== -->
+          <StackPanel Spacing="28" IsVisible="{Binding IsSettingsSecurityTab}">
+            <Border Classes="settings-subcard" IsVisible="{Binding CloudSecurityStatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
               <TextBlock FontSize="12" TextWrapping="Wrap" Text="{Binding CloudSecurityStatusMessage}" />
             </Border>
 
-            <Border Classes="card" Padding="12">
-              <StackPanel Spacing="10">
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel Spacing="2" VerticalAlignment="Center">
-                    <TextBlock FontSize="12.5" Text="默认免验证信任天数（0–30 天）" />
-                    <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                               Text="{Binding CloudTwoFactorTrustExpiresText, StringFormat='当前信任到期：{0}'}" />
-                  </StackPanel>
-                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                    <NumericUpDown Width="128" Minimum="0" Maximum="30" Value="{Binding CloudTwoFactorTrustDays}" FormatString="0" />
-                    <Button Classes="pill-btn" Content="保存期限" IsVisible="{Binding CloudTwoFactorEnabled}" Command="{Binding SaveCloudTwoFactorTrustCommand}" />
-                  </StackPanel>
-                </Grid>
-
-                <StackPanel Spacing="8" IsVisible="{Binding !CloudTwoFactorEnabled}">
-                  <Button Classes="primary-btn" HorizontalAlignment="Left" Content="生成 2FA 绑定密钥"
-                          IsVisible="{Binding !IsTwoFactorSetupInProgress}" Command="{Binding StartCloudTwoFactorSetupCommand}" />
-                  <StackPanel Spacing="8" IsVisible="{Binding IsTwoFactorSetupInProgress}">
+            <!-- Group 1: 双因素验证（2FA / TOTP） -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="双因素验证（2FA / TOTP）" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="12">
+                  <Border Classes="settings-item">
                     <Grid ColumnDefinitions="*,Auto">
-                      <TextBox IsReadOnly="True" Text="{Binding TwoFactorSetupSecret}" FontFamily="{DynamicResource AppMonoFontFamily}" />
-                      <Button Grid.Column="1" Margin="6,0,0,0" Classes="pill-btn" Content="复制密钥" Click="OnCopyTwoFactorSecretClick" />
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" TextWrapping="Wrap" Text="基于验证器 App 的一次性动态口令" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="开启后，新设备解锁云端空间时需输入 6 位 TOTP 验证码" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Border Classes="status-badge" Classes.enabled="{Binding CloudTwoFactorEnabled}">
+                          <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Ellipse Classes="status-dot" Width="6" Height="6" VerticalAlignment="Center" />
+                            <TextBlock FontSize="11.5" FontWeight="Medium" Text="{Binding CloudTwoFactorBadgeText}" />
+                          </StackPanel>
+                        </Border>
+                        <Button Classes="primary-btn" Content="启用 2FA"
+                                IsVisible="{Binding !CloudTwoFactorEnabled}"
+                                IsEnabled="{Binding CanStartTwoFactorSetup}"
+                                Command="{Binding StartCloudTwoFactorSetupCommand}" />
+                        <Button Classes="danger-outline-btn" Content="关闭 2FA"
+                                IsVisible="{Binding CloudTwoFactorEnabled}"
+                                IsEnabled="{Binding !IsCloudSecurityLoading}"
+                                Command="{Binding ToggleTwoFactorDisableFormCommand}" />
+                        <Button Classes="pill-btn" Content="刷新" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding LoadCloudSecurityStatusCommand}" />
+                      </StackPanel>
                     </Grid>
-                    <Grid ColumnDefinitions="*,Auto">
-                      <TextBox Watermark="输入验证器 6 位动态码" Text="{Binding TwoFactorCodeInput}" />
-                      <Button Grid.Column="1" Margin="6,0,0,0" Classes="primary-btn" Content="确认启用 2FA" Command="{Binding ConfirmEnableCloudTwoFactorCommand}" />
-                    </Grid>
-                  </StackPanel>
-                </StackPanel>
+                  </Border>
 
-                <StackPanel Spacing="8" IsVisible="{Binding CloudTwoFactorEnabled}">
-                  <Grid ColumnDefinitions="*,*,Auto">
-                    <TextBox Margin="0,0,6,0" Watermark="当前 6 位动态码" Text="{Binding TwoFactorCodeInput}" />
-                    <TextBox Grid.Column="1" Margin="0,0,6,0" PasswordChar="●" Watermark="或紧急备用令牌" Text="{Binding TwoFactorDisableEmergencyInput}" />
-                    <Button Grid.Column="2" Classes="pill-btn" Content="关闭 2FA" Command="{Binding DisableCloudTwoFactorCommand}" />
-                  </Grid>
-                  <Button Classes="ghost-btn" HorizontalAlignment="Left" Content="撤销全部已信任设备" Command="{Binding RevokeAllCloudTwoFactorTrustCommand}" />
-                </StackPanel>
-              </StackPanel>
-            </Border>
-
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Text="静态访问口令" />
-              <Border Grid.Column="1" CornerRadius="10" Padding="8,2" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
-                <TextBlock FontSize="11.5" Text="{Binding CloudStaticPasscodeBadgeText}" />
-              </Border>
-            </Grid>
-
-            <Border Classes="card" Padding="12">
-              <StackPanel Spacing="10">
-                <StackPanel Spacing="8" IsVisible="{Binding !CloudStaticPasscodeEnabled}">
-                  <Grid ColumnDefinitions="*,*">
-                    <TextBox Margin="0,0,6,0" PasswordChar="●" Watermark="设置新静态口令" Text="{Binding StaticPassphraseInput}" />
-                    <TextBox Grid.Column="1" PasswordChar="●" Watermark="确认静态口令" Text="{Binding StaticPassphraseConfirmInput}" />
-                  </Grid>
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock VerticalAlignment="Center" FontSize="12" Text="信任天数：" />
-                    <NumericUpDown Width="128" Minimum="0" Maximum="30" Value="{Binding CloudStaticPasscodeTrustDays}" FormatString="0" />
-                    <Button Classes="primary-btn" Content="启用静态口令" Command="{Binding EnableCloudStaticPasscodeCommand}" />
-                  </StackPanel>
-                </StackPanel>
-
-                <StackPanel Spacing="8" IsVisible="{Binding CloudStaticPasscodeEnabled}">
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock VerticalAlignment="Center" FontSize="12" Text="信任天数（0–30 天）：" />
-                    <NumericUpDown Width="128" Minimum="0" Maximum="30" Value="{Binding CloudStaticPasscodeTrustDays}" FormatString="0" />
-                    <Button Classes="pill-btn" Content="保存信任天数" Command="{Binding SaveCloudStaticPasscodeTrustCommand}" />
-                    <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding CloudStaticPasscodeTrustExpiresText, StringFormat='到期：{0}'}" />
-                  </StackPanel>
-                  <Grid ColumnDefinitions="*,*,*,Auto">
-                    <TextBox Margin="0,0,6,0" PasswordChar="●" Watermark="当前口令" Text="{Binding StaticPassphraseCurrentInput}" />
-                    <TextBox Grid.Column="1" Margin="0,0,6,0" PasswordChar="●" Watermark="新口令" Text="{Binding StaticPassphraseInput}" />
-                    <TextBox Grid.Column="2" Margin="0,0,6,0" PasswordChar="●" Watermark="确认新口令" Text="{Binding StaticPassphraseConfirmInput}" />
-                    <Button Grid.Column="3" Classes="pill-btn" Content="修改" Command="{Binding ChangeCloudStaticPasscodeCommand}" />
-                  </Grid>
-                  <Grid ColumnDefinitions="*,*,Auto,Auto">
-                    <TextBox Margin="0,0,6,0" PasswordChar="●" Watermark="输入当前口令以关闭" Text="{Binding StaticPassphraseDisableInput}" />
-                    <TextBox Grid.Column="1" Margin="0,0,6,0" PasswordChar="●" Watermark="或紧急备用令牌" Text="{Binding StaticPassphraseDisableEmergencyInput}" />
-                    <Button Grid.Column="2" Margin="0,0,6,0" Classes="pill-btn" Content="关闭静态口令" Command="{Binding DisableCloudStaticPasscodeCommand}" />
-                    <Button Grid.Column="3" Classes="ghost-btn" Content="撤销全部信任" Command="{Binding RevokeAllCloudStaticPasscodeTrustCommand}" />
-                  </Grid>
-                </StackPanel>
-              </StackPanel>
-            </Border>
-
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Spacing="2">
-                <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="紧急备用令牌" />
-                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding CloudEmergencyTokensSummaryText}" />
-              </StackPanel>
-              <Button Grid.Column="1" Classes="primary-btn" Content="生成备用令牌" IsVisible="{Binding !CloudEmergencyTokensEnabled}" Command="{Binding GenerateCloudEmergencyTokensCommand}" />
-            </Grid>
-
-            <Border Classes="card" Padding="12" IsVisible="{Binding CloudEmergencyTokensEnabled}">
-              <StackPanel Spacing="8">
-                <Grid ColumnDefinitions="*,*,Auto">
-                  <TextBox Margin="0,0,6,0" PasswordChar="●" Watermark="当前静态口令（如已开启）" Text="{Binding EmergencyResetPassphraseInput}" />
-                  <TextBox Grid.Column="1" Margin="0,0,6,0" Watermark="当前 2FA 动态码（如已开启）" Text="{Binding EmergencyResetTotpInput}" />
-                  <Button Grid.Column="2" Classes="pill-btn" Content="重新生成" Command="{Binding ResetCloudEmergencyTokensCommand}" />
-                </Grid>
-              </StackPanel>
-            </Border>
-
-            <Border Classes="card" Padding="12" IsVisible="{Binding HasFreshEmergencyBackupTokens}">
-              <StackPanel Spacing="8">
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock FontSize="12" FontWeight="SemiBold" Text="一次性备用令牌（切离安全页后自动销毁显示）" />
-                  <Button Grid.Column="1" Classes="pill-btn" Content="全部复制" Click="OnCopyEmergencyTokensClick" />
-                </Grid>
-                <ItemsControl ItemsSource="{Binding FreshEmergencyBackupTokens}">
-                  <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                      <WrapPanel Orientation="Horizontal" />
-                    </ItemsPanelTemplate>
-                  </ItemsControl.ItemsPanel>
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                      <Border Margin="0,0,6,6" Padding="8,4" CornerRadius="4" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
-                        <TextBlock Text="{Binding}" FontFamily="{DynamicResource AppMonoFontFamily}" FontSize="12" />
-                      </Border>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </StackPanel>
-            </Border>
-          </StackPanel>
-
-          <!-- TAB 3: 桌面迁移 (1:1 Web DesktopMigrationTab.vue) -->
-          <StackPanel Spacing="16" IsVisible="{Binding IsSettingsDesktopMigrationTab}">
-            <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Spacing="2">
-                <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="桌面端历史数据迁移" />
-                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding CloudMigrationDeviceSummary}" />
-              </StackPanel>
-              <Button Grid.Column="1" Classes="pill-btn" Content="刷新状态" Command="{Binding LoadCloudMigrationStateCommand}" />
-            </Grid>
-
-            <Border Classes="card" Padding="12">
-              <StackPanel Spacing="8">
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock FontSize="12" FontWeight="Medium" Text="旧版迁移归档库（D1 Legacy）容量" />
-                  <TextBlock Grid.Column="1" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding CloudLegacyDbUsageText}" />
-                </Grid>
-                <ProgressBar Minimum="0" Maximum="100" Value="{Binding CloudLegacyDbPercent}" Height="6" />
-                <TextBlock FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding CloudMigrationJobSummary}" />
-                <WrapPanel Orientation="Horizontal" Margin="0,4,0,0">
-                  <Button Classes="pill-btn" Margin="0,0,6,6" Content="扫描本地数据库" Command="{Binding ScanCloudMigrationCommand}" />
-                  <Button Classes="primary-btn" Margin="0,0,6,6" Content="启动全量迁移" Command="{Binding StartCloudMigrationCommand}" />
-                  <Button Classes="pill-btn" Margin="0,0,6,6" Content="修复缺漏" Command="{Binding RepairCloudMigrationCommand}" />
-                  <Button Classes="ghost-btn" Margin="0,0,6,6" Content="取消任务" Command="{Binding CancelCloudMigrationCommand}" />
-                </WrapPanel>
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <TextBlock VerticalAlignment="Center" FontSize="12" Text="迁移并发数（1–8）：" />
-                  <NumericUpDown Width="128" Minimum="1" Maximum="8" Value="{Binding CloudMigrationConcurrency}" FormatString="0" />
-                </StackPanel>
-              </StackPanel>
-            </Border>
-
-            <Border Classes="card" Padding="12">
-              <StackPanel Spacing="6">
-                <TextBlock FontSize="12.5" FontWeight="SemiBold" Text="分类对照清单" />
-                <TextBlock IsVisible="{Binding !CloudMigrationCategories.Count}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="点击「刷新状态」拉取云端与本地数据分类对照" />
-                <ItemsControl ItemsSource="{Binding CloudMigrationCategories}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                      <Grid ColumnDefinitions="140,*,Auto" Margin="0,3">
-                        <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="Medium" />
-                        <TextBlock Grid.Column="1" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                                   Text="{Binding StatusText}" />
-                        <TextBlock Grid.Column="2" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                                   Text="{Binding CloudRows, StringFormat='云端 {0:N0}'}" />
+                  <!-- Setup Wizard Subcard (shown only during active setup, matching CloudTwoFactorSettings.vue) -->
+                  <Border Classes="settings-subcard" IsVisible="{Binding CanShowTwoFactorSetupCard}">
+                    <StackPanel Spacing="12">
+                      <StackPanel Spacing="2">
+                        <TextBlock FontSize="13" FontWeight="SemiBold" Text="绑定验证器密钥" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="请复制下方密钥录入 Microsoft / Google Authenticator 等验证器 App，再输入 6 位动态码确认启用。" />
+                      </StackPanel>
+                      <StackPanel Spacing="4">
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="手动绑定密钥" />
+                        <Grid ColumnDefinitions="*,Auto">
+                          <TextBox IsReadOnly="True" Text="{Binding TwoFactorSetupSecret}" FontFamily="{DynamicResource AppMonoFontFamily}" />
+                          <Button Grid.Column="1" Margin="8,0,0,0" Classes="pill-btn" Content="复制密钥" Click="OnCopyTwoFactorSecretClick" />
+                        </Grid>
+                      </StackPanel>
+                      <StackPanel Spacing="4">
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="默认免验证信任天数（0–30 天）" />
+                        <NumericUpDown Width="136" HorizontalAlignment="Left" Minimum="0" Maximum="30" Value="{Binding CloudTwoFactorTrustDays}" FormatString="0" />
+                      </StackPanel>
+                      <Grid ColumnDefinitions="170,Auto,Auto">
+                        <TextBox Watermark="6 位动态验证码" Text="{Binding TwoFactorCodeInput}" FontFamily="{DynamicResource AppMonoFontFamily}" />
+                        <Button Grid.Column="1" Margin="8,0,0,0" Classes="primary-btn" Content="确认启用" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding ConfirmEnableCloudTwoFactorCommand}" />
+                        <Button Grid.Column="2" Margin="6,0,0,0" Classes="pill-btn" Content="取消" Command="{Binding CancelCloudTwoFactorSetupCommand}" />
                       </Grid>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </StackPanel>
-            </Border>
+                    </StackPanel>
+                  </Border>
 
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <StackPanel Spacing="8">
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="2">
-                  <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="云端数据导出" />
-                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding CloudExportSummaryText}" />
+                  <!-- Enabled Controls Subcard (shown only when 2FA is enabled) -->
+                  <Border Classes="settings-subcard" IsVisible="{Binding CloudTwoFactorEnabled}">
+                    <StackPanel Spacing="12">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                                   Text="{Binding CloudTwoFactorTrustExpiresText, StringFormat='当前信任到期：{0}'}" />
+                        <Button Grid.Column="1" Classes="pill-btn" Content="撤销全部已信任设备" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding RevokeAllCloudTwoFactorTrustCommand}" />
+                      </Grid>
+                      <Border Height="1" Background="{DynamicResource AppBorderBrush}" Opacity="0.6" />
+                      <StackPanel Spacing="6">
+                        <TextBlock FontSize="12" FontWeight="Medium" Text="默认免验证信任天数（0–30 天）" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <NumericUpDown Width="136" Minimum="0" Maximum="30" Value="{Binding CloudTwoFactorTrustDays}" FormatString="0" />
+                          <Button Classes="pill-btn" Content="保存期限" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding SaveCloudTwoFactorTrustCommand}" />
+                        </StackPanel>
+                      </StackPanel>
+                      <StackPanel Spacing="8" IsVisible="{Binding IsTwoFactorDisableFormOpen}">
+                        <Border Height="1" Background="#4DEF4444" />
+                        <TextBlock FontSize="12" FontWeight="Medium" Foreground="{DynamicResource DangerBrush}" Text="确认关闭双因素验证" />
+                        <Grid ColumnDefinitions="*,8,*">
+                          <TextBox Watermark="当前 6 位动态码" Text="{Binding TwoFactorCodeInput}" />
+                          <TextBox Grid.Column="2" PasswordChar="●" Watermark="或紧急备用令牌" Text="{Binding TwoFactorDisableEmergencyInput}" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <Button Classes="danger-btn" Content="确认关闭" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding DisableCloudTwoFactorCommand}" />
+                          <Button Classes="pill-btn" Content="取消" Command="{Binding ToggleTwoFactorDisableFormCommand}" />
+                        </StackPanel>
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
                 </StackPanel>
-                <Button Grid.Column="1" Classes="pill-btn" Content="获取云端导出摘要" Command="{Binding FetchCloudExportSummaryCommand}" />
-              </Grid>
-              <WrapPanel Orientation="Horizontal">
-                <Button Classes="pill-btn" Margin="0,0,6,6" Content="导出好友列表" Command="{Binding OpenToolFromSettingsCommand}" CommandParameter="export:friends" />
-                <Button Classes="pill-btn" Margin="0,0,6,6" Content="导出好友备注" Command="{Binding OpenToolFromSettingsCommand}" CommandParameter="export:notes" />
-                <Button Classes="pill-btn" Margin="0,0,6,6" Content="导出 Discord 用户名" Command="{Binding OpenToolFromSettingsCommand}" CommandParameter="export:discord" />
-                <Button Classes="pill-btn" Margin="0,0,6,6" Content="导出我的模型" Command="{Binding OpenToolFromSettingsCommand}" CommandParameter="export:avatars" />
-              </WrapPanel>
+              </Border>
+            </StackPanel>
+
+            <!-- Group 2: 静态访问口令 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="静态访问口令" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="12">
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" TextWrapping="Wrap" Text="独立静态访问口令保护" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="适合未配验证器 App 时为云端门禁增加独立口令保护（与 2FA 二选一）" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Border Classes="status-badge" Classes.enabled="{Binding CloudStaticPasscodeEnabled}">
+                          <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Ellipse Classes="status-dot" Width="6" Height="6" VerticalAlignment="Center" />
+                            <TextBlock FontSize="11.5" FontWeight="Medium" Text="{Binding CloudStaticPasscodeBadgeText}" />
+                          </StackPanel>
+                        </Border>
+                        <Button Classes="primary-btn" Content="启用口令"
+                                IsVisible="{Binding !CloudStaticPasscodeEnabled}"
+                                IsEnabled="{Binding CanOpenStaticPasscodeEnable}"
+                                Command="{Binding ToggleStaticPasscodeEnableFormCommand}" />
+                        <Button Classes="pill-btn" Content="修改口令"
+                                IsVisible="{Binding CloudStaticPasscodeEnabled}"
+                                IsEnabled="{Binding !IsCloudSecurityLoading}"
+                                Command="{Binding ToggleStaticPasscodeChangeFormCommand}" />
+                        <Button Classes="danger-outline-btn" Content="关闭口令"
+                                IsVisible="{Binding CloudStaticPasscodeEnabled}"
+                                IsEnabled="{Binding !IsCloudSecurityLoading}"
+                                Command="{Binding ToggleStaticPasscodeDisableFormCommand}" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+
+                  <!-- Enable Form Subcard -->
+                  <Border Classes="settings-subcard" IsVisible="{Binding CanShowStaticPasscodeEnableCard}">
+                    <StackPanel Spacing="10">
+                      <TextBlock FontSize="13" FontWeight="SemiBold" Text="设置新的静态访问口令" />
+                      <Grid ColumnDefinitions="*,10,*">
+                        <StackPanel Spacing="4">
+                          <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="新静态口令" />
+                          <TextBox PasswordChar="●" Watermark="至少 8 位且包含字母和数字" Text="{Binding StaticPassphraseInput}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Spacing="4">
+                          <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="确认静态口令" />
+                          <TextBox PasswordChar="●" Watermark="再次输入口令" Text="{Binding StaticPassphraseConfirmInput}" />
+                        </StackPanel>
+                      </Grid>
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="默认信任天数（0–30 天）：" />
+                        <NumericUpDown Width="128" Minimum="0" Maximum="30" Value="{Binding CloudStaticPasscodeTrustDays}" FormatString="0" />
+                      </StackPanel>
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Classes="primary-btn" Content="确认启用" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding EnableCloudStaticPasscodeCommand}" />
+                        <Button Classes="pill-btn" Content="取消" Command="{Binding ToggleStaticPasscodeEnableFormCommand}" />
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+
+                  <!-- Enabled Controls Subcard -->
+                  <Border Classes="settings-subcard" IsVisible="{Binding CloudStaticPasscodeEnabled}">
+                    <StackPanel Spacing="12">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                                   Text="{Binding CloudStaticPasscodeTrustExpiresText, StringFormat='当前信任到期：{0}'}" />
+                        <Button Grid.Column="1" Classes="pill-btn" Content="撤销全部已信任设备" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding RevokeAllCloudStaticPasscodeTrustCommand}" />
+                      </Grid>
+                      <Border Height="1" Background="{DynamicResource AppBorderBrush}" Opacity="0.6" />
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock VerticalAlignment="Center" FontSize="12" Text="默认信任天数（0–30 天）：" />
+                        <NumericUpDown Width="128" Minimum="0" Maximum="30" Value="{Binding CloudStaticPasscodeTrustDays}" FormatString="0" />
+                        <Button Classes="pill-btn" Content="保存期限" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding SaveCloudStaticPasscodeTrustCommand}" />
+                      </StackPanel>
+
+                      <StackPanel Spacing="8" IsVisible="{Binding IsStaticPasscodeChangeFormOpen}">
+                        <Border Height="1" Background="{DynamicResource AppBorderBrush}" Opacity="0.6" />
+                        <TextBlock FontSize="12" FontWeight="Medium" Text="修改静态访问口令" />
+                        <TextBox PasswordChar="●" Watermark="当前静态口令" Text="{Binding StaticPassphraseCurrentInput}" />
+                        <Grid ColumnDefinitions="*,8,*">
+                          <TextBox PasswordChar="●" Watermark="新静态口令" Text="{Binding StaticPassphraseInput}" />
+                          <TextBox Grid.Column="2" PasswordChar="●" Watermark="确认新口令" Text="{Binding StaticPassphraseConfirmInput}" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <Button Classes="primary-btn" Content="保存新口令" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding ChangeCloudStaticPasscodeCommand}" />
+                          <Button Classes="pill-btn" Content="取消" Command="{Binding ToggleStaticPasscodeChangeFormCommand}" />
+                        </StackPanel>
+                      </StackPanel>
+
+                      <StackPanel Spacing="8" IsVisible="{Binding IsStaticPasscodeDisableFormOpen}">
+                        <Border Height="1" Background="#4DEF4444" />
+                        <TextBlock FontSize="12" FontWeight="Medium" Foreground="{DynamicResource DangerBrush}" Text="关闭静态访问口令" />
+                        <Grid ColumnDefinitions="*,8,*">
+                          <TextBox PasswordChar="●" Watermark="当前口令" Text="{Binding StaticPassphraseDisableInput}" />
+                          <TextBox Grid.Column="2" PasswordChar="●" Watermark="或紧急备用令牌" Text="{Binding StaticPassphraseDisableEmergencyInput}" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <Button Classes="danger-btn" Content="确认关闭" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding DisableCloudStaticPasscodeCommand}" />
+                          <Button Classes="pill-btn" Content="取消" Command="{Binding ToggleStaticPasscodeDisableFormCommand}" />
+                        </StackPanel>
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <!-- Group 3: 紧急备用令牌 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="紧急备用令牌" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="12">
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" TextWrapping="Wrap" Text="一次性应急解锁备用令牌" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="{Binding CloudEmergencyTokensSummaryText}" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Border Classes="status-badge" Classes.enabled="{Binding CloudEmergencyTokensEnabled}">
+                          <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Ellipse Classes="status-dot" Width="6" Height="6" VerticalAlignment="Center" />
+                            <TextBlock FontSize="11.5" FontWeight="Medium" Text="{Binding CloudEmergencyTokensBadgeText}" />
+                          </StackPanel>
+                        </Border>
+                        <Button Classes="primary-btn" Content="生成备用令牌"
+                                IsVisible="{Binding !CloudEmergencyTokensEnabled}"
+                                IsEnabled="{Binding !IsCloudSecurityLoading}"
+                                Command="{Binding GenerateCloudEmergencyTokensCommand}" />
+                        <Button Classes="pill-btn" Content="重新生成"
+                                IsVisible="{Binding CloudEmergencyTokensEnabled}"
+                                IsEnabled="{Binding !IsCloudSecurityLoading}"
+                                Command="{Binding ToggleEmergencyResetFormCommand}" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+
+                  <!-- One-time Amber Reveal Card (1:1 Web CloudEmergencyTokensSettings.vue, theme-adaptive contrast) -->
+                  <Border CornerRadius="8" Padding="14" Background="#14F59E0B" BorderBrush="#80F59E0B" BorderThickness="1"
+                          IsVisible="{Binding HasFreshEmergencyBackupTokens}">
+                    <StackPanel Spacing="10">
+                      <StackPanel Spacing="2">
+                        <TextBlock FontSize="13" FontWeight="SemiBold" Text="请立即保存这 10 枚一次性应急备用令牌" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource BadgeVrcPlusBrush}" FontWeight="Medium" TextWrapping="Wrap"
+                                   Text="明文仅显示此一次，切离安全页、缩入托盘或关闭后将立即从内存销毁无法再次查看。" />
+                      </StackPanel>
+                      <ItemsControl ItemsSource="{Binding FreshEmergencyBackupTokens}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <UniformGrid Columns="2" />
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Border Margin="0,0,8,8" Padding="10,6" CornerRadius="6"
+                                    Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                              <TextBlock Text="{Binding}" FontFamily="{DynamicResource AppMonoFontFamily}" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Classes="primary-btn" Content="全部复制" Click="OnCopyEmergencyTokensClick" />
+                        <Button Classes="pill-btn" Content="我已保存，隐藏" Command="{Binding HideFreshEmergencyTokensCommand}" />
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+
+                  <!-- Reset Form Subcard -->
+                  <Border Classes="settings-subcard" IsVisible="{Binding CanShowEmergencyResetCard}">
+                    <StackPanel Spacing="10">
+                      <TextBlock FontSize="12.5" FontWeight="Medium" Text="重新生成备用令牌（旧令牌将全部作废）" />
+                      <Grid ColumnDefinitions="*,10,*">
+                        <TextBox PasswordChar="●" Watermark="当前静态口令（如已开启）" Text="{Binding EmergencyResetPassphraseInput}" />
+                        <TextBox Grid.Column="2" Watermark="当前 2FA 动态码（如已开启）" Text="{Binding EmergencyResetTotpInput}" />
+                      </Grid>
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Classes="primary-btn" Content="确认重新生成" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding ResetCloudEmergencyTokensCommand}" />
+                        <Button Classes="pill-btn" Content="取消" Command="{Binding ToggleEmergencyResetFormCommand}" />
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
             </StackPanel>
           </StackPanel>
 
-          <!-- TAB 4: 存储 (1:1 Web StorageTab.vue: D1 Shards + External MySQL 5.7+ + R2/B2 + Compaction/Cleanup + Devices) -->
-          <StackPanel Spacing="16" IsVisible="{Binding IsSettingsStorageTab}">
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="云端 D1 数据库分片占用" VerticalAlignment="Center" />
-              <Button Grid.Column="1" Classes="pill-btn" Content="刷新全部存储" Command="{Binding LoadCloudStorageDetailsCommand}" />
-            </Grid>
+          <!-- ===============================================================
+               TAB 3: 桌面迁移 (1:1 Web DesktopMigrationTab.vue: 2 SettingsGroup Cards)
+               =============================================================== -->
+          <StackPanel Spacing="28" IsVisible="{Binding IsSettingsDesktopMigrationTab}">
+            <!-- Group 1: 桌面端历史数据迁移 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="桌面端历史数据迁移" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="12">
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="从本地桌面数据库获取数据" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="{Binding CloudMigrationDeviceSummary}" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Classes="primary-btn" Content="扫描本地数据库" Command="{Binding ScanCloudMigrationCommand}" />
+                        <Button Classes="pill-btn" Content="刷新" Command="{Binding LoadCloudMigrationStateCommand}" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
 
-            <Border Classes="card" Padding="10" IsVisible="{Binding CloudStorageStatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="迁移上传并发数" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="推荐 2–4 并发以兼顾速度与云端限额" />
+                      </StackPanel>
+                      <NumericUpDown Grid.Column="1" Width="128" Minimum="1" Maximum="8" Value="{Binding CloudMigrationConcurrency}" FormatString="0" />
+                    </Grid>
+                  </Border>
+
+                  <!-- Dedicated Legacy D1 Subcard -->
+                  <Border Classes="settings-subcard">
+                    <StackPanel Spacing="10">
+                      <WrapPanel Orientation="Horizontal">
+                        <TextBlock FontSize="12.5" FontWeight="SemiBold" Margin="0,0,8,4" VerticalAlignment="Center" Text="旧版归档库容量" />
+                        <Border CornerRadius="4" Padding="6,2" Margin="0,0,10,4" VerticalAlignment="Center"
+                                Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                          <TextBlock FontSize="10.5" FontFamily="{DynamicResource AppMonoFontFamily}" Foreground="{DynamicResource TextMutedBrush}" Text="DB_LEGACY (vrcx-legacy)" />
+                        </Border>
+                        <TextBlock FontSize="12" FontFamily="{DynamicResource AppMonoFontFamily}" Margin="0,0,0,4" VerticalAlignment="Center"
+                                   Text="{Binding CloudLegacyDbUsageText}" />
+                      </WrapPanel>
+                      <ProgressBar Minimum="0" Maximum="100" Value="{Binding CloudLegacyDbPercent}" Height="7" CornerRadius="4" />
+                      <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Text="{Binding CloudMigrationJobSummary}" />
+                      <WrapPanel Orientation="Horizontal">
+                        <Button Classes="primary-btn" Margin="0,0,8,4" Content="启动全量迁移" Command="{Binding StartCloudMigrationCommand}" />
+                        <Button Classes="pill-btn" Margin="0,0,8,4" Content="修复缺漏" Command="{Binding RepairCloudMigrationCommand}" />
+                        <Button Classes="danger-outline-btn" Margin="0,0,0,4" Content="取消任务" Command="{Binding CancelCloudMigrationCommand}" />
+                      </WrapPanel>
+                    </StackPanel>
+                  </Border>
+
+                  <!-- Category Checklist Subcard -->
+                  <Border Classes="settings-subcard">
+                    <StackPanel Spacing="8">
+                      <TextBlock FontSize="12.5" FontWeight="SemiBold" Text="数据分类对照清单" />
+                      <TextBlock IsVisible="{Binding !CloudMigrationCategories.Count}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                                 Text="点击上方「刷新」或「扫描本地数据库」拉取本地与云端分类记录数对比" />
+                      <ItemsControl ItemsSource="{Binding CloudMigrationCategories}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1" Padding="4,7">
+                              <Grid ColumnDefinitions="150,*,Auto">
+                                <TextBlock Text="{Binding Label}" FontSize="12.5" FontWeight="Medium" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
+                                           Text="{Binding StatusText}" />
+                                <TextBlock Grid.Column="2" FontSize="12" FontFamily="{DynamicResource AppMonoFontFamily}" VerticalAlignment="Center"
+                                           Text="{Binding CloudRows, StringFormat='云端 {0:N0}'}" />
+                              </Grid>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <!-- Group 2: 云端数据导出 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="云端数据导出" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="12">
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="云端完整数据摘要与备份导出" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="{Binding CloudExportSummaryText}" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Classes="pill-btn" VerticalAlignment="Center" Content="获取导出摘要" Command="{Binding FetchCloudExportSummaryCommand}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-subcard">
+                    <WrapPanel Orientation="Horizontal">
+                      <Button Classes="pill-btn" Margin="0,0,8,4" Content="导出好友列表" Command="{Binding OpenToolFromSettingsCommand}" CommandParameter="export:friends" />
+                      <Button Classes="pill-btn" Margin="0,0,8,4" Content="导出好友备注" Command="{Binding OpenToolFromSettingsCommand}" CommandParameter="export:notes" />
+                      <Button Classes="pill-btn" Margin="0,0,8,4" Content="导出 Discord 用户名" Command="{Binding OpenToolFromSettingsCommand}" CommandParameter="export:discord" />
+                      <Button Classes="pill-btn" Margin="0,0,0,4" Content="导出我的模型" Command="{Binding OpenToolFromSettingsCommand}" CommandParameter="export:avatars" />
+                    </WrapPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </StackPanel>
+
+          <!-- ===============================================================
+               TAB 4: 存储 (1:1 Web CloudStorageSettings.vue: 3 SettingsGroup Cards + 3-Col D1 Grid + Collapsible MySQL/B2)
+               =============================================================== -->
+          <StackPanel Spacing="28" IsVisible="{Binding IsSettingsStorageTab}">
+            <Border Classes="settings-subcard" IsVisible="{Binding CloudStorageStatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
               <TextBlock FontSize="12" TextWrapping="Wrap" Text="{Binding CloudStorageStatusMessage}" />
             </Border>
 
-            <TextBlock IsVisible="{Binding !CloudDbQuotas.Count}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="点击右上角刷新查看云端存储占用" />
-            <ItemsControl ItemsSource="{Binding CloudDbQuotas}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                  <StackPanel Spacing="3" Margin="0,4">
-                    <Grid ColumnDefinitions="*,Auto">
-                      <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="Medium" />
-                      <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
-                    </Grid>
-                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding UsagePercent}" Height="6" />
-                  </StackPanel>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <!-- External MySQL 5.7+ -->
-            <StackPanel Spacing="10">
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="1" VerticalAlignment="Center">
-                  <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="外部 MySQL 5.7+ 独立存储" />
-                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding MysqlRuntimeSummary}" TextWrapping="Wrap" />
-                </StackPanel>
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding MysqlEnabled}" />
-              </Grid>
-              <Border Classes="card" Padding="12">
-                <StackPanel Spacing="8">
-                  <Grid ColumnDefinitions="*,142">
-                    <TextBox Margin="0,0,6,0" Watermark="主机地址（Host）" Text="{Binding MysqlHost}" />
-                    <NumericUpDown Grid.Column="1" Minimum="1" Maximum="65535" Value="{Binding MysqlPort}" FormatString="0" />
-                  </Grid>
-                  <Grid ColumnDefinitions="*,*,*">
-                    <TextBox Margin="0,0,6,0" Watermark="数据库名" Text="{Binding MysqlDatabase}" />
-                    <TextBox Grid.Column="1" Margin="0,0,6,0" Watermark="用户名" Text="{Binding MysqlUsername}" />
-                    <TextBox Grid.Column="2" PasswordChar="●" Watermark="密码（留空保持已存）" Text="{Binding MysqlPasswordInput}" />
-                  </Grid>
-                  <Grid ColumnDefinitions="*,*,*,*">
-                    <ComboBox Margin="0,0,6,0" HorizontalAlignment="Stretch" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding MysqlMode}">
-                      <ComboBoxItem Tag="new_writes_only" Content="仅新写入落 MySQL" />
-                      <ComboBoxItem Tag="full_migrate" Content="全量接管并迁移 D1" />
-                    </ComboBox>
-                    <ComboBox Grid.Column="1" Margin="0,0,6,0" HorizontalAlignment="Stretch" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding MysqlConnectionType}">
-                      <ComboBoxItem Tag="direct" Content="连接：直连" />
-                      <ComboBoxItem Tag="hyperdrive" Content="连接：Hyperdrive" />
-                    </ComboBox>
-                    <ComboBox Grid.Column="2" Margin="0,0,6,0" HorizontalAlignment="Stretch" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding MysqlSslMode}">
-                      <ComboBoxItem Tag="disabled" Content="SSL：关闭" />
-                      <ComboBoxItem Tag="skip_verify" Content="SSL：加密（免验书）" />
-                      <ComboBoxItem Tag="verify" Content="SSL：严格校验" />
-                    </ComboBox>
-                    <TextBox Grid.Column="3" Watermark="表前缀（默认 vrcx_）" Text="{Binding MysqlTablePrefix}" />
-                  </Grid>
-                  <WrapPanel Orientation="Horizontal">
-                    <Button Classes="pill-btn" Margin="0,0,6,6" Content="测试连接" Command="{Binding TestCloudMysqlCommand}" />
-                    <Button Classes="primary-btn" Margin="0,0,6,6" Content="保存 MySQL 配置" Command="{Binding SaveCloudMysqlCommand}" />
-                    <Button Classes="pill-btn" Margin="0,0,6,6" Content="手动迁移一批切片" Command="{Binding RunCloudMysqlMigrateBatchCommand}" />
-                  </WrapPanel>
-                </StackPanel>
-              </Border>
-            </StackPanel>
-
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <!-- Object Storage R2 + Backblaze B2 -->
-            <StackPanel Spacing="10">
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="1" VerticalAlignment="Center">
-                  <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="对象存储（Cloudflare R2 &amp; Backblaze B2 溢出）" />
-                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding R2UsageSummary}" />
-                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding B2RuntimeSummary}" />
-                </StackPanel>
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding B2Enabled}" />
-              </Grid>
-              <Border Classes="card" Padding="12">
-                <StackPanel Spacing="8">
-                  <Grid ColumnDefinitions="*,146">
-                    <TextBox Margin="0,0,6,0" Watermark="S3 Endpoint（如 https://s3.us-west-004.backblazeb2.com）" Text="{Binding B2Endpoint}" />
-                    <NumericUpDown Grid.Column="1" Minimum="1" Maximum="100" Value="{Binding B2ThresholdGb}" FormatString="0 'GB'" />
-                  </Grid>
-                  <Grid ColumnDefinitions="*,*,*">
-                    <TextBox Margin="0,0,6,0" Watermark="Bucket" Text="{Binding B2Bucket}" />
-                    <TextBox Grid.Column="1" Margin="0,0,6,0" Watermark="Region" Text="{Binding B2Region}" />
-                    <TextBox Grid.Column="2" Watermark="Key Prefix（可选）" Text="{Binding B2KeyPrefix}" />
-                  </Grid>
-                  <Grid ColumnDefinitions="*,*">
-                    <TextBox Margin="0,0,6,0" Watermark="Access Key ID" Text="{Binding B2AccessKeyId}" />
-                    <TextBox Grid.Column="1" PasswordChar="●" Watermark="Secret Access Key（留空保持已存）" Text="{Binding B2SecretAccessKeyInput}" />
-                  </Grid>
-                  <Grid ColumnDefinitions="*,Auto">
-                    <CheckBox Content="通过 Worker 直代读取私有桶（无需公开桶）" IsChecked="{Binding B2UseWorkerDirectProxy}" />
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                      <Button Classes="pill-btn" Content="测试 B2" Command="{Binding TestCloudB2Command}" />
-                      <Button Classes="primary-btn" Content="保存对象存储" Command="{Binding SaveCloudB2Command}" />
-                    </StackPanel>
-                  </Grid>
-                </StackPanel>
-              </Border>
-            </StackPanel>
-
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <!-- Compaction & Cleanup -->
-            <StackPanel Spacing="8">
-              <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="云端数据压缩与历史清理" />
-              <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding CloudCleanupPreviewText}" />
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Classes="pill-btn" Content="立即执行紧凑压缩" Command="{Binding RunCloudCompactBatchCommand}" />
-                <Button Classes="pill-btn" Content="预览可清理数据（12 个月前）" Command="{Binding PreviewCloudCleanupCommand}" />
-              </StackPanel>
-            </StackPanel>
-
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="已绑同步设备" />
-            <TextBlock IsVisible="{Binding !CloudDevices.Count}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="暂无同步设备记录" />
-            <ItemsControl ItemsSource="{Binding CloudDevices}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                  <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,4">
-                    <Ellipse Width="7" Height="7" Margin="0,0,8,0" Fill="{Binding IsOnline, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
-                    <TextBlock Grid.Column="1" Text="{Binding DeviceName}" FontSize="12.5" />
-                    <TextBlock Grid.Column="2" Text="{Binding LastSeenText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
-                  </Grid>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </StackPanel>
-
-          <!-- TAB 5: 界面 (1:1 Web InterfaceTab.vue: Appearance / User Dialog / Display / Lists / TimeDate / FriendLog / Friends Sidebar) -->
-          <StackPanel Spacing="18" IsVisible="{Binding IsSettingsInterfaceTab}">
+            <!-- Group 1: 云端数据库存储 -->
             <StackPanel Spacing="12">
-              <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="外观" />
-              <Grid ColumnDefinitions="130,*">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="界面语言" />
-                <ComboBox Grid.Column="1" Width="190" HorizontalAlignment="Left"
-                          SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding SelectedLanguage}">
-                  <ComboBoxItem Tag="zh-CN" Content="简体中文" />
-                  <ComboBoxItem Tag="zh-TW" Content="繁體中文" />
-                  <ComboBoxItem Tag="en" Content="English" />
-                  <ComboBoxItem Tag="ja" Content="日本語" />
-                  <ComboBoxItem Tag="ko" Content="한국어" />
-                </ComboBox>
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="settings-group-title" VerticalAlignment="Center" Text="云端数据库存储" />
+                <Button Grid.Column="1" Classes="pill-btn" Content="刷新全部存储" IsEnabled="{Binding !IsCloudStorageExtraLoading}" Command="{Binding LoadCloudStorageDetailsCommand}" />
               </Grid>
-              <Grid ColumnDefinitions="130,*">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="界面字体方案" />
-                <ComboBox Grid.Column="1" Width="210" HorizontalAlignment="Left"
-                          SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding CloudAppFontFamily}">
-                  <ComboBoxItem Tag="inter" Content="Inter + 思源黑体（默认）" />
-                  <ComboBoxItem Tag="system_ui" Content="系统默认字体" />
-                  <ComboBoxItem Tag="noto_sans" Content="Noto Sans / 思源黑体" />
-                  <ComboBoxItem Tag="jetbrains_mono" Content="JetBrains Mono 等宽" />
-                </ComboBox>
-              </Grid>
+              <Border Classes="settings-card">
+                <StackPanel Spacing="14">
+                  <!-- D1 Shard 3-Column Usage Cards (1:1 Web `sm:grid-cols-3`) -->
+                  <TextBlock IsVisible="{Binding !CloudDbQuotas.Count}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                             Text="点击右上角「刷新全部存储」查看 Cloudflare D1 分片占用" />
+                  <ItemsControl ItemsSource="{Binding CloudDbQuotas}" IsVisible="{Binding CloudDbQuotas.Count}" Margin="0,0,-8,-8">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <UniformGrid Columns="3" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Border Classes="settings-subcard" Margin="0,0,8,8" Padding="11" ClipToBounds="True">
+                          <StackPanel Spacing="6">
+                            <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold" FontFamily="{DynamicResource AppMonoFontFamily}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock FontFamily="{DynamicResource AppMonoFontFamily}">
+                              <Run Text="{Binding SizeText}" FontSize="13.5" FontWeight="Bold" /><Run Text=" / 500 MB" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                            </TextBlock>
+                            <ProgressBar Minimum="0" Maximum="100" Value="{Binding UsagePercent}" Height="6" CornerRadius="3" />
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding UsagePercent, StringFormat='已占免费额度 {0:F1}%'}" />
+                          </StackPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+
+                  <!-- External MySQL 5.7+ Subcard (1:1 Web: auto-disables on toggle off + fallback disable bar, 2-col mode cards + labeled form when enabled) -->
+                  <Border Classes="settings-subcard">
+                    <StackPanel Spacing="12">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                          <TextBlock FontSize="13.5" FontWeight="Medium" Text="外部 MySQL 5.7+ 独立存储" VerticalAlignment="Center" />
+                          <Border Classes="status-badge" Classes.enabled="{Binding IsMysqlBadgeEnabled}" Classes.warning="{Binding IsMysqlUnsavedBadge}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                              <Ellipse Classes="status-dot" Width="6" Height="6" VerticalAlignment="Center" />
+                              <TextBlock FontSize="11" FontWeight="Medium" Text="{Binding MysqlStatusBadgeText}" />
+                            </StackPanel>
+                          </Border>
+                        </StackPanel>
+                        <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsEnabled="{Binding !IsCloudStorageExtraLoading}" IsChecked="{Binding MysqlEnabled}" />
+                      </Grid>
+
+                      <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                 Text="{Binding MysqlRuntimeSummary}" />
+
+                      <!-- Pending disable fallback action bar (if disabling failed or is retrying) -->
+                      <Border CornerRadius="6" Padding="10,8" Background="#14F59E0B" BorderBrush="#66F59E0B" BorderThickness="1"
+                              IsVisible="{Binding IsMysqlPendingDisable}">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource BadgeVrcPlusBrush}" TextWrapping="Wrap" Margin="0,0,10,0"
+                                     Text="正在等待确认停用外部 MySQL（停用后业务写入将回切 Cloudflare D1）" />
+                          <Button Grid.Column="1" Classes="danger-outline-btn" Content="确认停用" IsEnabled="{Binding !IsCloudStorageExtraLoading}" Command="{Binding DisableCloudMysqlCommand}" />
+                        </Grid>
+                      </Border>
+
+                      <StackPanel Spacing="12" IsVisible="{Binding MysqlEnabled}">
+                        <!-- 2-Column Operating Mode Selector Cards (1:1 Web `sm:grid-cols-2`) -->
+                        <Grid ColumnDefinitions="*,10,*">
+                          <Button Grid.Column="0" Classes="mode-card" Classes.active="{Binding IsMysqlHybridMode}"
+                                  Command="{Binding SelectMysqlModeCommand}" CommandParameter="new_writes_only">
+                            <StackPanel Spacing="4">
+                              <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock FontSize="12" FontWeight="SemiBold" Text="模式 1：混合兼容" />
+                                <Ellipse Grid.Column="1" Classes="mode-dot" Width="9" Height="9" VerticalAlignment="Center" />
+                              </Grid>
+                              <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                         Text="保留 D1 历史数据，仅将新增业务写入落盘至外部 MySQL。" />
+                            </StackPanel>
+                          </Button>
+                          <Button Grid.Column="2" Classes="mode-card" Classes.active="{Binding IsMysqlFullMigrateMode}"
+                                  Command="{Binding SelectMysqlModeCommand}" CommandParameter="full_migrate">
+                            <StackPanel Spacing="4">
+                              <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock FontSize="12" FontWeight="SemiBold" Text="模式 2：全量迁移接管" />
+                                <Ellipse Grid.Column="1" Classes="mode-dot" Width="9" Height="9" VerticalAlignment="Center" />
+                              </Grid>
+                              <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                         Text="将业务表与分片全量迁移至外部 MySQL，仅留配置控制面在 D1。" />
+                            </StackPanel>
+                          </Button>
+                        </Grid>
+
+                        <!-- 2-Column Labeled MySQL Form (1:1 Web `sm:grid-cols-2`) -->
+                        <Grid ColumnDefinitions="*,10,*">
+                          <StackPanel Spacing="4">
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="连接方式" />
+                            <ComboBox HorizontalAlignment="Stretch" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding MysqlConnectionType}">
+                              <ComboBoxItem Tag="direct" Content="直连（Direct Socket）" />
+                              <ComboBoxItem Tag="hyperdrive" Content="Cloudflare Hyperdrive" />
+                            </ComboBox>
+                          </StackPanel>
+                          <StackPanel Grid.Column="2" Spacing="4">
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="SSL 加密模式" />
+                            <ComboBox HorizontalAlignment="Stretch" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding MysqlSslMode}">
+                              <ComboBoxItem Tag="disabled" Content="关闭（明文）" />
+                              <ComboBoxItem Tag="skip_verify" Content="加密（历史兼容）" IsVisible="{Binding IsMysqlLegacySkipVerifyVisible}" />
+                              <ComboBoxItem Tag="verify" Content="严格校验证书" />
+                            </ComboBox>
+                          </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,10,*">
+                          <StackPanel Spacing="4">
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="主机地址（Host）" />
+                            <TextBox Watermark="db.example.com" FontFamily="{DynamicResource AppMonoFontFamily}" Text="{Binding MysqlHost}" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="2" Spacing="4">
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="端口（Port）" />
+                            <NumericUpDown HorizontalAlignment="Stretch" Minimum="1" Maximum="65535" Value="{Binding MysqlPort}" FormatString="0" />
+                          </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,10,*">
+                          <StackPanel Spacing="4">
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="数据库名" />
+                            <TextBox Watermark="vrcx_cloud" FontFamily="{DynamicResource AppMonoFontFamily}" Text="{Binding MysqlDatabase}" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="2" Spacing="4">
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="用户名" />
+                            <TextBox Watermark="vrcx" FontFamily="{DynamicResource AppMonoFontFamily}" Text="{Binding MysqlUsername}" />
+                          </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,10,*">
+                          <StackPanel Spacing="4">
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="密码" />
+                            <TextBox PasswordChar="●" Watermark="留空保持已存密码" Text="{Binding MysqlPasswordInput}" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="2" Spacing="4">
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="表前缀" />
+                            <TextBox Watermark="vrcx_" FontFamily="{DynamicResource AppMonoFontFamily}" Text="{Binding MysqlTablePrefix}" />
+                          </StackPanel>
+                        </Grid>
+
+                        <WrapPanel Orientation="Horizontal">
+                          <Button Classes="primary-btn" Margin="0,0,8,4" Content="保存 MySQL 配置" IsEnabled="{Binding !IsCloudStorageExtraLoading}" Command="{Binding SaveCloudMysqlCommand}" />
+                          <Button Classes="pill-btn" Margin="0,0,8,4" Content="测试连接" IsEnabled="{Binding !IsCloudStorageExtraLoading}" Command="{Binding TestCloudMysqlCommand}" />
+                          <Button Classes="pill-btn" Margin="0,0,0,4" IsVisible="{Binding IsMysqlFullMigrateMode}" IsEnabled="{Binding !IsCloudStorageExtraLoading}" Content="手动迁移一批切片" Command="{Binding RunCloudMysqlMigrateBatchCommand}" />
+                        </WrapPanel>
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+
+                  <!-- Database Compaction Subcard -->
+                  <Border Classes="settings-subcard">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13" FontWeight="Medium" Text="云端数据库紧凑压缩" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="合并碎片归档块并压缩缓存行以释放 D1 / MySQL 空间" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Classes="pill-btn" VerticalAlignment="Center" Content="立即压缩" IsEnabled="{Binding !IsCloudStorageExtraLoading}" Command="{Binding RunCloudCompactBatchCommand}" />
+                    </Grid>
+                  </Border>
+
+                  <!-- Age-based Cleanup Subcard -->
+                  <Border Classes="settings-subcard">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13" FontWeight="Medium" Text="按时间清理历史数据" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="{Binding CloudCleanupPreviewText}" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Classes="pill-btn" VerticalAlignment="Center" Content="预览清理（12 个月前）" IsEnabled="{Binding !IsCloudStorageExtraLoading}" Command="{Binding PreviewCloudCleanupCommand}" />
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Border>
             </StackPanel>
 
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+            <!-- Group 2: 对象存储（Cloudflare R2 & Backblaze B2） -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="对象存储（Cloudflare R2 &amp; Backblaze B2）" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="14">
+                  <!-- R2 Subcard -->
+                  <Border Classes="settings-subcard">
+                    <StackPanel Spacing="6">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                          <TextBlock FontSize="13.5" FontWeight="Medium" Text="Cloudflare R2 主对象存储" />
+                          <Border Classes="status-badge" Classes.enabled="{Binding R2Bound}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                              <Ellipse Classes="status-dot" Width="6" Height="6" VerticalAlignment="Center" />
+                              <TextBlock FontSize="11" FontWeight="Medium" Text="{Binding R2StatusBadgeText}" />
+                            </StackPanel>
+                          </Border>
+                        </StackPanel>
+                      </Grid>
+                      <TextBlock FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding R2UsageSummary}" />
+                    </StackPanel>
+                  </Border>
 
-            <StackPanel Spacing="10">
-              <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="用户资料弹窗" />
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="显示 VRChat 个人资料主题配色" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding DisplayVrcProfileThemes}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="显示个人资料背景图" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding DisplayVrcProfileBackgrounds}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding DisplayVrcProfileBackgrounds}">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="背景图不透明度（0.0–1.0）" />
-                <NumericUpDown Grid.Column="1" Width="110" Minimum="0" Maximum="1" Increment="0.1" Value="{Binding ProfileBackgroundOpacity}" FormatString="0.00" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="显示 VRChat+ 个人资料装扮" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding DisplayVrcProfileCosmetics}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="显示 VRChat 官方备注" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowUserNotesInDialog}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="显示云端自定义备忘录" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowUserMemosInDialog}" />
-              </Grid>
+                  <!-- Backblaze B2 Subcard (1:1 Web: auto-disables on toggle off + fallback disable bar) -->
+                  <Border Classes="settings-subcard">
+                    <StackPanel Spacing="12">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                          <TextBlock FontSize="13.5" FontWeight="Medium" Text="Backblaze B2 溢出存储" VerticalAlignment="Center" />
+                          <Border Classes="status-badge" Classes.enabled="{Binding IsB2BadgeEnabled}" Classes.warning="{Binding IsB2UnsavedBadge}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                              <Ellipse Classes="status-dot" Width="6" Height="6" VerticalAlignment="Center" />
+                              <TextBlock FontSize="11" FontWeight="Medium" Text="{Binding B2StatusBadgeText}" />
+                            </StackPanel>
+                          </Border>
+                        </StackPanel>
+                        <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsEnabled="{Binding !IsCloudStorageExtraLoading}" IsChecked="{Binding B2Enabled}" />
+                      </Grid>
+
+                      <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                 Text="{Binding B2RuntimeSummary}" />
+
+                      <Border CornerRadius="6" Padding="10,8" Background="#14F59E0B" BorderBrush="#66F59E0B" BorderThickness="1"
+                              IsVisible="{Binding IsB2PendingDisable}">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource BadgeVrcPlusBrush}" TextWrapping="Wrap" Margin="0,0,10,0"
+                                     Text="正在等待确认停用 Backblaze B2 溢出存储" />
+                          <Button Grid.Column="1" Classes="danger-outline-btn" Content="确认停用" IsEnabled="{Binding !IsCloudStorageExtraLoading}" Command="{Binding DisableCloudB2Command}" />
+                        </Grid>
+                      </Border>
+
+                      <StackPanel Spacing="12" IsVisible="{Binding B2Enabled}">
+                        <Border Classes="settings-item interactive">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                              <TextBlock FontSize="12.5" FontWeight="Medium" Text="通过 Worker 直代读取私有桶" />
+                              <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="无需公开存储桶，通过 Cloudflare 边缘免费出站代理读取" />
+                            </StackPanel>
+                            <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding B2UseWorkerDirectProxy}" />
+                          </Grid>
+                        </Border>
+
+                        <Grid ColumnDefinitions="*,10,148">
+                          <StackPanel Spacing="4">
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="S3 Endpoint" />
+                            <TextBox Watermark="https://s3.us-west-004.backblazeb2.com" FontFamily="{DynamicResource AppMonoFontFamily}" Text="{Binding B2Endpoint}" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="2" Spacing="4">
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="溢出阈值（1–10 GB）" />
+                            <NumericUpDown HorizontalAlignment="Stretch" Minimum="1" Maximum="10" Value="{Binding B2ThresholdGb}" FormatString="0 'GB'" />
+                          </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,10,*">
+                          <StackPanel Spacing="4">
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="Bucket 名称" />
+                            <TextBox Watermark="vrcx-backup-bucket" FontFamily="{DynamicResource AppMonoFontFamily}" Text="{Binding B2Bucket}" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="2" Spacing="4">
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="Region 区域" />
+                            <TextBox Watermark="us-west-004" FontFamily="{DynamicResource AppMonoFontFamily}" Text="{Binding B2Region}" />
+                          </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,10,*">
+                          <StackPanel Spacing="4">
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="Access Key ID" />
+                            <TextBox FontFamily="{DynamicResource AppMonoFontFamily}" Text="{Binding B2AccessKeyId}" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="2" Spacing="4">
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="Secret Access Key" />
+                            <TextBox PasswordChar="●" Watermark="留空保持已存密钥" Text="{Binding B2SecretAccessKeyInput}" />
+                          </StackPanel>
+                        </Grid>
+
+                        <StackPanel Spacing="4">
+                          <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="Key Prefix（可选前缀）" />
+                          <TextBox Width="260" HorizontalAlignment="Left" FontFamily="{DynamicResource AppMonoFontFamily}" Text="{Binding B2KeyPrefix}" />
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <Button Classes="primary-btn" Content="保存对象存储" IsEnabled="{Binding !IsCloudStorageExtraLoading}" Command="{Binding SaveCloudB2Command}" />
+                          <Button Classes="pill-btn" Content="测试 B2 连接" IsEnabled="{Binding !IsCloudStorageExtraLoading}" Command="{Binding TestCloudB2Command}" />
+                        </StackPanel>
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
             </StackPanel>
 
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <StackPanel Spacing="10">
-              <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="显示与列表" />
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="在位置信息中显示实例 ID" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowInstanceIdInLocation}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="在列表中显示好友备注昵称" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowUserNicknames}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="显示年龄限制（18+）实例" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsAgeGatedInstancesVisible}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="显示已关闭实例" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsClosedInstancesVisible}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="数据表启用斑马纹行背景" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsDataTableStriped}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="启用无障碍状态指示器" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding AccessibleStatusIndicators}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="收藏项按添加日期排序（关闭则按名称）" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding SortFavoritesByDate}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="房内用户按字母顺序排序（关闭则按进房时长）" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding InstanceUsersSortAlphabetical}" />
-              </Grid>
-            </StackPanel>
-
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <StackPanel Spacing="10">
-              <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="时间、日期与好友栏" />
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="使用 24 小时制时钟" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding Use24HourClock}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="强制使用 ISO 8601 日期格式（YYYY-MM-DD）" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding ForceIsoDateFormat}" />
-              </Grid>
-              <Grid ColumnDefinitions="130,*">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="每周起始日" />
-                <ComboBox Grid.Column="1" Width="150" HorizontalAlignment="Left"
-                          SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding WeekStartsOn}">
-                  <ComboBoxItem Tag="1" Content="星期一" />
-                  <ComboBoxItem Tag="0" Content="星期日" />
-                  <ComboBoxItem Tag="6" Content="星期六" />
-                </ComboBox>
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="好友日志隐藏解除好友记录" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding FriendLogHideUnfriends}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="右侧好友栏按房间实例分组" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding SidebarGroupByInstance}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="右侧好友栏拆分星标收藏分组" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding SidebarSplitFavoriteFriends}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="右侧好友栏显示离线好友" />
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding SidebarShowOfflineFriends}" />
-              </Grid>
+            <!-- Group 3: 已绑同步设备 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="已绑同步设备" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="4">
+                  <TextBlock IsVisible="{Binding !CloudDevices.Count}" Margin="0,6" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" Text="暂无同步设备记录" />
+                  <ItemsControl ItemsSource="{Binding CloudDevices}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Border Classes="settings-item">
+                          <Grid ColumnDefinitions="Auto,*,Auto">
+                            <Ellipse Width="7" Height="7" Margin="0,0,10,0" VerticalAlignment="Center"
+                                     Fill="{Binding IsOnline, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}" />
+                            <TextBlock Grid.Column="1" Text="{Binding DeviceName}" FontSize="13" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Text="{Binding LastSeenText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Border>
             </StackPanel>
           </StackPanel>
 
-          <!-- TAB 6: 社交 (1:1 Web SocialTab.vue + Auto Status Rules) -->
-          <StackPanel Spacing="14" IsVisible="{Binding IsSettingsSocialTab}">
-            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="交互与防误触冷却" />
-            <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Spacing="1" VerticalAlignment="Center">
-                <TextBlock FontSize="12.5" Text="启用近期交互操作冷却提醒" />
-                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="防止短时间内对同一好友重复发送邀请或请求" />
-              </StackPanel>
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding RecentActionCooldownEnabled}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding RecentActionCooldownEnabled}">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="冷却时长（分钟）" />
-              <NumericUpDown Grid.Column="1" Width="110" Minimum="1" Maximum="1440" Value="{Binding RecentActionCooldownMinutes}" FormatString="0" />
-            </Grid>
+          <!-- ===============================================================
+               TAB 5: 界面 (1:1 Web InterfaceTab.vue: 6 SettingsGroup Cards + 3 Segmented ToggleGroups)
+               =============================================================== -->
+          <StackPanel Spacing="28" IsVisible="{Binding IsSettingsInterfaceTab}">
+            <!-- Group 1: 外观 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="外观" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="2">
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="界面语言" />
+                      <ComboBox Grid.Column="1" Width="196" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding SelectedLanguage}">
+                        <ComboBoxItem Tag="zh-CN" Content="简体中文" />
+                        <ComboBoxItem Tag="zh-TW" Content="繁體中文" />
+                        <ComboBoxItem Tag="en" Content="English" />
+                        <ComboBoxItem Tag="ja" Content="日本語" />
+                        <ComboBoxItem Tag="ko" Content="한국어" />
+                      </ComboBox>
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="字体方案" />
+                      <ComboBox Grid.Column="1" Width="196" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding CloudAppFontFamily}">
+                        <ComboBoxItem Tag="inter" Content="Inter + 思源黑体（默认）" />
+                        <ComboBoxItem Tag="system_ui" Content="系统默认字体" />
+                        <ComboBoxItem Tag="noto_sans" Content="Noto Sans / 思源黑体" />
+                        <ComboBoxItem Tag="jetbrains_mono" Content="JetBrains Mono 等宽" />
+                      </ComboBox>
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
 
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+            <!-- Group 2: 用户资料弹窗 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="用户资料弹窗" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="2">
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="显示 VRChat 个人资料主题配色" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding DisplayVrcProfileThemes}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="显示个人资料背景图" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="在用户详情弹窗顶部展示其 VRChat+ 个人资料背景" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding DisplayVrcProfileBackgrounds}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item" IsVisible="{Binding DisplayVrcProfileBackgrounds}">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="背景图不透明度" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="调节范围 0.00–1.00，同步至云端配置" />
+                      </StackPanel>
+                      <NumericUpDown Grid.Column="1" Width="124" Minimum="0" Maximum="1" Increment="0.1" Value="{Binding ProfileBackgroundOpacity}" FormatString="0.00" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="显示 VRChat+ 个人资料装扮" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="展示徽章、贴纸与装扮外观元素" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding DisplayVrcProfileCosmetics}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="显示 VRChat 备注" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="在用户资料卡中显示来自 VRChat 官方的好友备注" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowUserNotesInDialog}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="显示 VRCX 备忘录" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="在用户资料卡中显示云端自定义备忘录" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowUserMemosInDialog}" />
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
 
-            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="好友申请与收藏分组" />
-            <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Spacing="1" VerticalAlignment="Center">
-                <TextBlock FontSize="12.5" Text="自动拒绝好友申请" />
-                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="收到新好友申请时自动拒绝并同步云端设置" />
-              </StackPanel>
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoDeclineFriendRequests}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBox Margin="0,0,8,0" Watermark="特别关注好友分组键（多个用逗号分隔，如 group_0,local:常用）" Text="{Binding VipFavoriteGroupsText}" />
-              <Button Grid.Column="1" Classes="pill-btn" Content="保存分组" Command="{Binding SaveVipFavoriteGroupsCommand}" />
-            </Grid>
+            <!-- Group 3: 显示 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="显示" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="2">
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="在位置信息中显示实例 ID" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowInstanceIdInLocation}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="显示好友备注昵称" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="在好友列表与动态中优先展示你填写的备忘录昵称" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowUserNicknames}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="显示年龄限制（18+）实例" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="在世界实例列表中保留需要年龄验证的房间" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsAgeGatedInstancesVisible}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="显示已关闭实例" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="在实例列表中显示已关闭的房间记录" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsClosedInstancesVisible}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="数据表启用斑马纹行背景" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsDataTableStriped}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="无障碍状态指示器" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="使用更易区分的形状与对比度标记在线状态" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding AccessibleStatusIndicators}" />
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
 
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+            <!-- Group 4: 列表与表格 (1:1 Web Segmented ToggleGroups) -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="列表与表格" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="2">
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="收藏项排序方式" />
+                      <Border Grid.Column="1" Classes="toggle-group">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                          <Button Classes="toggle-group-item" Classes.active="{Binding !SortFavoritesByDate}"
+                                  Content="按名称" Command="{Binding SetSortFavoritesByDateCommand}" CommandParameter="false" />
+                          <Button Classes="toggle-group-item" Classes.active="{Binding SortFavoritesByDate}"
+                                  Content="按添加日期" Command="{Binding SetSortFavoritesByDateCommand}" CommandParameter="true" />
+                        </StackPanel>
+                      </Border>
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="实例用户列表排序" />
+                      <Border Grid.Column="1" Classes="toggle-group">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                          <Button Classes="toggle-group-item" Classes.active="{Binding !InstanceUsersSortAlphabetical}"
+                                  Content="按进房时长" Command="{Binding SetInstanceUsersSortAlphabeticalCommand}" CommandParameter="false" />
+                          <Button Classes="toggle-group-item" Classes.active="{Binding InstanceUsersSortAlphabetical}"
+                                  Content="按字母顺序" Command="{Binding SetInstanceUsersSortAlphabeticalCommand}" CommandParameter="true" />
+                        </StackPanel>
+                      </Border>
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
 
-            <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Spacing="1" VerticalAlignment="Center">
-                <TextBlock FontSize="12.5" Text="自动切换在线状态" />
-                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="按当前房间人数自动切换 VRChat 在线状态" />
-              </StackPanel>
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoStatusEnabled}" />
-            </Grid>
+            <!-- Group 5: 时间与日期 (1:1 Web Segmented ToggleGroup) -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="时间与日期" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="2">
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="时间格式" />
+                      <Border Grid.Column="1" Classes="toggle-group">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                          <Button Classes="toggle-group-item" Classes.active="{Binding !Use24HourClock}"
+                                  Content="12 小时制" Command="{Binding SetUse24HourClockCommand}" CommandParameter="false" />
+                          <Button Classes="toggle-group-item" Classes.active="{Binding Use24HourClock}"
+                                  Content="24 小时制" Command="{Binding SetUse24HourClockCommand}" CommandParameter="true" />
+                        </StackPanel>
+                      </Border>
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="强制使用 ISO 8601 日期格式" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding ForceIsoDateFormat}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="每周起始日" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="影响活动图表与日期选择器的首列星期" />
+                      </StackPanel>
+                      <ComboBox Grid.Column="1" Width="150" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding WeekStartsOn}">
+                        <ComboBoxItem Tag="1" Content="星期一" />
+                        <ComboBoxItem Tag="0" Content="星期日" />
+                        <ComboBoxItem Tag="6" Content="星期六" />
+                      </ComboBox>
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
 
-            <Border Classes="card" Padding="12">
-              <StackPanel Spacing="10">
-                <Grid ColumnDefinitions="140,*">
-                  <TextBlock VerticalAlignment="Center" FontSize="12" Text="独处房间目标状态" />
-                  <ComboBox Grid.Column="1" Width="180" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding AutoStatusAloneTarget}">
-                    <ComboBoxItem Tag="join me" Content="可加入（蓝）" />
-                    <ComboBoxItem Tag="active" Content="在线（绿）" />
-                    <ComboBoxItem Tag="ask me" Content="需询问（橙）" />
-                    <ComboBoxItem Tag="busy" Content="勿扰（红）" />
-                  </ComboBox>
-                </Grid>
-                <Grid ColumnDefinitions="140,*">
-                  <TextBlock VerticalAlignment="Center" FontSize="12" Text="拥挤触发人数阈值" />
-                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <NumericUpDown Width="110" Minimum="1" Maximum="80" Value="{Binding AutoStatusPlayerThreshold}" FormatString="0" />
-                    <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="人及以上切换为下方状态" />
-                  </StackPanel>
-                </Grid>
-                <Grid ColumnDefinitions="140,*">
-                  <TextBlock VerticalAlignment="Center" FontSize="12" Text="人数达标目标状态" />
-                  <ComboBox Grid.Column="1" Width="180" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding AutoStatusBusyTarget}">
-                    <ComboBoxItem Tag="ask me" Content="需询问（橙）" />
-                    <ComboBoxItem Tag="busy" Content="勿扰（红）" />
-                    <ComboBoxItem Tag="active" Content="在线（绿）" />
-                    <ComboBoxItem Tag="join me" Content="可加入（蓝）" />
-                  </ComboBox>
-                </Grid>
-                <Button Classes="primary-btn" HorizontalAlignment="Left" Content="保存自动状态规则" Command="{Binding SaveAutoStatusRulesCommand}" />
-              </StackPanel>
-            </Border>
+            <!-- Group 6: 好友日志与右侧好友栏 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="好友日志与好友栏" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="2">
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="好友日志隐藏解除好友记录" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding FriendLogHideUnfriends}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="右侧好友栏按房间实例分组" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding SidebarGroupByInstance}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="右侧好友栏拆分星标收藏分组" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding SidebarSplitFavoriteFriends}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="右侧好友栏显示离线好友" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding SidebarShowOfflineFriends}" />
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
           </StackPanel>
 
-          <!-- TAB 7: 通知 (1:1 Web NotificationsTab.vue) -->
-          <StackPanel Spacing="14" IsVisible="{Binding IsSettingsNotificationsTab}">
-            <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="通知提醒" />
-                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+          <!-- ===============================================================
+               TAB 6: 社交 (1:1 Web SocialTab.vue: 4 SettingsGroup Cards)
+               =============================================================== -->
+          <StackPanel Spacing="28" IsVisible="{Binding IsSettingsSocialTab}">
+            <!-- Group 1: 交互 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="交互" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="2">
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="启用近期交互操作冷却提醒" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="防止短时间内对同一好友重复发送邀请或请求" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding RecentActionCooldownEnabled}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item" IsVisible="{Binding RecentActionCooldownEnabled}">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="冷却时长（分钟）" />
+                      <NumericUpDown Grid.Column="1" Width="124" Minimum="1" Maximum="1440" Value="{Binding RecentActionCooldownMinutes}" FormatString="0" />
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <!-- Group 2: 好友申请 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="好友申请" />
+              <Border Classes="settings-card">
+                <Border Classes="settings-item interactive">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                      <TextBlock FontSize="13.5" Text="自动拒绝好友申请" />
+                      <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                 Text="收到新好友申请时自动拒绝，配置将同步至云端" />
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoDeclineFriendRequests}" />
+                  </Grid>
+                </Border>
+              </Border>
+            </StackPanel>
+
+            <!-- Group 3: 收藏 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="收藏" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="8">
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="特别关注好友分组" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="填写需纳入特别关注（VIP）的分组键，多个用逗号分隔（如 group_0, local:常用）" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Classes="pill-btn" VerticalAlignment="Center" Content="保存分组" Command="{Binding SaveVipFavoriteGroupsCommand}" />
+                    </Grid>
+                  </Border>
+                  <TextBox Watermark="group_0, local:常用" Text="{Binding VipFavoriteGroupsText}" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <!-- Group 4: 自动切换在线状态 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="自动切换在线状态" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="12">
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="启用自动切换在线状态" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   Text="根据当前房间人数自动切换 VRChat 在线状态" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoStatusEnabled}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-subcard" IsVisible="{Binding AutoStatusEnabled}">
+                    <StackPanel Spacing="10">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="独处房间目标状态" />
+                        <ComboBox Grid.Column="1" Width="180" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding AutoStatusAloneTarget}">
+                          <ComboBoxItem Tag="join me" Content="可加入（蓝）" />
+                          <ComboBoxItem Tag="active" Content="在线（绿）" />
+                          <ComboBoxItem Tag="ask me" Content="需询问（橙）" />
+                          <ComboBoxItem Tag="busy" Content="勿扰（红）" />
+                        </ComboBox>
+                      </Grid>
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="拥挤触发人数阈值（人及以上）" />
+                        <NumericUpDown Grid.Column="1" Width="124" Minimum="1" Maximum="80" Value="{Binding AutoStatusPlayerThreshold}" FormatString="0" />
+                      </Grid>
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="人数达标目标状态" />
+                        <ComboBox Grid.Column="1" Width="180" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding AutoStatusBusyTarget}">
+                          <ComboBoxItem Tag="ask me" Content="需询问（橙）" />
+                          <ComboBoxItem Tag="busy" Content="勿扰（红）" />
+                          <ComboBoxItem Tag="active" Content="在线（绿）" />
+                          <ComboBoxItem Tag="join me" Content="可加入（蓝）" />
+                        </ComboBox>
+                      </Grid>
+                      <Button Classes="primary-btn" HorizontalAlignment="Left" Content="保存自动状态规则" Command="{Binding SaveAutoStatusRulesCommand}" />
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </StackPanel>
+
+          <!-- ===============================================================
+               TAB 7: 通知 (1:1 Web NotificationsTab.vue: 4 SettingsGroup Cards)
+               =============================================================== -->
+          <StackPanel Spacing="28" IsVisible="{Binding IsSettingsNotificationsTab}">
+            <!-- Group 1: 通知 -->
+            <StackPanel Spacing="12">
+              <StackPanel Spacing="6" Margin="2,0,0,0">
+                <TextBlock Classes="settings-group-title" Margin="0" Text="通知" />
+                <TextBlock FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                           IsVisible="{Binding !IsCurrentUserBusyForNotifWarning}"
                            Text="处于「勿扰（红灯）」状态时，部分通知提醒将被自动静音。" />
+                <Border CornerRadius="8" Padding="10,7"
+                        Background="{DynamicResource DangerBannerBgBrush}"
+                        BorderBrush="{DynamicResource DangerBannerBorderBrush}"
+                        BorderThickness="1"
+                        IsVisible="{Binding IsCurrentUserBusyForNotifWarning}">
+                  <TextBlock FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource DangerBannerFgBrush}" TextWrapping="Wrap"
+                             Text="当前正处于「勿扰（红灯）」状态，部分通知提醒已被自动静音。" />
+                </Border>
               </StackPanel>
-              <Button Grid.Column="1" Classes="pill-btn" Content="发送测试通知" Command="{Binding SendTestNotificationCommand}" />
-            </Grid>
-
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="库存与商店提醒" />
-            <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Spacing="1" VerticalAlignment="Center">
-                <TextBlock FontSize="12.5" Text="新库存捆绑包提醒" />
-                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="检测到未开启的 VRChat 库存捆绑包时弹窗提醒" />
-              </StackPanel>
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding InventoryBundleNotifications}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Spacing="1" VerticalAlignment="Center">
-                <TextBlock FontSize="12.5" Text="免费商店物品提醒" />
-                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="检测到未领取的 VRChat 免费商店物品时弹窗提醒" />
-              </StackPanel>
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding FreeStoreItemNotifications}" />
-            </Grid>
-
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="桌面通知与 TTS 播报" />
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="桌面通知显示时机" />
-              <ComboBox Grid.Column="1" Width="170" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding DesktopToastCondition}">
-                <ComboBoxItem Tag="Never" Content="从不显示" />
-                <ComboBoxItem Tag="Always" Content="始终显示" />
-                <ComboBoxItem Tag="Game Running" Content="仅游戏运行时" />
-                <ComboBoxItem Tag="Game Closed" Content="仅游戏关闭时" />
-              </ComboBox>
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="排队就绪警报" />
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding QueueReadyAlarm}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="好友上线与进房提醒" />
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding NotifyFriendOnline}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="好友请求、邀请与群组提醒" />
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding NotifyFriendRequests}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="通知提示音" />
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding NotifySoundEnabled}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="文字转语音（TTS）播报时机" />
-              <ComboBox Grid.Column="1" Width="170" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding NotificationTtsCondition}">
-                <ComboBoxItem Tag="Never" Content="从不播报" />
-                <ComboBoxItem Tag="Always" Content="始终播报" />
-                <ComboBoxItem Tag="Game Running" Content="仅游戏运行时" />
-                <ComboBoxItem Tag="Game Closed" Content="仅游戏关闭时" />
-              </ComboBox>
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="TTS 使用备忘录昵称" />
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding NotificationTtsUseNickname}" />
-            </Grid>
-          </StackPanel>
-
-          <!-- TAB 8: 集成 (1:1 Web IntegrationsTab.vue: Discord RPC + Translation API + YouTube API) -->
-          <StackPanel Spacing="14" IsVisible="{Binding IsSettingsIntegrationsTab}">
-            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="Discord Rich Presence" />
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="启用 Discord Rich Presence" />
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding DiscordRpcEnabled}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="启用世界集成元数据" />
-              <ToggleSwitch Grid.Column="1" IsEnabled="{Binding DiscordRpcEnabled}" IsChecked="{Binding DiscordWorldIntegration}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="显示房间类型与人数" />
-              <ToggleSwitch Grid.Column="1" IsEnabled="{Binding DiscordRpcEnabled}" IsChecked="{Binding DiscordInstance}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="显示当前游玩平台" />
-              <ToggleSwitch Grid.Column="1" IsEnabled="{Binding DiscordRpcEnabled}" IsChecked="{Binding DiscordShowPlatform}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="在私有房间中隐藏世界名称" />
-              <ToggleSwitch Grid.Column="1" IsEnabled="{Binding DiscordRpcEnabled}" IsChecked="{Binding DiscordHidePrivateWorld}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="显示加入房间按钮" />
-              <ToggleSwitch Grid.Column="1" IsEnabled="{Binding DiscordRpcEnabled}" IsChecked="{Binding DiscordJoinButton}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="显示世界封面图" />
-              <ToggleSwitch Grid.Column="1" IsEnabled="{Binding DiscordRpcEnabled}" IsChecked="{Binding DiscordShowImages}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="显示媒体播放封面图" />
-              <ToggleSwitch Grid.Column="1" IsEnabled="{Binding DiscordRpcEnabled}" IsChecked="{Binding DiscordMediaImage}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="将世界名称直接作为 Discord 状态展示" />
-              <ToggleSwitch Grid.Column="1" IsEnabled="{Binding DiscordRpcEnabled}" IsChecked="{Binding DiscordWorldNameAsStatus}" />
-            </Grid>
-
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="翻译 API（同步云端）" />
-            <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Spacing="1" VerticalAlignment="Center">
-                <TextBlock FontSize="12.5" Text="启用云端翻译 API" />
-                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding ChatTranslationEngineLabel, StringFormat='当前引擎：{0}'}" />
-              </StackPanel>
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding SettingsTranslationApiEnabled}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="翻译引擎与 API 密钥配置" />
-              <Button Grid.Column="1" Classes="pill-btn" Content="配置翻译 API" Command="{Binding OpenTranslationApiSettingsCommand}" />
-            </Grid>
-
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="YouTube API" />
-            <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Spacing="1" VerticalAlignment="Center">
-                <TextBlock FontSize="12.5" Text="启用 YouTube 视频标题解析" />
-                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="解析游戏日志中播放的视频链接名称" />
-              </StackPanel>
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding YouTubeApiEnabled}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBox Margin="0,0,8,0" PasswordChar="●" Watermark="输入 YouTube Data API v3 Key（保存后写入云端）" Text="{Binding YouTubeApiKeyInput}" />
-              <Button Grid.Column="1" Classes="pill-btn" Content="保存 Key" Command="{Binding SaveYouTubeApiKeyCommand}" />
-            </Grid>
-          </StackPanel>
-
-          <!-- TAB 9: 高级 (1:1 Web AdvancedTab.vue + Desktop SWR Local Cache + Cloud 12-Table Sizes + Diagnostics) -->
-          <StackPanel Spacing="16" IsVisible="{Binding IsSettingsAdvancedTab}">
-            <StackPanel Spacing="8">
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="1">
-                  <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="本地接口缓存（SWR 秒开与后台静默更新）" />
-                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding SwrCacheStatusNote}" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                  <Button Classes="pill-btn" Content="刷新统计" Command="{Binding RefreshSwrCacheStatsCommand}" />
-                  <Button Classes="pill-btn" Content="清空本地缓存" Command="{Binding ClearSwrCacheCommand}" />
-                </StackPanel>
-              </Grid>
-              <Border Classes="card" Padding="12">
-                <Grid ColumnDefinitions="*,*,*">
-                  <StackPanel Spacing="2">
-                    <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="磁盘缓存条目 / 占用" />
-                    <TextBlock FontSize="12.5" FontWeight="SemiBold">
-                      <Run Text="{Binding SwrCacheEntryCount}" /><Run Text=" 项 · " /><Run Text="{Binding SwrCacheSizeText}" />
-                    </TextBlock>
-                  </StackPanel>
-                  <StackPanel Grid.Column="1" Spacing="2">
-                    <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="内存实体缓存" />
-                    <TextBlock FontSize="12" Text="{Binding CachedUsersCount, StringFormat='用户 {0}'}" />
-                    <TextBlock FontSize="12" Text="{Binding CachedWorldsCount, StringFormat='世界 {0}'}" />
-                  </StackPanel>
-                  <StackPanel Grid.Column="2" Spacing="2">
-                    <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="模型 / 群组" />
-                    <TextBlock FontSize="12" Text="{Binding CachedAvatarsCount, StringFormat='模型 {0}'}" />
-                    <TextBlock FontSize="12" Text="{Binding CachedGroupsCount, StringFormat='群组 {0}'}" />
-                  </StackPanel>
-                </Grid>
+              <Border Classes="settings-card">
+                <Border Classes="settings-item">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="测试通知" />
+                    <Button Grid.Column="1" Classes="pill-btn" Command="{Binding SendTestNotificationCommand}">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <PathIcon Width="11" Height="11" Data="M8 5v14l11-7z" />
+                        <TextBlock Text="发送测试通知" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                  </Grid>
+                </Border>
               </Border>
             </StackPanel>
 
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <StackPanel Spacing="8">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Text="云端数据库各表记录数" />
-                <Button Grid.Column="1" Classes="pill-btn" Content="刷新表统计" Command="{Binding RefreshCloudTableSizesCommand}" />
-              </Grid>
-              <Border Classes="card" Padding="12">
-                <Grid ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto,Auto,Auto">
-                  <TextBlock Grid.Row="0" Grid.Column="0" Margin="0,2" FontSize="12" Text="{Binding CloudTableSizes.Gps, StringFormat='位置 GPS：{0:N0}'}" />
-                  <TextBlock Grid.Row="0" Grid.Column="1" Margin="0,2" FontSize="12" Text="{Binding CloudTableSizes.Status, StringFormat='状态变更：{0:N0}'}" />
-                  <TextBlock Grid.Row="0" Grid.Column="2" Margin="0,2" FontSize="12" Text="{Binding CloudTableSizes.Bio, StringFormat='简介变更：{0:N0}'}" />
-                  <TextBlock Grid.Row="1" Grid.Column="0" Margin="0,2" FontSize="12" Text="{Binding CloudTableSizes.Avatar, StringFormat='模型变更：{0:N0}'}" />
-                  <TextBlock Grid.Row="1" Grid.Column="1" Margin="0,2" FontSize="12" Text="{Binding CloudTableSizes.OnlineOffline, StringFormat='上下线：{0:N0}'}" />
-                  <TextBlock Grid.Row="1" Grid.Column="2" Margin="0,2" FontSize="12" Text="{Binding CloudTableSizes.FriendLogHistory, StringFormat='好友日志：{0:N0}'}" />
-                  <TextBlock Grid.Row="2" Grid.Column="0" Margin="0,2" FontSize="12" Text="{Binding CloudTableSizes.Notification, StringFormat='通知记录：{0:N0}'}" />
-                  <TextBlock Grid.Row="2" Grid.Column="1" Margin="0,2" FontSize="12" Text="{Binding CloudTableSizes.Location, StringFormat='世界访问：{0:N0}'}" />
-                  <TextBlock Grid.Row="2" Grid.Column="2" Margin="0,2" FontSize="12" Text="{Binding CloudTableSizes.JoinLeave, StringFormat='进出房间：{0:N0}'}" />
-                  <TextBlock Grid.Row="3" Grid.Column="0" Margin="0,2" FontSize="12" Text="{Binding CloudTableSizes.PortalSpawn, StringFormat='传送门：{0:N0}'}" />
-                  <TextBlock Grid.Row="3" Grid.Column="1" Margin="0,2" FontSize="12" Text="{Binding CloudTableSizes.VideoPlay, StringFormat='视频播放：{0:N0}'}" />
-                  <TextBlock Grid.Row="3" Grid.Column="2" Margin="0,2" FontSize="12" Text="{Binding CloudTableSizes.Event, StringFormat='事件日志：{0:N0}'}" />
-                </Grid>
+            <!-- Group 2: 库存通知 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="库存通知" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="2">
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="新库存捆绑包提醒" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="检测到未开启的 VRChat 库存捆绑包时弹窗提醒" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding InventoryBundleNotifications}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="免费商店物品提醒" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="检测到未领取的 VRChat 免费商店物品时弹窗提醒" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding FreeStoreItemNotifications}" />
+                    </Grid>
+                  </Border>
+                </StackPanel>
               </Border>
             </StackPanel>
 
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-
-            <StackPanel Spacing="10">
-              <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="诊断" />
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="1" VerticalAlignment="Center">
-                  <TextBlock FontSize="12.5" Text="VRChat 实时在线统计" />
-                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding VrchatOnlineStatsText}" />
+            <!-- Group 3: 桌面通知 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="桌面通知" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="2">
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="何时显示桌面通知" />
+                      <ComboBox Grid.Column="1" Width="172" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding DesktopToastCondition}">
+                        <ComboBoxItem Tag="Never" Content="从不显示" />
+                        <ComboBoxItem Tag="Always" Content="始终显示" />
+                        <ComboBoxItem Tag="Game Running" Content="仅游戏运行时" />
+                        <ComboBoxItem Tag="Game Closed" Content="仅游戏关闭时" />
+                      </ComboBox>
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="排队就绪警报" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="房间排队轮到你进入时发出醒目提醒" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding QueueReadyAlarm}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="好友上线与进房提醒" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding NotifyFriendOnline}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="好友请求、邀请与群组提醒" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding NotifyFriendRequests}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="通知提示音" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding NotifySoundEnabled}" />
+                    </Grid>
+                  </Border>
                 </StackPanel>
-                <Button Grid.Column="1" Classes="pill-btn" Content="刷新" Command="{Binding RefreshVrchatOnlineStatsCommand}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="VRChat 服务器 Config JSON" />
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                  <Button Classes="pill-btn" Content="刷新" Command="{Binding RefreshVrchatConfigJsonCommand}" />
-                  <Button Classes="ghost-btn" Content="清空" IsVisible="{Binding HasCloudVrchatConfigJson}" Command="{Binding ClearVrchatConfigJsonCommand}" />
-                </StackPanel>
-              </Grid>
-              <TextBox IsVisible="{Binding HasCloudVrchatConfigJson}" IsReadOnly="True" AcceptsReturn="True"
-                       MaxHeight="220" FontFamily="{DynamicResource AppMonoFontFamily}" FontSize="11.5"
-                       Text="{Binding CloudVrchatConfigJsonText}" />
+              </Border>
             </StackPanel>
 
-            <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+            <!-- Group 4: 文字转语音（TTS） -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="文字转语音（TTS）" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="2">
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="何时播报语音" />
+                      <ComboBox Grid.Column="1" Width="172" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding NotificationTtsCondition}">
+                        <ComboBoxItem Tag="Never" Content="从不播报" />
+                        <ComboBoxItem Tag="Always" Content="始终播报" />
+                        <ComboBoxItem Tag="Game Running" Content="仅游戏运行时" />
+                        <ComboBoxItem Tag="Game Closed" Content="仅游戏关闭时" />
+                      </ComboBox>
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="播报时使用备忘录昵称" />
+                      <ToggleSwitch Grid.Column="1" IsEnabled="{Binding CanToggleTtsUseNickname}" IsChecked="{Binding NotificationTtsUseNickname}" />
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </StackPanel>
 
-            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="VRChat 启动参数与本地目录" />
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBox MinHeight="32" Watermark="如 --enable-debug-gui --fps=90 --osc=9000:127.0.0.1:9001"
-                       Text="{Binding VrchatLaunchOptionsInput}" />
-              <Button Grid.Column="1" Margin="8,0,0,0" Classes="primary-btn" Content="保存参数" Command="{Binding SaveLaunchOptionsCommand}" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Spacing="1" VerticalAlignment="Center">
-                <TextBlock FontSize="12.5" Text="VRChat 本地缓存与运行日志" />
-                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                           Text="{Binding LocalCacheSizeText, StringFormat='游戏缓存占用：{0}'}" />
+          <!-- ===============================================================
+               TAB 8: 集成 (1:1 Web IntegrationsTab.vue: 3 SettingsGroup Cards)
+               =============================================================== -->
+          <StackPanel Spacing="28" IsVisible="{Binding IsSettingsIntegrationsTab}">
+            <!-- Group 1: Discord Rich Presence -->
+            <StackPanel Spacing="12">
+              <StackPanel Spacing="4" Margin="2,0,0,0">
+                <TextBlock Classes="settings-group-title" Margin="0" Text="Discord Rich Presence" />
+                <TextBlock FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                           Text="将当前 VRChat 世界、房间人数与游玩状态实时同步展示在 Discord 个人资料中。" />
               </StackPanel>
-              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                <Button Classes="pill-btn" Content="数据目录" Command="{Binding OpenLocalFolderCommand}" CommandParameter="vrcx_data" />
-                <Button Classes="pill-btn" Content="日志目录" Command="{Binding OpenLocalFolderCommand}" CommandParameter="vrchat_logs" />
-                <Button Classes="pill-btn" Content="游戏缓存" Command="{Binding OpenLocalFolderCommand}" CommandParameter="vrchat_cache" />
-                <Button Classes="pill-btn" Content="清理缓存" Command="{Binding ClearAllLocalCacheCommand}" />
-              </StackPanel>
-            </Grid>
+              <Border Classes="settings-card">
+                <StackPanel Spacing="2">
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="启用 Discord Rich Presence" />
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding DiscordRpcEnabled}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="启用世界集成元数据" />
+                      <ToggleSwitch Grid.Column="1" IsEnabled="{Binding DiscordRpcEnabled}" IsChecked="{Binding DiscordWorldIntegration}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="显示房间类型与人数" />
+                      <ToggleSwitch Grid.Column="1" IsEnabled="{Binding DiscordRpcEnabled}" IsChecked="{Binding DiscordInstance}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="显示当前游玩平台" />
+                      <ToggleSwitch Grid.Column="1" IsEnabled="{Binding CanToggleDiscordPlatform}" IsChecked="{Binding DiscordShowPlatform}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="在私有房间中隐藏世界详情" />
+                      <ToggleSwitch Grid.Column="1" IsEnabled="{Binding DiscordRpcEnabled}" IsChecked="{Binding DiscordHidePrivateWorld}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="显示加入房间按钮" />
+                      <ToggleSwitch Grid.Column="1" IsEnabled="{Binding DiscordRpcEnabled}" IsChecked="{Binding DiscordJoinButton}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="显示世界封面图" />
+                      <ToggleSwitch Grid.Column="1" IsEnabled="{Binding DiscordRpcEnabled}" IsChecked="{Binding DiscordShowImages}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="显示媒体播放封面图" />
+                      <ToggleSwitch Grid.Column="1" IsEnabled="{Binding CanToggleDiscordMediaCover}" IsChecked="{Binding DiscordMediaImage}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="将世界名称直接作为 Discord 状态展示" />
+                      <ToggleSwitch Grid.Column="1" IsEnabled="{Binding DiscordRpcEnabled}" IsChecked="{Binding DiscordWorldNameAsStatus}" />
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <!-- Group 2: 翻译 API -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="翻译 API" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="2">
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="启用翻译 API" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                   Text="{Binding ChatTranslationEngineLabel, StringFormat='当前引擎：{0}'}" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding SettingsTranslationApiEnabled}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="翻译 API 密钥与引擎" />
+                      <Button Grid.Column="1" Classes="pill-btn" Content="配置翻译 API" Command="{Binding OpenTranslationApiSettingsCommand}" />
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <!-- Group 3: YouTube API -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="YouTube API" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="10">
+                  <Border Classes="settings-item interactive">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="启用 YouTube 视频标题解析" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="解析游戏日志中播放的 YouTube 链接标题" />
+                      </StackPanel>
+                      <ToggleSwitch Grid.Column="1" IsChecked="{Binding YouTubeApiEnabled}" />
+                    </Grid>
+                  </Border>
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBox Margin="0,0,8,0" PasswordChar="●" Watermark="输入 YouTube Data API v3 Key（保存后同步至云端）" Text="{Binding YouTubeApiKeyInput}" />
+                    <Button Grid.Column="1" Classes="pill-btn" Content="保存 Key" Command="{Binding SaveYouTubeApiKeyCommand}" />
+                  </Grid>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </StackPanel>
+
+          <!-- ===============================================================
+               TAB 9: 高级 (1:1 Web AdvancedTab.vue: 4 SettingsGroup Cards)
+               =============================================================== -->
+          <StackPanel Spacing="28" IsVisible="{Binding IsSettingsAdvancedTab}">
+            <!-- Group 1: 缓存与调试 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="缓存与调试" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="12">
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="本地接口缓存（SWR 秒开与静默更新）" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding SwrCacheStatusNote}" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Classes="pill-btn" Content="清空缓存" Command="{Binding ClearSwrCacheCommand}" />
+                        <Button Classes="pill-btn" Content="刷新缓存" Command="{Binding RefreshSwrCacheStatsCommand}" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+
+                  <Border Classes="settings-subcard">
+                    <StackPanel Spacing="6" HorizontalAlignment="Center">
+                      <TextBlock FontSize="13" HorizontalAlignment="Center">
+                        <Run Foreground="{DynamicResource TextMutedBrush}" Text="磁盘接口缓存：" /><Run FontFamily="{DynamicResource AppMonoFontFamily}" FontWeight="SemiBold" Text="{Binding SwrCacheEntryCount}" /><Run FontFamily="{DynamicResource AppMonoFontFamily}" FontWeight="SemiBold" Text=" 项 · " /><Run FontFamily="{DynamicResource AppMonoFontFamily}" FontWeight="SemiBold" Text="{Binding SwrCacheSizeText}" />
+                      </TextBlock>
+                      <TextBlock FontSize="13" HorizontalAlignment="Center" Text="{Binding CachedUsersCount, StringFormat='用户缓存：{0}'}" />
+                      <TextBlock FontSize="13" HorizontalAlignment="Center" Text="{Binding CachedWorldsCount, StringFormat='世界缓存：{0}'}" />
+                      <TextBlock FontSize="13" HorizontalAlignment="Center" Text="{Binding CachedAvatarsCount, StringFormat='模型缓存：{0}'}" />
+                      <TextBlock FontSize="13" HorizontalAlignment="Center" Text="{Binding CachedGroupsCount, StringFormat='群组缓存：{0}'}" />
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <!-- Group 2: 数据库 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="数据库" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="12">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock VerticalAlignment="Center" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" Text="云端各业务表记录总数" />
+                    <Button Grid.Column="1" Classes="pill-btn" Content="刷新表统计" Command="{Binding RefreshCloudTableSizesCommand}" />
+                  </Grid>
+                  <Border Classes="settings-subcard">
+                    <Grid ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto,Auto,Auto">
+                      <TextBlock Grid.Row="0" Grid.Column="0" Margin="0,3" FontSize="12.5" Text="{Binding CloudTableSizes.Gps, StringFormat='位置 GPS：{0:N0}'}" />
+                      <TextBlock Grid.Row="0" Grid.Column="1" Margin="0,3" FontSize="12.5" Text="{Binding CloudTableSizes.Status, StringFormat='状态变更：{0:N0}'}" />
+                      <TextBlock Grid.Row="0" Grid.Column="2" Margin="0,3" FontSize="12.5" Text="{Binding CloudTableSizes.Bio, StringFormat='简介变更：{0:N0}'}" />
+                      <TextBlock Grid.Row="1" Grid.Column="0" Margin="0,3" FontSize="12.5" Text="{Binding CloudTableSizes.Avatar, StringFormat='模型变更：{0:N0}'}" />
+                      <TextBlock Grid.Row="1" Grid.Column="1" Margin="0,3" FontSize="12.5" Text="{Binding CloudTableSizes.OnlineOffline, StringFormat='上下线：{0:N0}'}" />
+                      <TextBlock Grid.Row="1" Grid.Column="2" Margin="0,3" FontSize="12.5" Text="{Binding CloudTableSizes.FriendLogHistory, StringFormat='好友日志：{0:N0}'}" />
+                      <TextBlock Grid.Row="2" Grid.Column="0" Margin="0,3" FontSize="12.5" Text="{Binding CloudTableSizes.Notification, StringFormat='通知记录：{0:N0}'}" />
+                      <TextBlock Grid.Row="2" Grid.Column="1" Margin="0,3" FontSize="12.5" Text="{Binding CloudTableSizes.Location, StringFormat='世界访问：{0:N0}'}" />
+                      <TextBlock Grid.Row="2" Grid.Column="2" Margin="0,3" FontSize="12.5" Text="{Binding CloudTableSizes.JoinLeave, StringFormat='进出房间：{0:N0}'}" />
+                      <TextBlock Grid.Row="3" Grid.Column="0" Margin="0,3" FontSize="12.5" Text="{Binding CloudTableSizes.PortalSpawn, StringFormat='传送门：{0:N0}'}" />
+                      <TextBlock Grid.Row="3" Grid.Column="1" Margin="0,3" FontSize="12.5" Text="{Binding CloudTableSizes.VideoPlay, StringFormat='视频播放：{0:N0}'}" />
+                      <TextBlock Grid.Row="3" Grid.Column="2" Margin="0,3" FontSize="12.5" Text="{Binding CloudTableSizes.Event, StringFormat='事件日志：{0:N0}'}" />
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <!-- Group 3: 诊断 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="诊断" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="6">
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock FontSize="13.5" Text="VRChat 在线人数统计" />
+                        <TextBlock FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding VrchatOnlineStatsText}" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Classes="pill-btn" VerticalAlignment="Center" Content="刷新" Command="{Binding RefreshVrchatOnlineStatsCommand}" />
+                    </Grid>
+                  </Border>
+                  <Border Classes="settings-item">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="Config JSON" />
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                        <Button Classes="pill-btn" Content="刷新" Command="{Binding RefreshVrchatConfigJsonCommand}" />
+                        <Button Classes="pill-btn" Content="清空" IsVisible="{Binding HasCloudVrchatConfigJson}" Command="{Binding ClearVrchatConfigJsonCommand}" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                  <TextBox IsVisible="{Binding HasCloudVrchatConfigJson}" IsReadOnly="True" AcceptsReturn="True"
+                           MaxHeight="240" FontFamily="{DynamicResource AppMonoFontFamily}" FontSize="11.5"
+                           Text="{Binding CloudVrchatConfigJsonText}" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <!-- Group 4: VRChat 启动参数与本地目录 -->
+            <StackPanel Spacing="12">
+              <TextBlock Classes="settings-group-title" Text="VRChat 启动参数与本地目录" />
+              <Border Classes="settings-card">
+                <StackPanel Spacing="10">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBox MinHeight="34" Watermark="如 --enable-debug-gui --fps=90 --osc=9000:127.0.0.1:9001"
+                             Text="{Binding VrchatLaunchOptionsInput}" />
+                    <Button Grid.Column="1" Margin="8,0,0,0" Classes="primary-btn" Content="保存参数" Command="{Binding SaveLaunchOptionsCommand}" />
+                  </Grid>
+                  <Border Classes="settings-item">
+                    <StackPanel Spacing="8">
+                      <StackPanel Spacing="2">
+                        <TextBlock FontSize="13.5" Text="VRChat 本地缓存与运行日志" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                   Text="{Binding LocalCacheSizeText, StringFormat='游戏缓存占用：{0}'}" />
+                      </StackPanel>
+                      <WrapPanel Orientation="Horizontal">
+                        <Button Classes="pill-btn" Margin="0,0,8,4" Content="数据目录" Command="{Binding OpenLocalFolderCommand}" CommandParameter="vrcx_data" />
+                        <Button Classes="pill-btn" Margin="0,0,8,4" Content="日志目录" Command="{Binding OpenLocalFolderCommand}" CommandParameter="vrchat_logs" />
+                        <Button Classes="pill-btn" Margin="0,0,8,4" Content="游戏缓存" Command="{Binding OpenLocalFolderCommand}" CommandParameter="vrchat_cache" />
+                        <Button Classes="pill-btn" Margin="0,0,0,4" Content="清理缓存" Command="{Binding ClearAllLocalCacheCommand}" />
+                      </WrapPanel>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
           </StackPanel>
         </StackPanel>
       </Border>

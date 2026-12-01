@@ -830,6 +830,13 @@ public sealed partial class CloudWorkerClient
         return ParseCloudMysqlStatus(data);
     }
 
+    /// <summary>
+    /// Disables external MySQL using the minimal `{ "enabled": false }` patch (1:1 Web CloudStorageSettings.vue),
+    /// ensuring unsaved/dirty form drafts never fail validation or wipe saved credentials/migration progress.
+    /// </summary>
+    public Task<JToken?> DisableCloudMysqlConfigAsync(DesktopConfig cfg, CancellationToken ct = default) =>
+        CloudRequestAsync(cfg, HttpMethod.Put, "/api/storage/mysql/config", new JObject { ["enabled"] = false }, ct);
+
     public Task<JToken?> TestCloudMysqlConnectionAsync(
         DesktopConfig cfg, string connectionType, string host, int port, string database, string username, string? password, string sslMode, string tablePrefix, CancellationToken ct = default)
     {
@@ -900,11 +907,11 @@ public sealed partial class CloudWorkerClient
         long? thresholdBytes = b2Cfg?.Value<long?>("r2OverflowThresholdBytes");
         if (thresholdBytes.HasValue && thresholdBytes.Value > 0)
         {
-            thresholdGb = Math.Clamp((int)Math.Round(thresholdBytes.Value / (1024d * 1024d * 1024d)), 1, 100);
+            thresholdGb = Math.Clamp((int)Math.Round(thresholdBytes.Value / (1024d * 1024d * 1024d)), 1, 10);
         }
         else if (b2Cfg?.Value<int?>("r2OverflowThresholdGb") is int rawGb && rawGb > 0)
         {
-            thresholdGb = Math.Clamp(rawGb, 1, 100);
+            thresholdGb = Math.Clamp(rawGb, 1, 10);
         }
 
         return new CloudObjectStorageStatusDto
@@ -943,7 +950,7 @@ public sealed partial class CloudWorkerClient
         var body = new JObject
         {
             ["enabled"] = enabled,
-            ["r2OverflowThresholdGb"] = Math.Clamp(thresholdGb, 1, 100),
+            ["r2OverflowThresholdGb"] = Math.Clamp(thresholdGb, 1, 10),
             ["endpoint"] = (endpoint ?? string.Empty).Trim(),
             ["bucket"] = (bucket ?? string.Empty).Trim(),
             ["region"] = (region ?? string.Empty).Trim(),
@@ -954,6 +961,12 @@ public sealed partial class CloudWorkerClient
         if (!string.IsNullOrEmpty(secretAccessKey)) body["secretAccessKey"] = secretAccessKey;
         return CloudRequestAsync(cfg, HttpMethod.Put, "/api/storage/config", body, ct);
     }
+
+    /// <summary>
+    /// Disables Backblaze B2 overflow storage using the minimal `{ "enabled": false }` patch (1:1 Web CloudStorageSettings.vue).
+    /// </summary>
+    public Task<JToken?> DisableCloudObjectStorageConfigAsync(DesktopConfig cfg, CancellationToken ct = default) =>
+        CloudRequestAsync(cfg, HttpMethod.Put, "/api/storage/config", new JObject { ["enabled"] = false }, ct);
 
     public Task<JToken?> TestCloudObjectStorageAsync(
         DesktopConfig cfg, string endpoint, string bucket, string region, string accessKeyId, string? secretAccessKey, string keyPrefix, CancellationToken ct = default)

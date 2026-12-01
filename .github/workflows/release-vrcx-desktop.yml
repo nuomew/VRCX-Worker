@@ -76,12 +76,22 @@ jobs:
 
           Copy-Item "images\VRCX.ico" "$stage\bundle\VRCX.ico" -Force
 
-          # Hard gate: verify required pure-native binaries exist and ZERO WebView2 / web/ artifacts slipped in
-          foreach ($req in @("VRCX.Desktop.exe", "VRCX.SyncPlugin.exe", "VRCX.ico")) {
+          # Hard gate: verify required pure-native binaries exist and ZERO WebView2 / web/ / legacy VRCX.Desktop.exe artifacts slipped in
+          foreach ($req in @("云VRCXD.exe", "VRCX.SyncPlugin.exe", "VRCX.ico")) {
             $reqPath = Join-Path "$stage\bundle" $req
             if (-not (Test-Path $reqPath)) {
               throw "Required release artifact missing in bundle: $reqPath"
             }
+          }
+          if (Test-Path "$stage\bundle\VRCX.Desktop.exe") {
+            throw "Legacy VRCX.Desktop.exe must not exist in bundle (renamed to 云VRCXD.exe)"
+          }
+          if (Test-Path "$stage\bundle\VRCX.exe") {
+            throw "Forbidden VRCX.exe must not exist in bundle (main binary must be 云VRCXD.exe)"
+          }
+          $pdbHits = Get-ChildItem -Path "$stage\bundle" -Recurse -Filter "*.pdb" -ErrorAction SilentlyContinue
+          if ($pdbHits) {
+            throw "Forbidden .pdb debug symbol detected in release bundle: $($pdbHits.FullName -join ', ')"
           }
           $wv2Hits = Get-ChildItem -Path "$stage\bundle" -Recurse -Filter "*WebView2*" -ErrorAction SilentlyContinue
           if ($wv2Hits) {
@@ -153,7 +163,7 @@ jobs:
             }
           }
 
-          $setupBase = "VRCX.Desktop-$tag-Setup-win-x64"
+          $setupBase = "CloudVRCXD-$tag-Setup-win-x64"
           & $iscc `
             "/DAppVersion=$ver" `
             "/DSourceDir=$stage\bundle" `
@@ -170,7 +180,7 @@ jobs:
           if (-not (Test-Path $setupExe)) {
             throw "Installer output not found: $setupExe"
           }
-          $portableZip = Join-Path $stage "VRCX.Desktop-$tag-win-x64-standalone.zip"
+          $portableZip = Join-Path $stage "CloudVRCXD-$tag-win-x64-standalone.zip"
           Compress-Archive -Path "$stage\bundle\*" -DestinationPath $portableZip -Force
           if (-not (Test-Path $portableZip)) {
             throw "Standalone ZIP output not found: $portableZip"
@@ -189,12 +199,12 @@ jobs:
             "- 云端数据以严格 ${bt}<10ms${bt} CPU 的 RSS ${bt}.js${bt} 分片文件方式拉取（数据少 1 次拉完、数据多自动分多次），写通道上传与读通道拉取完全分离并发执行。",
             "",
             "### 下载 / Downloads",
-            "- **${bt}VRCX.Desktop-$tag-Setup-win-x64.exe${bt}（推荐标准安装版 / Recommended Installer）**：内置 .NET 10 运行时，无需管理员权限，支持覆盖升级与干净卸载。",
-            "- **${bt}VRCX.Desktop-$tag-win-x64-standalone.zip${bt}（免安装独立绿色版 / Standalone ZIP）**：内置 .NET 10 运行时，解压后直接运行 ${bt}VRCX.Desktop.exe${bt}。",
+            "- **${bt}CloudVRCXD-$tag-Setup-win-x64.exe${bt}（推荐标准安装版 / Recommended Installer）**：内置 .NET 10 运行时，无需管理员权限，支持覆盖升级与干净卸载（安装主程序为 ${bt}云VRCXD.exe${bt}）。",
+            "- **${bt}CloudVRCXD-$tag-win-x64-standalone.zip${bt}（免安装独立绿色版 / Standalone ZIP）**：内置 .NET 10 运行时，解压后直接运行 ${bt}云VRCXD.exe${bt}。",
             "",
             "### SHA-256 Checksums",
-            "- ${bt}VRCX.Desktop-$tag-Setup-win-x64.exe${bt}: ${bt}$shaSetup${bt}",
-            "- ${bt}VRCX.Desktop-$tag-win-x64-standalone.zip${bt}: ${bt}$shaPortable${bt}"
+            "- ${bt}CloudVRCXD-$tag-Setup-win-x64.exe${bt}: ${bt}$shaSetup${bt}",
+            "- ${bt}CloudVRCXD-$tag-win-x64-standalone.zip${bt}: ${bt}$shaPortable${bt}"
           )
           $notesFile = Join-Path $stage "desktop-notes.md"
           $notesLines -join "`n" | Set-Content -Path $notesFile -Encoding UTF8

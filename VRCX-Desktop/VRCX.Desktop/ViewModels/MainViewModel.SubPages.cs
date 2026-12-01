@@ -4491,7 +4491,7 @@ public sealed partial class MainViewModel
         {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
-                FileName = "https://github.com/vrcx-team/VRCX",
+                FileName = "https://github.com/nuomew/VRCX-Worker",
                 UseShellExecute = true
             });
         }

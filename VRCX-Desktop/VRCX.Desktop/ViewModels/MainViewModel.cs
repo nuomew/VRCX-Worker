@@ -42,6 +42,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly EventHandler _probeTickHandler;
     private readonly EventHandler _rssTickHandler;
     private readonly NotifyCollectionChangedEventHandler _notificationsChangedHandler;
+    private readonly NotifyCollectionChangedEventHandler _emergencyTokensChangedHandler;
 
     private DesktopConfig _config;
     private bool _isHydratingConfig;
@@ -281,6 +282,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(CurrentUserStatusText))]
     [NotifyPropertyChangedFor(nameof(CurrentUserStatusColorHex))]
     [NotifyPropertyChangedFor(nameof(CurrentUserTrustColorHex))]
+    [NotifyPropertyChangedFor(nameof(IsCurrentUserBusyForNotifWarning))]
     private CurrentUserProfile? _currentUser;
     [ObservableProperty] private Bitmap? _currentUserAvatarBitmap;
     [ObservableProperty] private string _ownStatusSelection = "active";
@@ -551,6 +553,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _cloud.UnauthorizedResponseDetected += _cloudUnauthorizedHandler;
         _notificationsChangedHandler = (_, _) => OnPropertyChanged(nameof(HasUnreadNotifications));
         Notifications.CollectionChanged += _notificationsChangedHandler;
+        _emergencyTokensChangedHandler = (_, _) => OnPropertyChanged(nameof(HasFreshEmergencyBackupTokens));
+        FreshEmergencyBackupTokens.CollectionChanged += _emergencyTokensChangedHandler;
 
         HydrateFromConfig(_config);
         InitializePaginationControllers();
@@ -779,7 +783,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (item.IsFolder) paddingAndChrome += 15.0;
         try
         {
-            var typeface = new Typeface(new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter, avares://VRCX.Desktop/Assets/Fonts#Noto Sans SC, sans-serif"), FontStyle.Normal, isArchive ? FontWeight.SemiBold : FontWeight.Medium);
+            var typeface = new Typeface(new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter, avares://云VRCXD/Assets/Fonts#Noto Sans SC, sans-serif"), FontStyle.Normal, isArchive ? FontWeight.SemiBold : FontWeight.Medium);
             var ft = new FormattedText(
                 item.Label ?? string.Empty,
                 CultureInfo.CurrentUICulture,
@@ -902,6 +906,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         UpdateClocksAndUptime();
         if (!_isHydratingConfig) SaveUiPreferencesQuietly();
+        SyncCloudPrefIfUserEdit("VRCX_dtHour12", value ? "false" : "true");
     }
     partial void OnDiscordHidePrivateWorldChanged(bool value)
     {
@@ -1212,6 +1217,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     partial void OnDiscordRpcEnabledChanged(bool value)
     {
+        OnPropertyChanged(nameof(CanToggleDiscordPlatform));
+        OnPropertyChanged(nameof(CanToggleDiscordMediaCover));
         if (_isHydratingConfig) return;
         SaveUiPreferencesQuietly();
         UpdateLocalDiscordFromState();
@@ -2598,6 +2605,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 OwnStatusSelection = desired;
                 OnPropertyChanged(nameof(CurrentUser));
                 OnPropertyChanged(nameof(CurrentUserStatusColorHex));
+                OnPropertyChanged(nameof(IsCurrentUserBusyForNotifWarning));
                 GlobalStatusMessage = $"已根据自动状态规则切换为：{desired}";
             }
         }
@@ -3437,6 +3445,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 CurrentUser.StatusDescription = OwnStatusDescInput;
                 OnPropertyChanged(nameof(CurrentUser));
                 OnPropertyChanged(nameof(CurrentUserStatusColorHex));
+                OnPropertyChanged(nameof(IsCurrentUserBusyForNotifWarning));
                 GlobalStatusMessage = "VRChat 在线状态已更新";
             }
         }
@@ -3644,7 +3653,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[VRCX.Desktop] RecordIgnoredFreeStoreListings failed: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[云VRCXD] RecordIgnoredFreeStoreListings failed: {ex.Message}");
         }
     }
 
@@ -3748,7 +3757,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[VRCX.Desktop] RecordIgnoredInventoryBundles failed: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[云VRCXD] RecordIgnoredInventoryBundles failed: {ex.Message}");
         }
     }
 
@@ -4298,8 +4307,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             return;
         }
+        try { ClearSensitiveSecurityState(); } catch { /* ignore */ }
         try { _cloud.UnauthorizedResponseDetected -= _cloudUnauthorizedHandler; } catch { /* ignore */ }
         try { Notifications.CollectionChanged -= _notificationsChangedHandler; } catch { /* ignore */ }
+        try { FreshEmergencyBackupTokens.CollectionChanged -= _emergencyTokensChangedHandler; } catch { /* ignore */ }
         try { _clockTimer.Stop(); _clockTimer.Tick -= _clockTickHandler; } catch { /* ignore */ }
         try { _probeTimer.Stop(); _probeTimer.Tick -= _probeTickHandler; } catch { /* ignore */ }
         try { _rssTimer.Stop(); _rssTimer.Tick -= _rssTickHandler; } catch { /* ignore */ }

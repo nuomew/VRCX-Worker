@@ -1,4 +1,4 @@
-; VRCX Cloud Desktop + Built-in Lightweight Background Sync Plugin Installer (Inno Setup 6)
+﻿; 云VRCXD + Built-in Lightweight Background Sync Plugin Installer (Inno Setup 6)
 #ifndef AppVersion
   #define AppVersion "1.0.4"
 #endif
@@ -9,7 +9,7 @@
   #define OutputDir "..\..\build\VRCX-Desktop-Installer"
 #endif
 #ifndef OutputBaseFilename
-  #define OutputBaseFilename "VRCX.Desktop-Setup-win-x64"
+  #define OutputBaseFilename "CloudVRCXD-Setup-win-x64"
 #endif
 #ifndef IconPath
   #define IconPath "..\..\images\VRCX.ico"
@@ -33,11 +33,11 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputBaseFilename}
 SetupIconFile={#IconPath}
-UninstallDisplayIcon={app}\VRCX.Desktop.exe
+UninstallDisplayIcon={app}\云VRCXD.exe
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-CloseApplications=yes
+CloseApplications=force
 RestartApplications=no
 
 [Languages]
@@ -58,19 +58,29 @@ english.LaunchAfterInstall=Launch 云VRCXD now
 Name: "desktopicon"; Description: "{cm:TaskDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "bgsyncautostart"; Description: "{cm:TaskBgSync}"; GroupDescription: "{cm:AdditionalTasks}"; Flags: unchecked
 
+[InstallDelete]
+; Remove legacy VRCX.Desktop.* binaries and old shortcuts when upgrading in place to 云VRCXD.exe
+Type: files; Name: "{app}\VRCX.Desktop.exe"
+Type: files; Name: "{app}\VRCX.Desktop.dll"
+Type: files; Name: "{app}\VRCX.Desktop.deps.json"
+Type: files; Name: "{app}\VRCX.Desktop.runtimeconfig.json"
+Type: files; Name: "{app}\VRCX.Desktop.pdb"
+Type: files; Name: "{autoprograms}\VRCX Cloud Desktop.lnk"
+Type: files; Name: "{autodesktop}\VRCX Cloud Desktop.lnk"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\云VRCXD"; Filename: "{app}\VRCX.Desktop.exe"
-Name: "{autodesktop}\云VRCXD"; Filename: "{app}\VRCX.Desktop.exe"; Tasks: desktopicon
+Name: "{autoprograms}\云VRCXD"; Filename: "{app}\云VRCXD.exe"
+Name: "{autodesktop}\云VRCXD"; Filename: "{app}\云VRCXD.exe"; Tasks: desktopicon
 
 [Registry]
 ; Only register ultra-lightweight built-in plugin auto-start when explicitly checked (can also be toggled anytime inside Desktop UI)
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "VRCX.SyncPlugin"; ValueData: """{app}\VRCX.SyncPlugin.exe"" --autostart --background"; Flags: uninsdeletevalue; Tasks: bgsyncautostart
 
 [Run]
-Filename: "{app}\VRCX.Desktop.exe"; Description: "{cm:LaunchAfterInstall}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\云VRCXD.exe"; Description: "{cm:LaunchAfterInstall}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{app}\VRCX.SyncPlugin.exe"; Parameters: "--unregister-autostart"; Flags: runhidden; RunOnceId: "UnregSyncPlugin"
@@ -80,8 +90,9 @@ procedure StopRunningProcesses();
 var
   ResultCode: Integer;
 begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM VRCX.Desktop.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM VRCX.SyncPlugin.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "云VRCXD.exe"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "VRCX.Desktop.exe"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "VRCX.SyncPlugin.exe"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(400);
 end;
 

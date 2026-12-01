@@ -9,10 +9,13 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
+using Avalonia;
+using Avalonia.Headless;
 using VRCX.Agent.Core;
 using VRCX.Desktop.Models;
 using VRCX.Desktop.Services;
 using VRCX.Desktop.Shared;
+using VRCX.Desktop.ViewModels;
 using VRCX.SyncPlugin;
 using Xunit;
 
@@ -3412,6 +3415,13 @@ public sealed class NativeDesktopClientTests : IDisposable
         Assert.Contains("Tag=\"system_ui\"", settingsXaml, StringComparison.Ordinal);
         Assert.Contains("Tag=\"noto_sans\"", settingsXaml, StringComparison.Ordinal);
         Assert.Contains("Tag=\"jetbrains_mono\"", settingsXaml, StringComparison.Ordinal);
+        // 1b. Settings UI enforces 1:1 Web Settings.vue card-based SettingsGroup layout (centered 672px, SettingsGroup cards, segmented ToggleGroups)
+        Assert.Contains("MaxWidth=\"672\"", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("Classes=\"settings-tab\"", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("Classes=\"settings-card\"", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("Classes=\"settings-group-title\"", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("Classes=\"toggle-group\"", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("Classes=\"mode-card\"", settingsXaml, StringComparison.Ordinal);
 
         // 2. MainWindow StatusBar matches Web StatusBar (no 桌面·云端中转, no 代理; uses StatusBarCloudLabel + durations + AppIcon.png + 云VRCXD)
         string mainXaml = File.ReadAllText(Path.Combine(desktopRoot, "Views", "MainWindow.axaml"));
@@ -3420,9 +3430,56 @@ public sealed class NativeDesktopClientTests : IDisposable
         Assert.Contains("SteamVrSessionDurationText", mainXaml, StringComparison.Ordinal);
         Assert.DoesNotContain("status.direct", mainXaml, StringComparison.Ordinal);
         Assert.DoesNotContain("ProxyStatusLabel", mainXaml, StringComparison.Ordinal);
-        Assert.Contains("avares://VRCX.Desktop/Assets/AppIcon.png", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("avares://云VRCXD/Assets/AppIcon.png", mainXaml, StringComparison.Ordinal);
         Assert.Contains("云VRCXD // ARCHIVE", mainXaml, StringComparison.Ordinal);
         Assert.Contains("Run Text=\"好友沙龙 \"", mainXaml, StringComparison.Ordinal);
+
+        // 2b. Desktop binary renamed from VRCX.Desktop.exe -> 云VRCXD.exe with zero stale avares://VRCX.Desktop/ or avares://VRCX/ URIs
+        string desktopCsproj = File.ReadAllText(Path.Combine(desktopRoot, "VRCX.Desktop.csproj"));
+        Assert.Contains("<AssemblyName>云VRCXD</AssemblyName>", desktopCsproj, StringComparison.Ordinal);
+        Assert.Contains("<Product>云VRCXD</Product>", desktopCsproj, StringComparison.Ordinal);
+        string pluginTrayCs = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.SyncPlugin", "PluginTrayContext.cs"));
+        Assert.Contains("\"云VRCXD.exe\"", pluginTrayCs, StringComparison.Ordinal);
+
+        string desktopIssPath = Path.Combine(repoRoot, "VRCX-Desktop", "Installer", "VRCX-Desktop.iss");
+        byte[] desktopIssBytes = File.ReadAllBytes(desktopIssPath);
+        Assert.True(desktopIssBytes.Length >= 3 && desktopIssBytes[0] == 0xEF && desktopIssBytes[1] == 0xBB && desktopIssBytes[2] == 0xBF,
+            "VRCX-Desktop.iss must be saved with UTF-8 BOM so Inno Setup 6 accurately decodes 云VRCXD.exe paths");
+        string desktopIss = File.ReadAllText(desktopIssPath);
+        Assert.Contains("OutputBaseFilename \"CloudVRCXD-Setup-win-x64\"", desktopIss, StringComparison.Ordinal);
+        Assert.Contains("CloseApplications=force", desktopIss, StringComparison.Ordinal);
+        Assert.Contains("{app}\\云VRCXD.exe", desktopIss, StringComparison.Ordinal);
+        Assert.Contains("Name: \"{app}\\VRCX.Desktop.exe\"", desktopIss, StringComparison.Ordinal);
+        Assert.Contains("Name: \"{app}\\VRCX.Desktop.pdb\"", desktopIss, StringComparison.Ordinal);
+        Assert.Contains("Name: \"{autoprograms}\\VRCX Cloud Desktop.lnk\"", desktopIss, StringComparison.Ordinal);
+        Assert.Contains("Name: \"{autodesktop}\\VRCX Cloud Desktop.lnk\"", desktopIss, StringComparison.Ordinal);
+
+        string desktopWorkflow = File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "release-vrcx-desktop.yml"));
+        Assert.Contains("\"云VRCXD.exe\"", desktopWorkflow, StringComparison.Ordinal);
+        Assert.Contains("Test-Path \"$stage\\bundle\\VRCX.Desktop.exe\"", desktopWorkflow, StringComparison.Ordinal);
+        Assert.Contains("Test-Path \"$stage\\bundle\\VRCX.exe\"", desktopWorkflow, StringComparison.Ordinal);
+        Assert.Contains("-Filter \"*.pdb\"", desktopWorkflow, StringComparison.Ordinal);
+        Assert.Contains("CloudVRCXD-$tag-Setup-win-x64", desktopWorkflow, StringComparison.Ordinal);
+        Assert.Contains("CloudVRCXD-$tag-win-x64-standalone.zip", desktopWorkflow, StringComparison.Ordinal);
+
+        foreach (string scanDir in new[]
+        {
+            desktopRoot,
+            Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.SyncPlugin"),
+            Path.Combine(repoRoot, "VRCX-Desktop", "Shared")
+        })
+        {
+            foreach (string srcFile in Directory.EnumerateFiles(scanDir, "*.*", SearchOption.AllDirectories))
+            {
+                if (srcFile.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}") ||
+                    srcFile.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")) continue;
+                if (!srcFile.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) &&
+                    !srcFile.EndsWith(".axaml", StringComparison.OrdinalIgnoreCase)) continue;
+                string content = File.ReadAllText(srcFile);
+                Assert.DoesNotContain("avares://VRCX.Desktop/", content, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("avares://VRCX/", content, StringComparison.OrdinalIgnoreCase);
+            }
+        }
 
         // 3. App.axaml applies ThemeDimOverlayBrush globally to FlyoutPresenter/MenuFlyoutPresenter/ContextMenu/ToolTip/ComboBox and uses unclipped PART_SkewChrome
         string appXaml = File.ReadAllText(Path.Combine(desktopRoot, "App.axaml"));
@@ -3789,6 +3846,478 @@ public sealed class NativeDesktopClientTests : IDisposable
 
         static HttpResponseMessage JsonOk(string json) =>
             new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+    }
+
+    private static readonly object HeadlessInitLock = new();
+    private static bool _headlessInitialized;
+
+    private static void EnsureHeadlessAvalonia()
+    {
+        if (_headlessInitialized) return;
+        lock (HeadlessInitLock)
+        {
+            if (_headlessInitialized) return;
+            using var ready = new ManualResetEventSlim(false);
+            Exception? initError = null;
+            var uiThread = new Thread(() =>
+            {
+                try
+                {
+                    AppBuilder.Configure<Application>()
+                        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = true })
+                        .SetupWithoutStarting();
+                }
+                catch (Exception ex)
+                {
+                    initError = ex;
+                    ready.Set();
+                    return;
+                }
+                ready.Set();
+                Avalonia.Threading.Dispatcher.UIThread.MainLoop(CancellationToken.None);
+            })
+            {
+                IsBackground = true,
+                Name = "AvaloniaHeadlessTestUI"
+            };
+            uiThread.Start();
+            ready.Wait();
+            if (initError != null) throw new InvalidOperationException("Failed to initialize headless Avalonia", initError);
+            _headlessInitialized = true;
+        }
+    }
+
+    private sealed class DelegatingMockHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, string?, HttpResponseMessage> _handler;
+        public DelegatingMockHandler(Func<HttpRequestMessage, string?, HttpResponseMessage> handler) => _handler = handler;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            string? body = request.Content != null ? await request.Content.ReadAsStringAsync(cancellationToken) : null;
+            return _handler(request, body);
+        }
+    }
+
+    private MainViewModel CreateTestMainViewModel(Func<HttpRequestMessage, string?, HttpResponseMessage> handler, out string subDir)
+    {
+        EnsureHeadlessAvalonia();
+        subDir = Path.Combine(_tempDir, "vm_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(subDir);
+        var store = new DesktopConfigStore(subDir);
+        store.SaveConfig(new DesktopConfig
+        {
+            CloudUrl = "https://vrcx-test.workers.dev",
+            CloudAuthMode = DesktopCloudAuthModes.Passcode,
+            CloudSessionCookie = "vrcx_session=unit_test_cookie",
+            Language = "zh-CN",
+            ThemeMode = "dark",
+            ThemeColor = "red",
+            Use24HourClock = true
+        });
+        var pluginMgr = new PluginProcessManager(store, subDir);
+        var directClient = new LocalVrcDirectClient(store);
+        var nativeEngine = new DesktopNativeEngine(store);
+        var cloudClient = new CloudWorkerClient(store, directClient, new HttpClient(new DelegatingMockHandler(handler)));
+        var imgCache = new ImageCacheService(store);
+        var locale = new DesktopLocaleService("zh-CN");
+        var vm = Avalonia.Threading.Dispatcher.UIThread.Invoke(() =>
+            new MainViewModel(store, pluginMgr, cloudClient, nativeEngine, imgCache, locale));
+        vm.IsCloudAuthenticated = true;
+        return vm;
+    }
+
+    [Fact]
+    public async Task SettingsV2_ToggleGroups_BidirectionalHour12Sync_AndSecondaryGuards_WorkAtRuntime()
+    {
+        var configWrites = new List<JObject>();
+        var writeReceived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int expectedWrites = 0;
+
+        using var vm = CreateTestMainViewModel((req, body) =>
+        {
+            string path = req.RequestUri?.AbsolutePath ?? string.Empty;
+            if (req.Method == HttpMethod.Put && path == "/api/config/bundle" && !string.IsNullOrWhiteSpace(body))
+            {
+                var jo = JObject.Parse(body);
+                lock (configWrites)
+                {
+                    configWrites.Add(jo);
+                    if (expectedWrites > 0 && configWrites.Count >= expectedWrites)
+                    {
+                        writeReceived.TrySetResult(true);
+                    }
+                }
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"ok":true,"data":{}}""", Encoding.UTF8, "application/json") };
+            }
+            if (req.Method == HttpMethod.Get && path == "/api/config/bundle")
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"ok":true,"data":{"configs":{"config:vrcx_dthour12":"true","config:vrcx_sortfavorites":"true","config:vrcx_instanceuserssortalphabetical":"true"}}}""", Encoding.UTF8, "application/json")
+                };
+            }
+            if (path == "/api/vrc/execute")
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"ok":true,"data":{"status":200,"data":"{}","route":"cloud_direct"}}""", Encoding.UTF8, "application/json")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"ok":true,"data":{}}""", Encoding.UTF8, "application/json") };
+        }, out _);
+
+        // 1. User executes 3 Web ToggleGroup commands -> real PUT /api/config/bundle wire payloads
+        expectedWrites = 3;
+        vm.SetUse24HourClockCommand.Execute("false"); // 12h -> VRCX_dtHour12 = "true"
+        vm.SetSortFavoritesByDateCommand.Execute("true");
+        vm.SetInstanceUsersSortAlphabeticalCommand.Execute("true");
+
+        Task completed = await Task.WhenAny(writeReceived.Task, Task.Delay(3000));
+        Assert.Same(writeReceived.Task, completed);
+        Assert.False(vm.Use24HourClock);
+        Assert.True(vm.SortFavoritesByDate);
+        Assert.True(vm.InstanceUsersSortAlphabetical);
+
+        string mergedWrites;
+        lock (configWrites) mergedWrites = string.Join("\n", configWrites.Select(w => w.ToString(Newtonsoft.Json.Formatting.None)));
+        Assert.Contains("\"config:vrcx_dthour12\":\"true\"", mergedWrites);
+        Assert.Contains("\"config:vrcx_sortfavorites\":\"true\"", mergedWrites);
+        Assert.Contains("\"config:vrcx_instanceuserssortalphabetical\":\"true\"", mergedWrites);
+
+        // 2. Switching back to 24h writes VRCX_dtHour12 = "false"
+        writeReceived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        expectedWrites = 4;
+        vm.SetUse24HourClockCommand.Execute("true");
+        Assert.Same(writeReceived.Task, await Task.WhenAny(writeReceived.Task, Task.Delay(3000)));
+        Assert.True(vm.Use24HourClock);
+        lock (configWrites)
+        {
+            Assert.Contains("\"config:vrcx_dthour12\":\"false\"", configWrites[^1].ToString(Newtonsoft.Json.Formatting.None));
+        }
+
+        // 3. Hydrating remote VRCX_dtHour12="true" via ApplyCloudConfigsDictionary flips Use24HourClock=false WITHOUT echoing a PUT write
+        int writesBeforeHydrate;
+        lock (configWrites) writesBeforeHydrate = configWrites.Count;
+        var applyMethod = typeof(MainViewModel).GetMethod("ApplyCloudConfigsDictionary", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(applyMethod);
+        applyMethod!.Invoke(vm, new object[]
+        {
+            new Dictionary<string, string>
+            {
+                ["config:vrcx_dthour12"] = "true",
+                ["config:vrcx_notificationtts"] = "Always",
+                ["config:discordinstance"] = "false",
+                ["config:discordhideimage"] = "true"
+            }
+        });
+        await Task.Delay(150);
+        Assert.False(vm.Use24HourClock);
+        lock (configWrites) Assert.Equal(writesBeforeHydrate, configWrites.Count);
+
+        // 4. Secondary disabled-state guards match Web NotificationsTab & IntegrationsTab
+        Assert.True(vm.CanToggleTtsUseNickname);
+        vm.NotificationTtsCondition = "Never";
+        Assert.False(vm.CanToggleTtsUseNickname);
+
+        vm.DiscordRpcEnabled = true;
+        Assert.False(vm.CanToggleDiscordPlatform); // discordInstance == false
+        Assert.False(vm.CanToggleDiscordMediaCover); // discordHideImage == true -> DiscordShowImages == false
+        vm.DiscordInstance = true;
+        vm.DiscordShowImages = true;
+        Assert.True(vm.CanToggleDiscordPlatform);
+        Assert.True(vm.CanToggleDiscordMediaCover);
+        vm.DiscordRpcEnabled = false;
+        Assert.False(vm.CanToggleDiscordPlatform);
+        Assert.False(vm.CanToggleDiscordMediaCover);
+
+        vm.CurrentUser = new CurrentUserProfile { UserId = "u1", Status = "busy" };
+        Assert.True(vm.IsCurrentUserBusyForNotifWarning);
+        vm.CurrentUser = new CurrentUserProfile { UserId = "u1", Status = "active" };
+        Assert.False(vm.IsCurrentUserBusyForNotifWarning);
+
+        // 5. In-place CurrentUser.Status mutation via ChangeOwnStatusAsync must also raise IsCurrentUserBusyForNotifWarning PropertyChanged
+        int busyNotifChangedCount = 0;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.IsCurrentUserBusyForNotifWarning)) busyNotifChangedCount++;
+        };
+        await vm.ChangeOwnStatusAsync("busy");
+        Assert.True(vm.IsCurrentUserBusyForNotifWarning);
+        Assert.True(busyNotifChangedCount >= 1);
+        await vm.ChangeOwnStatusAsync("active");
+        Assert.False(vm.IsCurrentUserBusyForNotifWarning);
+        Assert.True(busyNotifChangedCount >= 2);
+    }
+
+    [Fact]
+    public async Task SettingsV2_MysqlB2DisableFlow_AndSecurityFormWipe_WorkWithoutDeadlockOrSecretLeak()
+    {
+        bool remoteMysqlEnabled = true;
+        bool remoteB2Enabled = true;
+        bool failNextDisable = true;
+        bool failNextStatusRefresh = false;
+        int mysqlDisableCalls = 0;
+        int b2DisableCalls = 0;
+        var mysqlDisableBodies = new List<JObject>();
+        var b2DisableBodies = new List<JObject>();
+        bool remoteTwoFactorEnabled = false;
+        bool remotePasscodeEnabled = false;
+        string remotePasscodeExpires = "2026-12-08T12:00:00Z";
+        bool remoteEmergencyEnabled = true;
+
+        using var vm = CreateTestMainViewModel((req, body) =>
+        {
+            string path = req.RequestUri?.AbsolutePath ?? string.Empty;
+            if (req.Method == HttpMethod.Get && path == "/api/storage/mysql/status")
+            {
+                if (failNextStatusRefresh)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.InternalServerError)
+                    {
+                        Content = new StringContent("""{"ok":false,"error":"transient_refresh_timeout"}""", Encoding.UTF8, "application/json")
+                    };
+                }
+                string en = remoteMysqlEnabled ? "true" : "false";
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"ok\":true,\"data\":{\"config\":{\"enabled\":" + en + ",\"mode\":\"full_migrate\",\"connectionType\":\"direct\",\"host\":\"db.local\",\"port\":3306,\"database\":\"vrcx\",\"username\":\"root\",\"sslMode\":\"disabled\",\"tablePrefix\":\"vrcx_\"},\"runtime\":{\"connected\":" + en + "}}}", Encoding.UTF8, "application/json")
+                };
+            }
+            if (req.Method == HttpMethod.Put && path == "/api/storage/mysql/config")
+            {
+                var jo = JObject.Parse(body ?? "{}");
+                bool want = jo.Value<bool?>("enabled") == true;
+                if (!want)
+                {
+                    mysqlDisableCalls++;
+                    lock (mysqlDisableBodies) mysqlDisableBodies.Add(jo);
+                    if (failNextDisable)
+                    {
+                        return new HttpResponseMessage(HttpStatusCode.InternalServerError)
+                        {
+                            Content = new StringContent("""{"ok":false,"error":"simulated_mysql_disable_failure"}""", Encoding.UTF8, "application/json")
+                        };
+                    }
+                    remoteMysqlEnabled = false;
+                }
+                else remoteMysqlEnabled = true;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"ok":true,"data":{}}""", Encoding.UTF8, "application/json") };
+            }
+            if (req.Method == HttpMethod.Get && path == "/api/storage/status")
+            {
+                if (failNextStatusRefresh)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.InternalServerError)
+                    {
+                        Content = new StringContent("""{"ok":false,"error":"transient_refresh_timeout"}""", Encoding.UTF8, "application/json")
+                    };
+                }
+                string en = remoteB2Enabled ? "true" : "false";
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"ok\":true,\"data\":{\"r2\":{\"bound\":true,\"usedBytes\":1024,\"objectCount\":2},\"externalStorage\":{\"enabled\":" + en + ",\"r2OverflowThresholdGb\":9,\"endpoint\":\"https://s3.us-west-004.backblazeb2.com\",\"bucket\":\"b\",\"region\":\"us-west-004\",\"accessKeyId\":\"k\",\"useWorkerDirectProxy\":true}}}", Encoding.UTF8, "application/json")
+                };
+            }
+            if (req.Method == HttpMethod.Put && path == "/api/storage/config")
+            {
+                var jo = JObject.Parse(body ?? "{}");
+                bool want = jo.Value<bool?>("enabled") == true;
+                if (!want)
+                {
+                    b2DisableCalls++;
+                    lock (b2DisableBodies) b2DisableBodies.Add(jo);
+                    if (failNextDisable)
+                    {
+                        return new HttpResponseMessage(HttpStatusCode.InternalServerError)
+                        {
+                            Content = new StringContent("""{"ok":false,"error":"simulated_b2_disable_failure"}""", Encoding.UTF8, "application/json")
+                        };
+                    }
+                    remoteB2Enabled = false;
+                }
+                else
+                {
+                    Assert.InRange(jo.Value<int>("r2OverflowThresholdGb"), 1, 10);
+                    remoteB2Enabled = true;
+                }
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"ok":true,"data":{}}""", Encoding.UTF8, "application/json") };
+            }
+            if (req.Method == HttpMethod.Get && path == "/api/auth/2fa/status")
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"ok\":true,\"data\":{\"enabled\":" + (remoteTwoFactorEnabled ? "true" : "false") + ",\"defaultTrustSeconds\":604800}}", Encoding.UTF8, "application/json")
+                };
+            }
+            if (req.Method == HttpMethod.Post && path == "/api/auth/2fa/setup")
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"ok":true,"data":{"setupToken":"tok_setup_1","secret":"JBSWY3DPEHPK3PXP","otpauthUrl":"otpauth://totp/test","defaultTrustSeconds":604800}}""", Encoding.UTF8, "application/json")
+                };
+            }
+            if (req.Method == HttpMethod.Get && path == "/api/auth/static-passcode/status")
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"ok\":true,\"data\":{\"enabled\":" + (remotePasscodeEnabled ? "true" : "false") + ",\"defaultTrustSeconds\":604800,\"trustExpiresAt\":\"" + remotePasscodeExpires + "\"}}", Encoding.UTF8, "application/json")
+                };
+            }
+            if (req.Method == HttpMethod.Put && path == "/api/auth/static-passcode/change")
+            {
+                remotePasscodeExpires = "2026-12-20T09:30:00Z";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"ok":true,"data":{}}""", Encoding.UTF8, "application/json") };
+            }
+            if (req.Method == HttpMethod.Get && path == "/api/auth/emergency-tokens/status")
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"ok\":true,\"data\":{\"enabled\":" + (remoteEmergencyEnabled ? "true" : "false") + ",\"keyAvailable\":true,\"remainingCount\":10,\"totalCount\":10}}", Encoding.UTF8, "application/json")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"ok":true,"data":{}}""", Encoding.UTF8, "application/json") };
+        }, out _);
+
+        // 1. Hydrate enabled MySQL & B2, dirty the unsaved form fields + secrets, then toggle OFF via real UI property setter:
+        //    - First attempt fails with 500 -> switch MUST roll back from false -> true, secret cleared, AND payload MUST be minimal `{"enabled":false}` only!
+        await vm.LoadCloudStorageDetailsAsync();
+        Assert.True(vm.MysqlSavedEnabled);
+        Assert.True(vm.MysqlEnabled);
+        Assert.True(vm.IsMysqlBadgeEnabled);
+        Assert.False(vm.IsMysqlUnsavedBadge);
+        Assert.True(vm.B2SavedEnabled);
+        Assert.True(vm.B2Enabled);
+
+        vm.MysqlHost = "dirty-invalid host !!";
+        vm.MysqlPasswordInput = "mysql_secret_draft";
+        vm.MysqlEnabled = false;
+        for (int i = 0; i < 60 && (mysqlDisableCalls < 1 || vm.IsCloudStorageExtraLoading); i++) await Task.Delay(25);
+        Assert.Equal(1, mysqlDisableCalls);
+        Assert.True(vm.MysqlEnabled); // genuinely rolled back from false -> true!
+        Assert.True(vm.MysqlSavedEnabled);
+        Assert.Equal(string.Empty, vm.MysqlPasswordInput);
+        Assert.Contains("停用 MySQL 失败", vm.CloudStorageStatusMessage);
+        lock (mysqlDisableBodies)
+        {
+            Assert.Single(mysqlDisableBodies[0].Properties());
+            Assert.False(mysqlDisableBodies[0].Value<bool>("enabled"));
+            Assert.Null(mysqlDisableBodies[0]["host"]);
+        }
+
+        vm.B2Endpoint = "not-a-valid-url";
+        vm.B2SecretAccessKeyInput = "b2_secret_draft";
+        vm.B2Enabled = false;
+        for (int i = 0; i < 60 && (b2DisableCalls < 1 || vm.IsCloudStorageExtraLoading); i++) await Task.Delay(25);
+        Assert.Equal(1, b2DisableCalls);
+        Assert.True(vm.B2Enabled); // genuinely rolled back from false -> true!
+        Assert.True(vm.B2SavedEnabled);
+        Assert.Equal(string.Empty, vm.B2SecretAccessKeyInput);
+        Assert.Contains("停用 B2 失败", vm.CloudStorageStatusMessage);
+        lock (b2DisableBodies)
+        {
+            Assert.Single(b2DisableBodies[0].Properties());
+            Assert.False(b2DisableBodies[0].Value<bool>("enabled"));
+            Assert.Null(b2DisableBodies[0]["endpoint"]);
+        }
+
+        // 1b. Now allow PUT disable to return 200 while post-disable refresh throws 500:
+        //     Must NOT falsely roll back toggle to true once cloud disable succeeded!
+        failNextDisable = false;
+        failNextStatusRefresh = true;
+        vm.MysqlEnabled = false;
+        for (int i = 0; i < 60 && (mysqlDisableCalls < 2 || vm.IsCloudStorageExtraLoading); i++) await Task.Delay(25);
+        Assert.Equal(2, mysqlDisableCalls);
+        Assert.False(vm.MysqlSavedEnabled);
+        Assert.False(vm.MysqlEnabled);
+        Assert.Contains("外部 MySQL 已停用", vm.CloudStorageStatusMessage);
+
+        vm.B2Enabled = false;
+        for (int i = 0; i < 60 && (b2DisableCalls < 2 || vm.IsCloudStorageExtraLoading); i++) await Task.Delay(25);
+        Assert.Equal(2, b2DisableCalls);
+        Assert.False(vm.B2SavedEnabled);
+        Assert.False(vm.B2Enabled);
+        Assert.Contains("Backblaze B2 溢出存储已停用", vm.CloudStorageStatusMessage);
+        failNextStatusRefresh = false;
+
+        // 2. Security mutual exclusion (including disabled-state 2FA setup vs static passcode enable) & form toggle secret wiping
+        await vm.LoadCloudSecurityStatusAsync();
+        Assert.True(vm.CanStartTwoFactorSetup);
+        Assert.True(vm.CanOpenStaticPasscodeEnable);
+
+        // Open Enable Static Passcode form with draft secrets, then start 2FA Setup -> must close & wipe passcode enable form and disable CanOpenStaticPasscodeEnable
+        vm.ToggleStaticPasscodeEnableFormCommand.Execute(null);
+        Assert.True(vm.CanShowStaticPasscodeEnableCard);
+        vm.StaticPassphraseInput = "DraftPass123!";
+        vm.StaticPassphraseConfirmInput = "DraftPass123!";
+        await vm.StartCloudTwoFactorSetupAsync();
+        Assert.True(vm.CanShowTwoFactorSetupCard);
+        Assert.False(vm.IsStaticPasscodeEnableFormOpen);
+        Assert.False(vm.CanOpenStaticPasscodeEnable);
+        Assert.Equal(string.Empty, vm.StaticPassphraseInput);
+        Assert.Equal(string.Empty, vm.StaticPassphraseConfirmInput);
+
+        // Opening static passcode enable form while 2FA setup is open must cancel 2FA setup and wipe its secret
+        vm.ToggleStaticPasscodeEnableFormCommand.Execute(null);
+        Assert.False(vm.IsTwoFactorSetupInProgress);
+        Assert.Equal(string.Empty, vm.TwoFactorSetupSecret);
+        Assert.True(vm.CanShowStaticPasscodeEnableCard);
+        vm.StaticPassphraseInput = "DraftPass456!";
+        vm.StaticPassphraseConfirmInput = "DraftPass456!";
+
+        // Remote status flips to enabled -> refresh must auto-close enable form & clear inputs
+        remotePasscodeEnabled = true;
+        await vm.LoadCloudSecurityStatusAsync();
+        Assert.False(vm.IsStaticPasscodeEnableFormOpen);
+        Assert.False(vm.CanShowStaticPasscodeEnableCard);
+        Assert.False(vm.CanStartTwoFactorSetup); // 2FA disabled while Static Passcode is enabled
+        Assert.Equal(string.Empty, vm.StaticPassphraseInput);
+
+        // Mutual switch between Change & Disable Static Passcode forms must wipe the closed form's secrets immediately
+        vm.ToggleStaticPasscodeChangeFormCommand.Execute(null);
+        Assert.True(vm.IsStaticPasscodeChangeFormOpen);
+        vm.StaticPassphraseCurrentInput = "OldPass999!";
+        vm.StaticPassphraseInput = "NewPass999!";
+        vm.StaticPassphraseConfirmInput = "NewPass999!";
+
+        vm.ToggleStaticPasscodeDisableFormCommand.Execute(null);
+        Assert.False(vm.IsStaticPasscodeChangeFormOpen);
+        Assert.True(vm.IsStaticPasscodeDisableFormOpen);
+        Assert.Equal(string.Empty, vm.StaticPassphraseCurrentInput);
+        Assert.Equal(string.Empty, vm.StaticPassphraseInput);
+        Assert.Equal(string.Empty, vm.StaticPassphraseConfirmInput);
+
+        vm.StaticPassphraseDisableInput = "DisablePass999!";
+        vm.StaticPassphraseDisableEmergencyInput = "EMERG-1234-5678";
+        vm.ToggleStaticPasscodeChangeFormCommand.Execute(null);
+        Assert.False(vm.IsStaticPasscodeDisableFormOpen);
+        Assert.True(vm.IsStaticPasscodeChangeFormOpen);
+        Assert.Equal(string.Empty, vm.StaticPassphraseDisableInput);
+        Assert.Equal(string.Empty, vm.StaticPassphraseDisableEmergencyInput);
+
+        // Changing static passcode must refresh updated trustExpiresAt from backend
+        string expiresBeforeChange = vm.CloudStaticPasscodeTrustExpiresText;
+        vm.StaticPassphraseCurrentInput = "OldPass999!";
+        vm.StaticPassphraseInput = "NewPass1234!";
+        vm.StaticPassphraseConfirmInput = "NewPass1234!";
+        await vm.ChangeCloudStaticPasscodeAsync();
+        Assert.False(vm.IsStaticPasscodeChangeFormOpen);
+        Assert.NotEqual(expiresBeforeChange, vm.CloudStaticPasscodeTrustExpiresText);
+
+        // 3. Emergency reset form & fresh one-time tokens wiped on Dispose()
+        vm.ToggleEmergencyResetFormCommand.Execute(null);
+        Assert.True(vm.CanShowEmergencyResetCard);
+        vm.EmergencyResetPassphraseInput = "ResetPass!";
+        vm.EmergencyResetTotpInput = "123456";
+        vm.FreshEmergencyBackupTokens.Add("ABCD-EFGH-1234");
+        Assert.True(vm.HasFreshEmergencyBackupTokens);
+
+        vm.Dispose();
+        Assert.False(vm.IsStaticPasscodeChangeFormOpen);
+        Assert.False(vm.IsEmergencyResetFormOpen);
+        Assert.False(vm.HasFreshEmergencyBackupTokens);
+        Assert.Equal(string.Empty, vm.EmergencyResetPassphraseInput);
+        Assert.Equal(string.Empty, vm.EmergencyResetTotpInput);
     }
 
     private sealed class SwrSecretStripSampleDto
