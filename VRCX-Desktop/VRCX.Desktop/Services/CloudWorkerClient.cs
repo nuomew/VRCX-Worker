@@ -510,7 +510,7 @@ public sealed partial class CloudWorkerClient : IDisposable
         string? errCode = loginSnap.Root?["error"]?["code"]?.Value<string>();
         string? errRaw = loginSnap.Root?["error"]?["message"]?.Value<string>();
         string localizedMsg = loginSnap.Root == null
-            ? "云端登录接口返回了异常内容，请确认填入了正确的 VRCX 云端 Worker 地址。"
+            ? "云端登录接口返回了异常内容，请确认填入了正确的 VRCXD 云端 Worker 地址。"
             : LocalizeAuthApiError(errCode, errRaw, loginSnap.StatusCode, isStaticGate: false);
 
         return (new CloudProbeResult
@@ -708,7 +708,7 @@ public sealed partial class CloudWorkerClient : IDisposable
                     Unauthorized = false,
                     NormalizedCloudUrl = rebasedUrl,
                     AuthMode = authMode,
-                    Message = "云端 RSS 清单返回内容格式异常（非有效 VRCX 数据脚本），请检查云端地址或中间网关规则。"
+                    Message = "云端 RSS 清单返回内容格式异常（非有效 VRCXD 数据脚本），请检查云端地址或中间网关规则。"
                 };
             }
             return new CloudProbeResult
@@ -949,7 +949,7 @@ public sealed partial class CloudWorkerClient : IDisposable
             string dest = loc.IsAbsoluteUri ? loc.Host : loc.ToString();
             return $"云端服务重定向至外部地址（{dest}），已安全拦截；请核对云端域名配置。";
         }
-        return "云端返回了网页 HTML 而非 VRCX API 数据，请确认填入的是云端 Worker 根地址（例如 https://your-worker.workers.dev，勿带具体页面路径）。";
+        return "云端返回了网页 HTML 而非 VRCXD API 数据，请确认填入的是云端 Worker 根地址（例如 https://your-worker.workers.dev，勿带具体页面路径）。";
     }
 
     private static async Task<(bool Ok, bool Unauthorized)> ProbeAgentSyncChannelAsync(
@@ -1031,7 +1031,7 @@ public sealed partial class CloudWorkerClient : IDisposable
                 Unauthorized = false,
                 NormalizedCloudUrl = rebasedUrl,
                 AuthMode = authMode,
-                Message = "云端返回了非标准 JSON 响应，请确认填入的地址是否为有效的 VRCX 云端 Worker 地址。"
+                Message = "云端返回了非标准 JSON 响应，请确认填入的地址是否为有效的 VRCXD 云端 Worker 地址。"
             };
         }
 
@@ -4126,7 +4126,7 @@ public sealed partial class CloudWorkerClient : IDisposable
                 ["Content-Type"] = "application/json",
                 ["Referer"] = "https://vrcx.app",
                 ["HTTP-Referer"] = "https://vrcx.app",
-                ["X-Title"] = "VRCX"
+                ["X-Title"] = "VRCXD"
             };
             if (!string.IsNullOrWhiteSpace(apiCfg.TranslationApiKey))
             {

@@ -203,7 +203,7 @@ public sealed class RemoteCommandExecutor
         CancellationToken ct)
     {
         string target = GetString(parameters, "target").ToLowerInvariant();
-        string title = GetString(parameters, "title", "VRCX Cloud");
+        string title = GetString(parameters, "title", "VRCXD Cloud");
         string body = GetString(parameters, "content");
         if (string.IsNullOrEmpty(body))
         {

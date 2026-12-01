@@ -4239,6 +4239,28 @@ INSERT INTO {acctPrefix}_friend_log_history (created_at, type, user_id, display_
         }
     }
 
+    [Fact]
+    public void VrNotificationAndAgentStrings_DefaultToVrcxdBranding()
+    {
+        List<string> packets = VrNotificationSender.BuildOvrToolkitPackets(null!, "hello");
+        Assert.Single(packets);
+        Assert.Contains("\\\"title\\\":\\\"VRCXD\\\"", packets[0], StringComparison.Ordinal);
+
+        Assert.Contains("vrcxd", AgentStrings.CloudUrlPlaceholder, StringComparison.OrdinalIgnoreCase);
+
+        System.Globalization.CultureInfo prevCulture = System.Globalization.CultureInfo.CurrentUICulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentUICulture = new System.Globalization.CultureInfo("en-US");
+            Assert.Contains("VRCXD Cloud", AgentStrings.ExportStartingHint, StringComparison.Ordinal);
+            Assert.DoesNotContain("VRCX Cloud", AgentStrings.ExportStartingHint, StringComparison.Ordinal);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentUICulture = prevCulture;
+        }
+    }
+
     private sealed class StubHttpHandler : HttpMessageHandler
     {
         private readonly Func<HttpRequestMessage, Task<HttpResponseMessage>> _responder;

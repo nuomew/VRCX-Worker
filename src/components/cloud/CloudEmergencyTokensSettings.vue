@@ -445,7 +445,7 @@
     function downloadTokensTxt() {
         if (revealedTokens.value.length === 0 || typeof document === 'undefined') return;
         const lines = [
-            'VRCX Cloud Emergency Backup Tokens (Single-Use)',
+            'VRCXD Cloud Emergency Backup Tokens (Single-Use)',
             `Generated: ${generatedAt.value || new Date().toISOString()}`,
             '',
             ...revealedTokens.value.map((token, idx) => `${String(idx + 1).padStart(2, '0')}. ${token}`)
@@ -455,7 +455,7 @@
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = 'vrcx-cloud-emergency-tokens.txt';
+            a.download = 'vrcxd-cloud-emergency-tokens.txt';
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);

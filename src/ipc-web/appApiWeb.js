@@ -781,12 +781,12 @@ export function createAppApiBridge() {
             if (typeof Notification === 'undefined') return;
             const opts = { body: text || '', icon: image || undefined };
             if (Notification.permission === 'granted') {
-                new Notification(boldText || 'VRCX', opts);
+                new Notification(boldText || 'VRCXD', opts);
             } else if (Notification.permission === 'default') {
                 Notification.requestPermission()
                     .then((permission) => {
                         if (permission === 'granted') {
-                            new Notification(boldText || 'VRCX', opts);
+                            new Notification(boldText || 'VRCXD', opts);
                         }
                     })
                     .catch(() => {});
@@ -879,7 +879,7 @@ export function createAppApiBridge() {
         },
         async GetVersion() {
             const ver = typeof VERSION === 'string' ? VERSION : '2026.11';
-            return cloudState.desktop.active ? `VRCX Cloud Desktop ${ver}` : `VRCX Cloud ${ver}`;
+            return cloudState.desktop.active ? `VRCXD Cloud Desktop ${ver}` : `VRCXD Cloud ${ver}`;
         },
         async OpenVrcPhotosFolder() {
             if (!cloudState.desktop.active) return false;
@@ -1109,12 +1109,12 @@ export function createElectronShim() {
             if (typeof Notification === 'undefined') return;
             const opts = { body: body || '', icon: image || undefined };
             if (Notification.permission === 'granted') {
-                new Notification(title || 'VRCX', opts);
+                new Notification(title || 'VRCXD', opts);
             } else if (Notification.permission === 'default') {
                 Notification.requestPermission()
                     .then((permission) => {
                         if (permission === 'granted') {
-                            new Notification(title || 'VRCX', opts);
+                            new Notification(title || 'VRCXD', opts);
                         }
                     })
                     .catch(() => {});

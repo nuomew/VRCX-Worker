@@ -53,7 +53,7 @@
 
             <StackPanel Spacing="4">
               <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding L[conn.url]}" />
-              <TextBox Text="{Binding GateCloudUrl}" Watermark="https://your-vrcx-worker.workers.dev" />
+              <TextBox Text="{Binding GateCloudUrl}" Watermark="https://your-vrcxd-worker.workers.dev" />
             </StackPanel>
 
             <!-- Mode A: Sync Key -->

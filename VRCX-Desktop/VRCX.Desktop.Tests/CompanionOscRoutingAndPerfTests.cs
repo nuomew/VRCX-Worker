@@ -823,7 +823,8 @@ public sealed class CompanionOscRoutingAndPerfTests : IDisposable
         // 5c. XAML visual parity guards
         string panelXaml = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Views", "Controls", "UserDetailPanel.axaml"));
         Assert.Contains("Classes=\"profile-card\"", panelXaml, StringComparison.Ordinal);
-        Assert.Contains("Text=\"VRCX 信息\"", panelXaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"VRCXD 信息\"", panelXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Text=\"VRCX 信息\"", panelXaml, StringComparison.Ordinal);
         Assert.Contains("Text=\"{Binding FriendedHeader}\"", panelXaml, StringComparison.Ordinal);
         Assert.Contains("Text=\"一起游玩的时长\"", panelXaml, StringComparison.Ordinal);
         Assert.Contains("Text=\"见面的次数\"", panelXaml, StringComparison.Ordinal);
@@ -1006,5 +1007,161 @@ public sealed class CompanionOscRoutingAndPerfTests : IDisposable
         Assert.Contains("卸载 VRCX 云端伴侣.lnk", agentIss, StringComparison.Ordinal);
         Assert.Contains("Uninstall VRCX Cloud Agent.lnk", agentIss, StringComparison.Ordinal);
         Assert.Contains("procedure CurStepChanged(CurStep: TSetupStep);", agentIss, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void UserFacingBranding_UsesVrcxdAcrossDesktopWebAndAgent_WhilePreservingCompatKeys()
+    {
+        string repoRoot = ResolveRepoRoot();
+        var strayVrcxRegex = new System.Text.RegularExpressions.Regex(
+            @"(?<![A-Za-z0-9_])vrcx(?![A-Za-z0-9_]|(?:\.desktop|\.sqlite3|\.json|\.workers\.dev|-worker|-team|-chat|-legacy|-media|_sync_|_))",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        // 1. Desktop retains 云VRCXD identity while clearing all stray user-facing VRCX labels, watermarks, errors, and default export names.
+        string mainWindow = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Views", "MainWindow.axaml"));
+        string userPanel = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Views", "Controls", "UserDetailPanel.axaml"));
+        string gateView = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Views", "Controls", "CloudAndLoginGateView.axaml"));
+        string connDialog = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Views", "Dialogs", "ConnectionDialog.axaml"));
+        string settingsView = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Views", "Pages", "AnalyticsToolsSettingsView.axaml"));
+        string cloudClient = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Services", "CloudWorkerClient.cs"));
+        string mainVm = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "ViewModels", "MainViewModel.cs"));
+        string subPagesVm = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "ViewModels", "MainViewModel.SubPages.cs"));
+        string toolsVm = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "ViewModels", "MainViewModel.Tools.cs"));
+        string imgPreviewCs = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Views", "Dialogs", "FullscreenImagePreviewDialog.axaml.cs"));
+        string calLinkCs = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Views", "Dialogs", "InstanceCalendarLinkDialog.axaml.cs"));
+
+        Assert.Contains("Text=\"云VRCXD\"", mainWindow, StringComparison.Ordinal);
+        Assert.Contains("Text=\"VRCXD 信息\"", userPanel, StringComparison.Ordinal);
+        Assert.Contains("ToolTip.Tip=\"VRCXD 的信息可能不准确\"", userPanel, StringComparison.Ordinal);
+        Assert.DoesNotContain("VRCX 信息", userPanel, StringComparison.Ordinal);
+        Assert.Contains("Watermark=\"https://your-vrcxd-worker.workers.dev\"", gateView, StringComparison.Ordinal);
+        Assert.Contains("Watermark=\"https://your-vrcxd-worker.workers.dev\"", connDialog, StringComparison.Ordinal);
+        Assert.Contains("云端 VRCXD 服务", connDialog, StringComparison.Ordinal);
+        Assert.DoesNotContain("云端 VRCX 服务", connDialog, StringComparison.Ordinal);
+        Assert.Contains("在线时长是指 VRCXD 记录的，在当天的游戏时长", settingsView, StringComparison.Ordinal);
+        Assert.Contains("显示 VRCXD 备忘录", settingsView, StringComparison.Ordinal);
+        Assert.Contains("正确的 VRCXD 云端 Worker 地址", cloudClient, StringComparison.Ordinal);
+        Assert.Contains("非有效 VRCXD 数据脚本", cloudClient, StringComparison.Ordinal);
+        Assert.Contains("而非 VRCXD API 数据", cloudClient, StringComparison.Ordinal);
+        Assert.Contains("有效的 VRCXD 云端 Worker 地址", cloudClient, StringComparison.Ordinal);
+        Assert.Contains("[\"X-Title\"] = \"VRCXD\"", cloudClient, StringComparison.Ordinal);
+        Assert.Contains("已开启本地截图自动写入 VRCXD PNG 元数据", mainVm, StringComparison.Ordinal);
+        Assert.Contains("该 PNG 尚未包含 VRCXD v2 Description iTXt 元数据块。", subPagesVm, StringComparison.Ordinal);
+        Assert.Contains("$\"vrcxd-favorites-", subPagesVm, StringComparison.Ordinal);
+        Assert.Contains("$\"vrcxd-export-", toolsVm, StringComparison.Ordinal);
+        Assert.Contains("$\"vrcxd-image-", imgPreviewCs, StringComparison.Ordinal);
+        Assert.Contains("$\"vrcxd-event-", calLinkCs, StringComparison.Ordinal);
+
+        // Runtime verification across all 5 DesktopLocaleService languages
+        foreach (string lang in new[] { "zh-CN", "zh-TW", "en", "ja", "ko" })
+        {
+            var loc = new DesktopLocaleService(lang);
+            Assert.Equal("云VRCXD", loc["app.title"]);
+            foreach (string key in new[] { "conn.desc", "conn.png_meta", "login.credits_summary" })
+            {
+                string val = loc[key];
+                Assert.False(strayVrcxRegex.IsMatch(val), $"DesktopLocaleService({lang})[{key}] still contains VRCX: {val}");
+                Assert.DoesNotContain("VRCXDD", val, StringComparison.Ordinal);
+            }
+        }
+
+        // 2. Standalone VRCX-Agent user-facing defaults & metadata use VRCXD.
+        string vrNotyCs = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Agent", "Core", "VrNotificationSender.cs"));
+        string remoteCmdCs = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Agent", "Platform", "RemoteCommandExecutor.cs"));
+        string agentStringsCs = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Agent", "Core", "AgentStrings.cs"));
+        string agentCsproj = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Agent", "VRCX-Agent.csproj"));
+        Assert.Contains("title ?? \"VRCXD\"", vrNotyCs, StringComparison.Ordinal);
+        Assert.DoesNotContain("title ?? \"VRCX\"", vrNotyCs, StringComparison.Ordinal);
+        Assert.Contains("GetString(parameters, \"title\", \"VRCXD Cloud\")", remoteCmdCs, StringComparison.Ordinal);
+        Assert.Contains("\"https://vrcxd.your-domain.workers.dev\"", agentStringsCs, StringComparison.Ordinal);
+        Assert.Contains("\"Connecting to VRCXD Cloud and fetching table summary...\"", agentStringsCs, StringComparison.Ordinal);
+        Assert.Contains("for VRCXD Cloud (zero CEF/Electron)", agentCsproj, StringComparison.Ordinal);
+
+        // 3. Web shell, entry points, emergency download & cloud fallback use VRCXD and parse both VRCXD and legacy VRCX version prefixes.
+        string indexHtml = File.ReadAllText(Path.Combine(repoRoot, "src", "index.html"));
+        string vrHtml = File.ReadAllText(Path.Combine(repoRoot, "src", "vr.html"));
+        string lookbook = File.ReadAllText(Path.Combine(repoRoot, "src", "views", "Layout", "LookbookLayout.vue"));
+        string archive = File.ReadAllText(Path.Combine(repoRoot, "src", "views", "Layout", "ArchiveLayout.vue"));
+        string navFooter = File.ReadAllText(Path.Combine(repoRoot, "src", "components", "nav-menu", "NavMenuFooter.vue"));
+        string navMenu = File.ReadAllText(Path.Combine(repoRoot, "src", "components", "nav-menu", "NavMenu.vue"));
+        string appApiWeb = File.ReadAllText(Path.Combine(repoRoot, "src", "ipc-web", "appApiWeb.js"));
+        string emergencyTokensVue = File.ReadAllText(Path.Combine(repoRoot, "src", "components", "cloud", "CloudEmergencyTokensSettings.vue"));
+        string cloudPublicHtml = File.ReadAllText(Path.Combine(repoRoot, "cloud", "public", "index.html"));
+        string cloudAuthTs = File.ReadAllText(Path.Combine(repoRoot, "cloud", "src", "auth", "auth.ts"));
+
+        Assert.Contains("<title>VRCXD</title>", indexHtml, StringComparison.Ordinal);
+        Assert.Contains("<title>VRCXDVR</title>", vrHtml, StringComparison.Ordinal);
+        Assert.Contains(">VRCXD</span>", lookbook, StringComparison.Ordinal);
+        Assert.Contains("split(/VRCXD?\\s+/)", lookbook, StringComparison.Ordinal);
+        Assert.Contains("split(/VRCXD?\\s+/)", archive, StringComparison.Ordinal);
+        Assert.Contains("split(/VRCXD?\\s+/)", navMenu, StringComparison.Ordinal);
+        Assert.Contains("alt=\"VRCXD\"", navFooter, StringComparison.Ordinal);
+        Assert.Contains("`VRCXD Cloud ${ver}`", appApiWeb, StringComparison.Ordinal);
+        Assert.Contains("vrcxd-cloud-emergency-tokens.txt", emergencyTokensVue, StringComparison.Ordinal);
+        Assert.Contains("<title>VRCXD Cloud", cloudPublicHtml, StringComparison.Ordinal);
+        Assert.Contains("const issuer = 'VRCXD';", cloudAuthTs, StringComparison.Ordinal);
+        Assert.DoesNotContain("<title>VRCX</title>", indexHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("split('VRCX ')", lookbook, StringComparison.Ordinal);
+        Assert.DoesNotContain("split('VRCX ')", archive, StringComparison.Ordinal);
+        Assert.DoesNotContain("split('VRCX ')", navMenu, StringComparison.Ordinal);
+
+        // 4. All 14 localization JSON files are rebranded case-insensitively without VRCXDD duplication while preserving legacy migration descriptions.
+        string[] localeFiles = Directory.GetFiles(Path.Combine(repoRoot, "src", "localization"), "*.json");
+        Assert.Equal(14, localeFiles.Length);
+        foreach (string lf in localeFiles)
+        {
+            string rawJson = File.ReadAllText(lf);
+            Assert.DoesNotContain("VRCXDD", rawJson, StringComparison.Ordinal);
+            var rootObj = Newtonsoft.Json.Linq.JObject.Parse(rawJson);
+            CheckLocalizationTokens(Path.GetFileName(lf), rootObj, string.Empty, strayVrcxRegex);
+        }
+        string zhCn = File.ReadAllText(Path.Combine(repoRoot, "src", "localization", "zh-CN.json"));
+        string enJson = File.ReadAllText(Path.Combine(repoRoot, "src", "localization", "en.json"));
+        Assert.Contains("\"vrcx_info\": \"VRCXD 信息\"", zhCn, StringComparison.Ordinal);
+        Assert.Contains("\"title\": \"VRCXD 云端中心\"", zhCn, StringComparison.Ordinal);
+        Assert.Contains("\"vrcx_info\": \"VRCXD Info\"", enJson, StringComparison.Ordinal);
+        Assert.Contains("\"title\": \"VRCXD Cloud Hub\"", enJson, StringComparison.Ordinal);
+        Assert.Contains("VRCX.sqlite3", zhCn, StringComparison.Ordinal);
+
+        // 5. Compatibility invariants strictly preserved (AES default key & PNG metadata application field).
+        string securityJs = File.ReadAllText(Path.Combine(repoRoot, "src", "services", "security.js"));
+        string pngMetaWriter = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.SyncPlugin", "LightweightPngMetadataWriter.cs"));
+        string agentPng = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Agent", "Core", "ScreenshotPipeline.cs"));
+        Assert.Contains("https://github.com/pypy-vrc/VRCX", securityJs, StringComparison.Ordinal);
+        Assert.Contains("application = \"VRCX\"", pngMetaWriter, StringComparison.Ordinal);
+        Assert.Contains("application = \"VRCX\"", agentPng, StringComparison.Ordinal);
+    }
+
+    private static void CheckLocalizationTokens(
+        string fileName,
+        Newtonsoft.Json.Linq.JToken token,
+        string path,
+        System.Text.RegularExpressions.Regex strayRegex)
+    {
+        if (token is Newtonsoft.Json.Linq.JObject obj)
+        {
+            foreach (var prop in obj.Properties())
+            {
+                string nextPath = string.IsNullOrEmpty(path) ? prop.Name : $"{path}.{prop.Name}";
+                CheckLocalizationTokens(fileName, prop.Value, nextPath, strayRegex);
+            }
+        }
+        else if (token is Newtonsoft.Json.Linq.JArray arr)
+        {
+            for (int i = 0; i < arr.Count; i++)
+            {
+                CheckLocalizationTokens(fileName, arr[i], $"{path}[{i}]", strayRegex);
+            }
+        }
+        else if (token.Type == Newtonsoft.Json.Linq.JTokenType.String)
+        {
+            if (path.StartsWith("cloud_hub.migration.", StringComparison.Ordinal) ||
+                string.Equals(path, "cloud_hub.settings.derivative_notice_prefix", StringComparison.Ordinal))
+            {
+                return;
+            }
+            string val = token.Value<string>() ?? string.Empty;
+            Assert.False(strayRegex.IsMatch(val), $"{fileName}::{path} still contains stray VRCX: {val}");
+        }
     }
 }

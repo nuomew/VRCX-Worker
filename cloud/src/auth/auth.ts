@@ -2293,7 +2293,7 @@ export async function handleAuthRoutes(request: Request, env: Env, url: URL): Pr
             expiresAtMs: Date.now() + PENDING_TOTP_TTL_MS
         });
 
-        const issuer = 'VRCX-Worker';
+        const issuer = 'VRCXD';
         const accountName = url.host || 'cloud';
         const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(accountName)}`;
         const otpauthUrl = `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;

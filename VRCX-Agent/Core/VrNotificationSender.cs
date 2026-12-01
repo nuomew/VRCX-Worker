@@ -37,7 +37,7 @@ public static class VrNotificationSender
                 opacity = Math.Clamp(opacity, 0.1f, 1.0f),
                 volume = 0.7f,
                 audioPath = "default",
-                title = title ?? "VRCX",
+                title = title ?? "VRCXD",
                 content = content ?? string.Empty,
                 useBase64Icon = false,
                 icon = "default",
@@ -99,7 +99,7 @@ public static class VrNotificationSender
             hudNotification = true;
         }
 
-        string safeTitle = title ?? "VRCX";
+        string safeTitle = title ?? "VRCXD";
         string safeBody = body ?? string.Empty;
         string? cleanIcon = NormalizeValidBase64Icon(iconBase64);
         var packets = new List<string>(2);

@@ -502,13 +502,13 @@
               </StackPanel>
 
               <StackPanel Grid.Column="2" Spacing="10">
-                <!-- 1:1 Web `VRCX 信息` Card (Exact Match to Cloud Screenshot: borderless card + (i) icon + exact 5 rows / self 2 rows) -->
+                <!-- 1:1 Web `VRCXD 信息` Card (Exact Match to Cloud Screenshot: borderless card + (i) icon + exact 5 rows / self 2 rows) -->
                 <Border Classes="profile-card">
                   <StackPanel Spacing="8">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                      <TextBlock Text="VRCX 信息" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                      <TextBlock Text="VRCXD 信息" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                       <PathIcon Width="13" Height="13" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}"
-                                ToolTip.Tip="VRCX 的信息可能不准确"
+                                ToolTip.Tip="VRCXD 的信息可能不准确"
                                 Data="M11 7h2v2h-2V7zm0 4h2v6h-2v-6zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z" />
                     </StackPanel>
                     <Border Classes="profile-divider" />

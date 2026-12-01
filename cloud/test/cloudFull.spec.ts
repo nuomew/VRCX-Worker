@@ -5741,6 +5741,7 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
             expect(setupJson.data.secret).toMatch(/^[A-Z2-7]{32}$/);
             expect(setupJson.data.otpauthUrl).toContain(`secret=${setupJson.data.secret}`);
             expect(setupJson.data.otpauthUrl).toContain('otpauth://totp/');
+            expect(setupJson.data.otpauthUrl).toContain('issuer=VRCXD');
 
             // Still disabled until confirmed with a valid 6-digit code
             const stillDisabledRes = await exports.default.fetch('http://example.com/api/bootstrap');

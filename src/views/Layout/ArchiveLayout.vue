@@ -25,7 +25,7 @@
                         :aria-label="t('view.settings.appearance.appearance.editorial_archive_toggle_strip')"
                         @click="toggleOnlineStrip">
                         <span class="font-black text-xs sm:text-[13px] tracking-wider">
-                            VRCX
+                            VRCXD
                             <span class="hidden 2xl:inline">
                                 // {{ t('view.settings.appearance.appearance.editorial_archive_subtitle') }}
                             </span>
@@ -379,14 +379,14 @@
                                 <img
                                     class="h-6 w-6 cursor-pointer"
                                     :src="vrcxLogo"
-                                    alt="VRCX"
+                                    alt="VRCXD"
                                     @click="openGithub" />
                                 <div class="flex min-w-0 flex-col">
                                     <button
                                         type="button"
                                         class="text-left text-sm font-semibold truncate flex items-center gap-1 cursor-pointer"
                                         @click="openGithub">
-                                        VRCX
+                                        VRCXD
                                         <Heart class="size-3.5 text-primary fill-current stroke-none" />
                                     </button>
                                     <span class="text-xs text-muted-foreground">{{ version }}</span>
@@ -821,7 +821,7 @@
     });
 
     const hasNotifications = computed(() => notifiedMenus.value.length > 0);
-    const version = computed(() => appVersion.value?.split('VRCX ')?.[1] || '-');
+    const version = computed(() => appVersion.value?.split(/VRCXD?\s+/)?.[1] || '-');
     const vrcxLogo = new URL('../../../images/VRCX.png', import.meta.url).href;
     const isSettingsRoute = computed(() => router.currentRoute.value?.name === 'settings');
 

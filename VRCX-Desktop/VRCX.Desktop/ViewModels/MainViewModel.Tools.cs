@@ -691,7 +691,7 @@ public sealed partial class MainViewModel
         try
         {
             BuildExportPreview();
-            string fileName = $"vrcx-export-{ActiveExportKind}-{DateTime.Now:yyyyMMdd-HHmmss}.csv";
+            string fileName = $"vrcxd-export-{ActiveExportKind}-{DateTime.Now:yyyyMMdd-HHmmss}.csv";
             string path = Path.Combine(_configStore.DataDirectory, fileName);
             Directory.CreateDirectory(_configStore.DataDirectory);
             File.WriteAllText(path, ExportPreviewText, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));

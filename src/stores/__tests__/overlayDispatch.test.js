@@ -231,7 +231,7 @@ describe('displayXSNotification', () => {
 
         expect(toNotificationText).toHaveBeenCalledWith('Title', 'Body', 'friendOnline');
         expect(AppApi.XSNotification).toHaveBeenCalledWith(
-            'VRCX',
+            'VRCXD',
             'Title: Body',
             5, // 5000ms / 1000
             0.8, // 80 / 100

@@ -1322,7 +1322,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (_isHydratingConfig) return;
         SaveUiPreferencesQuietly();
-        GlobalStatusMessage = value ? "已开启本地截图自动写入 VRCX PNG 元数据" : "已关闭本地截图 PNG 元数据写入";
+        GlobalStatusMessage = value ? "已开启本地截图自动写入 VRCXD PNG 元数据" : "已关闭本地截图 PNG 元数据写入";
     }
 
     partial void OnMinimizeToTrayOnCloseChanged(bool value)

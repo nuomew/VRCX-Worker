@@ -49,7 +49,7 @@ public static class AgentStrings
         ? "云端连接地址："
         : "Cloud URL:";
 
-    public static string CloudUrlPlaceholder => "https://vrcx.your-domain.workers.dev";
+    public static string CloudUrlPlaceholder => "https://vrcxd.your-domain.workers.dev";
 
     public static string SyncSecretLabel => IsChinese
         ? "同步密钥："
@@ -432,7 +432,7 @@ public static class AgentStrings
 
     public static string ExportStartingHint => IsChinese
         ? "正在连接云端并获取数据目录…"
-        : "Connecting to VRCX Cloud and fetching table summary...";
+        : "Connecting to VRCXD Cloud and fetching table summary...";
 
     public static string FormatExportFetching(string table, long processed, long total) => IsChinese
         ? $"正在拉取数据表 {table}…（{processed:N0} / {total:N0} 条）"

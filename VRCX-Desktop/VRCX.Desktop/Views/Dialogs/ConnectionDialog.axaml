@@ -55,7 +55,7 @@
             <StackPanel Spacing="3" Margin="0,0,14,0" VerticalAlignment="Center">
               <TextBlock x:Name="TitleText" FontSize="16" FontWeight="Bold" Text="云端连接设置" />
               <TextBlock x:Name="DescText" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                         Text="连接至您的云端 VRCX 服务，填入云端地址与同步密钥或访问密码即可同步数据。" />
+                         Text="连接至您的云端 VRCXD 服务，填入云端地址与同步密钥或访问密码即可同步数据。" />
             </StackPanel>
             <ComboBox x:Name="LanguageCombo" Grid.Column="1" Width="118" VerticalAlignment="Top" SelectionChanged="OnLanguageChanged">
               <ComboBoxItem Tag="zh-CN" Content="简体中文" />
@@ -80,7 +80,7 @@
 
               <StackPanel Spacing="4">
                 <TextBlock x:Name="UrlLabel" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="云端连接地址（Cloud URL）" />
-                <TextBox x:Name="CloudUrlBox" Watermark="https://your-vrcx-worker.workers.dev" TextChanged="OnCloudUrlTextChanged" />
+                <TextBox x:Name="CloudUrlBox" Watermark="https://your-vrcxd-worker.workers.dev" TextChanged="OnCloudUrlTextChanged" />
               </StackPanel>
 
               <StackPanel x:Name="SyncKeyPanel" Spacing="4">

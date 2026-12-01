@@ -2219,7 +2219,7 @@ public sealed partial class MainViewModel
     {
         try
         {
-            string outPath = Path.Combine(_configStore.DataDirectory, $"vrcx-favorites-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+            string outPath = Path.Combine(_configStore.DataDirectory, $"vrcxd-favorites-{DateTime.Now:yyyyMMdd-HHmmss}.json");
             string json = JsonConvert.SerializeObject(new { online = FavoriteItems, local = _localFavoriteBuckets }, Formatting.Indented);
             File.WriteAllText(outPath, json, Encoding.UTF8);
             GlobalStatusMessage = $"收藏分组已导出至：{outPath}";
@@ -4457,7 +4457,7 @@ public sealed partial class MainViewModel
             ReplaceInspectedScreenshotBitmap(decoded);
             string? json = LightweightPngMetadataWriter.TryReadItxtDescription(bytes);
             InspectedScreenshotMetaJson = string.IsNullOrWhiteSpace(json)
-                ? "该 PNG 尚未包含 VRCX v2 Description iTXt 元数据块。"
+                ? "该 PNG 尚未包含 VRCXD v2 Description iTXt 元数据块。"
                 : json;
         }
         catch (Exception ex)

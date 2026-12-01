@@ -26,7 +26,7 @@
                         :aria-pressed="coverOpen"
                         :aria-label="t('view.settings.appearance.appearance.editorial_lookbook_toggle_cover')"
                         @click="toggleCover">
-                        <span class="lb-serif text-[21px] font-bold tracking-[0.14em] leading-none">VRCX</span>
+                        <span class="lb-serif text-[21px] font-bold tracking-[0.14em] leading-none">VRCXD</span>
                         <span class="hidden 2xl:inline text-[10px] font-semibold tracking-[0.22em] uppercase lb-gold-text">
                             {{ t('view.settings.appearance.appearance.editorial_lookbook_subtitle') }}
                         </span>
@@ -370,14 +370,14 @@
                                 <img
                                     class="h-6 w-6 cursor-pointer"
                                     :src="vrcxLogo"
-                                    alt="VRCX"
+                                    alt="VRCXD"
                                     @click="openGithub" />
                                 <div class="flex min-w-0 flex-col">
                                     <button
                                         type="button"
                                         class="text-left text-sm font-semibold truncate flex items-center gap-1 cursor-pointer"
                                         @click="openGithub">
-                                        VRCX
+                                        VRCXD
                                         <Heart class="size-3.5 text-primary fill-current stroke-none" />
                                     </button>
                                     <span class="text-xs text-muted-foreground">{{ version }}</span>
@@ -855,7 +855,7 @@
     });
 
     const hasNotifications = computed(() => notifiedMenus.value.length > 0);
-    const version = computed(() => appVersion.value?.split('VRCX ')?.[1] || '-');
+    const version = computed(() => appVersion.value?.split(/VRCXD?\s+/)?.[1] || '-');
     const vrcxLogo = new URL('../../../images/VRCX.png', import.meta.url).href;
     const isSettingsRoute = computed(() => router.currentRoute.value?.name === 'settings');
 

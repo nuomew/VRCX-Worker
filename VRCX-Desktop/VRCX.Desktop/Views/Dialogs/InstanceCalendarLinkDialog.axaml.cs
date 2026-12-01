@@ -105,7 +105,7 @@ public sealed partial class InstanceCalendarLinkDialog : Window
             var file = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
                 Title = "保存群组活动日历文件",
-                SuggestedFileName = $"vrcx-event-{safeEventId}.ics",
+                SuggestedFileName = $"vrcxd-event-{safeEventId}.ics",
                 DefaultExtension = "ics"
             });
             if (file != null)

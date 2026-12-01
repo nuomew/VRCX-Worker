@@ -90,7 +90,7 @@
         "resources": "資源",
         "wiki": "Wiki",
         "get_help": "取得協助",
-        "github": "在 GitHub 上查看 VRCX",
+        "github": "在 GitHub 上查看 VRCXD",
         "discord": "加入我們的 Discord",
         "changelog": "最新更新",
         "update_available": "有可用更新",
@@ -318,7 +318,7 @@
                 "search_placeholder": "搜尋",
                 "filter_placeholder": "篩選",
                 "chatbox_blacklist": "聊天框黑名單",
-                "status_tooltip": "VRCX Companion 狀態"
+                "status_tooltip": "VRCXD Companion 狀態"
             }
         },
         "my_avatars": {
@@ -564,7 +564,7 @@
                 "next_day": "後一天",
                 "refresh": "重新整理",
                 "tips": {
-                    "online_time": "上線時間是指 VRCX 為當天記錄的遊戲時間",
+                    "online_time": "上線時間是指 VRCXD 為當天記錄的遊戲時間",
                     "click_Y_axis": "點擊 Y 軸標籤可跳轉至房間詳情或開啟使用者對話視窗",
                     "click_instance_name": "點擊房間名稱可開啟先前房間資訊視窗"
                 },
@@ -720,7 +720,7 @@
             "export": {
                 "header": "匯出",
                 "export_notes": "匯出使用者備註",
-                "export_notes_description": "將 VRCX 使用者備註匯出至 VRChat 備註",
+                "export_notes_description": "將 VRCXD 使用者備註匯出至 VRChat 備註",
                 "discord_names": "Discord 名稱",
                 "export_friend_list": "匯出好友列表",
                 "export_own_avatars": "匯出個人化身"
@@ -741,8 +741,8 @@
             },
             "shortcuts": {
                 "header": "捷徑",
-                "vrcx_data": "VRCX 資料",
-                "vrcx_data_description": "開啟 VRCX 資料夾",
+                "vrcx_data": "VRCXD 資料",
+                "vrcx_data_description": "開啟 VRCXD 資料夾",
                 "vrchat_data": "VRChat 資料",
                 "vrchat_data_description": "開啟 VRChat 資料夾",
                 "crash_dumps": "當機傾印",
@@ -952,7 +952,7 @@
                     "support": "支援"
                 },
                 "vrcx_updater": {
-                    "header": "VRCX 更新器",
+                    "header": "VRCXD 更新器",
                     "change_build": "變更版本",
                     "update_action": "更新動作",
                     "auto_update_off": "關閉",
@@ -967,13 +967,13 @@
                     "minimized": "以最小化啟動",
                     "tray": "最小化到系統列",
                     "disable_gpu_acceleration": "停用 GPU 加速",
-                    "disable_gpu_acceleration_tooltip": "僅在你確切知道自己在做什麼的情況下變更此選項，可能會導致 SteamVR 嵌入介面無法正常運作，但可能可以解決 UI 問題，需要重新啟動 VRCX",
+                    "disable_gpu_acceleration_tooltip": "僅在你確切知道自己在做什麼的情況下變更此選項，可能會導致 SteamVR 嵌入介面無法正常運作，但可能可以解決 UI 問題，需要重新啟動 VRCXD",
                     "disable_vr_overlay_gpu_acceleration": "停用 VR 嵌入介面 GPU 加速",
                     "proxy": "代理設定",
-                    "startup_linux": "在啟動 VRCX.desktop 檔案中加入「--startup/」命令，以在系統啟動時最小化啟動 VRCX"
+                    "startup_linux": "在啟動 VRCX.desktop 檔案中加入「--startup/」命令，以在系統啟動時最小化啟動 VRCXD"
                 },
                 "favorites": {
-                    "header": "VRCX 最愛好友",
+                    "header": "VRCXD 最愛好友",
                     "header_tooltip": "選擇哪些收藏群組要視為 VIP，以便在動態、遊戲紀錄、通知與 VR 嵌入介面中進行篩選",
                     "group_placeholder": "選擇群組"
                 },
@@ -999,7 +999,7 @@
                     "auto_invite_request_accept_tooltip": "自動接受來自收藏好友的邀請請求",
                     "auto_invite_request_accept_favs": "所有收藏",
                     "auto_invite_request_accept_favs_hint": "包括本地好友收藏群組",
-                    "auto_invite_request_accept_selected_favs": "VRCX 收藏好友",
+                    "auto_invite_request_accept_selected_favs": "VRCXD 收藏好友",
                     "change_status_description": "覆寫狀態描述",
                     "status_description_placeholder": "狀態描述（最多 32 字）",
                     "auto_change_status_groups": "只計算來自以下群組的好友",
@@ -1009,9 +1009,9 @@
                 },
                 "legal_notice": {
                     "header": "法律聲明",
-                    "info": "VRCX 是一個提供好友管理的輔助應用程式。這個程式使用非官方的 VRChat API(VRCSDK)",
-                    "disclaimer1": "VRCX 不受 VRChat 的認可，也不反應 VRChat 或任何正式參與製作或管理 VRChat 的觀點或意見。VRChat 是 VRChat Inc.的商標 VRChat © VRChat Inc.",
-                    "disclaimer2": "pypy 和 Natsumi 將不對使用 VRCX 引起的任何問題負責。使用時請自負風險！",
+                    "info": "VRCXD 是一個提供好友管理的輔助應用程式。這個程式使用非官方的 VRChat API(VRCSDK)",
+                    "disclaimer1": "VRCXD 不受 VRChat 的認可，也不反應 VRChat 或任何正式參與製作或管理 VRChat 的觀點或意見。VRChat 是 VRChat Inc.的商標 VRChat © VRChat Inc.",
+                    "disclaimer2": "pypy 和 Natsumi 將不對使用 VRCXD 引起的任何問題負責。使用時請自負風險！",
                     "open_source_software_notice": "開放原始碼軟體授權條款"
                 },
                 "contributors": {
@@ -1154,8 +1154,8 @@
                     "header": "用戶資訊",
                     "vrchat_notes": "VRChat 備註",
                     "vrchat_notes_description": "顯示儲存在 VRChat 中的備註",
-                    "vrcx_memos": "VRCX 備註",
-                    "vrcx_memos_description": "顯示儲存在 VRCX 本機的備註",
+                    "vrcx_memos": "VRCXD 備註",
+                    "vrcx_memos_description": "顯示儲存在 VRCXD 本機的備註",
                     "recent_action_cooldown": "顯示近期操作圖示",
                     "recent_action_cooldown_description": "在近期的邀請與請求操作上顯示時鐘圖示。",
                     "recent_action_cooldown_minutes": "冷卻時間（分鐘）"
@@ -1268,7 +1268,7 @@
                 "rpc": {
                     "vr": "VR 模式",
                     "desktop": "桌面模式",
-                    "powered_by_vrcx": "由 VRCX 提供",
+                    "powered_by_vrcx": "由 VRCXD 提供",
                     "private_world": "私人世界"
                 }
             },
@@ -1286,7 +1286,7 @@
                         "header": "VRChat"
                     },
                     "vrcx_settings": {
-                        "header": "VRCX"
+                        "header": "VRCXD"
                     },
                     "primary_password": {
                         "header": "主密碼",
@@ -1310,11 +1310,11 @@
                     },
                     "anonymous_error_reporting": {
                         "header": "匿名錯誤回報（僅限測試版）",
-                        "description": "透過傳送匿名的當機與錯誤回報來協助改善 VRCX。不會收集任何個人或 VRChat 資料",
+                        "description": "透過傳送匿名的當機與錯誤回報來協助改善 VRCXD。不會收集任何個人或 VRChat 資料",
                         "consent_title": "匿名錯誤回報",
-                        "consent_description": "是否允許匿名錯誤回報以協助改善 VRCX？\n\n• 僅包含當機與錯誤資料\n• 不包含任何個人或 VRChat 資料 \n• 僅適用於測試版 \n• 可於進階設定中停用",
-                        "enabled_restart_description": "已啟用錯誤回報。是否重新啟動 VRCX 以套用變更？",
-                        "disabled_restart_description": "已停用錯誤回報。是否重新啟動 VRCX 以套用變更？"
+                        "consent_description": "是否允許匿名錯誤回報以協助改善 VRCXD？\n\n• 僅包含當機與錯誤資料\n• 不包含任何個人或 VRChat 資料 \n• 僅適用於測試版 \n• 可於進階設定中停用",
+                        "enabled_restart_description": "已啟用錯誤回報。是否重新啟動 VRCXD 以套用變更？",
+                        "disabled_restart_description": "已停用錯誤回報。是否重新啟動 VRCXD 以套用變更？"
                     },
                     "save_instance_prints_to_file": {
                         "header": "將房間拍立得保存到檔案",
@@ -1335,7 +1335,7 @@
                     },
                     "delete_all_screenshot_metadata": {
                         "button": "刪除截圖附加資料",
-                        "ask": "你確定要刪除 VRChat 圖片資料夾中所有的 VRC & VRCX 螢幕截圖 metadata？",
+                        "ask": "你確定要刪除 VRChat 圖片資料夾中所有的 VRC & VRCXD 螢幕截圖 metadata？",
                         "confirm": "刪除所有螢幕截圖附加資料是非常具破壞性的動作，且無法撤銷！這包括你 VRChat 圖片資料夾中的所有列印、子資料夾和其他不相關的圖片，如果這些照片對你來說很珍貴，請在繼續之前先做備份",
                         "confirm_yes": "確定",
                         "confirm_no": "稍等一下"
@@ -1368,12 +1368,12 @@
                         "header": "啟動指令（Deep Links）",
                         "docs": "啟動指令文件",
                         "show_confirmation_on_switch_avatar_enable": "切換虛擬形象前顯示確認對話框",
-                        "show_confirmation_on_switch_avatar_tooltip": "停用時，切換虛擬形象時 VRCX 不會跳出並要求確認",
+                        "show_confirmation_on_switch_avatar_tooltip": "停用時，切換虛擬形象時 VRCXD 不會跳出並要求確認",
                         "website_userscript": "VRC 網站用戶腳本"
                     },
                     "screenshot_helper": {
                         "header": "螢幕截圖助理",
-                        "description": "當你在遊戲中拍照時，VRCX 會將一些額外的資訊自動保存到照片檔案中，包括你所在的遊戲世界 ID、世界名稱以及當時遊戲中的用戶數量",
+                        "description": "當你在遊戲中拍照時，VRCXD 會將一些額外的資訊自動保存到照片檔案中，包括你所在的遊戲世界 ID、世界名稱以及當時遊戲中的用戶數量",
                         "description_tooltip": "不幸的是，Windows 沒有本身支援查看 PNG 圖片的文字塊（很少有程式支援），但你可以使用命令列工具如 exiftool、PNG 文字塊檢查器或十六進位編輯器來查看",
                         "enable": "啟用",
                         "modify_filename": "修改檔案名稱",
@@ -1388,7 +1388,7 @@
                         "run_process_once": "開啟應用程式的單一執行個體"
                     },
                     "cache_debug": {
-                        "header": "VRCX 世界快取/除錯",
+                        "header": "VRCXD 世界快取/除錯",
                         "udon_exception_logging": "Udon 異常紀錄",
                         "disable_gamelog": "關閉遊戲紀錄",
                         "disable_gamelog_notice": "（可能會弄壞很多東西）",
@@ -1438,7 +1438,7 @@
                         "purge_confirm_title": "清除角色動態資料",
                         "purge_confirm_description_1": "這將永久刪除資料庫中的角色變更紀錄，並釋放磁碟空間。",
                         "purge_confirm_description_2": "此操作無法撤消！",
-                        "purge_confirm_description_3": "操作完成後，VRCX 將會重新啟動。",
+                        "purge_confirm_description_3": "操作完成後，VRCXD 將會重新啟動。",
                         "purge_confirm_alert": "強烈建議在繼續之前備份你的資料庫檔案！",
                         "purge_confirm_button": "清除並重新啟動",
                         "purge_in_progress": "清除角色資料…",
@@ -1555,8 +1555,8 @@
             },
             "info": {
                 "header": "資訊",
-                "vrcx_info": "VRCX 資訊",
-                "vrcx_info_tooltip": "VRCX 的資訊可能不準確",
+                "vrcx_info": "VRCXD 資訊",
+                "vrcx_info_tooltip": "VRCXD 的資訊可能不準確",
                 "launch_invite_tooltip": "啟動 / 邀請",
                 "self_invite_tooltip": "自我邀請",
                 "open_in_vrchat_tooltip": "在 VRChat 中開啟",
@@ -2372,14 +2372,14 @@
         },
         "note_export": {
             "header": "備註匯出",
-            "description1": "此程序會將你所有的 VRCX 備忘錄匯出，並匯入至 VRChat 備註中",
+            "description1": "此程序會將你所有的 VRCXD 備忘錄匯出，並匯入至 VRChat 備註中",
             "description2": "請注意以下限制：",
             "description3": "- API 端點有速率限制，請求之間需要長時間延遲",
             "description4": "- 每則備註最多 256 個字元",
             "description5": "- 含有髒話的內容將被過濾（禁止不雅用語）",
             "description6": "- 不支援換行（將以空格取代）",
             "description7": "- 這將覆蓋這些使用者現有的 VRChat 備註",
-            "description8": "- 在此所做的編輯不會影響 VRCX 備忘錄，但匯出後會影響 VRChat 備註",
+            "description8": "- 在此所做的編輯不會影響 VRCXD 備忘錄，但匯出後會影響 VRChat 備註",
             "refresh": "重新整理",
             "export": "匯出",
             "cancel": "取消",
@@ -2704,9 +2704,9 @@
             "add_item": "新增項目"
         },
         "vrcx_updater": {
-            "header": "VRCX 更新器",
-            "latest_version": "VRCX 已是最新版本",
-            "ready_for_update": "已準備好安裝更新，重新啟動 VRCX 來套用更新",
+            "header": "VRCXD 更新器",
+            "latest_version": "VRCXD 已是最新版本",
+            "ready_for_update": "已準備好安裝更新，重新啟動 VRCXD 來套用更新",
             "branch_stable": "穩定版",
             "branch_nightly": "測試版",
             "nightly_title": "測試版本",
@@ -2718,14 +2718,14 @@
         },
         "change_log": {
             "header": "更新日誌",
-            "description": "考慮捐款來支持未來 VRCX 的開發：",
+            "description": "考慮捐款來支持未來 VRCXD 的開發：",
             "close": "關閉",
             "donate": "贊助",
             "github": "GitHub"
         },
         "open_source": {
             "header": "開放原始碼軟體授權條款",
-            "description": "VRCX 是基於開放原始碼軟體上開發的。沒有他們的貢獻的話，這個程式是不可能開發出來的",
+            "description": "VRCXD 是基於開放原始碼軟體上開發的。沒有他們的貢獻的話，這個程式是不可能開發出來的",
             "loading": "正在載入已產生的第三方通知…",
             "unavailable": "此版本未包含已產生的第三方通知清單。請執行正式建置以重新產生。",
             "search_placeholder": "搜尋套件、版本或授權",
@@ -2757,7 +2757,7 @@
             "action": "操作",
             "auto_backup": "每週自動備份",
             "ask_to_restore": "當沒有 VRC 登錄設定時，要求還原",
-            "restore_prompt": "VRCX 已注意到 VRC 註冊表設定的自動備份已啟用，但這台電腦沒有任何備份，如果你想從備份還原，可以從這裡還原"
+            "restore_prompt": "VRCXD 已注意到 VRC 註冊表設定的自動備份已啟用，但這台電腦沒有任何備份，如果你想從備份還原，可以從這裡還原"
         },
         "avatar_database_provider": {
             "header": "角色資料庫提供方",
@@ -2939,7 +2939,7 @@
             "input_error": "請輸入有效的秒數"
         },
         "auto_clear_cache": {
-            "header": "VRCX 快取清除間隔",
+            "header": "VRCXD 快取清除間隔",
             "description": "輸入小時數，較大的數值可能會影響記憶體用量和性能 （預設：24，關閉：0）",
             "cancel": "取消",
             "ok": "確定",
@@ -3052,8 +3052,8 @@
         "database": {
             "upgrade_complete": "資料庫升級完成",
             "upgrade_in_progress_title": "資料庫升級中",
-            "upgrade_in_progress_description": "正在將資料庫從版本 {from} 更新至 {to}，請勿關閉 VRCX。",
-            "upgrade_in_progress_initializing": "初始化資料庫升級。請勿關閉 VRCX。",
+            "upgrade_in_progress_description": "正在將資料庫從版本 {from} 更新至 {to}，請勿關閉 VRCXD。",
+            "upgrade_in_progress_initializing": "初始化資料庫升級。請勿關閉 VRCXD。",
             "upgrade_in_progress_wait": "在升級完成前，用戶操作將暫時被停用。",
             "upgrade_failed_title": "資料庫升級失敗",
             "upgrade_failed_description": "資料庫升級失敗。檢查主控台以瞭解詳細資訊。",
@@ -3128,7 +3128,7 @@
             "delete_failed": "刪除截圖附加資料失敗"
         },
         "crash": {
-            "vrcx_reload": "為確保穩定性，已重新載入 VRCX"
+            "vrcx_reload": "為確保穩定性，已重新載入 VRCXD"
         },
         "image": {
             "downloading": "正在下載圖片...",
@@ -3428,7 +3428,7 @@
     },
     "onboarding": {
         "welcome": {
-            "title": "歡迎來到 VRCX",
+            "title": "歡迎來到 VRCXD",
             "subtitle": "這裡有幾項你可能不會自己發現的功能。",
             "features": {
                 "user_profiles": {
@@ -3451,13 +3451,13 @@
             "cta": "入門指南"
         },
         "whatsnew": {
-            "title": "VRCX 的新功能",
+            "title": "VRCXD 的新功能",
             "subtitle": "以下為本次更新的內容變更。",
             "cta": "了解",
             "common": {
                 "got_it": "了解",
                 "view_changelog": "查看所有變更",
-                "support": "支援 VRCX"
+                "support": "支援 VRCXD"
             },
             "releases": {
                 "2026_05_03": {
@@ -3514,15 +3514,15 @@
         "timezone": "時區"
     },
     "cloud_hub": {
-        "title": "VRCX 雲端中心",
+        "title": "VRCXD 雲端中心",
         "short_label": "雲端",
         "short_label_win": "雲端 · Win",
-        "mobile_title": "VRCX 雲端",
+        "mobile_title": "VRCXD 雲端",
         "mobile_friends": "好友",
         "mobile_hide": "收合",
         "close": "關閉",
-        "status_bar_online": "VRCX 雲端 · 同步端在線 ({count}) · 點擊管理",
-        "status_bar_idle": "VRCX 雲端 · 同步端待命 · 點擊管理同步金鑰或檢視狀態",
+        "status_bar_online": "VRCXD 雲端 · 同步端在線 ({count}) · 點擊管理",
+        "status_bar_idle": "VRCXD 雲端 · 同步端待命 · 點擊管理同步金鑰或檢視狀態",
         "total_uptime_short": "總運行時長",
         "total_uptime_tooltip": "雲端累計掛機與網頁運行總時長（重新整理或關閉網頁不清空，桌面版 / 伴侶背景同步持續累計）",
         "current_uptime_short": "當前運行時長",
@@ -3580,7 +3580,7 @@
             "local_direct_desc": "直接從本機發出 VRChat API 請求，工作階段 Cookie 經 DPAPI 加密存本機並自動雙向同步至雲端（保障雲端 24 小時 Cron）。",
             "minimize_tray_label": "關閉視窗時最小化到系統匣",
             "minimize_tray_desc": "開啟後點擊關閉隱藏至系統匣秒開；關閉後點擊關閉即徹底釋放主視窗記憶體（模式 2 背景外掛照常同步）。",
-            "png_meta_label": "本機截圖自動寫入 VRCX PNG 中繼資料",
+            "png_meta_label": "本機截圖自動寫入 VRCXD PNG 中繼資料",
             "png_meta_desc": "拍照時由輕量背景外掛自動將目前世界與房內玩家資訊寫入本機 VRChat 截圖（零重型圖片函式庫）。",
             "open_vrc_photos": "開啟 VRChat 相片",
             "open_vrc_logs": "開啟 VRChat 日誌",
@@ -3589,7 +3589,7 @@
             "open_folder_failed": "開啟本機目錄失敗"
         },
         "unlock": {
-            "title": "解鎖 VRCX 雲端",
+            "title": "解鎖 VRCXD 雲端",
             "totp_only_title": "二步驗證（2FA）",
             "totp_only_desc": "已開啟頁面二步驗證，請輸入驗證器 App 中的 6 位數一次性驗證碼以進入頁面。",
             "static_passcode_only_title": "靜態安全口令驗證",
@@ -3609,7 +3609,7 @@
             "trust_duration_label": "目前瀏覽器免驗證時長",
             "trust_cache_hint": "驗證狀態儲存於目前瀏覽器的加密安全 Cookie（最多 30 天），清除瀏覽器快取 / Cookie 或使用無痕模式後需重新驗證。",
             "verifying": "驗證中...",
-            "submit": "解鎖 VRCX 雲端",
+            "submit": "解鎖 VRCXD 雲端",
             "totp_submit": "驗證並進入",
             "failed": "解鎖失敗",
             "forgot_passcode_btn": "忘記口令？",
@@ -3657,7 +3657,7 @@
             "static_secret_tip_prefix": "提示：也可以直接在 Cloudflare Worker Secrets 中設定固定環境變數 ",
             "static_secret_tip_suffix": "，桌面版與 Win 伴侶皆可直接使用，無須在此逐台產生裝置金鑰。",
             "configured_list": "已設定同步裝置 ({count})",
-            "empty_devices": "尚未設定任何 Windows 同步裝置。請在「同步金鑰」頁建立通用同步金鑰，填入 VRCX 桌面版或 Win 伴侶即可連線同步。",
+            "empty_devices": "尚未設定任何 Windows 同步裝置。請在「同步金鑰」頁建立通用同步金鑰，填入 VRCXD 桌面版或 Win 伴侶即可連線同步。",
             "last_sync": "上次同步：{time}",
             "never_synced": "尚未同步",
             "revoke": "撤銷"
@@ -3667,7 +3667,7 @@
             "launch_btn": "啟動房間",
             "clear_cache": "清除 VRChat 快取",
             "test_vr_notify": "發送 VR 測試通知",
-            "test_vr_notify_content": "來自 VRCX 雲端網頁的測試通知",
+            "test_vr_notify_content": "來自 VRCXD 雲端網頁的測試通知",
             "quit_vrc": "關閉 VRChat",
             "history_heading": "遠端指令稽核紀錄",
             "sending": "正在發送 {action}...",
@@ -3675,7 +3675,7 @@
             "dispatched": "已派發 {action} ({cmdId})",
             "failed": "發送失敗：{error}",
             "unknown_error": "未知錯誤",
-            "no_online_sync_client": "未偵測到線上的 Windows 同步端。請在「雲端中心 -> 同步金鑰」連線 VRCX 桌面版或 Win 伴侶，或改用「自行邀請」。"
+            "no_online_sync_client": "未偵測到線上的 Windows 同步端。請在「雲端中心 -> 同步金鑰」連線 VRCXD 桌面版或 Win 伴侶，或改用「自行邀請」。"
         },
         "gallery": {
             "tab_title": "雲相簿",
@@ -3885,7 +3885,7 @@
             "interval_3600": "60 分鐘（3600 秒）",
             "sync_interval_saved_toast": "雲端同步間隔已設為 {seconds} 秒（網頁端與雲端背景同步生效）",
             "sync_interval_failed_toast": "儲存同步間隔失敗：{error}",
-            "hub_label": "VRCX 雲端中心",
+            "hub_label": "VRCXD 雲端中心",
             "hub_desc": "通用同步金鑰、同步裝置、遠端控制與連線檢測",
             "open_hub": "開啟雲端中心",
             "derivative_notice_prefix": "VRCX-Worker — 基於上游 ",

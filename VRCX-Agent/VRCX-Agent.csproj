@@ -10,7 +10,7 @@
     <AssemblyName>VRCXD</AssemblyName>
     <RootNamespace>VRCX.Agent</RootNamespace>
     <Product>VRCXD</Product>
-    <Description>Lightweight Windows companion tray agent VRCXD for VRCX Cloud (zero CEF/Electron)</Description>
+    <Description>Lightweight Windows companion tray agent VRCXD for VRCXD Cloud (zero CEF/Electron)</Description>
     <Version>1.14.9</Version>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>

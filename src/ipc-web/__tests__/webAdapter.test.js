@@ -2802,7 +2802,7 @@ describe('WEB cloud adapter (stateless)', () => {
             gamelog_location: 2
         });
         expect(result.totalRows).toBe(5);
-        expect(result.fileName).toMatch(/^VRCX-Cloud-Export-\d{8}-\d{6}\.zip$/);
+        expect(result.fileName).toMatch(/^VRCXD-Cloud-Export-\d{8}-\d{6}\.zip$/);
         expect(progressEvents.at(-1)?.percent).toBe(100);
 
         // Verify valid PKZIP header (PK\x03\x04) and EOCD signature (PK\x05\x06) + entry names in central directory
@@ -3308,5 +3308,18 @@ describe('WEB cloud adapter (stateless)', () => {
         );
         expect(refreshActiveGameLogView).toHaveBeenCalledTimes(1);
         expect(refreshActiveGameLogView).toHaveBeenCalledWith({ forceDateRefresh: true });
+    });
+
+    it('emits VRCXD Cloud version string and parses both VRCXD and legacy VRCX version prefixes cleanly', async () => {
+        const { normalizeReleaseVersion } = await import('../../shared/constants/whatsNewReleases.js');
+        expect(normalizeReleaseVersion('VRCXD 2026.05.03')).toBe('2026.05.03');
+        expect(normalizeReleaseVersion('VRCX 2026.05.03')).toBe('2026.05.03');
+        expect(normalizeReleaseVersion('VRCXD Cloud 2026.12.01')).toBe('');
+
+        const splitVer = (raw) => raw?.split(/VRCXD?\s+/)?.[1] || '-';
+        expect(splitVer('VRCXD Cloud 2026.12.01')).toBe('Cloud 2026.12.01');
+        expect(splitVer('VRCXD Cloud Desktop 2026.12.01')).toBe('Cloud Desktop 2026.12.01');
+        expect(splitVer('VRCX 2026.05.03')).toBe('2026.05.03');
+        expect(splitVer('')).toBe('-');
     });
 });

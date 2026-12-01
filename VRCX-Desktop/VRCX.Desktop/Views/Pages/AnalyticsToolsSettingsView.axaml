@@ -18,7 +18,7 @@
             <Border Background="Transparent" Padding="3" VerticalAlignment="Center" Cursor="Help">
               <ToolTip.Tip>
                 <StackPanel Spacing="4" MaxWidth="300">
-                  <TextBlock Text="在线时长是指 VRCX 记录的，在当天的游戏时长" TextWrapping="Wrap" FontSize="12" />
+                  <TextBlock Text="在线时长是指 VRCXD 记录的，在当天的游戏时长" TextWrapping="Wrap" FontSize="12" />
                   <TextBlock Text="点击Y轴标签可以查看其对应内容的详细信息" TextWrapping="Wrap" FontSize="12" />
                   <TextBlock Text="点击房间名称可以查看对应房间的记录" TextWrapping="Wrap" FontSize="12" />
                 </StackPanel>
@@ -1313,7 +1313,7 @@
                   <Border Classes="settings-item interactive">
                     <Grid ColumnDefinitions="*,Auto">
                       <StackPanel Spacing="2" Margin="0,0,18,0" VerticalAlignment="Center">
-                        <TextBlock FontSize="13.5" Text="显示 VRCX 备忘录" />
+                        <TextBlock FontSize="13.5" Text="显示 VRCXD 备忘录" />
                         <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="在用户资料卡中显示云端自定义备忘录" />
                       </StackPanel>
                       <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowUserMemosInDialog}" />

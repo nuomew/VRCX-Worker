@@ -150,7 +150,7 @@ public sealed partial class FullscreenImagePreviewDialog : Window
             var file = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
                 Title = "保存图片为 PNG",
-                SuggestedFileName = $"vrcx-image-{DateTime.Now:yyyyMMdd-HHmmss}.png",
+                SuggestedFileName = $"vrcxd-image-{DateTime.Now:yyyyMMdd-HHmmss}.png",
                 DefaultExtension = "png"
             });
             if (file != null)

@@ -165,7 +165,7 @@ function feedFiltersOptions() {
             key: 'VideoPlay',
             name: 'Video Play',
             options: getOptions(['Off', 'On']),
-            tooltip: 'Requires VRCX YouTube API option enabled',
+            tooltip: 'Requires VRCXD YouTube API option enabled',
             tooltipWarning: true
         },
         {

@@ -76,7 +76,7 @@ export function createOverlayDispatch({
         const timeout = Math.floor(parseInt(notificationsSettingsStore.notificationTimeout.toString(), 10) / 1000);
         const opacity = parseFloat(advancedSettingsStore.notificationOpacity.toString()) / 100;
         const text = toNotificationText(result.title, result.body, noty.type);
-        AppApi.XSNotification('VRCX', text, timeout, opacity, image);
+        AppApi.XSNotification('VRCXD', text, timeout, opacity, image);
     }
 
     /**
@@ -95,7 +95,7 @@ export function createOverlayDispatch({
         AppApi.OVRTNotification(
             playOvrtHudNotifications,
             playOvrtWristNotifications,
-            'VRCX',
+            'VRCXD',
             text,
             timeout,
             opacity,
@@ -153,12 +153,12 @@ export function createOverlayDispatch({
         } else if (typeof WEB !== 'undefined' && WEB) {
             if (typeof Notification !== 'undefined') {
                 if (Notification.permission === 'granted') {
-                    new Notification(displayName || 'VRCX', { body: message, icon: image || undefined });
+                    new Notification(displayName || 'VRCXD', { body: message, icon: image || undefined });
                 } else if (Notification.permission === 'default') {
                     Notification.requestPermission()
                         .then((permission) => {
                             if (permission === 'granted') {
-                                new Notification(displayName || 'VRCX', { body: message, icon: image || undefined });
+                                new Notification(displayName || 'VRCXD', { body: message, icon: image || undefined });
                             }
                         })
                         .catch(() => {});
