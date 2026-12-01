@@ -942,6 +942,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         if (!string.Equals(value, "settings", StringComparison.OrdinalIgnoreCase))
         {
+            CommitPendingNumericSettings();
             ClearSensitiveSecurityState();
         }
     }

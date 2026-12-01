@@ -692,7 +692,11 @@
               <ComboBoxItem Tag="busy" Content="勿扰（红）" />
             </ComboBox>
             <TextBlock Grid.Row="1" VerticalAlignment="Center" Text="拥挤触发人数阈值：" Margin="0,6" />
-            <NumericUpDown Grid.Row="1" Grid.Column="1" Minimum="1" Maximum="80" Value="{Binding AutoStatusPlayerThreshold}" FormatString="0" Margin="0,4" />
+            <TextBox Grid.Row="1" Grid.Column="1" Width="96" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,4" MaxLength="2" Watermark="8"
+                     FontFamily="{DynamicResource AppMonoFontFamily}"
+                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                     Tag="AutoStatusPlayerThreshold" Text="{Binding AutoStatusPlayerThresholdText}"
+                     TextChanged="OnNumericTextBoxTextChanged" LostFocus="OnNumericTextBoxLostFocus" KeyDown="OnNumericTextBoxKeyDown" />
             <TextBlock Grid.Row="2" VerticalAlignment="Center" Text="人数达标目标状态：" Margin="0,6" />
             <ComboBox Grid.Row="2" Grid.Column="1" Margin="0,4" SelectedValueBinding="{Binding Tag}" SelectedValue="{Binding AutoStatusBusyTarget}">
               <ComboBoxItem Tag="ask me" Content="需询问（橙）" />

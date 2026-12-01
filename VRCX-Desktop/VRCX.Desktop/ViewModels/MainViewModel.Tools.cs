@@ -91,6 +91,49 @@ public sealed partial class MainViewModel
     [ObservableProperty] private bool _autoStatusEnabled;
     [ObservableProperty] private string _autoStatusAloneTarget = "join me";
     [ObservableProperty] private int _autoStatusPlayerThreshold = 8;
+    private string _autoStatusPlayerThresholdText = "8";
+    private bool _syncingAutoStatusThresholdText;
+    public string AutoStatusPlayerThresholdText
+    {
+        get => _autoStatusPlayerThresholdText;
+        set
+        {
+            string incoming = value ?? string.Empty;
+            string digits = SanitizeUnsignedIntDigits(incoming, 2);
+            if (!string.Equals(_autoStatusPlayerThresholdText, digits, StringComparison.Ordinal) ||
+                !string.Equals(incoming, digits, StringComparison.Ordinal))
+            {
+                _autoStatusPlayerThresholdText = digits;
+                OnPropertyChanged(nameof(AutoStatusPlayerThresholdText));
+            }
+            if (int.TryParse(digits, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int parsed) &&
+                parsed >= 1 && parsed <= 80 && AutoStatusPlayerThreshold != parsed)
+            {
+                _syncingAutoStatusThresholdText = true;
+                try { AutoStatusPlayerThreshold = parsed; }
+                finally { _syncingAutoStatusThresholdText = false; }
+            }
+        }
+    }
+    partial void OnAutoStatusPlayerThresholdChanged(int value)
+    {
+        if (_syncingAutoStatusThresholdText) return;
+        SyncNumericText(ref _autoStatusPlayerThresholdText, Math.Clamp(value, 1, 80).ToString(System.Globalization.CultureInfo.InvariantCulture), nameof(AutoStatusPlayerThresholdText));
+    }
+    public void SyncAutoStatusPlayerThresholdText()
+    {
+        int safe = Math.Clamp(AutoStatusPlayerThreshold, 1, 80);
+        SyncNumericText(ref _autoStatusPlayerThresholdText, safe.ToString(System.Globalization.CultureInfo.InvariantCulture), nameof(AutoStatusPlayerThresholdText));
+    }
+
+    public void CommitAutoStatusPlayerThresholdText()
+    {
+        int next = int.TryParse(_autoStatusPlayerThresholdText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int parsed)
+            ? Math.Clamp(parsed, 1, 80)
+            : Math.Clamp(AutoStatusPlayerThreshold, 1, 80);
+        AutoStatusPlayerThreshold = next;
+        SyncNumericText(ref _autoStatusPlayerThresholdText, next.ToString(System.Globalization.CultureInfo.InvariantCulture), nameof(AutoStatusPlayerThresholdText));
+    }
     [ObservableProperty] private string _autoStatusBusyTarget = "ask me";
 
     // --- 4. VRChat Store & Purchase History ---
@@ -181,6 +224,7 @@ public sealed partial class MainViewModel
         AutoStatusEnabled = cfg.AutoChangeStatusEnabled;
         AutoStatusAloneTarget = string.IsNullOrWhiteSpace(cfg.AutoChangeStatusAlone) ? "join me" : cfg.AutoChangeStatusAlone;
         AutoStatusPlayerThreshold = Math.Clamp(cfg.AutoChangeStatusPlayerThreshold <= 0 ? 8 : cfg.AutoChangeStatusPlayerThreshold, 1, 80);
+        SyncNumericText(ref _autoStatusPlayerThresholdText, AutoStatusPlayerThreshold.ToString(System.Globalization.CultureInfo.InvariantCulture), nameof(AutoStatusPlayerThresholdText));
         AutoStatusBusyTarget = string.IsNullOrWhiteSpace(cfg.AutoChangeStatusBusyTarget) ? "ask me" : cfg.AutoChangeStatusBusyTarget;
     }
 
@@ -510,6 +554,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     public void SaveAutoStatusRules()
     {
+        CommitAutoStatusPlayerThresholdText();
         DesktopConfig cfg = _configStore.LoadConfig();
         cfg.AutoChangeStatusEnabled = AutoStatusEnabled;
         cfg.AutoChangeStatusAlone = AutoStatusAloneTarget;

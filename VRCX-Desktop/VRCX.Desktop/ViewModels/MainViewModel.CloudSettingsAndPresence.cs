@@ -430,6 +430,36 @@ public sealed partial class MainViewModel
         OnlineCloudAgentCount = 0;
         RecomputeAggregatedGamePresence();
         ClearSensitiveSecurityState();
+        ResetCloudNumericSettingsToDefaults();
+    }
+
+    public void ResetCloudNumericSettingsToDefaults()
+    {
+        bool prev = _suppressCloudSettingsSync;
+        _suppressCloudSettingsSync = true;
+        try
+        {
+            ProfileBackgroundOpacity = 0.5;
+            SyncNumericText(ref _profileBackgroundOpacityText, "0.50", nameof(ProfileBackgroundOpacityText));
+            RecentActionCooldownMinutes = 5;
+            SyncNumericText(ref _recentActionCooldownMinutesText, "5", nameof(RecentActionCooldownMinutesText));
+            CloudTwoFactorTrustDays = 7;
+            SyncNumericText(ref _cloudTwoFactorTrustDaysText, "7", nameof(CloudTwoFactorTrustDaysText));
+            CloudStaticPasscodeTrustDays = 7;
+            SyncNumericText(ref _cloudStaticPasscodeTrustDaysText, "7", nameof(CloudStaticPasscodeTrustDaysText));
+            CloudMigrationConcurrency = 2;
+            SyncNumericText(ref _cloudMigrationConcurrencyText, "2", nameof(CloudMigrationConcurrencyText));
+            B2ThresholdGb = 9;
+            SyncNumericText(ref _b2ThresholdGbText, "9", nameof(B2ThresholdGbText));
+
+            int localThreshold = Math.Clamp(_config.AutoChangeStatusPlayerThreshold <= 0 ? 8 : _config.AutoChangeStatusPlayerThreshold, 1, 80);
+            AutoStatusPlayerThreshold = localThreshold;
+            SyncAutoStatusPlayerThresholdText();
+        }
+        finally
+        {
+            _suppressCloudSettingsSync = prev;
+        }
     }
 
     public async Task RefreshCloudCorePresenceAsync(bool hydrateConfigs = true)
@@ -531,6 +561,43 @@ public sealed partial class MainViewModel
     [ObservableProperty] private bool _cloudTwoFactorEnabled;
     [ObservableProperty] private bool _cloudTwoFactorEnvConfigured;
     [ObservableProperty] private int _cloudTwoFactorTrustDays = 7;
+    private string _cloudTwoFactorTrustDaysText = "7";
+    private bool _syncingTwoFactorTrustText;
+    public string CloudTwoFactorTrustDaysText
+    {
+        get => _cloudTwoFactorTrustDaysText;
+        set
+        {
+            string incoming = value ?? string.Empty;
+            string digits = SanitizeUnsignedIntDigits(incoming, 2);
+            if (!string.Equals(_cloudTwoFactorTrustDaysText, digits, StringComparison.Ordinal) ||
+                !string.Equals(incoming, digits, StringComparison.Ordinal))
+            {
+                _cloudTwoFactorTrustDaysText = digits;
+                OnPropertyChanged(nameof(CloudTwoFactorTrustDaysText));
+            }
+            if (int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed) &&
+                parsed >= 0 && parsed <= 30 && CloudTwoFactorTrustDays != parsed)
+            {
+                _syncingTwoFactorTrustText = true;
+                try { CloudTwoFactorTrustDays = parsed; }
+                finally { _syncingTwoFactorTrustText = false; }
+            }
+        }
+    }
+    partial void OnCloudTwoFactorTrustDaysChanged(int value)
+    {
+        if (_syncingTwoFactorTrustText) return;
+        SyncNumericText(ref _cloudTwoFactorTrustDaysText, Math.Clamp(value, 0, 30).ToString(CultureInfo.InvariantCulture), nameof(CloudTwoFactorTrustDaysText));
+    }
+    public void CommitCloudTwoFactorTrustDaysText()
+    {
+        int next = int.TryParse(_cloudTwoFactorTrustDaysText, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed)
+            ? Math.Clamp(parsed, 0, 30)
+            : Math.Clamp(CloudTwoFactorTrustDays, 0, 30);
+        CloudTwoFactorTrustDays = next;
+        SyncNumericText(ref _cloudTwoFactorTrustDaysText, next.ToString(CultureInfo.InvariantCulture), nameof(CloudTwoFactorTrustDaysText));
+    }
     [ObservableProperty] private string _cloudTwoFactorTrustExpiresText = "—";
     [ObservableProperty] private bool _isTwoFactorSetupInProgress;
     [ObservableProperty] private string _twoFactorSetupToken = string.Empty;
@@ -541,6 +608,43 @@ public sealed partial class MainViewModel
 
     [ObservableProperty] private bool _cloudStaticPasscodeEnabled;
     [ObservableProperty] private int _cloudStaticPasscodeTrustDays = 7;
+    private string _cloudStaticPasscodeTrustDaysText = "7";
+    private bool _syncingStaticPasscodeTrustText;
+    public string CloudStaticPasscodeTrustDaysText
+    {
+        get => _cloudStaticPasscodeTrustDaysText;
+        set
+        {
+            string incoming = value ?? string.Empty;
+            string digits = SanitizeUnsignedIntDigits(incoming, 2);
+            if (!string.Equals(_cloudStaticPasscodeTrustDaysText, digits, StringComparison.Ordinal) ||
+                !string.Equals(incoming, digits, StringComparison.Ordinal))
+            {
+                _cloudStaticPasscodeTrustDaysText = digits;
+                OnPropertyChanged(nameof(CloudStaticPasscodeTrustDaysText));
+            }
+            if (int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed) &&
+                parsed >= 0 && parsed <= 30 && CloudStaticPasscodeTrustDays != parsed)
+            {
+                _syncingStaticPasscodeTrustText = true;
+                try { CloudStaticPasscodeTrustDays = parsed; }
+                finally { _syncingStaticPasscodeTrustText = false; }
+            }
+        }
+    }
+    partial void OnCloudStaticPasscodeTrustDaysChanged(int value)
+    {
+        if (_syncingStaticPasscodeTrustText) return;
+        SyncNumericText(ref _cloudStaticPasscodeTrustDaysText, Math.Clamp(value, 0, 30).ToString(CultureInfo.InvariantCulture), nameof(CloudStaticPasscodeTrustDaysText));
+    }
+    public void CommitCloudStaticPasscodeTrustDaysText()
+    {
+        int next = int.TryParse(_cloudStaticPasscodeTrustDaysText, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed)
+            ? Math.Clamp(parsed, 0, 30)
+            : Math.Clamp(CloudStaticPasscodeTrustDays, 0, 30);
+        CloudStaticPasscodeTrustDays = next;
+        SyncNumericText(ref _cloudStaticPasscodeTrustDaysText, next.ToString(CultureInfo.InvariantCulture), nameof(CloudStaticPasscodeTrustDaysText));
+    }
     [ObservableProperty] private string _cloudStaticPasscodeTrustExpiresText = "—";
     [ObservableProperty] private string _staticPassphraseInput = string.Empty;
     [ObservableProperty] private string _staticPassphraseConfirmInput = string.Empty;
@@ -804,11 +908,13 @@ public sealed partial class MainViewModel
         CloudTwoFactorEnabled = tf.Enabled;
         CloudTwoFactorEnvConfigured = tf.EnvTotpConfigured;
         CloudTwoFactorTrustDays = Math.Clamp(tf.DefaultTrustSeconds / 86400, 0, 30);
+        SyncNumericText(ref _cloudTwoFactorTrustDaysText, CloudTwoFactorTrustDays.ToString(CultureInfo.InvariantCulture), nameof(CloudTwoFactorTrustDaysText));
         CloudTwoFactorTrustExpiresText = string.IsNullOrWhiteSpace(tf.TrustExpiresAt) ? "—" : FeedEntryItem.FormatShortTime(tf.TrustExpiresAt);
 
         var sp = t2.Result;
         CloudStaticPasscodeEnabled = sp.Enabled;
         CloudStaticPasscodeTrustDays = Math.Clamp(sp.DefaultTrustSeconds / 86400, 0, 30);
+        SyncNumericText(ref _cloudStaticPasscodeTrustDaysText, CloudStaticPasscodeTrustDays.ToString(CultureInfo.InvariantCulture), nameof(CloudStaticPasscodeTrustDaysText));
         CloudStaticPasscodeTrustExpiresText = string.IsNullOrWhiteSpace(sp.TrustExpiresAt) ? "—" : FeedEntryItem.FormatShortTime(sp.TrustExpiresAt);
 
         var et = t3.Result;
@@ -871,6 +977,7 @@ public sealed partial class MainViewModel
         IsCloudSecurityLoading = true;
         try
         {
+            CommitCloudTwoFactorTrustDaysText();
             int secs = Math.Clamp(CloudTwoFactorTrustDays, 0, 30) * 86400;
             await _cloud.EnableCloudTwoFactorAsync(_config, TwoFactorSetupToken, TwoFactorCodeInput, secs, SnapshotLifeToken());
             IsTwoFactorSetupInProgress = false;
@@ -893,6 +1000,7 @@ public sealed partial class MainViewModel
         IsCloudSecurityLoading = true;
         try
         {
+            CommitCloudTwoFactorTrustDaysText();
             int secs = Math.Clamp(CloudTwoFactorTrustDays, 0, 30) * 86400;
             await _cloud.SaveCloudTwoFactorSettingsAsync(_config, secs, applyToCurrentBrowser: true, SnapshotLifeToken());
             CloudSecurityStatusMessage = "2FA 信任期限已保存。";
@@ -955,6 +1063,7 @@ public sealed partial class MainViewModel
         IsCloudSecurityLoading = true;
         try
         {
+            CommitCloudStaticPasscodeTrustDaysText();
             int secs = Math.Clamp(CloudStaticPasscodeTrustDays, 0, 30) * 86400;
             await _cloud.EnableCloudStaticPasscodeAsync(_config, StaticPassphraseInput, StaticPassphraseConfirmInput, secs, SnapshotLifeToken());
             StaticPassphraseInput = string.Empty;
@@ -1002,6 +1111,7 @@ public sealed partial class MainViewModel
         IsCloudSecurityLoading = true;
         try
         {
+            CommitCloudStaticPasscodeTrustDaysText();
             int secs = Math.Clamp(CloudStaticPasscodeTrustDays, 0, 30) * 86400;
             await _cloud.SaveCloudStaticPasscodeSettingsAsync(_config, secs, applyToCurrentBrowser: true, SnapshotLifeToken());
             CloudSecurityStatusMessage = "静态口令信任期限已保存。";
@@ -1109,6 +1219,43 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _cloudMigrationDeviceId = string.Empty;
     [ObservableProperty] private string _cloudMigrationAccountPrefix = string.Empty;
     [ObservableProperty] private int _cloudMigrationConcurrency = 2;
+    private string _cloudMigrationConcurrencyText = "2";
+    private bool _syncingMigrationConcurrencyText;
+    public string CloudMigrationConcurrencyText
+    {
+        get => _cloudMigrationConcurrencyText;
+        set
+        {
+            string incoming = value ?? string.Empty;
+            string digits = SanitizeUnsignedIntDigits(incoming, 2);
+            if (!string.Equals(_cloudMigrationConcurrencyText, digits, StringComparison.Ordinal) ||
+                !string.Equals(incoming, digits, StringComparison.Ordinal))
+            {
+                _cloudMigrationConcurrencyText = digits;
+                OnPropertyChanged(nameof(CloudMigrationConcurrencyText));
+            }
+            if (int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed) &&
+                parsed >= 1 && parsed <= 8 && CloudMigrationConcurrency != parsed)
+            {
+                _syncingMigrationConcurrencyText = true;
+                try { CloudMigrationConcurrency = parsed; }
+                finally { _syncingMigrationConcurrencyText = false; }
+            }
+        }
+    }
+    partial void OnCloudMigrationConcurrencyChanged(int value)
+    {
+        if (_syncingMigrationConcurrencyText) return;
+        SyncNumericText(ref _cloudMigrationConcurrencyText, Math.Clamp(value, 1, 8).ToString(CultureInfo.InvariantCulture), nameof(CloudMigrationConcurrencyText));
+    }
+    public void CommitCloudMigrationConcurrencyText()
+    {
+        int next = int.TryParse(_cloudMigrationConcurrencyText, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed)
+            ? Math.Clamp(parsed, 1, 8)
+            : Math.Clamp(CloudMigrationConcurrency, 1, 8);
+        CloudMigrationConcurrency = next;
+        SyncNumericText(ref _cloudMigrationConcurrencyText, next.ToString(CultureInfo.InvariantCulture), nameof(CloudMigrationConcurrencyText));
+    }
     [ObservableProperty] private string _cloudExportSummaryText = "点击「获取导出摘要」统计可导出记录";
 
     [RelayCommand]
@@ -1122,7 +1269,8 @@ public sealed partial class MainViewModel
             CloudLegacyDbBound = st.LegacyDbBound;
             CloudLegacyDbPercent = Math.Clamp(st.LegacyDbPercent, 0, 100);
             CloudLegacyDbUsageText = $"{CloudDbQuotaItem.FormatBytes(st.LegacyDbBytes)} / {CloudDbQuotaItem.FormatBytes(st.LegacyDbLimitBytes)} ({CloudLegacyDbPercent:F1}%)";
-            CloudMigrationConcurrency = st.Concurrency;
+            CloudMigrationConcurrency = Math.Clamp(st.Concurrency, 1, 8);
+            SyncNumericText(ref _cloudMigrationConcurrencyText, CloudMigrationConcurrency.ToString(CultureInfo.InvariantCulture), nameof(CloudMigrationConcurrencyText));
             CloudMigrationDeviceId = st.SelectedDeviceId;
             CloudMigrationAccountPrefix = st.SelectedAccountPrefix;
             CloudMigrationDeviceSummary = st.OnlineDeviceCount > 0
@@ -1166,6 +1314,7 @@ public sealed partial class MainViewModel
         IsCloudMigrationLoading = true;
         try
         {
+            CommitCloudMigrationConcurrencyText();
             var keys = CloudMigrationCategories.Count > 0
                 ? CloudMigrationCategories.Select(c => c.Key).ToList()
                 : CloudWorkerClient.OfficialMigrationCategories.Select(c => c.Key).ToList();
@@ -1361,6 +1510,43 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(B2StatusBadgeText));
     }
     [ObservableProperty] private int _b2ThresholdGb = 9;
+    private string _b2ThresholdGbText = "9";
+    private bool _syncingB2ThresholdText;
+    public string B2ThresholdGbText
+    {
+        get => _b2ThresholdGbText;
+        set
+        {
+            string incoming = value ?? string.Empty;
+            string digits = SanitizeUnsignedIntDigits(incoming, 2);
+            if (!string.Equals(_b2ThresholdGbText, digits, StringComparison.Ordinal) ||
+                !string.Equals(incoming, digits, StringComparison.Ordinal))
+            {
+                _b2ThresholdGbText = digits;
+                OnPropertyChanged(nameof(B2ThresholdGbText));
+            }
+            if (int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed) &&
+                parsed >= 1 && parsed <= 10 && B2ThresholdGb != parsed)
+            {
+                _syncingB2ThresholdText = true;
+                try { B2ThresholdGb = parsed; }
+                finally { _syncingB2ThresholdText = false; }
+            }
+        }
+    }
+    partial void OnB2ThresholdGbChanged(int value)
+    {
+        if (_syncingB2ThresholdText) return;
+        SyncNumericText(ref _b2ThresholdGbText, Math.Clamp(value, 1, 10).ToString(CultureInfo.InvariantCulture), nameof(B2ThresholdGbText));
+    }
+    public void CommitB2ThresholdGbText()
+    {
+        int next = int.TryParse(_b2ThresholdGbText, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed)
+            ? Math.Clamp(parsed, 1, 10)
+            : Math.Clamp(B2ThresholdGb, 1, 10);
+        B2ThresholdGb = next;
+        SyncNumericText(ref _b2ThresholdGbText, next.ToString(CultureInfo.InvariantCulture), nameof(B2ThresholdGbText));
+    }
     [ObservableProperty] private string _b2Endpoint = string.Empty;
     [ObservableProperty] private string _b2Bucket = string.Empty;
     [ObservableProperty] private string _b2Region = string.Empty;
@@ -1413,6 +1599,7 @@ public sealed partial class MainViewModel
             B2SavedEnabled = o.B2Enabled;
             B2Enabled = o.B2Enabled;
             B2ThresholdGb = Math.Clamp(o.ThresholdGb, 1, 10);
+            SyncNumericText(ref _b2ThresholdGbText, B2ThresholdGb.ToString(CultureInfo.InvariantCulture), nameof(B2ThresholdGbText));
             B2Endpoint = o.Endpoint;
             B2Bucket = o.Bucket;
             B2Region = o.Region;
@@ -1583,6 +1770,7 @@ public sealed partial class MainViewModel
         IsCloudStorageExtraLoading = true;
         try
         {
+            CommitB2ThresholdGbText();
             await _cloud.SaveCloudObjectStorageConfigAsync(_config, B2Enabled, Math.Clamp(B2ThresholdGb, 1, 10), B2Endpoint, B2Bucket, B2Region, B2AccessKeyId, B2SecretAccessKeyInput, B2KeyPrefix, B2UseWorkerDirectProxy, SnapshotLifeToken());
             B2SecretAccessKeyInput = string.Empty;
             CloudStorageStatusMessage = B2Enabled ? "对象存储溢出配置已保存至云端。" : "Backblaze B2 溢出存储已停用。";
@@ -1693,6 +1881,39 @@ public sealed partial class MainViewModel
     [ObservableProperty] private bool _displayVrcProfileThemes = true;
     [ObservableProperty] private bool _displayVrcProfileBackgrounds = true;
     [ObservableProperty] private double _profileBackgroundOpacity = 0.5;
+    private string _profileBackgroundOpacityText = "0.50";
+    public string ProfileBackgroundOpacityText
+    {
+        get => _profileBackgroundOpacityText;
+        set
+        {
+            string incoming = value ?? string.Empty;
+            string clean = SanitizeUnitIntervalDecimal(incoming, 4);
+            if (!string.Equals(_profileBackgroundOpacityText, clean, StringComparison.Ordinal) ||
+                !string.Equals(incoming, clean, StringComparison.Ordinal))
+            {
+                _profileBackgroundOpacityText = clean;
+                OnPropertyChanged(nameof(ProfileBackgroundOpacityText));
+            }
+        }
+    }
+    public void CommitProfileBackgroundOpacityText()
+    {
+        double currentSafe = Math.Round(Math.Clamp(double.IsFinite(ProfileBackgroundOpacity) ? ProfileBackgroundOpacity : 0.5, 0d, 1d), 2, MidpointRounding.AwayFromZero);
+        if (!_config.IsConfigured || !IsCloudAuthenticated || _isHydratingConfig || _suppressCloudSettingsSync)
+        {
+            SyncNumericText(ref _profileBackgroundOpacityText, currentSafe.ToString("0.00", CultureInfo.InvariantCulture), nameof(ProfileBackgroundOpacityText));
+            return;
+        }
+        double clamped = double.TryParse(_profileBackgroundOpacityText, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double parsed) && double.IsFinite(parsed)
+            ? Math.Round(Math.Clamp(parsed, 0d, 1d), 2, MidpointRounding.AwayFromZero)
+            : currentSafe;
+        if (Math.Abs(ProfileBackgroundOpacity - clamped) >= 0.0001)
+        {
+            ProfileBackgroundOpacity = clamped;
+        }
+        SyncNumericText(ref _profileBackgroundOpacityText, clamped.ToString("0.00", CultureInfo.InvariantCulture), nameof(ProfileBackgroundOpacityText));
+    }
     [ObservableProperty] private bool _displayVrcProfileCosmetics = true;
     [ObservableProperty] private bool _showUserNotesInDialog = true;
     [ObservableProperty] private bool _showUserMemosInDialog = true;
@@ -1710,6 +1931,39 @@ public sealed partial class MainViewModel
     // Tab 6: Social (1:1 Web SocialTab.vue)
     [ObservableProperty] private bool _recentActionCooldownEnabled;
     [ObservableProperty] private int _recentActionCooldownMinutes = 5;
+    private string _recentActionCooldownMinutesText = "5";
+    public string RecentActionCooldownMinutesText
+    {
+        get => _recentActionCooldownMinutesText;
+        set
+        {
+            string incoming = value ?? string.Empty;
+            string digits = SanitizeUnsignedIntDigits(incoming, 4);
+            if (!string.Equals(_recentActionCooldownMinutesText, digits, StringComparison.Ordinal) ||
+                !string.Equals(incoming, digits, StringComparison.Ordinal))
+            {
+                _recentActionCooldownMinutesText = digits;
+                OnPropertyChanged(nameof(RecentActionCooldownMinutesText));
+            }
+        }
+    }
+    public void CommitRecentActionCooldownMinutesText()
+    {
+        int currentSafe = Math.Clamp(RecentActionCooldownMinutes, 1, 1440);
+        if (!_config.IsConfigured || !IsCloudAuthenticated || _isHydratingConfig || _suppressCloudSettingsSync)
+        {
+            SyncNumericText(ref _recentActionCooldownMinutesText, currentSafe.ToString(CultureInfo.InvariantCulture), nameof(RecentActionCooldownMinutesText));
+            return;
+        }
+        int clamped = int.TryParse(_recentActionCooldownMinutesText, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed)
+            ? Math.Clamp(parsed, 1, 1440)
+            : currentSafe;
+        if (RecentActionCooldownMinutes != clamped)
+        {
+            RecentActionCooldownMinutes = clamped;
+        }
+        SyncNumericText(ref _recentActionCooldownMinutesText, clamped.ToString(CultureInfo.InvariantCulture), nameof(RecentActionCooldownMinutesText));
+    }
     [ObservableProperty] private bool _autoDeclineFriendRequests;
     [ObservableProperty] private string _vipFavoriteGroupsText = string.Empty;
 
@@ -1796,7 +2050,13 @@ public sealed partial class MainViewModel
     }
     partial void OnDisplayVrcProfileThemesChanged(bool value) => SyncCloudPrefIfUserEdit("VRCX_displayVRCProfileThemes", value ? "true" : "false");
     partial void OnDisplayVrcProfileBackgroundsChanged(bool value) => SyncCloudPrefIfUserEdit("VRCX_displayVRCProfileBackgrounds", value ? "true" : "false");
-    partial void OnProfileBackgroundOpacityChanged(double value) => SyncCloudPrefIfUserEdit("VRCX_profileBackgroundOpacity", Math.Clamp(value, 0, 1).ToString("0.00", CultureInfo.InvariantCulture));
+    partial void OnProfileBackgroundOpacityChanged(double value)
+    {
+        double clamped = Math.Round(Math.Clamp(double.IsFinite(value) ? value : 0.5, 0d, 1d), 2, MidpointRounding.AwayFromZero);
+        string formatted = clamped.ToString("0.00", CultureInfo.InvariantCulture);
+        SyncNumericText(ref _profileBackgroundOpacityText, formatted, nameof(ProfileBackgroundOpacityText));
+        SyncCloudPrefIfUserEdit("VRCX_profileBackgroundOpacity", formatted);
+    }
     partial void OnDisplayVrcProfileCosmeticsChanged(bool value) => SyncCloudPrefIfUserEdit("VRCX_displayVRCProfileCosmetics", value ? "true" : "false");
     partial void OnShowUserNotesInDialogChanged(bool value) => SyncCloudPrefIfUserEdit("VRCX_hideUserNotes", (!value) ? "true" : "false");
     partial void OnShowUserMemosInDialogChanged(bool value) => SyncCloudPrefIfUserEdit("VRCX_hideUserMemos", (!value) ? "true" : "false");
@@ -1832,7 +2092,13 @@ public sealed partial class MainViewModel
     partial void OnForceIsoDateFormatChanged(bool value) => SyncCloudPrefIfUserEdit("VRCX_dtIsoFormat", value ? "true" : "false");
     partial void OnWeekStartsOnChanged(string value) => SyncCloudPrefIfUserEdit("VRCX_weekStartsOn", value);
     partial void OnRecentActionCooldownEnabledChanged(bool value) => SyncCloudPrefIfUserEdit("VRCX_recentActionCooldownEnabled", value ? "true" : "false");
-    partial void OnRecentActionCooldownMinutesChanged(int value) => SyncCloudPrefIfUserEdit("VRCX_recentActionCooldownMinutes", Math.Clamp(value, 1, 1440).ToString(CultureInfo.InvariantCulture));
+    partial void OnRecentActionCooldownMinutesChanged(int value)
+    {
+        int clamped = Math.Clamp(value, 1, 1440);
+        string formatted = clamped.ToString(CultureInfo.InvariantCulture);
+        SyncNumericText(ref _recentActionCooldownMinutesText, formatted, nameof(RecentActionCooldownMinutesText));
+        SyncCloudPrefIfUserEdit("VRCX_recentActionCooldownMinutes", formatted);
+    }
     partial void OnAutoDeclineFriendRequestsChanged(bool value) => SyncCloudPrefIfUserEdit("VRCX_autoDeclineFriendRequests", value ? "true" : "false");
     partial void OnInventoryBundleNotificationsChanged(bool value) => SyncCloudPrefIfUserEdit("VRCX_inventoryBundleNotifications", value ? "true" : "false");
     partial void OnFreeStoreItemNotificationsChanged(bool value) => SyncCloudPrefIfUserEdit("VRCX_freeStoreItemNotifications", value ? "true" : "false");
@@ -1948,7 +2214,8 @@ public sealed partial class MainViewModel
                 CloudAppFontFamily = CloudWorkerClient.NormalizeCloudFontFamilyKey(font);
             DisplayVrcProfileThemes = ReadBool(cfgs, "VRCX_displayVRCProfileThemes", DisplayVrcProfileThemes);
             DisplayVrcProfileBackgrounds = ReadBool(cfgs, "VRCX_displayVRCProfileBackgrounds", DisplayVrcProfileBackgrounds);
-            ProfileBackgroundOpacity = ReadDouble(cfgs, "VRCX_profileBackgroundOpacity", ProfileBackgroundOpacity, 0, 1);
+            ProfileBackgroundOpacity = Math.Round(ReadDouble(cfgs, "VRCX_profileBackgroundOpacity", ProfileBackgroundOpacity, 0, 1), 2, MidpointRounding.AwayFromZero);
+            SyncNumericText(ref _profileBackgroundOpacityText, Math.Clamp(ProfileBackgroundOpacity, 0d, 1d).ToString("0.00", CultureInfo.InvariantCulture), nameof(ProfileBackgroundOpacityText));
             DisplayVrcProfileCosmetics = ReadBool(cfgs, "VRCX_displayVRCProfileCosmetics", DisplayVrcProfileCosmetics);
             ShowUserNotesInDialog = !ReadBool(cfgs, "VRCX_hideUserNotes", !ShowUserNotesInDialog);
             ShowUserMemosInDialog = !ReadBool(cfgs, "VRCX_hideUserMemos", !ShowUserMemosInDialog);
@@ -1969,6 +2236,7 @@ public sealed partial class MainViewModel
                 WeekStartsOn = ws;
             RecentActionCooldownEnabled = ReadBool(cfgs, "VRCX_recentActionCooldownEnabled", RecentActionCooldownEnabled);
             RecentActionCooldownMinutes = ReadInt(cfgs, "VRCX_recentActionCooldownMinutes", RecentActionCooldownMinutes, 1, 1440);
+            SyncNumericText(ref _recentActionCooldownMinutesText, Math.Clamp(RecentActionCooldownMinutes, 1, 1440).ToString(CultureInfo.InvariantCulture), nameof(RecentActionCooldownMinutesText));
             AutoDeclineFriendRequests = ReadBool(cfgs, "VRCX_autoDeclineFriendRequests", AutoDeclineFriendRequests);
             if (TryGetCloudPref(cfgs, "VRCX_localFavoriteFriendsGroups", out string vipGrps))
                 VipFavoriteGroupsText = CloudWorkerClient.ParseVipFavoriteGroupsDisplay(vipGrps);
@@ -2222,5 +2490,157 @@ public sealed partial class MainViewModel
         if (string.IsNullOrEmpty(scope)) return;
         _swrCache.InvalidateByPrefix(scope, keyPrefix);
         RefreshSwrCacheStats();
+    }
+
+    private static string SanitizeUnsignedIntDigits(string? raw, int maxLen)
+    {
+        if (string.IsNullOrEmpty(raw) || maxLen <= 0) return string.Empty;
+        Span<char> buffer = stackalloc char[Math.Min(raw.Length, maxLen)];
+        int written = 0;
+        for (int i = 0; i < raw.Length && written < maxLen; i++)
+        {
+            char c = raw[i];
+            if (c >= '0' && c <= '9')
+            {
+                buffer[written++] = c;
+            }
+        }
+        return written == 0 ? string.Empty : new string(buffer[..written]);
+    }
+
+    private static string SanitizeUnitIntervalDecimal(string? raw, int maxLen = 4)
+    {
+        if (string.IsNullOrEmpty(raw) || maxLen <= 0) return string.Empty;
+        Span<char> buffer = stackalloc char[Math.Min(raw.Length, maxLen)];
+        int written = 0;
+        bool seenDot = false;
+        int fracDigits = 0;
+        for (int i = 0; i < raw.Length && written < maxLen; i++)
+        {
+            char c = raw[i];
+            if (c >= '0' && c <= '9')
+            {
+                if (seenDot)
+                {
+                    if (fracDigits >= 2) continue;
+                    fracDigits++;
+                }
+                buffer[written++] = c;
+            }
+            else if (c == '.' && !seenDot)
+            {
+                seenDot = true;
+                buffer[written++] = c;
+            }
+        }
+        return written == 0 ? string.Empty : new string(buffer[..written]);
+    }
+
+    private void SyncNumericText(ref string field, string value, string propertyName)
+    {
+        if (!string.Equals(field, value, StringComparison.Ordinal))
+        {
+            field = value;
+            OnPropertyChanged(propertyName);
+        }
+    }
+
+    public static string SanitizeNumericSettingByTag(string? tag, string? raw) => tag switch
+    {
+        nameof(ProfileBackgroundOpacity) => SanitizeUnitIntervalDecimal(raw, 4),
+        nameof(RecentActionCooldownMinutes) => SanitizeUnsignedIntDigits(raw, 4),
+        nameof(AutoStatusPlayerThreshold) => SanitizeUnsignedIntDigits(raw, 2),
+        nameof(CloudTwoFactorTrustDays) => SanitizeUnsignedIntDigits(raw, 2),
+        nameof(CloudStaticPasscodeTrustDays) => SanitizeUnsignedIntDigits(raw, 2),
+        nameof(CloudMigrationConcurrency) => SanitizeUnsignedIntDigits(raw, 2),
+        nameof(B2ThresholdGb) => SanitizeUnsignedIntDigits(raw, 2),
+        _ => raw ?? string.Empty
+    };
+
+    public string GetNumericSettingTextByTag(string? tag) => tag switch
+    {
+        nameof(ProfileBackgroundOpacity) => ProfileBackgroundOpacityText,
+        nameof(RecentActionCooldownMinutes) => RecentActionCooldownMinutesText,
+        nameof(AutoStatusPlayerThreshold) => AutoStatusPlayerThresholdText,
+        nameof(CloudTwoFactorTrustDays) => CloudTwoFactorTrustDaysText,
+        nameof(CloudStaticPasscodeTrustDays) => CloudStaticPasscodeTrustDaysText,
+        nameof(CloudMigrationConcurrency) => CloudMigrationConcurrencyText,
+        nameof(B2ThresholdGb) => B2ThresholdGbText,
+        _ => string.Empty
+    };
+
+    public void CommitNumericSettingByTag(string? tag)
+    {
+        switch (tag)
+        {
+            case nameof(ProfileBackgroundOpacity):
+                CommitProfileBackgroundOpacityText();
+                break;
+            case nameof(RecentActionCooldownMinutes):
+                CommitRecentActionCooldownMinutesText();
+                break;
+            case nameof(AutoStatusPlayerThreshold):
+                CommitAutoStatusPlayerThresholdText();
+                break;
+            case nameof(CloudTwoFactorTrustDays):
+                CommitCloudTwoFactorTrustDaysText();
+                break;
+            case nameof(CloudStaticPasscodeTrustDays):
+                CommitCloudStaticPasscodeTrustDaysText();
+                break;
+            case nameof(CloudMigrationConcurrency):
+                CommitCloudMigrationConcurrencyText();
+                break;
+            case nameof(B2ThresholdGb):
+                CommitB2ThresholdGbText();
+                break;
+        }
+    }
+
+    public void CommitPendingNumericSettings()
+    {
+        CommitProfileBackgroundOpacityText();
+        CommitRecentActionCooldownMinutesText();
+        SyncAutoStatusPlayerThresholdText();
+    }
+
+    public static void ApplyNumericTextBoxSanitize(Avalonia.Controls.TextBox tb, string tag, ref bool syncing)
+    {
+        if (syncing) return;
+        string raw = tb.Text ?? string.Empty;
+        string clean = SanitizeNumericSettingByTag(tag, raw);
+        if (!string.Equals(raw, clean, StringComparison.Ordinal))
+        {
+            syncing = true;
+            try
+            {
+                int prevCaret = tb.CaretIndex;
+                tb.SetCurrentValue(Avalonia.Controls.TextBox.TextProperty, clean);
+                tb.CaretIndex = Math.Clamp(prevCaret - (raw.Length - clean.Length), 0, clean.Length);
+            }
+            finally
+            {
+                syncing = false;
+            }
+        }
+    }
+
+    public static void CommitAndSyncNumericTextBox(Avalonia.Controls.TextBox tb, MainViewModel vm, string tag, ref bool syncing)
+    {
+        vm.CommitNumericSettingByTag(tag);
+        string committed = vm.GetNumericSettingTextByTag(tag);
+        if (!string.Equals(tb.Text ?? string.Empty, committed, StringComparison.Ordinal))
+        {
+            syncing = true;
+            try
+            {
+                tb.SetCurrentValue(Avalonia.Controls.TextBox.TextProperty, committed);
+                tb.CaretIndex = committed.Length;
+            }
+            finally
+            {
+                syncing = false;
+            }
+        }
     }
 }

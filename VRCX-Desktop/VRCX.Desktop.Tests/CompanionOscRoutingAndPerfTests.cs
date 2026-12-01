@@ -7,7 +7,10 @@ using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Data;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
@@ -1163,5 +1166,372 @@ public sealed class CompanionOscRoutingAndPerfTests : IDisposable
             string val = token.Value<string>() ?? string.Empty;
             Assert.False(strayRegex.IsMatch(val), $"{fileName}::{path} still contains stray VRCX: {val}");
         }
+    }
+
+    // =========================================================================
+    // 8. Sitewide Desktop Zero-NumericUpDown Guard, Real TextBox Binding & Cloud Sync Safety
+    // =========================================================================
+    [Fact]
+    public async Task DesktopAllXaml_ZeroNumericUpDownSpinners_AndPlainTextNumericInputsValidateAndCommitCleanly()
+    {
+        string repoRoot = ResolveRepoRoot();
+        string desktopRoot = Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop");
+
+        // 1a. Static guard across EVERY .axaml AND .cs in VRCX.Desktop (excluding bin/obj): ZERO NumericUpDown / ButtonSpinner
+        string[] sourceFiles = Directory.GetFiles(desktopRoot, "*.*", SearchOption.AllDirectories)
+            .Where(p => (p.EndsWith(".axaml", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) &&
+                        !p.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) &&
+                        !p.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        Assert.True(sourceFiles.Length >= 60, $"Expected >=60 desktop source files, found {sourceFiles.Length}");
+        foreach (string path in sourceFiles)
+        {
+            string text = File.ReadAllText(path);
+            Assert.DoesNotContain("NumericUpDown", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("ButtonSpinner", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("ShowButtonSpinner", text, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // 1b. XAML-to-ViewModel contract closure: parse all 10 numeric TextBoxes across Settings (9) & Tools (1)
+        var validNumericTags = new HashSet<string>(StringComparer.Ordinal)
+        {
+            nameof(MainViewModel.ProfileBackgroundOpacity),
+            nameof(MainViewModel.RecentActionCooldownMinutes),
+            nameof(MainViewModel.AutoStatusPlayerThreshold),
+            nameof(MainViewModel.CloudTwoFactorTrustDays),
+            nameof(MainViewModel.CloudStaticPasscodeTrustDays),
+            nameof(MainViewModel.CloudMigrationConcurrency),
+            nameof(MainViewModel.B2ThresholdGb)
+        };
+        var expectedCounts = new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            [Path.Combine(desktopRoot, "Views", "Pages", "AnalyticsToolsSettingsView.axaml")] = 9,
+            [Path.Combine(desktopRoot, "Views", "Pages", "ToolsWorkspaceView.axaml")] = 1
+        };
+        var observedTags = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (xamlPath, expectedCount) in expectedCounts)
+        {
+            var doc = XDocument.Load(xamlPath);
+            var numericBoxes = doc.Descendants()
+                .Where(e => e.Name.LocalName == "TextBox" &&
+                            string.Equals(e.Attribute("LostFocus")?.Value, "OnNumericTextBoxLostFocus", StringComparison.Ordinal))
+                .ToList();
+            Assert.Equal(expectedCount, numericBoxes.Count);
+            foreach (var box in numericBoxes)
+            {
+                string? tag = box.Attribute("Tag")?.Value;
+                Assert.False(string.IsNullOrWhiteSpace(tag));
+                Assert.Contains(tag!, validNumericTags);
+                Assert.Equal("OnNumericTextBoxTextChanged", box.Attribute("TextChanged")?.Value);
+                Assert.Equal("OnNumericTextBoxKeyDown", box.Attribute("KeyDown")?.Value);
+                Assert.Equal($"{{Binding {tag}Text}}", box.Attribute("Text")?.Value);
+                observedTags.Add(tag!);
+            }
+        }
+        Assert.Equal(validNumericTags.Count, observedTags.Count);
+
+        // 2. Real Avalonia 11.2.5 TextBox TwoWay binding + deterministic async HTTP assertions (all inside vm/cloud lifetime)
+        NativeDesktopClientTests.EnsureHeadlessAvalonia();
+        string sub = Path.Combine(_tempDir, "plain-numeric-inputs-check");
+        var store = new DesktopConfigStore(sub);
+        store.SaveConfig(new DesktopConfig
+        {
+            CloudUrl = "https://numeric-test.workers.dev",
+            CloudAuthMode = DesktopCloudAuthModes.Passcode,
+            CloudSessionCookie = "vrcx_session=ok"
+        });
+
+        var configPatches = new List<string>();
+        var configPatchSignal = new SemaphoreSlim(0);
+        var explicitSaveBodies = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        var httpHandler = new DelegatingHandlerStub((req, body) =>
+        {
+            string path = req.RequestUri!.AbsolutePath;
+            if (path == "/api/config/bundle" && req.Method == HttpMethod.Put)
+            {
+                lock (configPatches) { configPatches.Add(body ?? string.Empty); }
+                configPatchSignal.Release();
+                return JsonOk(new { ok = true });
+            }
+            if (path == "/api/auth/2fa/settings" && req.Method == HttpMethod.Put)
+            {
+                lock (explicitSaveBodies) { explicitSaveBodies[path] = body ?? string.Empty; }
+                return JsonOk(new { ok = true, data = new { enabled = true, defaultTrustSeconds = 2592000 } });
+            }
+            if (path == "/api/auth/static-passcode/settings" && req.Method == HttpMethod.Put)
+            {
+                lock (explicitSaveBodies) { explicitSaveBodies[path] = body ?? string.Empty; }
+                return JsonOk(new { ok = true, data = new { enabled = true, defaultTrustSeconds = 2592000 } });
+            }
+            if (path == "/api/migration/start" && req.Method == HttpMethod.Post)
+            {
+                lock (explicitSaveBodies) { explicitSaveBodies[path] = body ?? string.Empty; }
+                return JsonOk(new { ok = true });
+            }
+            if (path == "/api/storage/config" && req.Method == HttpMethod.Put)
+            {
+                lock (explicitSaveBodies) { explicitSaveBodies[path] = body ?? string.Empty; }
+                return JsonOk(new { ok = true });
+            }
+            if (path == "/api/auth/2fa/status")
+                return JsonOk(new { ok = true, data = new { enabled = true, defaultTrustSeconds = 14 * 86400 } });
+            if (path == "/api/auth/static-passcode/status")
+                return JsonOk(new { ok = true, data = new { enabled = true, defaultTrustSeconds = 21 * 86400 } });
+            if (path == "/api/auth/emergency-tokens/status")
+                return JsonOk(new { ok = true, data = new { enabled = false, remainingCount = 0, totalCount = 0 } });
+            if (path == "/api/migration/state")
+                return JsonOk(new { ok = true, data = new { migrationConcurrency = 4, legacyDbBound = true, categories = Array.Empty<object>() } });
+            if (path == "/api/storage/status")
+                return JsonOk(new { ok = true, data = new { r2Bound = true, externalStorage = new { enabled = true, r2OverflowThresholdBytes = 6L * 1024 * 1024 * 1024 } } });
+            if (path == "/api/storage/mysql/status")
+                return JsonOk(new { ok = true, data = new { enabled = false } });
+            return JsonOk(new { ok = true, data = new { } });
+        });
+
+        await Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            using var vrcDirect = new LocalVrcDirectClient(store);
+            using var cloud = new CloudWorkerClient(store, vrcDirect, new HttpClient(httpHandler));
+            using var native = new DesktopNativeEngine(store);
+            using var imgCache = new ImageCacheService(store, new HttpClient(httpHandler));
+            var pluginMgr = new PluginProcessManager(store);
+            using var vm = new MainViewModel(store, pluginMgr, cloud, native, imgCache, new DesktopLocaleService("zh-CN"));
+            vm.IsCloudAuthenticated = true;
+            vm.ActiveNavKey = "settings";
+
+            bool syncing = false;
+            TextBox CreateBoundBox(string tag, int maxLen)
+            {
+                var tb = new TextBox { Tag = tag, MaxLength = maxLen, DataContext = vm };
+                tb.Bind(TextBox.TextProperty, new Binding($"{tag}Text", BindingMode.TwoWay));
+                tb.TextChanged += (_, _) => MainViewModel.ApplyNumericTextBoxSanitize(tb, tag, ref syncing);
+                return tb;
+            }
+            void TypeText(TextBox tb, string text)
+            {
+                tb.SetCurrentValue(TextBox.TextProperty, text);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            var tbOpacity = CreateBoundBox(nameof(vm.ProfileBackgroundOpacity), 4);
+            var tbCooldown = CreateBoundBox(nameof(vm.RecentActionCooldownMinutes), 4);
+            var tbConc = CreateBoundBox(nameof(vm.CloudMigrationConcurrency), 2);
+            var tbB2 = CreateBoundBox(nameof(vm.B2ThresholdGb), 2);
+            var tbTwoFa = CreateBoundBox(nameof(vm.CloudTwoFactorTrustDays), 2);
+            var tbStatic = CreateBoundBox(nameof(vm.CloudStaticPasscodeTrustDays), 2);
+            var tbAuto = CreateBoundBox(nameof(vm.AutoStatusPlayerThreshold), 2);
+
+            // 2a. Real Avalonia 11.2.5 TextBox TwoWay same-value suppression regression (P0-1)
+            Assert.Equal("5", tbCooldown.Text);
+            TypeText(tbCooldown, "5a");
+            Assert.Equal("5", tbCooldown.Text);
+            TypeText(tbCooldown, "5 ");
+            Assert.Equal("5", tbCooldown.Text);
+
+            Assert.Equal("0.50", tbOpacity.Text);
+            TypeText(tbOpacity, "0.50 ");
+            Assert.Equal("0.50", tbOpacity.Text);
+            TypeText(tbOpacity, "0.5.3");
+            Assert.Equal("0.53", tbOpacity.Text);
+            TypeText(tbOpacity, ".123");
+            Assert.Equal(".12", tbOpacity.Text);
+            TypeText(tbOpacity, "-0.5");
+            Assert.Equal("0.5", tbOpacity.Text);
+            TypeText(tbOpacity, ".");
+            MainViewModel.CommitAndSyncNumericTextBox(tbOpacity, vm, nameof(vm.ProfileBackgroundOpacity), ref syncing);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("0.50", tbOpacity.Text);
+            Assert.Equal(0.5, vm.ProfileBackgroundOpacity, 4);
+
+            TypeText(tbB2, "9g");
+            Assert.Equal("9", tbB2.Text);
+            TypeText(tbConc, "");
+            TypeText(tbConc, "a");
+            Assert.Equal("", tbConc.Text); // Must NEVER get stuck with illegal char
+            MainViewModel.CommitAndSyncNumericTextBox(tbConc, vm, nameof(vm.CloudMigrationConcurrency), ref syncing);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("2", tbConc.Text);
+
+            // Intermediate typing must NOT emit any cloud PATCH
+            TypeText(tbOpacity, "0.");
+            Assert.Equal("0.", tbOpacity.Text);
+            TypeText(tbOpacity, "");
+            Assert.Equal("", tbOpacity.Text);
+            MainViewModel.CommitAndSyncNumericTextBox(tbOpacity, vm, nameof(vm.ProfileBackgroundOpacity), ref syncing);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("0.50", tbOpacity.Text);
+            Assert.False(await configPatchSignal.WaitAsync(80));
+            lock (configPatches) { Assert.Empty(configPatches); }
+
+            // Patch #1: ".8" -> 0.80
+            TypeText(tbOpacity, ".8");
+            MainViewModel.CommitAndSyncNumericTextBox(tbOpacity, vm, nameof(vm.ProfileBackgroundOpacity), ref syncing);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0.8, vm.ProfileBackgroundOpacity, 4);
+            Assert.Equal("0.80", tbOpacity.Text);
+            Assert.True(await configPatchSignal.WaitAsync(2000));
+
+            // Patch #2: "2.5" -> clamped 1.00
+            TypeText(tbOpacity, "2.5");
+            MainViewModel.CommitAndSyncNumericTextBox(tbOpacity, vm, nameof(vm.ProfileBackgroundOpacity), ref syncing);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1.0, vm.ProfileBackgroundOpacity, 4);
+            Assert.Equal("1.00", tbOpacity.Text);
+            Assert.True(await configPatchSignal.WaitAsync(2000));
+
+            // Patch #3: "0" -> lower bound 0.00
+            TypeText(tbOpacity, "0");
+            MainViewModel.CommitAndSyncNumericTextBox(tbOpacity, vm, nameof(vm.ProfileBackgroundOpacity), ref syncing);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0.0, vm.ProfileBackgroundOpacity, 4);
+            Assert.Equal("0.00", tbOpacity.Text);
+            Assert.True(await configPatchSignal.WaitAsync(2000));
+
+            // Patch #4: RecentActionCooldownMinutes keystroke burst "1"->"14"->"144"->"1440" emits 0 mid-keystroke PUTs; tab switch commits once
+            vm.ActiveSettingsTab = "social";
+            TypeText(tbCooldown, "1");
+            TypeText(tbCooldown, "14");
+            TypeText(tbCooldown, "144");
+            TypeText(tbCooldown, "1440");
+            Assert.False(await configPatchSignal.WaitAsync(80));
+            vm.ActiveSettingsTab = "interface";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1440, vm.RecentActionCooldownMinutes);
+            Assert.Equal("1440", tbCooldown.Text);
+            Assert.True(await configPatchSignal.WaitAsync(2000));
+
+            // Patch #5: "0" clamps to lower bound 1; blank commit restores 1 without duplicate PUT
+            TypeText(tbCooldown, "0");
+            MainViewModel.CommitAndSyncNumericTextBox(tbCooldown, vm, nameof(vm.RecentActionCooldownMinutes), ref syncing);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, vm.RecentActionCooldownMinutes);
+            Assert.Equal("1", tbCooldown.Text);
+            Assert.True(await configPatchSignal.WaitAsync(2000));
+            TypeText(tbCooldown, "");
+            MainViewModel.CommitAndSyncNumericTextBox(tbCooldown, vm, nameof(vm.RecentActionCooldownMinutes), ref syncing);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("1", tbCooldown.Text);
+            Assert.False(await configPatchSignal.WaitAsync(80));
+
+            // Patch #6: Leaving settings page (OnActiveNavKeyChanged) auto-commits pending draft
+            TypeText(tbOpacity, "0.35");
+            vm.ActiveNavKey = "feed";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0.35, vm.ProfileBackgroundOpacity, 4);
+            Assert.Equal("0.35", tbOpacity.Text);
+            Assert.True(await configPatchSignal.WaitAsync(2000));
+            vm.ActiveNavKey = "settings";
+
+            // 2b. Unauthenticated guard: Commit / tab switch / nav leave MUST only revert draft without mutating model or sending PUT
+            vm.IsCloudAuthenticated = false;
+            TypeText(tbOpacity, "0.99");
+            TypeText(tbCooldown, "999");
+            MainViewModel.CommitAndSyncNumericTextBox(tbOpacity, vm, nameof(vm.ProfileBackgroundOpacity), ref syncing);
+            vm.ActiveSettingsTab = "system";
+            vm.ActiveNavKey = "feed";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0.35, vm.ProfileBackgroundOpacity, 4);
+            Assert.Equal("0.35", tbOpacity.Text);
+            Assert.Equal(1, vm.RecentActionCooldownMinutes);
+            Assert.Equal("1", tbCooldown.Text);
+            Assert.False(await configPatchSignal.WaitAsync(80));
+
+            // 2c. P0-2 regression: 401/logout/origin-switch reset clears dirty drafts & re-login OnCloudSettingsTabActivated sends 0 stale PUTs
+            vm.IsCloudAuthenticated = true;
+            vm.ActiveNavKey = "settings";
+            vm.ActiveSettingsTab = "interface";
+            TypeText(tbOpacity, "0.9");
+            TypeText(tbCooldown, "120");
+            vm.ResetCloudPresenceState();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0.5, vm.ProfileBackgroundOpacity, 4);
+            Assert.Equal("0.50", tbOpacity.Text);
+            Assert.Equal(5, vm.RecentActionCooldownMinutes);
+            Assert.Equal("5", tbCooldown.Text);
+            vm.IsCloudAuthenticated = true;
+            vm.OnCloudSettingsTabActivated("interface");
+            Assert.False(await configPatchSignal.WaitAsync(80));
+
+            // 2d. Cloud hydration syncs all *Text fields with 0 reverse PUTs and rounds 3-digit opacity to prevent spurious blur PUT
+            var snap = new CloudPresenceSnapshot();
+            snap.Configs["config:vrcx_profilebackgroundopacity"] = "0.504";
+            snap.Configs["config:vrcx_recentactioncooldownminutes"] = "12";
+            vm.ApplyCloudPresenceSnapshot(snap, mergeConfigs: true);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0.50, vm.ProfileBackgroundOpacity, 4);
+            Assert.Equal("0.50", tbOpacity.Text);
+            Assert.Equal(12, vm.RecentActionCooldownMinutes);
+            Assert.Equal("12", tbCooldown.Text);
+            MainViewModel.CommitAndSyncNumericTextBox(tbOpacity, vm, nameof(vm.ProfileBackgroundOpacity), ref syncing);
+            await vm.LoadCloudSecurityStatusAsync();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("14", tbTwoFa.Text);
+            Assert.Equal("21", tbStatic.Text);
+            await vm.LoadCloudMigrationStateAsync();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("4", tbConc.Text);
+            await vm.LoadCloudStorageDetailsAsync();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("6", tbB2.Text);
+            Assert.False(await configPatchSignal.WaitAsync(80));
+
+            // 2e. Explicit-save commands auto-commit & clamp unblurred drafts directly into outgoing HTTP bodies & local config
+            TypeText(tbTwoFa, "45");
+            await vm.SaveCloudTwoFactorTrustAsync();
+            TypeText(tbStatic, "45");
+            await vm.SaveCloudStaticPasscodeTrustAsync();
+            TypeText(tbConc, "24");
+            await vm.StartCloudMigrationAsync();
+            TypeText(tbB2, "99");
+            vm.B2Enabled = true;
+            await vm.SaveCloudB2Async();
+
+            TypeText(tbAuto, "99");
+            vm.SaveAutoStatusRules();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(80, vm.AutoStatusPlayerThreshold);
+            Assert.Equal("80", tbAuto.Text);
+            Assert.Equal(80, store.LoadConfig().AutoChangeStatusPlayerThreshold);
+
+            // Leaving auto_status tools tab reconciles unsaved out-of-range draft back to committed value
+            vm.ActiveToolsTab = "auto_status";
+            TypeText(tbAuto, "99");
+            vm.ActiveToolsTab = "hub";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("80", tbAuto.Text);
+
+            // Lower-bound clamp checks on explicit-save fields
+            TypeText(tbConc, "0");
+            MainViewModel.CommitAndSyncNumericTextBox(tbConc, vm, nameof(vm.CloudMigrationConcurrency), ref syncing);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, vm.CloudMigrationConcurrency);
+            Assert.Equal("1", tbConc.Text);
+
+            TypeText(tbB2, "0");
+            MainViewModel.CommitAndSyncNumericTextBox(tbB2, vm, nameof(vm.B2ThresholdGb), ref syncing);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, vm.B2ThresholdGb);
+            Assert.Equal("1", tbB2.Text);
+
+            lock (configPatches)
+            {
+                Assert.Equal(6, configPatches.Count);
+                Assert.Contains("0.80", configPatches[0], StringComparison.Ordinal);
+                Assert.Contains("1.00", configPatches[1], StringComparison.Ordinal);
+                Assert.Contains("0.00", configPatches[2], StringComparison.Ordinal);
+                Assert.Contains("1440", configPatches[3], StringComparison.Ordinal);
+                Assert.Contains("\"1\"", configPatches[4], StringComparison.Ordinal);
+                Assert.Contains("0.35", configPatches[5], StringComparison.Ordinal);
+                Assert.DoesNotContain(configPatches, p => p.Contains("0.75", StringComparison.Ordinal) || p.Contains("0.12", StringComparison.Ordinal) || p.Contains("\"14\"", StringComparison.Ordinal) || p.Contains("\"144\"", StringComparison.Ordinal));
+            }
+            lock (explicitSaveBodies)
+            {
+                Assert.Contains("2592000", explicitSaveBodies["/api/auth/2fa/settings"], StringComparison.Ordinal);
+                Assert.Contains("2592000", explicitSaveBodies["/api/auth/static-passcode/settings"], StringComparison.Ordinal);
+                Assert.Contains("\"concurrency\":8", explicitSaveBodies["/api/migration/start"], StringComparison.Ordinal);
+                Assert.Contains("\"r2OverflowThresholdGb\":10", explicitSaveBodies["/api/storage/config"], StringComparison.Ordinal);
+            }
+        });
     }
 }

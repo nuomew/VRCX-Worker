@@ -647,6 +647,7 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
         PersistWindowBounds();
+        _vm?.CommitPendingNumericSettings();
 
         // Respect tray-minimize setting unless explicitly exiting (e.g. tray "Exit" or OS shutdown).
         if (!_forceExit &&

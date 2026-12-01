@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using VRCX.Desktop.Models;
@@ -174,6 +175,33 @@ public sealed partial class AnalyticsToolsSettingsView : UserControl
         catch (Exception ex)
         {
             vm.CloudSecurityStatusMessage = $"复制紧急备用令牌失败：{ex.Message}";
+        }
+    }
+
+    private bool _syncingNumericTextBox;
+
+    private void OnNumericTextBoxTextChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (sender is TextBox tb && tb.Tag is string tag)
+        {
+            MainViewModel.ApplyNumericTextBoxSanitize(tb, tag, ref _syncingNumericTextBox);
+        }
+    }
+
+    private void OnNumericTextBoxLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm && sender is TextBox tb && tb.Tag is string tag)
+        {
+            MainViewModel.CommitAndSyncNumericTextBox(tb, vm, tag, ref _syncingNumericTextBox);
+        }
+    }
+
+    private void OnNumericTextBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && DataContext is MainViewModel vm && sender is TextBox tb && tb.Tag is string tag)
+        {
+            MainViewModel.CommitAndSyncNumericTextBox(tb, vm, tag, ref _syncingNumericTextBox);
+            e.Handled = true;
         }
     }
 }

@@ -3130,6 +3130,10 @@ public sealed partial class MainViewModel
 
     partial void OnActiveToolsTabChanged(string value)
     {
+        if (!string.Equals(value, "auto_status", StringComparison.OrdinalIgnoreCase))
+        {
+            SyncAutoStatusPlayerThresholdText();
+        }
         OnPropertyChanged(nameof(IsToolsHubTab));
         OnPropertyChanged(nameof(IsToolsGalleryTab));
         OnPropertyChanged(nameof(IsToolsMetaTab));
@@ -3146,6 +3150,7 @@ public sealed partial class MainViewModel
             ActiveSettingsTab = "system";
             return;
         }
+        CommitPendingNumericSettings();
         OnPropertyChanged(nameof(IsSettingsSystemTab));
         OnPropertyChanged(nameof(IsSettingsSecurityTab));
         OnPropertyChanged(nameof(IsSettingsDesktopMigrationTab));

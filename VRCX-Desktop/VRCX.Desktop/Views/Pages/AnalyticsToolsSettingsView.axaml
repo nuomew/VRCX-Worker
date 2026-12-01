@@ -564,7 +564,11 @@
                       </StackPanel>
                       <StackPanel Spacing="4">
                         <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="默认免验证信任天数（0–30 天）" />
-                        <NumericUpDown Width="136" HorizontalAlignment="Left" ShowButtonSpinner="False" Minimum="0" Maximum="30" Value="{Binding CloudTwoFactorTrustDays}" FormatString="0" />
+                        <TextBox Width="96" HorizontalAlignment="Left" MaxLength="2" Watermark="7"
+                                 FontFamily="{DynamicResource AppMonoFontFamily}"
+                                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                 Tag="CloudTwoFactorTrustDays" Text="{Binding CloudTwoFactorTrustDaysText}"
+                                 TextChanged="OnNumericTextBoxTextChanged" LostFocus="OnNumericTextBoxLostFocus" KeyDown="OnNumericTextBoxKeyDown" />
                       </StackPanel>
                       <Grid ColumnDefinitions="170,Auto,Auto">
                         <TextBox Watermark="6 位动态验证码" Text="{Binding TwoFactorCodeInput}" FontFamily="{DynamicResource AppMonoFontFamily}" />
@@ -586,7 +590,11 @@
                       <StackPanel Spacing="6">
                         <TextBlock FontSize="12" FontWeight="Medium" Text="默认免验证信任天数（0–30 天）" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                          <NumericUpDown Width="136" ShowButtonSpinner="False" Minimum="0" Maximum="30" Value="{Binding CloudTwoFactorTrustDays}" FormatString="0" />
+                          <TextBox Width="96" MaxLength="2" Watermark="7"
+                                   FontFamily="{DynamicResource AppMonoFontFamily}"
+                                   HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                   Tag="CloudTwoFactorTrustDays" Text="{Binding CloudTwoFactorTrustDaysText}"
+                                   TextChanged="OnNumericTextBoxTextChanged" LostFocus="OnNumericTextBoxLostFocus" KeyDown="OnNumericTextBoxKeyDown" />
                           <Button Classes="pill-btn" Content="保存期限" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding SaveCloudTwoFactorTrustCommand}" />
                         </StackPanel>
                       </StackPanel>
@@ -659,7 +667,11 @@
                       </Grid>
                       <StackPanel Orientation="Horizontal" Spacing="8">
                         <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="默认信任天数（0–30 天）：" />
-                        <NumericUpDown Width="128" ShowButtonSpinner="False" Minimum="0" Maximum="30" Value="{Binding CloudStaticPasscodeTrustDays}" FormatString="0" />
+                        <TextBox Width="96" MaxLength="2" Watermark="7"
+                                 FontFamily="{DynamicResource AppMonoFontFamily}"
+                                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                 Tag="CloudStaticPasscodeTrustDays" Text="{Binding CloudStaticPasscodeTrustDaysText}"
+                                 TextChanged="OnNumericTextBoxTextChanged" LostFocus="OnNumericTextBoxLostFocus" KeyDown="OnNumericTextBoxKeyDown" />
                       </StackPanel>
                       <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button Classes="primary-btn" Content="确认启用" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding EnableCloudStaticPasscodeCommand}" />
@@ -679,7 +691,11 @@
                       <Border Height="1" Background="{DynamicResource AppBorderBrush}" Opacity="0.6" />
                       <StackPanel Orientation="Horizontal" Spacing="8">
                         <TextBlock VerticalAlignment="Center" FontSize="12" Text="默认信任天数（0–30 天）：" />
-                        <NumericUpDown Width="128" ShowButtonSpinner="False" Minimum="0" Maximum="30" Value="{Binding CloudStaticPasscodeTrustDays}" FormatString="0" />
+                        <TextBox Width="96" MaxLength="2" Watermark="7"
+                                 FontFamily="{DynamicResource AppMonoFontFamily}"
+                                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                 Tag="CloudStaticPasscodeTrustDays" Text="{Binding CloudStaticPasscodeTrustDaysText}"
+                                 TextChanged="OnNumericTextBoxTextChanged" LostFocus="OnNumericTextBoxLostFocus" KeyDown="OnNumericTextBoxKeyDown" />
                         <Button Classes="pill-btn" Content="保存期限" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding SaveCloudStaticPasscodeTrustCommand}" />
                       </StackPanel>
 
@@ -825,7 +841,11 @@
                         <TextBlock FontSize="13.5" Text="迁移上传并发数" />
                         <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="推荐 2–4 并发以兼顾速度与云端限额" />
                       </StackPanel>
-                      <NumericUpDown Grid.Column="1" Width="128" ShowButtonSpinner="False" Minimum="1" Maximum="8" Value="{Binding CloudMigrationConcurrency}" FormatString="0" />
+                      <TextBox Grid.Column="1" Width="96" VerticalAlignment="Center" MaxLength="2" Watermark="2"
+                               FontFamily="{DynamicResource AppMonoFontFamily}"
+                               HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                               Tag="CloudMigrationConcurrency" Text="{Binding CloudMigrationConcurrencyText}"
+                               TextChanged="OnNumericTextBoxTextChanged" LostFocus="OnNumericTextBoxLostFocus" KeyDown="OnNumericTextBoxKeyDown" />
                     </Grid>
                   </Border>
 
@@ -1160,7 +1180,15 @@
                           </StackPanel>
                           <StackPanel Grid.Column="2" Spacing="4">
                             <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="溢出阈值（1–10 GB）" />
-                            <NumericUpDown HorizontalAlignment="Stretch" ShowButtonSpinner="False" Minimum="1" Maximum="10" Value="{Binding B2ThresholdGb}" FormatString="0 'GB'" />
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBox MaxLength="2" Watermark="9"
+                                       FontFamily="{DynamicResource AppMonoFontFamily}"
+                                       HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                       Tag="B2ThresholdGb" Text="{Binding B2ThresholdGbText}"
+                                       TextChanged="OnNumericTextBoxTextChanged" LostFocus="OnNumericTextBoxLostFocus" KeyDown="OnNumericTextBoxKeyDown" />
+                              <TextBlock Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center" FontSize="12"
+                                         Foreground="{DynamicResource TextMutedBrush}" Text="GB" />
+                            </Grid>
                           </StackPanel>
                         </Grid>
 
@@ -1289,7 +1317,11 @@
                         <TextBlock FontSize="13.5" Text="背景图不透明度" />
                         <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="调节范围 0.00–1.00，同步至云端配置" />
                       </StackPanel>
-                      <NumericUpDown Grid.Column="1" Width="124" Minimum="0" Maximum="1" Increment="0.1" Value="{Binding ProfileBackgroundOpacity}" FormatString="0.00" />
+                      <TextBox Grid.Column="1" Width="96" VerticalAlignment="Center" MaxLength="4" Watermark="0.50"
+                               FontFamily="{DynamicResource AppMonoFontFamily}"
+                               HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                               Tag="ProfileBackgroundOpacity" Text="{Binding ProfileBackgroundOpacityText}"
+                               TextChanged="OnNumericTextBoxTextChanged" LostFocus="OnNumericTextBoxLostFocus" KeyDown="OnNumericTextBoxKeyDown" />
                     </Grid>
                   </Border>
                   <Border Classes="settings-item interactive">
@@ -1512,7 +1544,11 @@
                   <Border Classes="settings-item" IsVisible="{Binding RecentActionCooldownEnabled}">
                     <Grid ColumnDefinitions="*,Auto">
                       <TextBlock VerticalAlignment="Center" FontSize="13.5" Text="冷却时长（分钟）" />
-                      <NumericUpDown Grid.Column="1" Width="124" Minimum="1" Maximum="1440" Value="{Binding RecentActionCooldownMinutes}" FormatString="0" />
+                      <TextBox Grid.Column="1" Width="96" VerticalAlignment="Center" MaxLength="4" Watermark="5"
+                               FontFamily="{DynamicResource AppMonoFontFamily}"
+                               HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                               Tag="RecentActionCooldownMinutes" Text="{Binding RecentActionCooldownMinutesText}"
+                               TextChanged="OnNumericTextBoxTextChanged" LostFocus="OnNumericTextBoxLostFocus" KeyDown="OnNumericTextBoxKeyDown" />
                     </Grid>
                   </Border>
                 </StackPanel>
@@ -1584,7 +1620,11 @@
                       </Grid>
                       <Grid ColumnDefinitions="*,Auto">
                         <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="拥挤触发人数阈值（人及以上）" />
-                        <NumericUpDown Grid.Column="1" Width="124" Minimum="1" Maximum="80" Value="{Binding AutoStatusPlayerThreshold}" FormatString="0" />
+                        <TextBox Grid.Column="1" Width="96" VerticalAlignment="Center" MaxLength="2" Watermark="8"
+                                 FontFamily="{DynamicResource AppMonoFontFamily}"
+                                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                 Tag="AutoStatusPlayerThreshold" Text="{Binding AutoStatusPlayerThresholdText}"
+                                 TextChanged="OnNumericTextBoxTextChanged" LostFocus="OnNumericTextBoxLostFocus" KeyDown="OnNumericTextBoxKeyDown" />
                       </Grid>
                       <Grid ColumnDefinitions="*,Auto">
                         <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="人数达标目标状态" />

@@ -383,4 +383,31 @@ public sealed partial class ToolsWorkspaceView : UserControl
             Name = item.DisplayName
         });
     }
+
+    private bool _syncingNumericTextBox;
+
+    private void OnNumericTextBoxTextChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (sender is TextBox tb && tb.Tag is string tag)
+        {
+            MainViewModel.ApplyNumericTextBoxSanitize(tb, tag, ref _syncingNumericTextBox);
+        }
+    }
+
+    private void OnNumericTextBoxLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (Vm != null && sender is TextBox tb && tb.Tag is string tag)
+        {
+            MainViewModel.CommitAndSyncNumericTextBox(tb, Vm, tag, ref _syncingNumericTextBox);
+        }
+    }
+
+    private void OnNumericTextBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && Vm != null && sender is TextBox tb && tb.Tag is string tag)
+        {
+            MainViewModel.CommitAndSyncNumericTextBox(tb, Vm, tag, ref _syncingNumericTextBox);
+            e.Handled = true;
+        }
+    }
 }
