@@ -1,5 +1,5 @@
-﻿; Inno Setup 6 installer script for VRCX.Agent (Windows Companion for VRCX-Worker)
-; Built per-user (zero UAC elevation) into %LocalAppData%\Programs\VRCX.Agent
+﻿; Inno Setup 6 installer script for VRCXD (Windows Companion for VRCX-Worker)
+; Built per-user (zero UAC elevation) into %LocalAppData%\Programs\VRCXD
 ; with default-enabled background auto-start (HKCU Run) and clean upgrade/uninstall.
 
 #ifndef AppVersion
@@ -70,8 +70,17 @@ Name: "autostart"; Description: "{cm:AutoStartTask}"; GroupDescription: "{cm:Add
 Name: "desktopicon"; Description: "{cm:DesktopIconTask}"; GroupDescription: "{cm:AdditionalTasks}"; Flags: unchecked
 
 [InstallDelete]
-; Clean legacy binary when upgrading in-place from VRCX.Agent while keeping %LocalAppData%\VRCX-Agent\ config intact
+; Clean legacy binaries & shortcuts when upgrading in-place from VRCX.Agent / VRCD while keeping %LocalAppData%\VRCX-Agent\ config intact
 Type: files; Name: "{app}\VRCX.Agent.exe"
+Type: files; Name: "{app}\VRCD.exe"
+Type: files; Name: "{group}\VRCX.Agent.lnk"
+Type: files; Name: "{group}\VRCD.lnk"
+Type: files; Name: "{group}\卸载 VRCX.Agent.lnk"
+Type: files; Name: "{group}\卸载 VRCD.lnk"
+Type: files; Name: "{group}\Uninstall VRCX.Agent.lnk"
+Type: files; Name: "{group}\Uninstall VRCD.lnk"
+Type: files; Name: "{autodesktop}\VRCX.Agent.lnk"
+Type: files; Name: "{autodesktop}\VRCD.lnk"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -96,6 +105,7 @@ var
 function InitializeSetup(): Boolean;
 var
   ExistingRunValue: String;
+  LegacyVrcdRunValue: String;
   LegacyRunValue: String;
 begin
   WasAlreadyInstalled := RegKeyExists(
@@ -104,6 +114,7 @@ begin
   );
   HadExistingAutoStart :=
     (RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCXD', ExistingRunValue) and (Trim(ExistingRunValue) <> '')) or
+    (RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCD', LegacyVrcdRunValue) and (Trim(LegacyVrcdRunValue) <> '')) or
     (RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCX.Agent', LegacyRunValue) and (Trim(LegacyRunValue) <> ''));
   Result := True;
 end;
@@ -127,6 +138,7 @@ var
 begin
   { Tray-only WinForms apps have no top-level window for WM_CLOSE; stop cleanly before overwriting or uninstalling. }
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM VRCXD.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM VRCD.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM VRCX.Agent.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(400);
 end;
@@ -134,7 +146,8 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopRunningAgent();
-  { Clean legacy VRCX.Agent auto-start key so renamed VRCXD does not double-launch on boot. }
+  { Clean legacy VRCX.Agent & VRCD auto-start keys so VRCXD does not double-launch on boot. }
+  RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCD');
   RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCX.Agent');
   Result := '';
 end;
@@ -151,6 +164,7 @@ begin
   begin
     { Always remove auto-start Run entries even if toggled on later from the tray menu. }
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCXD');
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCD');
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCX.Agent');
   end;
 end;

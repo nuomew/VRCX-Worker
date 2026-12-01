@@ -564,7 +564,7 @@
                       </StackPanel>
                       <StackPanel Spacing="4">
                         <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="默认免验证信任天数（0–30 天）" />
-                        <NumericUpDown Width="136" HorizontalAlignment="Left" Minimum="0" Maximum="30" Value="{Binding CloudTwoFactorTrustDays}" FormatString="0" />
+                        <NumericUpDown Width="136" HorizontalAlignment="Left" ShowButtonSpinner="False" Minimum="0" Maximum="30" Value="{Binding CloudTwoFactorTrustDays}" FormatString="0" />
                       </StackPanel>
                       <Grid ColumnDefinitions="170,Auto,Auto">
                         <TextBox Watermark="6 位动态验证码" Text="{Binding TwoFactorCodeInput}" FontFamily="{DynamicResource AppMonoFontFamily}" />
@@ -586,7 +586,7 @@
                       <StackPanel Spacing="6">
                         <TextBlock FontSize="12" FontWeight="Medium" Text="默认免验证信任天数（0–30 天）" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                          <NumericUpDown Width="136" Minimum="0" Maximum="30" Value="{Binding CloudTwoFactorTrustDays}" FormatString="0" />
+                          <NumericUpDown Width="136" ShowButtonSpinner="False" Minimum="0" Maximum="30" Value="{Binding CloudTwoFactorTrustDays}" FormatString="0" />
                           <Button Classes="pill-btn" Content="保存期限" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding SaveCloudTwoFactorTrustCommand}" />
                         </StackPanel>
                       </StackPanel>
@@ -659,7 +659,7 @@
                       </Grid>
                       <StackPanel Orientation="Horizontal" Spacing="8">
                         <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Text="默认信任天数（0–30 天）：" />
-                        <NumericUpDown Width="128" Minimum="0" Maximum="30" Value="{Binding CloudStaticPasscodeTrustDays}" FormatString="0" />
+                        <NumericUpDown Width="128" ShowButtonSpinner="False" Minimum="0" Maximum="30" Value="{Binding CloudStaticPasscodeTrustDays}" FormatString="0" />
                       </StackPanel>
                       <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button Classes="primary-btn" Content="确认启用" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding EnableCloudStaticPasscodeCommand}" />
@@ -679,7 +679,7 @@
                       <Border Height="1" Background="{DynamicResource AppBorderBrush}" Opacity="0.6" />
                       <StackPanel Orientation="Horizontal" Spacing="8">
                         <TextBlock VerticalAlignment="Center" FontSize="12" Text="默认信任天数（0–30 天）：" />
-                        <NumericUpDown Width="128" Minimum="0" Maximum="30" Value="{Binding CloudStaticPasscodeTrustDays}" FormatString="0" />
+                        <NumericUpDown Width="128" ShowButtonSpinner="False" Minimum="0" Maximum="30" Value="{Binding CloudStaticPasscodeTrustDays}" FormatString="0" />
                         <Button Classes="pill-btn" Content="保存期限" IsEnabled="{Binding !IsCloudSecurityLoading}" Command="{Binding SaveCloudStaticPasscodeTrustCommand}" />
                       </StackPanel>
 
@@ -825,7 +825,7 @@
                         <TextBlock FontSize="13.5" Text="迁移上传并发数" />
                         <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="推荐 2–4 并发以兼顾速度与云端限额" />
                       </StackPanel>
-                      <NumericUpDown Grid.Column="1" Width="128" Minimum="1" Maximum="8" Value="{Binding CloudMigrationConcurrency}" FormatString="0" />
+                      <NumericUpDown Grid.Column="1" Width="128" ShowButtonSpinner="False" Minimum="1" Maximum="8" Value="{Binding CloudMigrationConcurrency}" FormatString="0" />
                     </Grid>
                   </Border>
 
@@ -1029,7 +1029,7 @@
                           </StackPanel>
                           <StackPanel Grid.Column="2" Spacing="4">
                             <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="端口（Port）" />
-                            <NumericUpDown HorizontalAlignment="Stretch" Minimum="1" Maximum="65535" Value="{Binding MysqlPort}" FormatString="0" />
+                            <TextBox Watermark="3306" MaxLength="5" FontFamily="{DynamicResource AppMonoFontFamily}" Text="{Binding MysqlPortText}" />
                           </StackPanel>
                         </Grid>
 
@@ -1160,7 +1160,7 @@
                           </StackPanel>
                           <StackPanel Grid.Column="2" Spacing="4">
                             <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="溢出阈值（1–10 GB）" />
-                            <NumericUpDown HorizontalAlignment="Stretch" Minimum="1" Maximum="10" Value="{Binding B2ThresholdGb}" FormatString="0 'GB'" />
+                            <NumericUpDown HorizontalAlignment="Stretch" ShowButtonSpinner="False" Minimum="1" Maximum="10" Value="{Binding B2ThresholdGb}" FormatString="0 'GB'" />
                           </StackPanel>
                         </Grid>
 

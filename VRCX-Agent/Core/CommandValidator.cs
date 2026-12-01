@@ -124,6 +124,7 @@ public static class CommandValidator
         }
         else if (action == "desktop_migrate")
         {
+#if !VRCX_NO_LEGACY_MIGRATOR
             string jobId = parameters != null && parameters.TryGetValue("jobId", out var rawJobId) && rawJobId is string jStr
                 ? jStr.Trim()
                 : string.Empty;
@@ -196,6 +197,9 @@ public static class CommandValidator
                     return (false, "desktop_migrate cursors must be an object map.");
                 }
             }
+#else
+            return (false, "desktop_migrate is not supported by lightweight sync plugin.");
+#endif
         }
         else if (action == "desktop_migrate_cancel")
         {
@@ -209,7 +213,7 @@ public static class CommandValidator
         }
         else if (action == "send_osc_chatbox")
         {
-            if (parameters != null && (parameters.ContainsKey("oscHost") || parameters.ContainsKey("host")))
+            if (parameters != null && HasDisallowedOscHostParam(parameters))
             {
                 return (false, "send_osc_chatbox does not allow overriding the loopback target host.");
             }
@@ -230,7 +234,7 @@ public static class CommandValidator
         }
         else if (action == "send_osc_typing")
         {
-            if (parameters != null && (parameters.ContainsKey("oscHost") || parameters.ContainsKey("host")))
+            if (parameters != null && HasDisallowedOscHostParam(parameters))
             {
                 return (false, "send_osc_typing does not allow overriding the loopback target host.");
             }
@@ -250,6 +254,20 @@ public static class CommandValidator
         return (true, string.Empty);
     }
 
+    private static bool HasDisallowedOscHostParam(IDictionary<string, object?> parameters)
+    {
+        foreach (string key in parameters.Keys)
+        {
+            if (string.Equals(key, "oscHost", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(key, "host", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+#if !VRCX_NO_LEGACY_MIGRATOR
     public static bool TryParseValidMigrationConcurrency(object? raw, out int concurrency)
     {
         concurrency = DesktopLegacyMigrator.DefaultConcurrency;
@@ -271,6 +289,7 @@ public static class CommandValidator
         }
         return false;
     }
+#endif
 
     public static bool TryParseValidOscPort(object? raw, out int port)
     {

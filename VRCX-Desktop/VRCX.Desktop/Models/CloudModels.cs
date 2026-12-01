@@ -1467,16 +1467,36 @@ public sealed class ChatAgentOscState
 
 public sealed class ChatAgentDeviceItem
 {
+    public const string LocalDirectVirtualId = "__local__";
+
     public string DeviceId { get; set; } = string.Empty;
     public string DeviceName { get; set; } = "Windows PC";
+    public string MachineName { get; set; } = string.Empty;
     public bool Online { get; set; }
     public bool RealtimeConnected { get; set; }
     public bool VrcRunning { get; set; }
+    public bool IsLocalMachine { get; set; }
     public string LastSeenAt { get; set; } = string.Empty;
     public ChatAgentOscState Osc { get; set; } = new();
-    public string DisplayWithStatus => string.IsNullOrEmpty(DeviceId)
-        ? DeviceName
-        : $"{DeviceName} ({(Online || RealtimeConnected ? "在线" : "离线")})";
+
+    public bool IsLocalDirectOption => string.Equals(DeviceId, LocalDirectVirtualId, StringComparison.Ordinal);
+
+    public string DisplayWithStatus
+    {
+        get
+        {
+            if (IsLocalDirectOption) return "本机直连 (127.0.0.1)";
+            if (string.IsNullOrEmpty(DeviceId)) return DeviceName;
+            if (IsLocalMachine)
+            {
+                return VrcRunning
+                    ? $"{DeviceName}（本机 · 直连 · VRChat 运行中）"
+                    : $"{DeviceName}（本机 · 本地直连）";
+            }
+            string remoteState = RealtimeConnected ? "实时直连" : (Online ? "在线" : "离线");
+            return $"{DeviceName}（异地云端 · {remoteState}）";
+        }
+    }
 }
 
 public sealed class ChatTranslatorCloudConfigDto
@@ -1620,6 +1640,7 @@ public sealed class CurrentUserProfile
     public string LanguagesLabel { get; set; } = string.Empty;
     public List<string> BioLinks { get; set; } = new();
     public bool AgeVerified { get; set; }
+    public bool HasSharedConnectionsOptOut { get; set; }
     public string Note { get; set; } = string.Empty;
     public bool IsVrcPlusSupporter { get; set; }
     public string TrustRank { get; set; } = "User";
@@ -1819,6 +1840,8 @@ public sealed class CloudProbeResult
     public string NormalizedCloudUrl { get; set; } = string.Empty;
     public string AuthMode { get; set; } = string.Empty;
     public string SessionCookie { get; set; } = string.Empty;
+    public string DeviceId { get; set; } = string.Empty;
+    public string DeviceName { get; set; } = string.Empty;
     public string Message { get; set; } = string.Empty;
 }
 

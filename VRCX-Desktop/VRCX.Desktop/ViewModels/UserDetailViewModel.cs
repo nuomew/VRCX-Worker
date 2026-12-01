@@ -89,13 +89,25 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _noteText = string.Empty;
     [ObservableProperty] private string _memoText = string.Empty;
     [ObservableProperty] private string _dateJoinedText = "—";
+    [ObservableProperty] private string _dateJoinedTooltip = string.Empty;
     [ObservableProperty] private string _lastActivityText = "—";
+    [ObservableProperty] private string _lastActivityTooltip = string.Empty;
     [ObservableProperty] private string _lastLoginText = "—";
     [ObservableProperty] private string _onlineForText = "—";
+    [ObservableProperty] private string _onlineForTooltip = string.Empty;
     [ObservableProperty] private string _onlineForHeader = "离线时长";
     [ObservableProperty] private string _lastSeenText = "—";
+    [ObservableProperty] private string _lastSeenTooltip = string.Empty;
+    [ObservableProperty] private string _friendedHeader = "添加为好友的时间";
+    [ObservableProperty] private string _friendedText = "—";
+    [ObservableProperty] private string _friendedTooltip = string.Empty;
     [ObservableProperty] private string _joinCountText = "—";
     [ObservableProperty] private string _timeTogetherText = "—";
+    [ObservableProperty] private string _timeTogetherTooltip = string.Empty;
+    [ObservableProperty] private string _selfPlayTimeText = "—";
+    [ObservableProperty] private string _selfPlayTimeTooltip = string.Empty;
+    [ObservableProperty] private string _vrchatCreditsText = "—";
+    [ObservableProperty] private bool _isLoadingCredits;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasHomeWorld))]
     private string _homeWorldName = string.Empty;
@@ -106,14 +118,25 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _isBoopingEnabled;
     [ObservableProperty] private bool _hasSharedConnectionsOptOut;
     [ObservableProperty] private bool _hasDiscordFriendsOptOut;
+    [ObservableProperty] private bool _hasReducedProfileAnimations;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSendNewFriendRequest))]
     [NotifyPropertyChangedFor(nameof(HasHomeWorld))]
+    [NotifyPropertyChangedFor(nameof(ShowFavoriteStar))]
+    [NotifyPropertyChangedFor(nameof(ShowSelfUsername))]
+    [NotifyPropertyChangedFor(nameof(ShowMutualTab))]
+    [NotifyPropertyChangedFor(nameof(ShowCurrentInstanceCard))]
+    [NotifyPropertyChangedFor(nameof(HasMutualFriendsBadge))]
+    [NotifyPropertyChangedFor(nameof(HasMutualGroupsBadge))]
     private bool _isSelf;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSendNewFriendRequest))]
+    [NotifyPropertyChangedFor(nameof(ShowFavoriteStar))]
+    [NotifyPropertyChangedFor(nameof(ShowCurrentInstanceCard))]
     private bool _isFriend;
-    [ObservableProperty] private bool _isFavorite;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowFavoriteStar))]
+    private bool _isFavorite;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSendNewFriendRequest))]
     private bool _incomingFriendRequest;
@@ -129,16 +152,22 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _isVrcPlus;
     [ObservableProperty] private bool _ageVerified;
     [ObservableProperty] private bool _isEconomyCreator;
-    [ObservableProperty] private bool _isOnlineOrInRoom;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowCurrentInstanceCard))]
+    private bool _isOnlineOrInRoom;
     [ObservableProperty] private bool _isPrivateRoom;
     [ObservableProperty] private bool _isRealWorldInstance;
     [ObservableProperty] private bool _canInviteSelf;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasMutualCount))]
+    [NotifyPropertyChangedFor(nameof(HasMutualFriendsBadge))]
+    [NotifyPropertyChangedFor(nameof(MutualFriendsBadgeText))]
     [NotifyPropertyChangedFor(nameof(MutualSummaryBadge))]
     private int _mutualFriendCount;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasMutualCount))]
+    [NotifyPropertyChangedFor(nameof(HasMutualGroupsBadge))]
+    [NotifyPropertyChangedFor(nameof(MutualGroupsBadgeText))]
     [NotifyPropertyChangedFor(nameof(MutualSummaryBadge))]
     private int _mutualGroupCount;
     [ObservableProperty] private string _instanceWorldName = string.Empty;
@@ -171,7 +200,10 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(IsActivityEmpty))]
     private bool _isRefreshingTab;
     [ObservableProperty] private string _rawJsonText = "{}";
-    [ObservableProperty] private string _bannerFallbackHex = "#27272D";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCustomBannerColor))]
+    private string _bannerFallbackHex = string.Empty;
+    public bool HasCustomBannerColor => !string.IsNullOrWhiteSpace(BannerFallbackHex);
     [ObservableProperty] private string _feedbackMessage = string.Empty;
     [ObservableProperty] private bool _feedbackIsError;
     [ObservableProperty]
@@ -231,25 +263,40 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
     public bool CanGoBack => _navHistory.Count > 0;
     public bool HasFeedback => !string.IsNullOrWhiteSpace(FeedbackMessage);
     public bool ShowInlineFeedback => _navHost == null && HasFeedback;
-    public bool HasAtUsername => !string.IsNullOrWhiteSpace(Username) && !string.Equals(Username, DisplayName, StringComparison.OrdinalIgnoreCase);
-    public string AtUsernameText => HasAtUsername ? "@" + Username : string.Empty;
+    public bool ShowFavoriteStar => (!IsSelf && IsFriend) || IsFavorite;
+    public bool ShowSelfUsername => IsSelf && !string.IsNullOrWhiteSpace(Username);
+    public bool HasAtUsername => ShowSelfUsername;
+    public string AtUsernameText => ShowSelfUsername ? Username : string.Empty;
+    public bool ShowMutualTab => !IsSelf && !(_main.CurrentUser?.HasSharedConnectionsOptOut == true);
+    public bool ShowCurrentInstanceCard => IsOnlineOrInRoom && (IsSelf || IsFriend);
+    public bool ShowTranslateBioButton => !string.IsNullOrWhiteSpace(Bio) && _main.IsTranslationApiConfigured;
+    public string StatusDisplayText => !string.IsNullOrWhiteSpace(StatusDescription) ? StatusDescription : StatusLabel;
+    public bool HasNoteText => !string.IsNullOrWhiteSpace(NoteText);
+    public bool HasMemoText => !string.IsNullOrWhiteSpace(MemoText);
+    public string NoteDisplayText => HasNoteText ? NoteText : "—";
+    public string MemoDisplayText => HasMemoText ? MemoText : "—";
+    public string AllowAvatarCopyingLabel => AllowAvatarCopying ? "允许" : "不允许";
     public string BlockMenuHeader => IsBlocked ? "取消屏蔽用户" : "屏蔽用户";
     public string MuteMenuHeader => IsMuted ? "取消静音用户" : "静音用户";
     public bool HasPronouns => !string.IsNullOrWhiteSpace(Pronouns);
     public bool HasPlatformBadge => !string.IsNullOrWhiteSpace(PlatformLabel);
     public bool IsPlatformPc => string.Equals(PlatformLabel, "PC", StringComparison.OrdinalIgnoreCase);
-    public bool IsPlatformAndroid => string.Equals(PlatformLabel, "Quest", StringComparison.OrdinalIgnoreCase);
+    public bool IsPlatformAndroid => string.Equals(PlatformLabel, "Android", StringComparison.OrdinalIgnoreCase) || string.Equals(PlatformLabel, "Quest", StringComparison.OrdinalIgnoreCase);
     public bool IsPlatformIos => string.Equals(PlatformLabel, "iOS", StringComparison.OrdinalIgnoreCase);
     public bool IsPlatformWeb => HasPlatformBadge && !IsPlatformPc && !IsPlatformAndroid && !IsPlatformIos;
     public bool HasDiscord => !string.IsNullOrWhiteSpace(DiscordHandle);
     public bool HasMutualCount => MutualFriendCount > 0 || MutualGroupCount > 0;
+    public bool HasMutualFriendsBadge => !IsSelf && MutualFriendCount > 0;
+    public bool HasMutualGroupsBadge => !IsSelf && MutualGroupCount > 0;
+    public string MutualFriendsBadgeText => $"共同好友 {MutualFriendCount}";
+    public string MutualGroupsBadgeText => $"共同群组 {MutualGroupCount}";
     public bool HasHomeWorld => IsSelf && !string.IsNullOrWhiteSpace(HomeWorldName);
     public bool HasBioLinks => BioLinks.Count > 0;
     public bool HasBadges => Badges.Count > 0;
     public bool HasLanguages => Languages.Count > 0;
     public bool HasRepresentedGroupBanner => RepresentedGroupBannerBitmap != null;
     public bool HasAvatarThumb => CurrentAvatarThumbBitmap != null;
-    public bool HasCurrentAvatarCard => HasAvatarThumb || !string.IsNullOrWhiteSpace(CurrentAvatarSubtitle);
+    public bool HasCurrentAvatarCard => HasAvatarThumb || !string.IsNullOrWhiteSpace(CurrentAvatarId) || !string.IsNullOrWhiteSpace(CurrentAvatarSubtitle);
     public bool IsMutualEmpty => !IsRefreshingTab && FilteredMutualFriends.Count == 0;
     public bool IsGroupsEmpty => !IsRefreshingTab && FilteredGroups.Count == 0;
     public bool IsWorldsEmpty => !IsRefreshingTab && FilteredWorlds.Count == 0;
@@ -264,6 +311,35 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
     public string MutualTotalText => $"总共 {FilteredMutualFriends.Count} 个";
     public string WorldsTotalText => $"总共 {FilteredWorlds.Count} 个";
     public string AvatarsTotalText => $"总共 {FilteredAvatars.Count} 个";
+
+    private long _initialOnlineForMs;
+    private long _initialLocationAtMs;
+    private bool _isOnlineRuntime;
+
+    private static string ResolveWebStatusLabelZh(string? status, string? state, string? location)
+    {
+        bool offline = string.Equals(state, "offline", StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(location, "offline", StringComparison.OrdinalIgnoreCase);
+        if (offline) return "离线";
+        return (status ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "join me" => "欢迎加入",
+            "active" => "活跃中",
+            "ask me" => "忙碌",
+            "busy" => "请勿打扰",
+            "offline" => "离线",
+            _ => "活跃中"
+        };
+    }
+
+    private static string ResolveWebPlatformLabel(string? platform) => (platform ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "standalonewindows" => "PC",
+        "android" => "Android",
+        "ios" => "iOS",
+        "web" => "网页",
+        _ => string.Empty
+    };
 
     // Filter & sort controls per tab
     [ObservableProperty] private string _mutualSearchQuery = string.Empty;
@@ -294,8 +370,27 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
     public ObservableCollection<UserWorldCardItem> ActiveFavGroupWorlds { get; } = new();
     public ObservableCollection<UserAvatarCardItem> FilteredAvatars { get; } = new();
 
-    partial void OnBioChanged(string value) => OnPropertyChanged(nameof(BioDisplay));
+    partial void OnBioChanged(string value)
+    {
+        OnPropertyChanged(nameof(BioDisplay));
+        OnPropertyChanged(nameof(ShowTranslateBioButton));
+    }
     partial void OnTranslatedBioChanged(string value) => OnPropertyChanged(nameof(BioDisplay));
+    partial void OnStatusLabelChanged(string value) => OnPropertyChanged(nameof(StatusDisplayText));
+    partial void OnStatusDescriptionChanged(string value) => OnPropertyChanged(nameof(StatusDisplayText));
+    partial void OnNoteTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasNoteText));
+        OnPropertyChanged(nameof(NoteDisplayText));
+    }
+    partial void OnMemoTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasMemoText));
+        OnPropertyChanged(nameof(MemoDisplayText));
+    }
+    partial void OnAllowAvatarCopyingChanged(bool value) => OnPropertyChanged(nameof(AllowAvatarCopyingLabel));
+    partial void OnHasSharedConnectionsOptOutChanged(bool value) => OnPropertyChanged(nameof(ShowMutualTab));
+    partial void OnUsernameChanged(string value) => OnPropertyChanged(nameof(ShowSelfUsername));
     partial void OnFeedbackMessageChanged(string value)
     {
         OnPropertyChanged(nameof(HasFeedback));
@@ -399,13 +494,13 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
         Username = string.Empty;
         Pronouns = f.Pronouns;
         Status = f.Status;
-        StatusLabel = f.StatusLabelZh;
+        StatusLabel = ResolveWebStatusLabelZh(f.Status, f.State, f.Location);
         StatusDescription = f.StatusDescription;
         StatusColorHex = f.StatusColorHex;
         TrustRank = f.TrustRank;
         TrustRankZh = f.TrustRankZh;
         TrustColorHex = f.TrustColorHex;
-        PlatformLabel = f.PlatformLabel;
+        PlatformLabel = f.IsOnline ? ResolveWebPlatformLabel(f.Platform) : string.Empty;
         PlatformColorHex = f.PlatformColorHex;
         Location = string.IsNullOrWhiteSpace(f.Location) ? "offline" : f.Location;
         Bio = f.Bio;
@@ -427,22 +522,31 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
         IsBoopingEnabled = false;
         HasSharedConnectionsOptOut = false;
         HasDiscordFriendsOptOut = false;
+        HasReducedProfileAnimations = false;
         DiscordHandle = string.Empty;
         MutualFriendCount = 0;
         MutualGroupCount = 0;
         HomeWorldName = string.Empty;
         SelectedFavWorldGroupName = string.Empty;
-        CurrentAvatarTitle = "当前使用模型";
+        CurrentAvatarTitle = "正在使用的模型";
         CurrentAvatarSubtitle = string.Empty;
         TimeTogetherText = "—";
+        TimeTogetherTooltip = string.Empty;
+        SelfPlayTimeText = "—";
+        SelfPlayTimeTooltip = string.Empty;
+        VrchatCreditsText = "—";
         LastSeenText = "—";
+        LastSeenTooltip = string.Empty;
+        FriendedHeader = "添加为好友的时间";
+        FriendedText = "—";
+        FriendedTooltip = string.Empty;
         JoinCountText = "—";
         InstanceUsersCountText = string.Empty;
         IsRefreshingTab = false;
         PendingUnfriendPrompt = string.Empty;
         HasProfileLoadError = false;
         ProfileLoadErrorText = string.Empty;
-        BannerFallbackHex = "#27272D";
+        BannerFallbackHex = string.Empty;
         CurrentAvatarId = string.Empty;
         HomeWorldId = string.Empty;
         InstanceGroupId = string.Empty;
@@ -461,11 +565,15 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
         RepresentedGroupName = string.Empty;
         RepresentedGroupCountText = string.Empty;
         RepresentedGroupIsOwner = false;
-        DateJoinedText = string.IsNullOrWhiteSpace(f.DateJoinedShort) ? "—" : f.DateJoinedShort;
-        LastLoginText = string.IsNullOrWhiteSpace(f.LastLoginShort) ? "—" : f.LastLoginShort;
-        LastActivityText = "—";
-        OnlineForText = !string.IsNullOrWhiteSpace(f.OnlineDurationText) ? f.OnlineDurationText : "—";
-        OnlineForHeader = f.IsOnline ? "本次在线时长" : "离线时长";
+        DateJoinedText = VrchatLocationParser.FormatTimeAgoZh(f.DateJoined);
+        DateJoinedTooltip = VrchatLocationParser.FormatDateTimeLong(f.DateJoined);
+        LastLoginText = VrchatLocationParser.FormatDateTimeLong(f.LastLogin);
+        LastActivityText = VrchatLocationParser.FormatTimeAgoZh(f.LastActivity);
+        LastActivityTooltip = BuildLastActivityTooltip(f.LastLogin, f.LastActivity);
+        _initialOnlineForMs = f.OnlineForMs;
+        _initialLocationAtMs = f.LocationAtMs;
+        _isOnlineRuntime = f.IsOnline;
+        ApplyOnlineForFromMs(f.IsOnline, f.OnlineForMs > 0 ? f.OnlineForMs : f.LocationAtMs);
         FeedbackMessage = string.Empty;
         FeedbackIsError = false;
         RawJsonText = "{}";
@@ -505,9 +613,10 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
         {
             Task<UserDetailFullPayload?> detailTask = _cloud.FetchUserDetailFullAsync(_config, expectedUid, IsSelf, ct);
             Task<GroupSummaryInfo?> repTask = _cloud.FetchUserRepresentedGroupAsync(_config, expectedUid, ct);
-            Task<(int MutualFriends, int MutualGroups)> mutualCountTask = IsSelf
-                ? Task.FromResult((0, 0))
-                : _cloud.FetchUserMutualCountsAsync(_config, expectedUid, ct);
+            Task<(int MutualFriends, int MutualGroups)> mutualCountTask =
+                (IsSelf || _main.CurrentUser?.HasSharedConnectionsOptOut == true)
+                    ? Task.FromResult((0, 0))
+                    : _cloud.FetchUserMutualCountsAsync(_config, expectedUid, ct);
 
             await Task.WhenAll(detailTask, repTask, mutualCountTask).ConfigureAwait(false);
             if (ct.IsCancellationRequested || Volatile.Read(ref _disposed) != 0) return;
@@ -549,11 +658,6 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
                     {
                         if (ct.IsCancellationRequested || !string.Equals(UserId, expectedUid, StringComparison.OrdinalIgnoreCase)) return;
                         CurrentAvatarTitle = avatarMeta.Value.Name;
-                        if (!string.IsNullOrWhiteSpace(avatarMeta.Value.AuthorName))
-                        {
-                            string cloneLabel = payload.AllowAvatarCopying ? "允许克隆模型" : "禁止克隆模型";
-                            CurrentAvatarSubtitle = $"{avatarMeta.Value.AuthorName} · {cloneLabel}";
-                        }
                     });
                 }
             }
@@ -578,16 +682,29 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
                 });
             }
 
+            // 1:1 Web UserDialogInfoTab: load authoritative VRCX Info stats (`/api/gamelog/stats?kind=user` + `/api/friend-log/history`),
+            // and for self also load VRChat Credits balance (`user/{id}/economy/balance`) and clientConfig (`users/{id}/clientConfig`).
             string nameHint = payload?.DisplayName ?? DisplayName;
-            UserActivityStatsSummary quickStats = await _cloud.FetchUserActivitySummaryAsync(_config, expectedUid, IsSelf, 30, ct, nameHint).ConfigureAwait(false);
+            Task<UserVrcxInfoStats> vrcxInfoTask = _cloud.FetchUserVrcxInfoStatsAsync(_config, expectedUid, IsSelf, nameHint, ct);
+            Task<int?> creditsTask = IsSelf ? _cloud.FetchUserVrchatCreditsAsync(_config, expectedUid, ct) : Task.FromResult<int?>(null);
+            Task<bool?> clientConfigTask = IsSelf ? _cloud.FetchUserClientConfigAsync(_config, expectedUid, ct) : Task.FromResult<bool?>(null);
+            await Task.WhenAll(vrcxInfoTask, creditsTask, clientConfigTask).ConfigureAwait(false);
+            UserVrcxInfoStats vrcxStats = vrcxInfoTask.Result;
+            int? credits = creditsTask.Result;
+            bool? reduceDecorAnim = clientConfigTask.Result;
+
             Dispatcher.UIThread.Post(() =>
             {
                 if (ct.IsCancellationRequested || !string.Equals(UserId, expectedUid, StringComparison.OrdinalIgnoreCase)) return;
-                JoinCountText = quickStats.JoinCount > 0 ? quickStats.JoinCount.ToString() : "—";
-                TimeTogetherText = quickStats.TimeTogetherMinutes > 0 ? $"{quickStats.TimeTogetherMinutes} 分钟" : "—";
-                LastSeenText = !string.IsNullOrWhiteSpace(quickStats.LastSeenIso)
-                    ? VrchatLocationParser.FormatRelativeTimeZh(quickStats.LastSeenIso)
-                    : LastActivityText;
+                ApplyVrcxInfoStats(vrcxStats);
+                if (IsSelf)
+                {
+                    VrchatCreditsText = credits.HasValue ? credits.Value.ToString("N0") : "—";
+                    if (reduceDecorAnim.HasValue)
+                    {
+                        HasReducedProfileAnimations = reduceDecorAnim.Value;
+                    }
+                }
             });
         }
         catch (OperationCanceledException) { /* ignore */ }
@@ -635,9 +752,9 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasDiscord));
 
         var probeFriend = new FriendItem { State = p.State, Status = p.Status, Location = p.Location, Platform = p.Platform };
-        StatusLabel = probeFriend.StatusLabelZh;
+        StatusLabel = ResolveWebStatusLabelZh(p.Status, p.State, p.Location);
         StatusColorHex = probeFriend.StatusColorHex;
-        PlatformLabel = probeFriend.IsOnline ? probeFriend.PlatformLabel : string.Empty;
+        PlatformLabel = probeFriend.IsOnline ? ResolveWebPlatformLabel(p.Platform) : string.Empty;
         PlatformColorHex = probeFriend.PlatformColorHex;
         OnPropertyChanged(nameof(HasPlatformBadge));
 
@@ -650,20 +767,36 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
 
         Bio = p.Bio;
         if (!string.IsNullOrWhiteSpace(p.Note)) NoteText = p.Note;
-        string formattedJoined = VrchatLocationParser.FormatRelativeTimeZh(p.DateJoined);
-        DateJoinedText = string.IsNullOrWhiteSpace(formattedJoined) ? "—" : formattedJoined;
-        string formattedActivity = VrchatLocationParser.FormatRelativeTimeZh(p.LastActivity);
-        LastActivityText = string.IsNullOrWhiteSpace(formattedActivity) ? "—" : formattedActivity;
-        string formattedLogin = FeedEntryItem.FormatShortTime(p.LastLogin);
-        LastLoginText = string.IsNullOrWhiteSpace(formattedLogin) ? "—" : formattedLogin;
-        OnlineForHeader = probeFriend.IsOnline ? "本次在线时长" : "离线时长";
+        DateJoinedText = VrchatLocationParser.FormatTimeAgoZh(p.DateJoined);
+        DateJoinedTooltip = VrchatLocationParser.FormatDateTimeLong(p.DateJoined);
+        LastActivityText = VrchatLocationParser.FormatTimeAgoZh(p.LastActivity);
+        LastLoginText = VrchatLocationParser.FormatDateTimeLong(p.LastLogin);
+        LastActivityTooltip = BuildLastActivityTooltip(p.LastLogin, p.LastActivity);
+        if (probeFriend.IsOnline != _isOnlineRuntime)
+        {
+            _isOnlineRuntime = probeFriend.IsOnline;
+            _initialOnlineForMs = 0;
+            _initialLocationAtMs = 0;
+            ApplyOnlineForFromMs(_isOnlineRuntime, 0);
+        }
+        else
+        {
+            OnlineForHeader = _isOnlineRuntime ? "本次在线时长" : "离线时长";
+        }
         RawJsonText = p.RawJsonPretty;
 
         string bc = (p.BannerColor ?? string.Empty).Trim();
-        if (!string.IsNullOrEmpty(bc))
+        if (bc.StartsWith('#') && bc.Length is 7 or 9)
         {
-            if (bc.StartsWith('#')) BannerFallbackHex = bc;
-            else if (bc.Length is 6 or 8) BannerFallbackHex = "#" + bc;
+            BannerFallbackHex = bc;
+        }
+        else if (bc.Length is 6 or 8 && !bc.StartsWith('#'))
+        {
+            BannerFallbackHex = "#" + bc;
+        }
+        else
+        {
+            BannerFallbackHex = string.Empty;
         }
 
         BioLinks.Clear();
@@ -706,17 +839,135 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
         {
             CurrentAvatarTitle = p.CurrentAvatarName;
         }
+        // 1:1 Web: display avatar content tags cleanly (never invent `{author} · 允许克隆模型` subtitle).
+        var contentTags = p.CurrentAvatarTags
+            .Where(t => t.StartsWith("content_", StringComparison.OrdinalIgnoreCase))
+            .Select(t => t["content_".Length..])
+            .Take(5)
+            .ToList();
+        CurrentAvatarSubtitle = contentTags.Count > 0 ? string.Join(" · ", contentTags) : string.Empty;
+
         string avatarPreview = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(
             !string.IsNullOrWhiteSpace(p.CurrentAvatarThumbnailUrl) ? p.CurrentAvatarThumbnailUrl : p.CurrentAvatarImageUrl, 256);
+        FullCurrentAvatarThumbUrl = VrchatImageUrlHelper.ConvertFileUrlToImageUrl(
+            !string.IsNullOrWhiteSpace(p.CurrentAvatarImageUrl) ? p.CurrentAvatarImageUrl : p.CurrentAvatarThumbnailUrl, 1024);
         if (!string.IsNullOrWhiteSpace(avatarPreview))
         {
-            CurrentAvatarSubtitle = p.AllowAvatarCopying ? "允许克隆模型" : "禁止克隆模型";
             LoadImageForCurrentUser(avatarPreview, expectedUid, 256, bmp =>
             {
                 CurrentAvatarThumbBitmap = bmp;
                 OnPropertyChanged(nameof(HasAvatarThumb));
             });
         }
+    }
+
+    private void ApplyOnlineForFromMs(bool isOnline, long sinceEpochMs)
+    {
+        OnlineForHeader = isOnline ? "本次在线时长" : "离线时长";
+        if (sinceEpochMs > 0)
+        {
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            long elapsedMs = Math.Max(0, nowMs - sinceEpochMs);
+            OnlineForText = VrchatLocationParser.FormatDurationAgoZh(elapsedMs, allowZeroSeconds: true);
+            OnlineForTooltip = DateTimeOffset.FromUnixTimeMilliseconds(sinceEpochMs).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+        }
+        else
+        {
+            OnlineForText = "—";
+            OnlineForTooltip = string.Empty;
+        }
+    }
+
+    internal void ApplyVrcxInfoStats(UserVrcxInfoStats stats, DateTimeOffset? nowUtc = null)
+    {
+        // 1. Online / Offline duration fallback from cloud `lastPresenceAt` only when it matches current live online/offline state
+        if (_initialOnlineForMs <= 0 && _initialLocationAtMs <= 0 && !string.IsNullOrWhiteSpace(stats.LastPresenceAtIso))
+        {
+            bool hasKnownPresenceType = string.Equals(stats.LastPresenceType, "Online", StringComparison.OrdinalIgnoreCase) ||
+                                        string.Equals(stats.LastPresenceType, "Offline", StringComparison.OrdinalIgnoreCase);
+            bool presenceOnline = string.Equals(stats.LastPresenceType, "Online", StringComparison.OrdinalIgnoreCase);
+            if (hasKnownPresenceType && presenceOnline == _isOnlineRuntime)
+            {
+                OnlineForHeader = presenceOnline ? "本次在线时长" : "离线时长";
+                OnlineForText = VrchatLocationParser.FormatTimeAgoZh(stats.LastPresenceAtIso, nowUtc);
+                OnlineForTooltip = VrchatLocationParser.FormatDateTimeLong(stats.LastPresenceAtIso);
+            }
+        }
+
+        if (IsSelf)
+        {
+            // Self view: `总在线时长` (Web `dialog.user.info.play_time`)
+            SelfPlayTimeText = stats.TimeSpentMs > 0
+                ? VrchatLocationParser.FormatDurationAgoZh(stats.TimeSpentMs)
+                : "—";
+            SelfPlayTimeTooltip = stats.TimeSpentMs > 0
+                ? VrchatLocationParser.FormatDurationExactZh(stats.TimeSpentMs)
+                : string.Empty;
+            return;
+        }
+
+        // 2. Last seen: strictly from `/api/gamelog/stats` (use `secondLastSeen` when currently in same instance)
+        bool inSameInstance = !string.IsNullOrWhiteSpace(Location) &&
+                              !string.IsNullOrWhiteSpace(_main.CurrentInstanceLocation) &&
+                              string.Equals(Location, _main.CurrentInstanceLocation, StringComparison.OrdinalIgnoreCase);
+        string effectiveLastSeen = inSameInstance && !string.IsNullOrWhiteSpace(stats.SecondLastSeenIso)
+            ? stats.SecondLastSeenIso
+            : stats.LastSeenIso;
+        LastSeenText = !string.IsNullOrWhiteSpace(effectiveLastSeen)
+            ? VrchatLocationParser.FormatTimeAgoZh(effectiveLastSeen, nowUtc)
+            : "—";
+        LastSeenTooltip = !string.IsNullOrWhiteSpace(effectiveLastSeen)
+            ? VrchatLocationParser.FormatDateTimeLong(effectiveLastSeen)
+            : string.Empty;
+
+        // 3. Date friended / unfriended: strictly from `/api/friend-log/history`
+        bool latestIsUnfriend = string.Equals(stats.LatestFriendLogType, "Unfriend", StringComparison.OrdinalIgnoreCase);
+        FriendedHeader = latestIsUnfriend ? "删除好友的时间" : "添加为好友的时间";
+        FriendedText = !string.IsNullOrWhiteSpace(stats.LatestFriendLogAtIso)
+            ? VrchatLocationParser.FormatTimeAgoZh(stats.LatestFriendLogAtIso, nowUtc)
+            : "—";
+        FriendedTooltip = stats.FriendLogHistoryLines.Count > 0
+            ? string.Join("\n", stats.FriendLogHistoryLines)
+            : VrchatLocationParser.FormatDateTimeLong(stats.LatestFriendLogAtIso);
+
+        // 4. Time together (`一起游玩的时长`)
+        TimeTogetherText = stats.TimeSpentMs > 0
+            ? VrchatLocationParser.FormatDurationAgoZh(stats.TimeSpentMs)
+            : "—";
+        TimeTogetherTooltip = stats.TimeSpentMs > 0
+            ? VrchatLocationParser.FormatDurationExactZh(stats.TimeSpentMs)
+            : string.Empty;
+
+        // 5. Seen count (`见面的次数`)
+        JoinCountText = stats.JoinCount > 0 ? stats.JoinCount.ToString() : "—";
+    }
+
+    private static string BuildLastActivityTooltip(string? lastLogin, string? lastActivity)
+    {
+        string loginLong = VrchatLocationParser.FormatDateTimeLong(lastLogin);
+        string actLong = VrchatLocationParser.FormatDateTimeLong(lastActivity);
+        if (!string.IsNullOrEmpty(loginLong) && !string.IsNullOrEmpty(actLong))
+        {
+            return $"最后登录时间：{loginLong}\n最后活动时间：{actLong}";
+        }
+        if (!string.IsNullOrEmpty(loginLong)) return $"最后登录时间：{loginLong}";
+        if (!string.IsNullOrEmpty(actLong)) return $"最后活动时间：{actLong}";
+        return string.Empty;
+    }
+
+    [RelayCommand]
+    public async Task RefreshSelfCreditsAsync()
+    {
+        if (!IsSelf || IsLoadingCredits) return;
+        IsLoadingCredits = true;
+        try
+        {
+            int? credits = await _cloud.FetchUserVrchatCreditsAsync(_config, UserId, GetTokenSafe());
+            VrchatCreditsText = credits.HasValue ? credits.Value.ToString("N0") : "—";
+        }
+        catch (OperationCanceledException) { /* ignore */ }
+        catch { /* ignore */ }
+        finally { IsLoadingCredits = false; }
     }
 
     private void ApplyRepresentedGroup(GroupSummaryInfo? rep)
@@ -734,6 +985,8 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
         RepresentedGroupCountText = $"({rep.MemberCount:N0})";
         RepresentedGroupIsOwner = string.Equals(rep.OwnerId, expectedUid, StringComparison.OrdinalIgnoreCase);
 
+        FullRepresentedGroupIconUrl = rep.IconUrl;
+        FullRepresentedGroupBannerUrl = rep.BannerUrl;
         if (!string.IsNullOrWhiteSpace(rep.IconUrl))
         {
             LoadImageForCurrentUser(rep.IconUrl, expectedUid, 128, bmp => RepresentedGroupIconBitmap = bmp);
@@ -745,11 +998,7 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
                 RepresentedGroupBannerBitmap = bmp;
                 OnPropertyChanged(nameof(HasRepresentedGroupBanner));
             });
-            if (BannerBitmap == null && string.IsNullOrWhiteSpace(_fullPayload?.BannerUrl))
-            {
-                FullBannerUrl = rep.BannerUrl;
-                LoadImageForCurrentUser(rep.BannerUrl, expectedUid, 720, bmp => BannerBitmap = bmp);
-            }
+            // 1:1 Web: NEVER overwrite user's own empty banner with their represented group's banner!
         }
     }
 
@@ -1168,8 +1417,6 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
             {
                 if (!string.Equals(UserId, expectedUid, StringComparison.OrdinalIgnoreCase)) return;
                 ActivitySummary = stats;
-                JoinCountText = stats.JoinCount > 0 ? stats.JoinCount.ToString() : JoinCountText;
-                TimeTogetherText = stats.TimeTogetherMinutes > 0 ? $"{stats.TimeTogetherMinutes} 分钟" : TimeTogetherText;
             });
         }
         catch (OperationCanceledException) { /* ignore */ }
@@ -1584,6 +1831,22 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
         if (!IsSelf || string.IsNullOrWhiteSpace(option)) return;
         try
         {
+            if (string.Equals(option, "hasReducedProfileAnimations", StringComparison.Ordinal))
+            {
+                bool nextReduced = !HasReducedProfileAnimations;
+                var (cfgOk, cfgMsg) = await _cloud.UpdateUserClientConfigAsync(
+                    _config,
+                    UserId,
+                    new { accessReduceDecorAnim = nextReduced },
+                    GetTokenSafe());
+                if (cfgOk)
+                {
+                    HasReducedProfileAnimations = nextReduced;
+                }
+                SetFeedback(cfgMsg, !cfgOk);
+                return;
+            }
+
             object? patch = option switch
             {
                 "allowAvatarCopying" => new { allowAvatarCopying = !AllowAvatarCopying },
@@ -1600,10 +1863,15 @@ public sealed partial class UserDetailViewModel : ObservableObject, IDisposable
                 {
                     case "allowAvatarCopying": AllowAvatarCopying = !AllowAvatarCopying; break;
                     case "isBoopingEnabled": IsBoopingEnabled = !IsBoopingEnabled; break;
-                    case "hasSharedConnectionsOptOut": HasSharedConnectionsOptOut = !HasSharedConnectionsOptOut; break;
+                    case "hasSharedConnectionsOptOut":
+                        HasSharedConnectionsOptOut = !HasSharedConnectionsOptOut;
+                        if (_main.CurrentUser != null)
+                        {
+                            _main.CurrentUser.HasSharedConnectionsOptOut = HasSharedConnectionsOptOut;
+                        }
+                        break;
                     case "hasDiscordFriendsOptOut": HasDiscordFriendsOptOut = !HasDiscordFriendsOptOut; break;
                 }
-                CurrentAvatarSubtitle = AllowAvatarCopying ? "允许克隆模型" : "禁止克隆模型";
             }
             SetFeedback(msg, !ok);
         }

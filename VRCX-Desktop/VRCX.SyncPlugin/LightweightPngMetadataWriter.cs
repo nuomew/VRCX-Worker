@@ -14,6 +14,7 @@ namespace VRCX.SyncPlugin;
 /// </summary>
 public static class LightweightPngMetadataWriter
 {
+    public const long MaxPngMetadataBytes = 25L * 1024L * 1024L;
     private static readonly byte[] PngSignature = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
     private static readonly uint[] Crc32Table = BuildCrc32Table();
 
@@ -30,7 +31,13 @@ public static class LightweightPngMetadataWriter
 
         try
         {
-            if ((File.GetAttributes(pngPath) & FileAttributes.ReadOnly) != 0)
+            FileAttributes attrs = File.GetAttributes(pngPath);
+            if ((attrs & FileAttributes.ReadOnly) != 0 || (attrs & FileAttributes.ReparsePoint) != 0)
+            {
+                return false;
+            }
+            var fi = new FileInfo(pngPath);
+            if (fi.Length < 24 || fi.Length > MaxPngMetadataBytes)
             {
                 return false;
             }

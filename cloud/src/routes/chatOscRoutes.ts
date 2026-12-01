@@ -637,8 +637,12 @@ export function normalizeChatTranslatorConfig(
             syncTyping: typeof obj.syncTyping === 'boolean' ? obj.syncTyping : base.syncTyping,
             autoTranslateDesktop:
                 typeof obj.autoTranslateDesktop === 'boolean' ? obj.autoTranslateDesktop : base.autoTranslateDesktop,
-            targetDeviceId:
-                typeof obj.targetDeviceId === 'string' ? obj.targetDeviceId.trim().slice(0, 64) : base.targetDeviceId
+            targetDeviceId: (() => {
+                if (typeof obj.targetDeviceId !== 'string') return base.targetDeviceId;
+                const clean = obj.targetDeviceId.trim().slice(0, 64);
+                // Never persist desktop-only local loopback sentinel "__local__" into cloud config (would break Web routing).
+                return clean === '__local__' ? base.targetDeviceId : clean;
+            })()
         }
     };
 }
@@ -939,6 +943,7 @@ async function listChatAgentDevices(env: Env): Promise<
     Array<{
         deviceId: string;
         deviceName: string;
+        machineName: string;
         online: boolean;
         realtimeConnected: boolean;
         vrcRunning: boolean;
@@ -1030,6 +1035,9 @@ async function listChatAgentDevices(env: Env): Promise<
             deviceId: dev.device_id,
             deviceName:
                 (typeof rtSt.deviceName === 'string' && rtSt.deviceName) || dev.device_name || dev.device_id,
+            machineName:
+                (typeof rtSt.machineName === 'string' && rtSt.machineName.trim()) ||
+                (typeof st.machineName === 'string' ? st.machineName.trim() : ''),
             online: realtimeConnected || wsOnlineSet.has(dev.device_id) || httpOnlineSet.has(dev.device_id),
             realtimeConnected,
             vrcRunning: rtSt.vrcRunning === true || st.vrcRunning === true || st.isGameRunning === true,
@@ -1615,7 +1623,9 @@ export async function handleChatOscWebRoutes(request: Request, env: Env, url: UR
         const immediate = body.immediate !== false;
         const playSfx = body.playSfx !== false;
         const sendToVrc = body.sendToVrc !== false && cloudCfg.oscEnabled;
-        const targetDeviceId = typeof body.targetDeviceId === 'string' ? body.targetDeviceId.trim().slice(0, 64) : '';
+        const rawTargetDeviceId =
+            typeof body.targetDeviceId === 'string' ? body.targetDeviceId.trim().slice(0, 64) : '';
+        const targetDeviceId = rawTargetDeviceId === '__local__' ? '' : rawTargetDeviceId;
 
         const msgId = `chat_${randomHex(8)}`;
         const nowIso = new Date().toISOString();
@@ -1628,11 +1638,25 @@ export async function handleChatOscWebRoutes(request: Request, env: Env, url: UR
             sendDegraded = mergeStorageDegradedReason(sendDegraded, r);
         }
 
-        let status = sendToVrc ? 'dispatching' : 'synced';
+        const localDeliveryStatusRaw =
+            typeof body.localDeliveryStatus === 'string' ? body.localDeliveryStatus.trim().toLowerCase() : '';
+        const localErrorMessageRaw =
+            typeof body.localErrorMessage === 'string' ? body.localErrorMessage.trim().slice(0, 256) : '';
+
+        let status = sendToVrc
+            ? 'dispatching'
+            : localDeliveryStatusRaw === 'sent' || localDeliveryStatusRaw === 'failed'
+                ? localDeliveryStatusRaw
+                : 'synced';
         let cmdId = sendToVrc ? `osc_${randomHex(8)}` : '';
         let resolvedDeviceId = targetDeviceId;
-        let errorMessage = '';
-        let deliveryStatus: 'dispatched' | 'queued' | 'skipped' | 'failed' = 'skipped';
+        let errorMessage = !sendToVrc && status === 'failed' ? localErrorMessageRaw : '';
+        let deliveryStatus: 'dispatched' | 'queued' | 'skipped' | 'failed' | 'sent' =
+            !sendToVrc && status === 'failed'
+                ? 'failed'
+                : !sendToVrc && status === 'sent'
+                    ? 'sent'
+                    : 'skipped';
         let persisted = true;
 
         // Persist directly into compact chat_archive_chunks tail row BEFORE dispatching over realtime WebSocket
@@ -1654,7 +1678,7 @@ export async function handleChatOscWebRoutes(request: Request, env: Env, url: UR
             playSfx ? 1 : 0,
             status,
             cmdId,
-            ''
+            errorMessage
         ];
         try {
             await appendTuplesToCompactTailChunk({
@@ -1838,7 +1862,8 @@ export async function handleChatOscWebRoutes(request: Request, env: Env, url: UR
                 { status: 400 }
             );
         }
-        const targetDeviceId = typeof body.targetDeviceId === 'string' ? body.targetDeviceId.trim().slice(0, 64) : '';
+        const rawTypingTarget = typeof body.targetDeviceId === 'string' ? body.targetDeviceId.trim().slice(0, 64) : '';
+        const targetDeviceId = rawTypingTarget === '__local__' ? '' : rawTypingTarget;
         let typingDegraded: StorageDegradedReason | null = null;
         try {
             await touchChatWebActive(env, new Date().toISOString());

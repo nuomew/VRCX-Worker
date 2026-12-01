@@ -449,4 +449,99 @@ public static partial class VrchatLocationParser
         if (diff.TotalDays < 365) return $"{(int)(diff.TotalDays / 30)} 个月前";
         return $"{(int)(diff.TotalDays / 365)} 年前";
     }
+
+    /// <summary>
+    /// 1:1 port of VRCX Web `src/shared/utils/base/format.js:timeAgo` (Chinese locale):
+    /// produces natural spaced duration WITHOUT "前" (e.g. "54 分钟", "2 小时, 15 分钟", "3 天, 4 小时", "15 秒").
+    /// </summary>
+    public static string FormatTimeAgoZh(string? isoTimestamp, DateTimeOffset? nowUtc = null)
+    {
+        if (string.IsNullOrWhiteSpace(isoTimestamp)) return "—";
+        if (!DateTimeOffset.TryParse(isoTimestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset parsed))
+        {
+            return "—";
+        }
+        long diffMs = (long)Math.Round(((nowUtc ?? DateTimeOffset.UtcNow) - parsed.ToUniversalTime()).TotalMilliseconds);
+        if (diffMs < 0) diffMs = 0;
+        return FormatDurationAgoZh(diffMs, allowZeroSeconds: true);
+    }
+
+    /// <summary>
+    /// Formats a millisecond elapsed duration matching VRCX Web `timeAgo(Date.now() - ms)` (e.g. "54 分钟").
+    /// </summary>
+    public static string FormatDurationAgoZh(long durationMs, bool allowZeroSeconds = false)
+    {
+        if (durationMs <= 0)
+        {
+            return allowZeroSeconds ? "0 秒" : "—";
+        }
+
+        long totalSeconds = durationMs / 1000;
+        if (totalSeconds < 60)
+        {
+            long rounded = (totalSeconds / 5) * 5;
+            if (rounded == 0 && totalSeconds > 0) rounded = 5;
+            return $"{rounded} 秒";
+        }
+
+        long totalMinutes = totalSeconds / 60;
+        if (totalMinutes < 60)
+        {
+            return $"{totalMinutes} 分钟";
+        }
+
+        long totalHours = totalMinutes / 60;
+        long remMinutes = totalMinutes % 60;
+        if (totalHours < 24)
+        {
+            return remMinutes > 0 ? $"{totalHours} 小时, {remMinutes} 分钟" : $"{totalHours} 小时";
+        }
+
+        long totalDays = totalHours / 24;
+        long remHours = totalHours % 24;
+        if (totalDays < 30)
+        {
+            return remHours > 0 ? $"{totalDays} 天, {remHours} 小时" : $"{totalDays} 天";
+        }
+
+        if (totalDays < 365)
+        {
+            long months = totalDays / 30;
+            long remDays = totalDays % 30;
+            return remDays > 0 ? $"{months} 个月, {remDays} 天" : $"{months} 个月";
+        }
+
+        long years = totalDays / 365;
+        long remMonths = (totalDays % 365) / 30;
+        return remMonths > 0 ? $"{years} 年, {remMonths} 个月" : $"{years} 年";
+    }
+
+    /// <summary>
+    /// 1:1 port of Web `timeToText(ms, true)` for exact duration tooltips (e.g. "2 小时 15 分 30 秒").
+    /// </summary>
+    public static string FormatDurationExactZh(long durationMs)
+    {
+        if (durationMs <= 0) return "0 秒";
+        TimeSpan ts = TimeSpan.FromMilliseconds(durationMs);
+        var parts = new List<string>(4);
+        int days = (int)ts.TotalDays;
+        if (days > 0) parts.Add($"{days} 天");
+        if (ts.Hours > 0) parts.Add($"{ts.Hours} 小时");
+        if (ts.Minutes > 0) parts.Add($"{ts.Minutes} 分");
+        if (ts.Seconds > 0 || parts.Count == 0) parts.Add($"{ts.Seconds} 秒");
+        return string.Join(" ", parts);
+    }
+
+    /// <summary>
+    /// Formats an ISO timestamp as local long date-time (`yyyy-MM-dd HH:mm:ss`) for hover tooltips.
+    /// </summary>
+    public static string FormatDateTimeLong(string? isoTimestamp)
+    {
+        if (string.IsNullOrWhiteSpace(isoTimestamp)) return string.Empty;
+        if (!DateTimeOffset.TryParse(isoTimestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset parsed))
+        {
+            return isoTimestamp.Trim();
+        }
+        return parsed.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+    }
 }

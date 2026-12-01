@@ -219,6 +219,17 @@ public static class DesktopThemeManager
         SetOrUpdateBrush(res, "CardBgBrush", p.CardBg);
         SetOrUpdateBrush(res, "ControlBgBrush", p.ControlBg);
         SetOrUpdateBrush(res, "ControlHoverBrush", p.ControlHover);
+        // 1:1 Web `--profile-card` soft borderless card surface inside UserDialog / WorldDialog / GroupDialog
+        string profileCardHex = p.Mode switch
+        {
+            "dark" => "#1D1D22",
+            "midnight" => "#13161F",
+            "light" => "#F4F4F5",
+            "lookbook" => p.SurfaceBg,
+            "archive" => p.ControlBg,
+            _ => p.SurfaceBg
+        };
+        SetOrUpdateBrush(res, "ProfileCardBgBrush", profileCardHex);
         SetOrUpdateBrush(res, "AppBorderBrush", p.Border);
         SetOrUpdateBrush(res, "AccentBrush", p.Accent);
         SetOrUpdateBrush(res, "AccentFgBrush", p.AccentFg);

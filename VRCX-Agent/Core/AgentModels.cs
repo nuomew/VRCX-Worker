@@ -34,7 +34,8 @@ public static class AgentMetadata
     internal static string ResolveVersionFromAssembly(string? assemblyName, string? informationalVersion)
     {
         if (string.Equals(assemblyName, "VRCXD", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(assemblyName, "VRCX.Agent", StringComparison.OrdinalIgnoreCase))
+            string.Equals(assemblyName, "VRCX.Agent", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(assemblyName, "VRCD", StringComparison.OrdinalIgnoreCase))
         {
             return NormalizeInformationalVersion(informationalVersion, FallbackVersion);
         }

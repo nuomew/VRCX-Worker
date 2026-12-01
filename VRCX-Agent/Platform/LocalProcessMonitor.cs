@@ -215,7 +215,7 @@ public sealed class LocalProcessMonitor
         }
     }
 
-    private static (List<int> VrcPids, List<int> SteamPids) ScanTargetProcessIds()
+    public static (List<int> VrcPids, List<int> SteamPids) ScanTargetProcessIds()
     {
         var vrcPids = new List<int>(2);
         var steamPids = new List<int>(2);
@@ -304,7 +304,7 @@ public sealed class LocalProcessMonitor
     {
         try
         {
-            string cacheDir = RemoteCommandExecutor.ResolveVrChatCacheDirectory(vrChatLogDirectory);
+            string cacheDir = CommandValidator.ResolveVrChatCacheDirectory(vrChatLogDirectory);
             if (string.IsNullOrEmpty(cacheDir) || !Directory.Exists(cacheDir))
             {
                 return 0;
@@ -401,6 +401,46 @@ public sealed class LocalProcessMonitor
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool Process32NextW(IntPtr hSnapshot, ref ProcessEntry32W lppe);
+
+    /// <summary>
+    /// Gently compacts managed memory (optionally including LOH) and asks Windows to trim the
+    /// process working set when idle/minimized to tray so resident RAM stays low.
+    /// </summary>
+    public static void TryTrimWorkingSet(bool compactLoh = false)
+    {
+        try
+        {
+            if (compactLoh)
+            {
+                // LargeObjectHeapCompactionMode.CompactOnce requires a blocking Gen2 GC,
+                // and WaitForPendingFinalizers + second pass ensures evicted native Skia bitmaps actually free RAM before SetProcessWorkingSetSizeEx.
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            }
+            else
+            {
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false, compacting: true);
+            }
+            if (OperatingSystem.IsWindows())
+            {
+                SetProcessWorkingSetSizeEx(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1), 0);
+            }
+        }
+        catch
+        {
+            // Non-fatal best-effort working set trim
+        }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetProcessWorkingSetSizeEx(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize, uint flags);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

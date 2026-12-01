@@ -22,13 +22,29 @@ namespace VRCX.Desktop.Services;
 /// </summary>
 public sealed class ImageCacheService : IDisposable
 {
+    public const long DefaultMaxMemoryBytes = 48L * 1024L * 1024L;
+    public const long DefaultMaxDiskBytes = 256L * 1024L * 1024L;
+    public static readonly TimeSpan DefaultMaxDiskAge = TimeSpan.FromDays(14);
     private const int MaxMemoryImages = 320;
     private const int MaxImageBytes = 15 * 1024 * 1024;
+
+    private sealed class MemoryCacheEntry
+    {
+        public string Key { get; init; } = string.Empty;
+        public Bitmap Bitmap { get; set; } = null!;
+        public long EstimatedBytes { get; set; }
+    }
+
     private readonly string _cacheDir;
-    private readonly ConcurrentDictionary<string, Bitmap> _memory = new(StringComparer.Ordinal);
+    private readonly long _maxMemoryBytes;
+    private readonly object _memoryLock = new();
+    private readonly Dictionary<string, LinkedListNode<MemoryCacheEntry>> _memoryMap = new(StringComparer.Ordinal);
+    private readonly LinkedList<MemoryCacheEntry> _memoryLru = new();
+    private long _currentMemoryBytes;
     private readonly ConcurrentDictionary<string, Task<Bitmap?>> _inflight = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _downloadSlots = new(6, 6);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _failedUntil = new(StringComparer.Ordinal);
+    private readonly CancellationTokenSource _disposeCts = new();
     private Func<DesktopConfig, string, CancellationToken, Task<byte[]?>>? _cloudRelayFetcher;
     private Func<DesktopConfig, string, CancellationToken, Task<byte[]?>>? _localDirectFetcher;
     private readonly HttpClient? _injectedHttp;
@@ -36,14 +52,54 @@ public sealed class ImageCacheService : IDisposable
     private HttpClient _http;
     private string _proxyFingerprint;
 
-    public ImageCacheService(DesktopConfigStore store, HttpClient? injectedHttp = null)
+    public ImageCacheService(
+        DesktopConfigStore store,
+        HttpClient? injectedHttp = null,
+        long maxMemoryBytes = DefaultMaxMemoryBytes)
     {
         _cacheDir = Path.Combine(store.DataDirectory, "img-cache");
         Directory.CreateDirectory(_cacheDir);
+        _maxMemoryBytes = Math.Max(64L * 1024L, maxMemoryBytes);
         _injectedHttp = injectedHttp;
         DesktopConfig cfg = store.LoadConfig();
         _proxyFingerprint = $"{cfg.ProxyEnabled}|{cfg.ProxyAddress?.Trim()}";
         _http = injectedHttp ?? BuildClient(cfg);
+
+        // Background one-shot disk cache quota cleanup so img-cache never grows unbounded on disk.
+        if (injectedHttp == null)
+        {
+            CancellationToken ct = _disposeCts.Token;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+                    if (!ct.IsCancellationRequested)
+                    {
+                        PruneDiskCache(DefaultMaxDiskBytes, DefaultMaxDiskAge);
+                    }
+                }
+                catch { /* ignore shutdown cancellation */ }
+            });
+        }
+    }
+
+    public long MaxMemoryBytes => _maxMemoryBytes;
+
+    public long CurrentMemoryBytes
+    {
+        get
+        {
+            lock (_memoryLock) return _currentMemoryBytes;
+        }
+    }
+
+    public int MemoryEntryCount
+    {
+        get
+        {
+            lock (_memoryLock) return _memoryMap.Count;
+        }
     }
 
     public void SetCloudRelayImageFetcher(Func<DesktopConfig, string, CancellationToken, Task<byte[]?>> fetcher)
@@ -85,7 +141,7 @@ public sealed class ImageCacheService : IDisposable
         if (string.IsNullOrWhiteSpace(url) || ct.IsCancellationRequested) return;
         string cleanUrl = url.Trim();
         string memKey = decodeWidth == 256 ? cleanUrl : $"{cleanUrl}#w={decodeWidth}";
-        if (_memory.TryGetValue(memKey, out Bitmap? cached))
+        if (TryGetFromMemory(memKey, out Bitmap? cached) && cached != null)
         {
             Dispatcher.UIThread.Post(() =>
             {
@@ -127,9 +183,10 @@ public sealed class ImageCacheService : IDisposable
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(url)) return null;
+        url = url.Trim();
         ct.ThrowIfCancellationRequested();
         string memKey = decodeWidth == 256 ? url : $"{url}#w={decodeWidth}";
-        if (_memory.TryGetValue(memKey, out Bitmap? existing)) return existing;
+        if (TryGetFromMemory(memKey, out Bitmap? existing) && existing != null) return existing;
 
         Task<Bitmap?> task = _inflight.GetOrAdd(memKey, _ => FetchCoreAsync(url, cfg, decodeWidth, memKey, CancellationToken.None));
         try
@@ -303,7 +360,7 @@ public sealed class ImageCacheService : IDisposable
         }
         finally
         {
-            _downloadSlots.Release();
+            try { _downloadSlots.Release(); } catch (ObjectDisposedException) { /* ignore after disposal */ }
         }
     }
 
@@ -521,16 +578,152 @@ public sealed class ImageCacheService : IDisposable
         return req;
     }
 
-    private void StoreInMemory(string url, Bitmap bmp)
+    private bool TryGetFromMemory(string key, out Bitmap? bitmap)
     {
-        if (_memory.Count >= MaxMemoryImages)
+        lock (_memoryLock)
         {
-            foreach (string key in _memory.Keys)
+            if (_memoryMap.TryGetValue(key, out LinkedListNode<MemoryCacheEntry>? node))
             {
-                if (_memory.TryRemove(key, out _)) break;
+                if (!ReferenceEquals(_memoryLru.First, node))
+                {
+                    _memoryLru.Remove(node);
+                    _memoryLru.AddFirst(node);
+                }
+                bitmap = node.Value.Bitmap;
+                return true;
             }
         }
-        _memory[url] = bmp;
+        bitmap = null;
+        return false;
+    }
+
+    public static long EstimateBitmapBytes(Bitmap bmp)
+    {
+        try
+        {
+            long pixels = (long)Math.Max(1, bmp.PixelSize.Width) * Math.Max(1, bmp.PixelSize.Height);
+            return Math.Max(4096L, pixels * 4L);
+        }
+        catch
+        {
+            return 64L * 1024L;
+        }
+    }
+
+    internal void StoreInMemory(string key, Bitmap bmp)
+    {
+        long bytes = EstimateBitmapBytes(bmp);
+        lock (_memoryLock)
+        {
+            if (_memoryMap.TryGetValue(key, out LinkedListNode<MemoryCacheEntry>? existing))
+            {
+                _currentMemoryBytes = Math.Max(0, _currentMemoryBytes - existing.Value.EstimatedBytes + bytes);
+                existing.Value.Bitmap = bmp;
+                existing.Value.EstimatedBytes = bytes;
+                if (!ReferenceEquals(_memoryLru.First, existing))
+                {
+                    _memoryLru.Remove(existing);
+                    _memoryLru.AddFirst(existing);
+                }
+            }
+            else
+            {
+                var node = new LinkedListNode<MemoryCacheEntry>(new MemoryCacheEntry
+                {
+                    Key = key,
+                    Bitmap = bmp,
+                    EstimatedBytes = bytes
+                });
+                _memoryLru.AddFirst(node);
+                _memoryMap[key] = node;
+                _currentMemoryBytes += bytes;
+            }
+
+            EvictLocked(_maxMemoryBytes, MaxMemoryImages);
+        }
+    }
+
+    /// <summary>
+    /// Drops least-recently-used image cache references down to the requested byte budget (e.g. when minimized to tray).
+    /// Intentionally does not synchronously Dispose evicted bitmaps because Avalonia UI ImageBrushes may still reference them.
+    /// </summary>
+    public int TrimMemoryCache(long targetMaxBytes)
+    {
+        long clampedTarget = Math.Max(0L, targetMaxBytes);
+        lock (_memoryLock)
+        {
+            return EvictLocked(clampedTarget, clampedTarget == 0 ? 0 : MaxMemoryImages);
+        }
+    }
+
+    private int EvictLocked(long targetMaxBytes, int targetMaxEntries)
+    {
+        int evicted = 0;
+        while (_memoryLru.Last != null &&
+               (_memoryMap.Count > targetMaxEntries || _currentMemoryBytes > targetMaxBytes))
+        {
+            // Keep at least the newest single entry when target budget is non-zero and only 1 large bitmap sits in cache.
+            if (targetMaxBytes > 0 && targetMaxEntries > 0 && _memoryMap.Count <= 1)
+            {
+                break;
+            }
+            LinkedListNode<MemoryCacheEntry> tail = _memoryLru.Last;
+            _memoryLru.RemoveLast();
+            _memoryMap.Remove(tail.Value.Key);
+            _currentMemoryBytes = Math.Max(0, _currentMemoryBytes - tail.Value.EstimatedBytes);
+            evicted++;
+        }
+        return evicted;
+    }
+
+    public int PruneDiskCache(long maxTotalBytes, TimeSpan maxAge)
+    {
+        int deleted = 0;
+        try
+        {
+            if (!Directory.Exists(_cacheDir)) return 0;
+            DateTime cutoffUtc = DateTime.UtcNow - maxAge;
+            var entries = new List<(string Path, long Length, DateTime LastWriteUtc)>();
+            long totalBytes = 0;
+
+            foreach (string file in Directory.EnumerateFiles(_cacheDir, "*.img"))
+            {
+                try
+                {
+                    var fi = new FileInfo(file);
+                    if (!fi.Exists) continue;
+                    if (fi.LastWriteTimeUtc < cutoffUtc)
+                    {
+                        fi.Delete();
+                        deleted++;
+                        continue;
+                    }
+                    entries.Add((fi.FullName, fi.Length, fi.LastWriteTimeUtc));
+                    totalBytes += fi.Length;
+                }
+                catch { /* ignore locked cache file */ }
+            }
+
+            long limit = Math.Max(0L, maxTotalBytes);
+            if (totalBytes > limit && entries.Count > 0)
+            {
+                long targetBytes = (long)(limit * 0.75);
+                entries.Sort((a, b) => a.LastWriteUtc.CompareTo(b.LastWriteUtc));
+                foreach (var entry in entries)
+                {
+                    if (totalBytes <= targetBytes) break;
+                    try
+                    {
+                        File.Delete(entry.Path);
+                        totalBytes = Math.Max(0, totalBytes - entry.Length);
+                        deleted++;
+                    }
+                    catch { /* ignore locked file */ }
+                }
+            }
+        }
+        catch { /* ignore */ }
+        return deleted;
     }
 
     private static Bitmap? TryDecodeBitmap(byte[] bytes, int decodeWidth = 256)
@@ -559,6 +752,15 @@ public sealed class ImageCacheService : IDisposable
 
     public void Dispose()
     {
+        try { _disposeCts.Cancel(); } catch { /* ignore */ }
+        try { _disposeCts.Dispose(); } catch { /* ignore */ }
+        lock (_memoryLock)
+        {
+            _memoryMap.Clear();
+            _memoryLru.Clear();
+            _currentMemoryBytes = 0;
+        }
+        _failedUntil.Clear();
         _downloadSlots.Dispose();
         if (_injectedHttp != null) return;
         lock (_httpLock)

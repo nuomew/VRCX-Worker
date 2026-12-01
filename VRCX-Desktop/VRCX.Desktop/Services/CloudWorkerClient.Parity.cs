@@ -497,9 +497,10 @@ public sealed partial class CloudWorkerClient
             IsBoopingEnabled = uo.Value<bool?>("isBoopingEnabled") ?? false,
             HasSharedConnectionsOptOut = uo.Value<bool?>("hasSharedConnectionsOptOut") ?? false,
             HasDiscordFriendsOptOut = uo.Value<bool?>("hasDiscordFriendsOptOut") ?? false,
+            HasReducedProfileAnimations = uo.Value<bool?>("hasReducedProfileAnimations") ?? false,
             AgeVerified = uo.Value<bool?>("ageVerified") ?? false,
             AgeVerificationStatus = uo.Value<string>("ageVerificationStatus") ?? string.Empty,
-            IsEconomyCreator = uo.Value<bool?>("isEconomyCreator") ?? false,
+            IsEconomyCreator = po?.Value<bool?>("isEconomyCreator") ?? uo.Value<bool?>("isEconomyCreator") ?? false,
             DiscordId = uo.Value<string>("discordId") ?? string.Empty,
             DiscordHandle = uo["discordDetails"]?["global_name"]?.Value<string>() ?? uo["discordDetails"]?["username"]?.Value<string>() ?? string.Empty,
             TrustRank = baseFriend.TrustRank,
@@ -796,6 +797,154 @@ public sealed partial class CloudWorkerClient
             });
         }
         return list;
+    }
+
+    /// <summary>
+    /// 1:1 Web `UserDialogInfoTab.vue` VRCX Info data loader:
+    /// fetches authoritative `/api/gamelog/stats?kind=user` (including self total play time)
+    /// and `/api/friend-log/history?userId=...` (friended/unfriended timestamp + history tooltip),
+    /// strictly never mixing Feed timestamps into `lastSeen` or `joinCount`.
+    /// </summary>
+    public async Task<UserVrcxInfoStats> FetchUserVrcxInfoStatsAsync(
+        DesktopConfig cfg,
+        string userId,
+        bool isSelf,
+        string? displayName = null,
+        CancellationToken ct = default)
+    {
+        var result = new UserVrcxInfoStats();
+        if (!cfg.IsConfigured || string.IsNullOrWhiteSpace(userId))
+        {
+            return result;
+        }
+
+        string uid = userId.Trim();
+        Task statsTask = Task.Run(async () =>
+        {
+            try
+            {
+                string statsUrl = $"/api/gamelog/stats?kind=user&userId={Uri.EscapeDataString(uid)}";
+                if (!string.IsNullOrWhiteSpace(displayName))
+                {
+                    statsUrl += $"&displayName={Uri.EscapeDataString(displayName.Trim())}";
+                }
+                JToken? statsData = await CloudRequestAsync(cfg, HttpMethod.Get, statsUrl, ct: ct).ConfigureAwait(false);
+                if (statsData is JObject statsObj)
+                {
+                    result.JoinCount = Math.Max(0, statsObj.Value<int?>("joinCount") ?? 0);
+                    result.TimeSpentMs = Math.Max(0, statsObj.Value<long?>("timeSpent") ?? 0);
+                    result.LastSeenIso = (statsObj.Value<string>("lastSeen") ?? string.Empty).Trim();
+                    result.SecondLastSeenIso = (statsObj.Value<string>("secondLastSeen") ?? string.Empty).Trim();
+                    result.LastPresenceType = (statsObj.Value<string>("lastPresenceType") ?? string.Empty).Trim();
+                    result.LastPresenceAtIso = (statsObj.Value<string>("lastPresenceAt") ?? string.Empty).Trim();
+                }
+            }
+            catch (CloudUnauthorizedException) { throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { /* non-fatal */ }
+        }, ct);
+
+        Task friendLogTask = isSelf
+            ? Task.CompletedTask
+            : Task.Run(async () =>
+            {
+                try
+                {
+                    JToken? flData = await CloudRequestAsync(
+                        cfg,
+                        HttpMethod.Get,
+                        $"/api/friend-log/history?userId={Uri.EscapeDataString(uid)}&limit=200",
+                        ct: ct).ConfigureAwait(false);
+                    JArray? rows = flData is JArray arr ? arr : flData?["entries"] as JArray;
+                    if (rows == null) return;
+
+                    var matched = new List<(string Type, string CreatedAt)>();
+                    foreach (JToken t in rows)
+                    {
+                        if (t is not JObject o) continue;
+                        string rowUid = (o.Value<string>("user_id") ?? o.Value<string>("userId") ?? string.Empty).Trim();
+                        if (!string.Equals(rowUid, uid, StringComparison.OrdinalIgnoreCase)) continue;
+                        string type = (o.Value<string>("type") ?? string.Empty).Trim();
+                        if (!string.Equals(type, "Friend", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(type, "Unfriend", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+                        string createdAt = (o.Value<string>("created_at") ?? o.Value<string>("createdAt") ?? string.Empty).Trim();
+                        if (string.IsNullOrEmpty(createdAt)) continue;
+                        matched.Add((type, createdAt));
+                    }
+
+                    if (matched.Count > 0)
+                    {
+                        // Rows come newest-first from `/api/friend-log/history`; sort defensively descending.
+                        matched.Sort((a, b) => string.CompareOrdinal(b.CreatedAt, a.CreatedAt));
+                        result.LatestFriendLogType = matched[0].Type;
+                        result.LatestFriendLogAtIso = matched[0].CreatedAt;
+                        foreach (var (tp, ts) in matched.Take(12))
+                        {
+                            string verb = string.Equals(tp, "Unfriend", StringComparison.OrdinalIgnoreCase) ? "删除好友" : "添加好友";
+                            result.FriendLogHistoryLines.Add($"{verb} · {VrchatLocationParser.FormatDateTimeLong(ts)}");
+                        }
+                    }
+                }
+                catch (CloudUnauthorizedException) { throw; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch { /* non-fatal */ }
+            }, ct);
+
+        await Task.WhenAll(statsTask, friendLogTask).ConfigureAwait(false);
+        return result;
+    }
+
+    public async Task<int?> FetchUserVrchatCreditsAsync(DesktopConfig cfg, string userId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return null;
+        var (status, data, _) = await ExecuteVrchatApiAsync(
+            cfg,
+            $"https://api.vrchat.cloud/api/1/user/{Uri.EscapeDataString(userId.Trim())}/economy/balance",
+            "GET",
+            ct: ct).ConfigureAwait(false);
+        if (status != 200) return null;
+        JObject? obj = TryParseJsonNoDateMutation(data);
+        return obj?.Value<int?>("balance");
+    }
+
+    /// <summary>
+    /// 1:1 Web `userRequest.getClientConfig()` -> `GET /api/1/users/{userId}/clientConfig` (`accessReduceDecorAnim`).
+    /// </summary>
+    public async Task<bool?> FetchUserClientConfigAsync(DesktopConfig cfg, string userId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return null;
+        var (status, data, _) = await ExecuteVrchatApiAsync(
+            cfg,
+            $"https://api.vrchat.cloud/api/1/users/{Uri.EscapeDataString(userId.Trim())}/clientConfig",
+            "GET",
+            ct: ct).ConfigureAwait(false);
+        if (status != 200) return null;
+        JObject? obj = TryParseJsonNoDateMutation(data);
+        return obj?.Value<bool?>("accessReduceDecorAnim");
+    }
+
+    /// <summary>
+    /// 1:1 Web `userRequest.saveClientConfig()` -> `PUT /api/1/users/{userId}/clientConfig`.
+    /// </summary>
+    public async Task<(bool Ok, string Message)> UpdateUserClientConfigAsync(
+        DesktopConfig cfg,
+        string userId,
+        object patch,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return (false, "缺少用户编号");
+        var (code, data, _) = await ExecuteVrchatApiAsync(
+            cfg,
+            $"https://api.vrchat.cloud/api/1/users/{Uri.EscapeDataString(userId.Trim())}/clientConfig",
+            "PUT",
+            patch,
+            ct: ct).ConfigureAwait(false);
+        return code >= 200 && code < 300
+            ? (true, "个人设置已更新")
+            : (false, ExtractVrcErrorMessage(data, code));
     }
 
     public async Task<UserActivityStatsSummary> FetchUserActivitySummaryAsync(

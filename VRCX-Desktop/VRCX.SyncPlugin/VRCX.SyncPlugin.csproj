@@ -23,6 +23,7 @@
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
     <TieredCompilation>true</TieredCompilation>
+    <DefineConstants>$(DefineConstants);VRCX_NO_LEGACY_MIGRATOR</DefineConstants>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
 
@@ -33,17 +34,22 @@
     <Compile Include="..\Shared\DesktopAutoStartManager.cs" Link="Shared\DesktopAutoStartManager.cs" />
     <Compile Include="..\Shared\RssJsLocalCache.cs" Link="Shared\RssJsLocalCache.cs" />
 
-    <!-- Reuse battle-tested zero-UI core primitives from VRCX-Agent (zero duplication) -->
+    <!-- Reuse battle-tested zero-UI core primitives from VRCX-Agent (zero duplication, zero SQLite/ImageSharp) -->
     <Compile Include="..\..\VRCX-Agent\Core\AgentModels.cs" Link="AgentCore\AgentModels.cs" />
     <Compile Include="..\..\VRCX-Agent\Core\AgentStrings.cs" Link="AgentCore\AgentStrings.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\CommandValidator.cs" Link="AgentCore\CommandValidator.cs" />
     <Compile Include="..\..\VRCX-Agent\Core\HmacSigner.cs" Link="AgentCore\HmacSigner.cs" />
     <Compile Include="..\..\VRCX-Agent\Core\LogTailCollector.cs" Link="AgentCore\LogTailCollector.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\OscChatBridge.cs" Link="AgentCore\OscChatBridge.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\OscChatRealtimeClient.cs" Link="AgentCore\OscChatRealtimeClient.cs" />
     <Compile Include="..\..\VRCX-Agent\Core\OscProtocol.cs" Link="AgentCore\OscProtocol.cs" />
     <Compile Include="..\..\VRCX-Agent\Core\ProxyHttpClientFactory.cs" Link="AgentCore\ProxyHttpClientFactory.cs" />
     <Compile Include="..\..\VRCX-Agent\Core\SyncScheduleGate.cs" Link="AgentCore\SyncScheduleGate.cs" />
     <Compile Include="..\..\VRCX-Agent\Core\VmessAeadClient.cs" Link="AgentCore\VmessAeadClient.cs" />
     <Compile Include="..\..\VRCX-Agent\Core\VmessConfig.cs" Link="AgentCore\VmessConfig.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\VrNotificationSender.cs" Link="AgentCore\VrNotificationSender.cs" />
     <Compile Include="..\..\VRCX-Agent\Core\VrcLogParser.cs" Link="AgentCore\VrcLogParser.cs" />
+    <Compile Include="..\..\VRCX-Agent\Platform\LocalProcessMonitor.cs" Link="AgentPlatform\LocalProcessMonitor.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -43,6 +43,7 @@ public sealed class OscChatRealtimeClient : IDisposable
     private readonly Func<HttpMessageInvoker> _httpInvokerProvider;
     private readonly Func<bool> _isVrcRunningProvider;
     private readonly OscChatBridge _bridge;
+    private readonly Func<bool>? _allowOscListenProvider;
     private readonly Func<string, bool, bool, int, CancellationToken, Task<(bool Ok, string Message)>> _sendChatboxFunc;
     private readonly Func<bool, int, CancellationToken, Task<(bool Ok, string Message)>> _sendTypingFunc;
 
@@ -71,18 +72,25 @@ public sealed class OscChatRealtimeClient : IDisposable
         Func<bool> isOscRelayListeningProvider,
         OscChatBridge bridge,
         Func<string, bool, bool, int, CancellationToken, Task<(bool Ok, string Message)>>? sendChatboxFunc = null,
-        Func<bool, int, CancellationToken, Task<(bool Ok, string Message)>>? sendTypingFunc = null)
+        Func<bool, int, CancellationToken, Task<(bool Ok, string Message)>>? sendTypingFunc = null,
+        Func<bool>? allowOscListenProvider = null)
     {
         _configProvider = configProvider;
         _httpInvokerProvider = httpInvokerProvider;
         _isVrcRunningProvider = isVrcRunningProvider;
         _ = isOscRelayListeningProvider; // Bridge state is read directly from _bridge
         _bridge = bridge;
+        _allowOscListenProvider = allowOscListenProvider;
         _sendChatboxFunc = sendChatboxFunc ?? OscProtocol.SendChatboxInputAsync;
         _sendTypingFunc = sendTypingFunc ?? OscProtocol.SendChatboxTypingAsync;
     }
 
     public bool IsConnected => _isConnected;
+
+    /// <summary>
+    /// Raised whenever WebSocket connectivity or cloud-applied OSC runtime configuration changes.
+    /// </summary>
+    public event Action? StateChanged;
 
     public CloudOscRuntimeConfig GetRuntimeConfigSnapshot()
     {
@@ -111,9 +119,12 @@ public sealed class OscChatRealtimeClient : IDisposable
             _runtimeConfig = next;
         }
 
-        bool ok = _bridge.Reconfigure(enabled && listenEnabled, safeListenPort, safeSendPort, forwardToVrchat);
+        bool allowListen = _allowOscListenProvider == null || _allowOscListenProvider();
+        bool effectiveListen = allowListen && enabled && listenEnabled;
+        bool ok = _bridge.Reconfigure(effectiveListen, safeListenPort, safeSendPort, forwardToVrchat);
         _lastSentOscStateSignature = string.Empty;
         SignalWake();
+        RaiseStateChanged();
         return ok;
     }
 
@@ -123,7 +134,7 @@ public sealed class OscChatRealtimeClient : IDisposable
     public static bool TryBuildChatAgentWebSocketUri(string? rawCloudUrl, out Uri? wsUri)
     {
         wsUri = null;
-        if (!HttpSyncClient.TryNormalizeCloudUrl(rawCloudUrl, out string normalized))
+        if (!HmacSigner.TryNormalizeCloudUrl(rawCloudUrl, out string normalized))
         {
             return false;
         }
@@ -134,10 +145,11 @@ public sealed class OscChatRealtimeClient : IDisposable
         string wsScheme = string.Equals(httpUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
             ? "wss"
             : "ws";
+        string basePath = (httpUri.AbsolutePath ?? string.Empty).TrimEnd('/');
         var builder = new UriBuilder(httpUri)
         {
             Scheme = wsScheme,
-            Path = "/ws/chat-agent",
+            Path = $"{basePath}/ws/chat-agent",
             Query = string.Empty,
             Fragment = string.Empty
         };
@@ -217,6 +229,7 @@ public sealed class OscChatRealtimeClient : IDisposable
                 _isConnected = true;
                 backoffMs = 2000;
                 _lastSentOscStateSignature = string.Empty;
+                RaiseStateChanged();
                 Log.Info("Connected isolated OSC chat real-time channel to {Uri}.", wsUri);
 
                 await SendOscStateIfChangedAsync(ws, force: true, sessionCts.Token).ConfigureAwait(false);
@@ -239,7 +252,12 @@ public sealed class OscChatRealtimeClient : IDisposable
             }
             finally
             {
+                bool wasConnected = _isConnected;
                 _isConnected = false;
+                if (wasConnected)
+                {
+                    RaiseStateChanged();
+                }
                 lock (_socketLock)
                 {
                     if (ReferenceEquals(_activeSocket, ws)) _activeSocket = null;
@@ -431,13 +449,22 @@ public sealed class OscChatRealtimeClient : IDisposable
             string msg = parameters.TryGetValue("message", out var rawMsg) && rawMsg != null
                 ? Convert.ToString(rawMsg) ?? string.Empty
                 : string.Empty;
-            bool immediate = !parameters.TryGetValue("immediate", out var rawImm) || rawImm == null || Convert.ToBoolean(rawImm);
-            bool playSfx = !parameters.TryGetValue("playSfx", out var rawSfx) || rawSfx == null || Convert.ToBoolean(rawSfx);
+            bool immediate = ParseSafeBool(parameters, "immediate", fallback: true);
+            bool playSfx = ParseSafeBool(parameters, "playSfx", fallback: true);
             return await _sendChatboxFunc(msg, immediate, playSfx, port, ct).ConfigureAwait(false);
         }
 
         bool typing = parameters.TryGetValue("typing", out var rawTyping) && rawTyping is bool b && b;
         return await _sendTypingFunc(typing, port, ct).ConfigureAwait(false);
+    }
+
+    private static bool ParseSafeBool(IDictionary<string, object?> parameters, string key, bool fallback)
+    {
+        if (!parameters.TryGetValue(key, out var raw) || raw == null) return fallback;
+        if (raw is bool b) return b;
+        if (raw is long l) return l != 0;
+        if (raw is int i) return i != 0;
+        return bool.TryParse(Convert.ToString(raw), out bool parsed) ? parsed : fallback;
     }
 
     private async Task FlushCapturedMessagesAsync(ClientWebSocket ws, CancellationToken ct)
@@ -476,8 +503,9 @@ public sealed class OscChatRealtimeClient : IDisposable
         bool listenActive = rtCfg.Enabled && rtCfg.ListenEnabled && _bridge.IsListening;
         string listenError = _bridge.LastBindError;
         string deviceName = string.IsNullOrWhiteSpace(cfg.DeviceName) ? Environment.MachineName : cfg.DeviceName.Trim();
+        string machineName = Environment.MachineName;
 
-        string sig = $"{rtCfg.Enabled}|{rtCfg.SendPort}|{listenActive}|{rtCfg.ListenPort}|{rtCfg.ForwardToVrchat}|{vrcRunning}|{listenError}|{deviceName}";
+        string sig = $"{rtCfg.Enabled}|{rtCfg.SendPort}|{listenActive}|{rtCfg.ListenPort}|{rtCfg.ForwardToVrchat}|{vrcRunning}|{listenError}|{deviceName}|{machineName}";
         if (!force && string.Equals(sig, _lastSentOscStateSignature, StringComparison.Ordinal))
         {
             return;
@@ -497,7 +525,8 @@ public sealed class OscChatRealtimeClient : IDisposable
                 forwardToVrchat = rtCfg.ForwardToVrchat,
                 vrcRunning,
                 listenError,
-                deviceName
+                deviceName,
+                machineName
             }
         });
         await SendTextFrameAsync(ws, frame, ct).ConfigureAwait(false);
@@ -518,6 +547,18 @@ public sealed class OscChatRealtimeClient : IDisposable
         finally
         {
             _sendLock.Release();
+        }
+    }
+
+    private void RaiseStateChanged()
+    {
+        try
+        {
+            StateChanged?.Invoke();
+        }
+        catch
+        {
+            // Ignore listener errors on background realtime loop
         }
     }
 

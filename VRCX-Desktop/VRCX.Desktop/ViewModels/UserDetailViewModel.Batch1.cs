@@ -14,6 +14,9 @@ public sealed partial class UserDetailViewModel
     public string FullBannerUrl { get; private set; } = string.Empty;
     public string FullAvatarUrl { get; private set; } = string.Empty;
     public string FullInstanceWorldThumbUrl { get; private set; } = string.Empty;
+    public string FullCurrentAvatarThumbUrl { get; private set; } = string.Empty;
+    public string FullRepresentedGroupIconUrl { get; private set; } = string.Empty;
+    public string FullRepresentedGroupBannerUrl { get; private set; } = string.Empty;
 
     public void AttachNavigationHost(IDialogNavigationHost? host)
     {
@@ -26,6 +29,9 @@ public sealed partial class UserDetailViewModel
         FullBannerUrl = string.Empty;
         FullAvatarUrl = string.Empty;
         FullInstanceWorldThumbUrl = string.Empty;
+        FullCurrentAvatarThumbUrl = string.Empty;
+        FullRepresentedGroupIconUrl = string.Empty;
+        FullRepresentedGroupBannerUrl = string.Empty;
     }
     public void ShowPanelToast(string message, bool isError = false) => SetFeedback(message, isError);
     public void ClearFeedbackBanner() => FeedbackMessage = string.Empty;

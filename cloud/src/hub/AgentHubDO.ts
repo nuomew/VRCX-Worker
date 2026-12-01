@@ -695,7 +695,9 @@ export class AgentHubDO extends DurableObject<Env> {
                     listenError:
                         typeof safePayload.listenError === 'string' ? safePayload.listenError.slice(0, 256) : '',
                     deviceName:
-                        typeof safePayload.deviceName === 'string' ? safePayload.deviceName.slice(0, 64) : ''
+                        typeof safePayload.deviceName === 'string' ? safePayload.deviceName.slice(0, 64) : '',
+                    machineName:
+                        typeof safePayload.machineName === 'string' ? safePayload.machineName.slice(0, 64) : ''
                 };
                 this.ctx.storage.sql.exec(
                     `INSERT INTO live_chat_osc_state (device_id, state_json, updated_at)

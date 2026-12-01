@@ -16,6 +16,7 @@ using CommunityToolkit.Mvvm.Input;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using VRCX.Agent.Core;
+using VRCX.Agent.Platform;
 using VRCX.Desktop.Models;
 using VRCX.Desktop.Services;
 using VRCX.Desktop.Shared;
@@ -43,6 +44,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly EventHandler _rssTickHandler;
     private readonly NotifyCollectionChangedEventHandler _notificationsChangedHandler;
     private readonly NotifyCollectionChangedEventHandler _emergencyTokensChangedHandler;
+    private bool _isWindowBackgroundSuspended;
+    private CancellationTokenSource? _backgroundTrimCts;
+    private DateTime _lastPluginStatusWriteUtc = DateTime.MinValue;
+    private SyncPluginRuntimeStatus _cachedPluginStatus = new();
+    private bool _discordHasBeenActivated;
+    private string _lastDiscordPayloadFingerprint = string.Empty;
+
+    public bool IsWindowBackgroundSuspended => _isWindowBackgroundSuspended;
+    internal bool IsClockTimerRunning => _clockTimer.IsEnabled;
+    internal TimeSpan ProbeTimerInterval => _probeTimer.Interval;
 
     private DesktopConfig _config;
     private bool _isHydratingConfig;
@@ -205,6 +216,41 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool IsLookbookShell => string.Equals(ThemeMode, "lookbook", StringComparison.OrdinalIgnoreCase);
     public bool IsArchiveShell => string.Equals(ThemeMode, "archive", StringComparison.OrdinalIgnoreCase);
     public bool IsClassicShell => !IsLookbookShell && !IsArchiveShell;
+
+    // On-demand shell projections: hidden theme shells bind empty arrays so Classic/Dark never builds 3x duplicate friend visual trees.
+    public IEnumerable<FriendItem> LookbookFavoriteOnlineFriends =>
+        IsLookbookShell && IsEditorialAuxiliaryOpen ? FavoriteOnlineFriends : Array.Empty<FriendItem>();
+    public IEnumerable<FriendItem> LookbookOnlineFriends =>
+        IsLookbookShell && IsEditorialAuxiliaryOpen ? OnlineFriends : Array.Empty<FriendItem>();
+    public IEnumerable<FriendItem> LookbookActiveWebFriends =>
+        IsLookbookShell && IsEditorialAuxiliaryOpen ? ActiveWebFriends : Array.Empty<FriendItem>();
+    public IEnumerable<FriendItem> LookbookOfflineFriends =>
+        IsLookbookShell && IsEditorialAuxiliaryOpen ? OfflineFriends : Array.Empty<FriendItem>();
+    public IEnumerable<FriendItem> ArchiveOnlineHaloFriends =>
+        IsArchiveShell && IsEditorialAuxiliaryOpen ? AllOnlineFriends : Array.Empty<FriendItem>();
+
+    partial void OnIsEditorialAuxiliaryOpenChanged(bool value)
+    {
+        NotifyEditorialFriendProjections();
+        if (value && IsLookbookShell)
+        {
+            EnsureMissingFriendAvatarsLoaded();
+        }
+    }
+
+    private bool ShouldLoadOfflineFriendAvatars() =>
+        (IsSidebarOfflineExpanded && SidebarShowOfflineFriends) ||
+        (IsLookbookShell && IsEditorialAuxiliaryOpen);
+
+    private void NotifyEditorialFriendProjections()
+    {
+        OnPropertyChanged(nameof(LookbookFavoriteOnlineFriends));
+        OnPropertyChanged(nameof(LookbookOnlineFriends));
+        OnPropertyChanged(nameof(LookbookActiveWebFriends));
+        OnPropertyChanged(nameof(LookbookOfflineFriends));
+        OnPropertyChanged(nameof(ArchiveOnlineHaloFriends));
+    }
+
     public string OnlineCompactCountText => $"{OnlineFriendsCount}/{TotalFriendsCount}";
     public string CollapseMenuLabel => IsSidebarCollapsed ? _locale["nav.expand_menu"] : _locale["nav.collapse_menu"];
 
@@ -565,7 +611,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _clockTimer.Tick += _clockTickHandler;
         _clockTimer.Start();
 
-        _probeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _probeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
         _probeTickHandler = (_, _) => ProbeLocalHardwareAndPlugin();
         _probeTimer.Tick += _probeTickHandler;
         _probeTimer.Start();
@@ -887,6 +933,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     partial void OnSidebarShowOfflineFriendsChanged(bool value)
     {
         RebuildFriendSidebarGroups();
+        if (value)
+        {
+            EnsureMissingFriendAvatarsLoaded();
+        }
         if (!_isHydratingConfig) SaveUiPreferencesQuietly();
     }
     partial void OnNotifyDesktopEnabledChanged(bool value) { if (!_isHydratingConfig) SaveUiPreferencesQuietly(); }
@@ -1071,6 +1121,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             OscTranslationProvider = string.Equals(cfg.OscTranslationProvider, "none", StringComparison.OrdinalIgnoreCase) ? "none" : "workers-ai";
             OscSendPort = Math.Clamp(cfg.OscSendPort <= 0 ? 9000 : cfg.OscSendPort, 1024, 65535);
             EnsureDefaultChatDeviceOption();
+            if (string.Equals(cfg.OscSendTargetOverride?.Trim(), Models.ChatAgentDeviceItem.LocalDirectVirtualId, StringComparison.Ordinal))
+            {
+                OscTargetDeviceId = Models.ChatAgentDeviceItem.LocalDirectVirtualId;
+            }
             Use24HourClock = cfg.Use24HourClock;
             DiscordHidePrivateWorld = cfg.DiscordHidePrivateWorld;
             FeedPageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(cfg.FeedTablePageSize);
@@ -1108,6 +1162,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsClassicActive));
         OnPropertyChanged(nameof(IsLookbookActive));
         OnPropertyChanged(nameof(IsArchiveActive));
+        NotifyEditorialFriendProjections();
         ShellModeChanged?.Invoke();
     }
 
@@ -1119,6 +1174,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var p = DesktopThemeManager.ApplyToApplication(Application.Current, value, ThemeColor, ThemeBrightness);
         NotifyShellProperties();
         NotifyThemeSelectionProperties();
+        if (IsLookbookShell && IsEditorialAuxiliaryOpen)
+        {
+            EnsureMissingFriendAvatarsLoaded();
+        }
         UpdateTopBarPriorityLayout(_lastWindowWidth);
         ThemeDarkModeChanged?.Invoke(p.IsDark);
         SaveUiPreferencesQuietly();
@@ -1272,6 +1331,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 cfg.OscPlaySfx = OscPlaySfx;
                 cfg.OscTranslationProvider = OscTranslationProvider;
                 cfg.OscSendPort = Math.Clamp(OscSendPort, 1024, 65535);
+                cfg.OscSendTargetOverride = string.Equals(OscTargetDeviceId, Models.ChatAgentDeviceItem.LocalDirectVirtualId, StringComparison.Ordinal)
+                    ? Models.ChatAgentDeviceItem.LocalDirectVirtualId
+                    : string.Empty;
                 cfg.Use24HourClock = Use24HourClock;
                 cfg.DiscordHidePrivateWorld = DiscordHidePrivateWorld;
                 cfg.TableDensity = TableDensity;
@@ -1378,13 +1440,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                                !string.Equals(normalizedOnOk, _config.CloudUrl, StringComparison.Ordinal);
             bool needCookieSave = !string.IsNullOrWhiteSpace(probe.SessionCookie) &&
                                   !string.Equals(probe.SessionCookie, _config.CloudSessionCookie, StringComparison.Ordinal);
-            if (needUrlSave || needCookieSave)
+            bool needDeviceIdSave = !string.IsNullOrWhiteSpace(probe.DeviceId) &&
+                                    !string.Equals(probe.DeviceId.Trim(), _config.DeviceId, StringComparison.Ordinal);
+            bool needDeviceNameSave = !string.IsNullOrWhiteSpace(probe.DeviceName) &&
+                                      !string.Equals(probe.DeviceName.Trim(), _config.DeviceName, StringComparison.Ordinal);
+            if (needUrlSave || needCookieSave || needDeviceIdSave || needDeviceNameSave)
             {
                 lock (_configSaveLock)
                 {
                     DesktopConfig cfg = _configStore.LoadConfig();
                     if (needUrlSave) cfg.CloudUrl = normalizedOnOk;
                     if (needCookieSave) cfg.CloudSessionCookie = probe.SessionCookie;
+                    if (needDeviceIdSave) cfg.DeviceId = probe.DeviceId.Trim();
+                    if (needDeviceNameSave) cfg.DeviceName = probe.DeviceName.Trim();
                     _configStore.SaveConfig(cfg);
                     _config = cfg;
                 }
@@ -1392,6 +1460,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 {
                     SetGateCloudUrlSilently(normalizedOnOk);
                     CloudUrlDisplay = normalizedOnOk;
+                }
+                if (needDeviceNameSave)
+                {
+                    DeviceNameDisplay = _config.DeviceName;
+                }
+                if (needDeviceIdSave)
+                {
+                    NotifyChatDeviceDerivedProperties();
                 }
             }
 
@@ -1621,7 +1697,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RebuildMutualFriendStats();
     }
 
-    private void MergeFriendsList(IEnumerable<FriendItem> incoming)
+    internal void MergeFriendsList(IEnumerable<FriendItem> incoming)
     {
         var map = AllFriends.ToDictionary(f => f.UserId, StringComparer.OrdinalIgnoreCase);
         foreach (FriendItem item in incoming)
@@ -1703,13 +1779,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _lastFriendsDigest = digest;
 
         AllFriends.Clear();
+        bool loadOfflineAvatars = ShouldLoadOfflineFriendAvatars();
+        int offlineAvatarsQueued = 0;
+        const int MaxInitialOfflineAvatars = 64;
         foreach (FriendItem f in ordered)
         {
             AllFriends.Add(f);
             if (f.AvatarBitmap == null && !string.IsNullOrWhiteSpace(f.AvatarThumbnailUrl))
             {
+                bool isPrioritized = f.IsOnline || f.IsActiveWeb || f.IsFavorite;
+                if (!isPrioritized)
+                {
+                    if (!loadOfflineAvatars || offlineAvatarsQueued >= MaxInitialOfflineAvatars) continue;
+                    offlineAvatarsQueued++;
+                }
                 FriendItem captured = f;
-                _imageCache.LoadInto(captured.AvatarThumbnailUrl, _config, bmp => captured.AvatarBitmap = bmp);
+                _imageCache.LoadInto(captured.AvatarThumbnailUrl, _config, bmp => captured.AvatarBitmap = bmp, decodeWidth: 96);
             }
         }
 
@@ -4185,7 +4270,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
                 bool pluginRunning = _pluginManager.IsPluginRunning();
                 bool pluginAutoStart = _pluginManager.IsAutoStartRegistered();
-                SyncPluginRuntimeStatus pStatus = _configStore.LoadPluginStatus();
+                DateTime statusWriteUtc = _configStore.GetStatusLastWriteTimeUtc();
+                SyncPluginRuntimeStatus pStatus;
+                if (statusWriteUtc == DateTime.MinValue || statusWriteUtc != _lastPluginStatusWriteUtc)
+                {
+                    pStatus = _configStore.LoadPluginStatus();
+                    _cachedPluginStatus = pStatus;
+                    _lastPluginStatusWriteUtc = statusWriteUtc;
+                }
+                else
+                {
+                    pStatus = _cachedPluginStatus;
+                }
 
                 Dispatcher.UIThread.Post(() =>
                 {
@@ -4203,6 +4299,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     if (!string.IsNullOrWhiteSpace(pStatus.DeviceName))
                     {
                         DeviceNameDisplay = pStatus.DeviceName;
+                    }
+                    if (!string.IsNullOrWhiteSpace(pStatus.DeviceId) &&
+                        !string.Equals(_cachedPluginStatusDeviceId, pStatus.DeviceId.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        _cachedPluginStatusDeviceId = pStatus.DeviceId.Trim();
+                        NotifyChatDeviceDerivedProperties();
                     }
                     if (pStatus.RssCachedChunks > 0)
                     {
@@ -4226,6 +4328,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
         bool active = DiscordRpcEnabled && VrcRunning;
+        // Skip Discord RPC allocations and NamedPipe wakeups entirely when never enabled/activated.
+        if (!active && !_discordHasBeenActivated)
+        {
+            return;
+        }
+
         bool isPrivate = string.Equals(CurrentInstanceLocation, "private", StringComparison.OrdinalIgnoreCase);
         bool showWorld = DiscordWorldIntegration && !(DiscordHidePrivateWorld && isPrivate);
         string details = !showWorld
@@ -4239,17 +4347,36 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             stateText += SteamVrRunning ? " · VR" : " · Desktop";
         }
+        string resolvedDetails = DiscordWorldNameAsStatus ? details : (showWorld ? $"Playing in {details}" : details);
+        string largeImage = DiscordShowImages ? "vrcx" : string.Empty;
+        string largeText = DiscordWorldNameAsStatus ? details : "云VRCXD";
+        bool showJoinButton = DiscordJoinButton && DiscordInstance && !isPrivate;
+        bool showMediaImage = DiscordShowImages && DiscordMediaImage;
+        int partySize = DiscordInstance ? playerCount : 0;
+        int partyMax = DiscordInstance ? Math.Max(playerCount, 16) : 0;
+
+        string fingerprint = $"{active}|{resolvedDetails}|{stateText}|{largeImage}|{largeText}|{showJoinButton}|{showMediaImage}|{partySize}|{partyMax}";
+        if (string.Equals(fingerprint, _lastDiscordPayloadFingerprint, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _lastDiscordPayloadFingerprint = fingerprint;
+        if (active)
+        {
+            _discordHasBeenActivated = true;
+        }
+
         var payload = new JObject
         {
             ["active"] = active,
-            ["details"] = DiscordWorldNameAsStatus ? details : (showWorld ? $"Playing in {details}" : details),
+            ["details"] = resolvedDetails,
             ["stateText"] = stateText,
-            ["largeImage"] = DiscordShowImages ? "vrcx" : string.Empty,
-            ["largeText"] = DiscordWorldNameAsStatus ? details : "云VRCXD",
-            ["showJoinButton"] = DiscordJoinButton && DiscordInstance && !isPrivate,
-            ["showMediaImage"] = DiscordShowImages && DiscordMediaImage,
-            ["partySize"] = DiscordInstance ? playerCount : 0,
-            ["partyMax"] = DiscordInstance ? Math.Max(playerCount, 16) : 0
+            ["largeImage"] = largeImage,
+            ["largeText"] = largeText,
+            ["showJoinButton"] = showJoinButton,
+            ["showMediaImage"] = showMediaImage,
+            ["partySize"] = partySize,
+            ["partyMax"] = partyMax
         };
         _ = Task.Run(() =>
         {
@@ -4260,6 +4387,70 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
             catch { /* ignore */ }
         });
+    }
+
+    /// <summary>
+    /// Automatically throttles timers, trims image cache budget, and compacts idle working set
+    /// when the main window is minimized or hidden to the system tray; restores immediately on wake.
+    /// </summary>
+    public void SetWindowBackgroundSuspended(bool suspended)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        if (_isWindowBackgroundSuspended == suspended) return;
+        _isWindowBackgroundSuspended = suspended;
+
+        CancellationTokenSource? prevTrim = Interlocked.Exchange(ref _backgroundTrimCts, null);
+        if (prevTrim != null)
+        {
+            try { prevTrim.Cancel(); } catch { /* ignore */ }
+            try { prevTrim.Dispose(); } catch { /* ignore */ }
+        }
+
+        if (suspended)
+        {
+            try { _clockTimer.Stop(); } catch { /* ignore */ }
+            _probeTimer.Interval = TimeSpan.FromSeconds(30);
+            UpdateChatPollTimerState();
+            _imageCache.TrimMemoryCache(12L * 1024L * 1024L);
+
+            var trimCts = new CancellationTokenSource();
+            CancellationToken ct = trimCts.Token;
+            CancellationTokenSource? replaced = Interlocked.Exchange(ref _backgroundTrimCts, trimCts);
+            if (replaced != null)
+            {
+                try { replaced.Cancel(); } catch { /* ignore */ }
+                try { replaced.Dispose(); } catch { /* ignore */ }
+            }
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                CancellationTokenSource? orphan = Interlocked.Exchange(ref _backgroundTrimCts, null);
+                if (orphan != null)
+                {
+                    try { orphan.Cancel(); } catch { /* ignore */ }
+                    try { orphan.Dispose(); } catch { /* ignore */ }
+                }
+                return;
+            }
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(1500, ct).ConfigureAwait(false);
+                    if (!ct.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
+                    {
+                        LocalProcessMonitor.TryTrimWorkingSet(compactLoh: true);
+                    }
+                }
+                catch { /* ignore cancellation */ }
+            });
+        }
+        else
+        {
+            _probeTimer.Interval = TimeSpan.FromSeconds(10);
+            try { _clockTimer.Start(); } catch { /* ignore */ }
+            UpdateClocksAndUptime();
+            UpdateChatPollTimerState();
+        }
     }
 
     private void UpdateClocksAndUptime()
@@ -4308,6 +4499,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
         try { ClearSensitiveSecurityState(); } catch { /* ignore */ }
+        try { ReplaceInspectedScreenshotBitmap(null); } catch { /* ignore */ }
         try { _cloud.UnauthorizedResponseDetected -= _cloudUnauthorizedHandler; } catch { /* ignore */ }
         try { Notifications.CollectionChanged -= _notificationsChangedHandler; } catch { /* ignore */ }
         try { FreshEmergencyBackupTokens.CollectionChanged -= _emergencyTokensChangedHandler; } catch { /* ignore */ }
@@ -4334,6 +4526,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             try { pendingGlSearch.Cancel(); } catch { /* ignore */ }
             try { pendingGlSearch.Dispose(); } catch { /* ignore */ }
+        }
+        CancellationTokenSource? pendingBgTrim = Interlocked.Exchange(ref _backgroundTrimCts, null);
+        if (pendingBgTrim != null)
+        {
+            try { pendingBgTrim.Cancel(); } catch { /* ignore */ }
+            try { pendingBgTrim.Dispose(); } catch { /* ignore */ }
         }
         CancellationTokenSource? pendingTyping = Interlocked.Exchange(ref _chatTypingResetCts, null);
         if (pendingTyping != null)

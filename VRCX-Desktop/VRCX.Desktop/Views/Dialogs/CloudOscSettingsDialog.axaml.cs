@@ -91,10 +91,13 @@ public sealed partial class CloudOscSettingsDialog : Window
         try
         {
             string targetId = _vm.OscTargetDeviceId ?? string.Empty;
-            int idx = 0;
+            int autoIdx = -1;
+            int idx = -1;
             for (int i = 0; i < _vm.ChatAgentDevices.Count; i++)
             {
-                if (string.Equals(_vm.ChatAgentDevices[i].DeviceId ?? string.Empty, targetId, StringComparison.Ordinal))
+                string devId = _vm.ChatAgentDevices[i].DeviceId ?? string.Empty;
+                if (devId.Length == 0 && autoIdx < 0) autoIdx = i;
+                if (string.Equals(devId, targetId, StringComparison.Ordinal))
                 {
                     idx = i;
                     break;
@@ -102,7 +105,7 @@ public sealed partial class CloudOscSettingsDialog : Window
             }
             if (_vm.ChatAgentDevices.Count > 0)
             {
-                DeviceComboBox.SelectedIndex = idx;
+                DeviceComboBox.SelectedIndex = idx >= 0 ? idx : (autoIdx >= 0 ? autoIdx : 0);
             }
         }
         finally

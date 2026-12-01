@@ -660,11 +660,13 @@
                             <div class="flex items-center gap-1.5">
                                 <span class="font-mono text-muted-foreground">127.0.0.1 :</span>
                                 <input
-                                    v-model.number="prefs.oscPort"
-                                    type="number"
-                                    min="1024"
-                                    max="65535"
-                                    class="h-8 w-24 rounded-md border border-input bg-background px-2 text-xs font-mono text-foreground"
+                                    :value="prefs.oscPort"
+                                    type="text"
+                                    inputmode="numeric"
+                                    maxlength="5"
+                                    autocomplete="off"
+                                    class="h-8 w-24 rounded-md border border-input bg-background px-2 text-xs font-mono text-foreground text-center"
+                                    @input="handleOscPortInput($event, 'oscPort')"
                                     @change="handleOscPortChange" />
                             </div>
                         </div>
@@ -729,11 +731,13 @@
                             <div class="flex items-center gap-1.5">
                                 <span class="text-muted-foreground">{{ t('view.tools.chat_translator.osc_listen_port_label') }}</span>
                                 <input
-                                    v-model.number="prefs.oscListenPort"
-                                    type="number"
-                                    min="1024"
-                                    max="65535"
-                                    class="h-7 w-20 rounded-md border border-input bg-background px-2 text-xs font-mono text-foreground"
+                                    :value="prefs.oscListenPort"
+                                    type="text"
+                                    inputmode="numeric"
+                                    maxlength="5"
+                                    autocomplete="off"
+                                    class="h-7 w-20 rounded-md border border-input bg-background px-2 text-xs font-mono text-foreground text-center"
+                                    @input="handleOscPortInput($event, 'oscListenPort')"
                                     @change="handleOscListenPortChange" />
                             </div>
                             <div class="inline-flex items-center gap-2 select-none">
@@ -1233,6 +1237,16 @@
     function setBoolPref(key, value) {
         prefs[key] = Boolean(value);
         persistPrefs();
+    }
+
+    function handleOscPortInput(event, field) {
+        const el = event?.target;
+        if (!el) return;
+        const digits = String(el.value || '').replace(/\D+/g, '').slice(0, 5);
+        if (el.value !== digits) {
+            el.value = digits;
+        }
+        prefs[field] = digits;
     }
 
     function handleOscPortChange() {

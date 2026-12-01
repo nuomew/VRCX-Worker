@@ -1839,6 +1839,12 @@ public sealed partial class MainViewModel
     public bool IsSearchAvatarTab => string.Equals(SearchKind, "avatar", StringComparison.OrdinalIgnoreCase);
     public bool IsSearchGroupTab => string.Equals(SearchKind, "group", StringComparison.OrdinalIgnoreCase);
     public bool IsSearchListingTab => string.Equals(SearchKind, "listing", StringComparison.OrdinalIgnoreCase);
+    // Per-tab search projections prevent all 5 hidden ItemsControls from simultaneously materializing duplicate cards.
+    public IEnumerable<SearchResultCard> SearchUserResults => IsSearchUserTab ? SearchResults : Array.Empty<SearchResultCard>();
+    public IEnumerable<SearchResultCard> SearchGroupResults => IsSearchGroupTab ? SearchResults : Array.Empty<SearchResultCard>();
+    public IEnumerable<SearchResultCard> SearchWorldResults => IsSearchWorldTab ? SearchResults : Array.Empty<SearchResultCard>();
+    public IEnumerable<SearchResultCard> SearchAvatarResults => IsSearchAvatarTab ? SearchResults : Array.Empty<SearchResultCard>();
+    public IEnumerable<SearchResultCard> SearchListingResults => IsSearchListingTab ? SearchResults : Array.Empty<SearchResultCard>();
     public bool HasSearchResults => SearchResults.Count > 0;
     public bool CanSearchPrevPage => SearchPageIndex > 0;
     public bool CanSearchNextPage => SearchResults.Count >= 24;
@@ -2893,6 +2899,11 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(IsSearchAvatarTab));
         OnPropertyChanged(nameof(IsSearchGroupTab));
         OnPropertyChanged(nameof(IsSearchListingTab));
+        OnPropertyChanged(nameof(SearchUserResults));
+        OnPropertyChanged(nameof(SearchGroupResults));
+        OnPropertyChanged(nameof(SearchWorldResults));
+        OnPropertyChanged(nameof(SearchAvatarResults));
+        OnPropertyChanged(nameof(SearchListingResults));
         OnPropertyChanged(nameof(HasSearchResults));
         OnPropertyChanged(nameof(CanSearchPrevPage));
         OnPropertyChanged(nameof(CanSearchNextPage));
@@ -4243,7 +4254,7 @@ public sealed partial class MainViewModel
             if (!Directory.Exists(photosDir))
             {
                 InspectedScreenshotPath = photosDir;
-                InspectedScreenshotBitmap = null;
+                ReplaceInspectedScreenshotBitmap(null);
                 InspectedScreenshotMetaJson = "未在本机检测到 VRChat 照片目录，请先在 VRChat 内截图后再重试。";
                 return;
             }
@@ -4253,7 +4264,7 @@ public sealed partial class MainViewModel
             if (latest == null)
             {
                 InspectedScreenshotPath = photosDir;
-                InspectedScreenshotBitmap = null;
+                ReplaceInspectedScreenshotBitmap(null);
                 InspectedScreenshotMetaJson = "照片目录内尚未找到 PNG 截图文件。";
                 return;
             }
@@ -4265,6 +4276,32 @@ public sealed partial class MainViewModel
         }
     }
 
+    private void ReplaceInspectedScreenshotBitmap(Bitmap? next)
+    {
+        Bitmap? oldBmp = InspectedScreenshotBitmap;
+        InspectedScreenshotBitmap = next;
+        if (oldBmp != null && !ReferenceEquals(oldBmp, next))
+        {
+            try { oldBmp.Dispose(); } catch { /* ignore */ }
+        }
+    }
+
+    private static bool TryReadPngWidth(byte[] bytes, out int width)
+    {
+        width = 0;
+        if (bytes.Length < 24) return false;
+        // PNG signature (8B) + IHDR length (4B) + "IHDR" (4B) + big-endian uint32 width (4B)
+        if (bytes[0] != 0x89 || bytes[1] != 0x50 || bytes[2] != 0x4E || bytes[3] != 0x47 ||
+            bytes[12] != (byte)'I' || bytes[13] != (byte)'H' || bytes[14] != (byte)'D' || bytes[15] != (byte)'R')
+        {
+            return false;
+        }
+        uint w = ((uint)bytes[16] << 24) | ((uint)bytes[17] << 16) | ((uint)bytes[18] << 8) | bytes[19];
+        if (w == 0 || w > int.MaxValue) return false;
+        width = (int)w;
+        return true;
+    }
+
     public void InspectScreenshotFilePath(string path)
     {
         try
@@ -4272,10 +4309,15 @@ public sealed partial class MainViewModel
             if (!File.Exists(path)) return;
             InspectedScreenshotPath = path;
             byte[] bytes = File.ReadAllBytes(path);
-            using (var ms = new MemoryStream(bytes))
+            Bitmap decoded;
+            using (var ms = new MemoryStream(bytes, writable: false))
             {
-                InspectedScreenshotBitmap = new Bitmap(ms);
+                // Cap screenshot preview decode width to 1280px only when wider than 1280px so small PNGs are never upscaled.
+                decoded = TryReadPngWidth(bytes, out int pngWidth) && pngWidth > 1280
+                    ? Bitmap.DecodeToWidth(ms, 1280)
+                    : new Bitmap(ms);
             }
+            ReplaceInspectedScreenshotBitmap(decoded);
             string? json = LightweightPngMetadataWriter.TryReadItxtDescription(bytes);
             InspectedScreenshotMetaJson = string.IsNullOrWhiteSpace(json)
                 ? "该 PNG 尚未包含 VRCX v2 Description iTXt 元数据块。"
@@ -4283,7 +4325,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex)
         {
-            InspectedScreenshotBitmap = null;
+            ReplaceInspectedScreenshotBitmap(null);
             InspectedScreenshotMetaJson = $"读取失败：{ex.Message}";
         }
     }

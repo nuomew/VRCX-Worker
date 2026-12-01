@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -19,6 +21,7 @@ public sealed partial class ToolsWorkspaceView : UserControl
     private bool _isTranslationApiDialogOpen;
     private bool _isLoadingOlderChat;
     private bool _suppressTopLoad;
+    private bool _syncingTargetCombo;
 
     public ToolsWorkspaceView()
     {
@@ -46,6 +49,9 @@ public sealed partial class ToolsWorkspaceView : UserControl
             _subscribedVm.RequestScrollChatToBottom += OnVmRequestScrollChatToBottom;
             _subscribedVm.RequestOpenCloudOscSettingsDialog += OnVmRequestOpenCloudOscSettingsDialog;
             _subscribedVm.RequestOpenTranslationApiDialog += OnVmRequestOpenTranslationApiDialog;
+            _subscribedVm.PropertyChanged += OnVmPropertyChanged;
+            _subscribedVm.ChatAgentDevices.CollectionChanged += OnChatDevicesCollectionChanged;
+            SyncChatTargetComboFromVm();
         }
     }
 
@@ -55,7 +61,61 @@ public sealed partial class ToolsWorkspaceView : UserControl
         _subscribedVm.RequestScrollChatToBottom -= OnVmRequestScrollChatToBottom;
         _subscribedVm.RequestOpenCloudOscSettingsDialog -= OnVmRequestOpenCloudOscSettingsDialog;
         _subscribedVm.RequestOpenTranslationApiDialog -= OnVmRequestOpenTranslationApiDialog;
+        _subscribedVm.PropertyChanged -= OnVmPropertyChanged;
+        _subscribedVm.ChatAgentDevices.CollectionChanged -= OnChatDevicesCollectionChanged;
         _subscribedVm = null;
+    }
+
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.OscTargetDeviceId))
+        {
+            SyncChatTargetComboFromVm();
+        }
+    }
+
+    private void OnChatDevicesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        SyncChatTargetComboFromVm();
+
+    private void SyncChatTargetComboFromVm()
+    {
+        if (_subscribedVm == null || ChatTargetDeviceCombo == null) return;
+        _syncingTargetCombo = true;
+        try
+        {
+            string targetId = _subscribedVm.OscTargetDeviceId ?? string.Empty;
+            int autoIdx = -1;
+            int idx = -1;
+            for (int i = 0; i < _subscribedVm.ChatAgentDevices.Count; i++)
+            {
+                string devId = _subscribedVm.ChatAgentDevices[i].DeviceId ?? string.Empty;
+                if (devId.Length == 0 && autoIdx < 0) autoIdx = i;
+                if (string.Equals(devId, targetId, StringComparison.Ordinal))
+                {
+                    idx = i;
+                    break;
+                }
+            }
+            if (_subscribedVm.ChatAgentDevices.Count > 0)
+            {
+                // Fall back to Auto ("") option rather than index 0 ("__local__") when a cloud target ID is not yet in list.
+                ChatTargetDeviceCombo.SelectedIndex = idx >= 0 ? idx : (autoIdx >= 0 ? autoIdx : 0);
+            }
+        }
+        finally
+        {
+            _syncingTargetCombo = false;
+        }
+    }
+
+    private void OnChatTargetDeviceChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingTargetCombo || Vm == null || ChatTargetDeviceCombo == null) return;
+        int idx = ChatTargetDeviceCombo.SelectedIndex;
+        if (idx >= 0 && idx < Vm.ChatAgentDevices.Count)
+        {
+            Vm.OscTargetDeviceId = Vm.ChatAgentDevices[idx].DeviceId ?? string.Empty;
+        }
     }
 
     private void OnVmRequestScrollChatToBottom()

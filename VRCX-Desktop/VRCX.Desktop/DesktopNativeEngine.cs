@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.Win32;
 using Newtonsoft.Json.Linq;
 using VRCX.Agent.Core;
+using VRCX.Agent.Platform;
 using VRCX.Desktop.Shared;
 
 namespace VRCX.Desktop;
@@ -31,6 +32,7 @@ public sealed class DesktopNativeEngine : IDisposable
     private readonly DesktopConfigStore _configStore;
     private Action<string, object?>? _windowActionCallback;
     private readonly object _procLock = new();
+    private readonly Dictionary<int, DateTimeOffset> _pidStartCache = new();
     private DateTimeOffset? _vrcStartedAtUtc;
     private DateTimeOffset? _steamStartedAtUtc;
     private long _cachedCacheBytes;
@@ -56,45 +58,49 @@ public sealed class DesktopNativeEngine : IDisposable
         bool vrcRunning = false;
         bool steamRunning = false;
         DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
+        DateTimeOffset? vrcStartedSnap;
+        DateTimeOffset? steamStartedSnap;
 
         if (!ct.IsCancellationRequested && OperatingSystem.IsWindows())
         {
-            var vrcStarts = new List<DateTimeOffset>();
-            foreach (Process p in Process.GetProcessesByName("VRChat"))
-            {
-                try
-                {
-                    vrcRunning = true;
-                    vrcStarts.Add(new DateTimeOffset(p.StartTime.ToUniversalTime(), TimeSpan.Zero));
-                }
-                catch { /* ignore restricted StartTime */ }
-                finally { p.Dispose(); }
-            }
+            // Single Win32 CreateToolhelp32Snapshot scan replaces 3 repeated Process.GetProcessesByName allocations.
+            (List<int> vrcPids, List<int> steamPids) = LocalProcessMonitor.ScanTargetProcessIds();
+            vrcRunning = vrcPids.Count > 0;
+            steamRunning = steamPids.Count > 0;
 
-            var steamStarts = new List<DateTimeOffset>();
-            foreach (string name in new[] { "vrserver", "vrmonitor" })
-            {
-                if (ct.IsCancellationRequested) break;
-                foreach (Process p in Process.GetProcessesByName(name))
-                {
-                    try
-                    {
-                        steamRunning = true;
-                        steamStarts.Add(new DateTimeOffset(p.StartTime.ToUniversalTime(), TimeSpan.Zero));
-                    }
-                    catch { /* ignore */ }
-                    finally { p.Dispose(); }
-                }
-            }
+            List<DateTimeOffset> vrcStarts = ResolveCachedPidStartTimes(vrcPids, ct);
+            List<DateTimeOffset> steamStarts = ResolveCachedPidStartTimes(steamPids, ct);
 
             lock (_procLock)
             {
+                if (_pidStartCache.Count > 0)
+                {
+                    var activePids = new HashSet<int>(vrcPids);
+                    foreach (int pid in steamPids) activePids.Add(pid);
+                    var stalePids = new List<int>();
+                    foreach (int pid in _pidStartCache.Keys)
+                    {
+                        if (!activePids.Contains(pid)) stalePids.Add(pid);
+                    }
+                    foreach (int pid in stalePids) _pidStartCache.Remove(pid);
+                }
+
                 _vrcStartedAtUtc = vrcRunning
                     ? LiveAgentState.SelectEarliestStartTimeUtc(vrcStarts, _vrcStartedAtUtc, nowUtc)
                     : null;
                 _steamStartedAtUtc = steamRunning
                     ? LiveAgentState.SelectEarliestStartTimeUtc(steamStarts, _steamStartedAtUtc, nowUtc)
                     : null;
+                vrcStartedSnap = _vrcStartedAtUtc;
+                steamStartedSnap = _steamStartedAtUtc;
+            }
+        }
+        else
+        {
+            lock (_procLock)
+            {
+                vrcStartedSnap = _vrcStartedAtUtc;
+                steamStartedSnap = _steamStartedAtUtc;
             }
         }
 
@@ -104,9 +110,9 @@ public sealed class DesktopNativeEngine : IDisposable
         return new JObject
         {
             ["vrcRunning"] = vrcRunning,
-            ["vrcStartedAt"] = _vrcStartedAtUtc?.ToString("O") ?? string.Empty,
+            ["vrcStartedAt"] = vrcStartedSnap?.ToString("O") ?? string.Empty,
             ["steamVrRunning"] = steamRunning,
-            ["steamVrStartedAt"] = _steamStartedAtUtc?.ToString("O") ?? string.Empty,
+            ["steamVrStartedAt"] = steamStartedSnap?.ToString("O") ?? string.Empty,
             ["cacheSizeBytes"] = cacheBytes,
             ["cacheLocation"] = ResolveVrchatCacheDirectory()
         };
@@ -174,18 +180,50 @@ public sealed class DesktopNativeEngine : IDisposable
         }
     }
 
+    private List<DateTimeOffset> ResolveCachedPidStartTimes(List<int> pids, CancellationToken ct)
+    {
+        var starts = new List<DateTimeOffset>(pids.Count);
+        foreach (int pid in pids)
+        {
+            if (ct.IsCancellationRequested) break;
+            DateTimeOffset? cached;
+            lock (_procLock)
+            {
+                cached = _pidStartCache.TryGetValue(pid, out DateTimeOffset dt) ? dt : null;
+            }
+            if (cached.HasValue)
+            {
+                starts.Add(cached.Value);
+                continue;
+            }
+            try
+            {
+                using Process p = Process.GetProcessById(pid);
+                var startUtc = new DateTimeOffset(p.StartTime.ToUniversalTime(), TimeSpan.Zero);
+                lock (_procLock)
+                {
+                    _pidStartCache[pid] = startUtc;
+                }
+                starts.Add(startUtc);
+            }
+            catch { /* ignore exited or restricted process */ }
+        }
+        return starts;
+    }
+
     public (bool Ok, int ClosedCount) QuitVrchat()
     {
         if (!OperatingSystem.IsWindows()) return (true, 0);
         int closed = 0;
-        foreach (Process p in Process.GetProcessesByName("VRChat"))
+        (List<int> vrcPids, _) = LocalProcessMonitor.ScanTargetProcessIds();
+        foreach (int pid in vrcPids)
         {
             try
             {
+                using Process p = Process.GetProcessById(pid);
                 if (p.CloseMainWindow()) closed++;
             }
             catch { /* ignore */ }
-            finally { p.Dispose(); }
         }
         return (true, closed);
     }

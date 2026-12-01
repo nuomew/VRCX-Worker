@@ -85,11 +85,33 @@ public sealed partial class MainWindow : Window
         SizeChanged += (_, e) => vm.UpdateTopBarPriorityLayout(e.NewSize.Width);
         PropertyChanged += (_, e) =>
         {
-            if (e.Property == WindowStateProperty && WindowOuterBorder != null)
+            if (e.Property == WindowStateProperty)
             {
-                WindowOuterBorder.BorderThickness = WindowState == WindowState.Maximized
-                    ? new Thickness(0)
-                    : new Thickness(1);
+                if (WindowOuterBorder != null)
+                {
+                    WindowOuterBorder.BorderThickness = WindowState == WindowState.Maximized
+                        ? new Thickness(0)
+                        : new Thickness(1);
+                }
+                if (WindowState == WindowState.Minimized)
+                {
+                    vm.SetWindowBackgroundSuspended(true);
+                }
+                else if (IsVisible)
+                {
+                    vm.SetWindowBackgroundSuspended(false);
+                }
+            }
+            else if (e.Property == IsVisibleProperty)
+            {
+                if (!IsVisible)
+                {
+                    vm.SetWindowBackgroundSuspended(true);
+                }
+                else if (WindowState != WindowState.Minimized)
+                {
+                    vm.SetWindowBackgroundSuspended(false);
+                }
             }
         };
         Opened += async (_, _) =>
@@ -168,6 +190,7 @@ public sealed partial class MainWindow : Window
         {
             if (!IsVisible) Show();
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            _vm?.SetWindowBackgroundSuspended(false);
             Activate();
         });
     }
@@ -636,6 +659,7 @@ public sealed partial class MainWindow : Window
             {
                 e.Cancel = true;
                 _vm?.ClearSensitiveSecurityState();
+                _vm?.SetWindowBackgroundSuspended(true);
                 Hide();
                 return;
             }

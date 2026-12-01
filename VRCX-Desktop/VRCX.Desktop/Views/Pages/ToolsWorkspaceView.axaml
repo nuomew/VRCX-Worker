@@ -47,9 +47,20 @@
         </StackPanel>
       </WrapPanel>
 
-      <!-- Chat Translator Top-Right 4 Actions (1:1 ChatTranslator.vue) -->
+      <!-- Chat Translator Top-Right Actions (1:1 ChatTranslator.vue + Desktop Local/Remote Target Selector) -->
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
                   IsVisible="{Binding IsToolsOscChatTab}" Margin="8,0,0,0">
+        <ComboBox x:Name="ChatTargetDeviceCombo" MinHeight="28" Height="28" MaxWidth="240" Padding="8,2" FontSize="11.5"
+                  VerticalAlignment="Center"
+                  ItemsSource="{Binding ChatAgentDevices}"
+                  SelectionChanged="OnChatTargetDeviceChanged"
+                  ToolTip.Tip="选择发送目标电脑：本机直连 127.0.0.1；选择异地电脑时通过云端下发">
+          <ComboBox.ItemTemplate>
+            <DataTemplate>
+              <TextBlock Text="{Binding DisplayWithStatus}" TextTrimming="CharacterEllipsis" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
         <Button Classes="pill-btn" Padding="9,4" MinHeight="28"
                 Command="{Binding OpenTranslationApiSettingsCommand}" ToolTip.Tip="配置翻译引擎与模型">
           <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
@@ -1090,7 +1101,7 @@
                             Data="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-3 10H7v-2h10v2zm-3 3H7v-2h7v2zm3-6H7V7h10v2z" />
                 </Border>
                 <TextBlock Text="VRChat 聊天翻译与 OSC 桥接已就绪" FontSize="14.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                <TextBlock Text="输入中文或其他语言后按 Enter 即可自动翻译，经由 Cloudflare 云端下发至桌面端伴侣，再以本地 UDP OSC 直接送入 VRChat 聊天框。"
+                <TextBlock Text="输入内容按 Enter 即可自动翻译发送：选择本机目标直接走本地 IP（127.0.0.1）直发 VRChat，选择异地电脑或在网页端使用时经由 Cloudflare 云端下发至内置插件 / VRCXD 伴侣。"
                            FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextAlignment="Center" TextWrapping="Wrap" LineHeight="19" />
                 <ItemsControl ItemsSource="{Binding ChatQuickPhrases}" Margin="0,6,0,0" HorizontalAlignment="Center">
                   <ItemsControl.ItemsPanel>

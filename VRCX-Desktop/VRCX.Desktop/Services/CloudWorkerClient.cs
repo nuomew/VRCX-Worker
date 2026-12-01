@@ -418,7 +418,18 @@ public sealed partial class CloudWorkerClient : IDisposable
             }
 
             // Step 3: Verify business/RSS endpoint so closing the gate never leads to post-gate 401/HTML errors
-            return await VerifyBusinessEndpointAsync(client, workCfg, isPasscodeMode, authMode, rebasedUrl, ct).ConfigureAwait(false);
+            string authDeviceId = (meSnap.Data?.Value<string>("deviceId") ?? string.Empty).Trim();
+            string authDeviceName = (meSnap.Data?.Value<string>("deviceName") ?? string.Empty).Trim();
+            CloudProbeResult verified = await VerifyBusinessEndpointAsync(client, workCfg, isPasscodeMode, authMode, rebasedUrl, ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(authDeviceId))
+            {
+                verified.DeviceId = authDeviceId;
+            }
+            if (!string.IsNullOrWhiteSpace(authDeviceName))
+            {
+                verified.DeviceName = authDeviceName;
+            }
+            return verified;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -4322,6 +4333,8 @@ public sealed partial class CloudWorkerClient : IDisposable
         int oscPort,
         string? targetDeviceId,
         bool sendToVrc = true,
+        string? localDeliveryStatus = null,
+        string? localErrorMessage = null,
         CancellationToken ct = default)
     {
         var body = new Dictionary<string, object?>
@@ -4340,6 +4353,14 @@ public sealed partial class CloudWorkerClient : IDisposable
         if (!string.IsNullOrWhiteSpace(targetDeviceId))
         {
             body["targetDeviceId"] = targetDeviceId.Trim();
+        }
+        if (!sendToVrc && !string.IsNullOrWhiteSpace(localDeliveryStatus))
+        {
+            body["localDeliveryStatus"] = localDeliveryStatus.Trim();
+            if (!string.IsNullOrWhiteSpace(localErrorMessage))
+            {
+                body["localErrorMessage"] = localErrorMessage.Trim();
+            }
         }
         JToken? data = await CloudRequestAsync(cfg, HttpMethod.Post, "/api/chat/send", body, ct).ConfigureAwait(false);
         OscChatMessageItem? msg = data?["message"] is JObject mo ? ParseOscChatMessage(mo) : null;
@@ -4569,6 +4590,7 @@ public sealed partial class CloudWorkerClient : IDisposable
         {
             DeviceId = o.Value<string>("deviceId") ?? o.Value<string>("device_id") ?? string.Empty,
             DeviceName = o.Value<string>("deviceName") ?? o.Value<string>("device_name") ?? "Windows PC",
+            MachineName = o.Value<string>("machineName") ?? o.Value<string>("machine_name") ?? string.Empty,
             Online = o.Value<bool?>("online") ?? false,
             RealtimeConnected = o.Value<bool?>("realtimeConnected") ?? false,
             VrcRunning = o.Value<bool?>("vrcRunning") ?? false,
@@ -4901,6 +4923,7 @@ public sealed partial class CloudWorkerClient : IDisposable
             LanguagesLabel = langs,
             BioLinks = bioLinks,
             AgeVerified = ageVerified,
+            HasSharedConnectionsOptOut = o.Value<bool?>("hasSharedConnectionsOptOut") ?? false,
             Note = o.Value<string>("note") ?? string.Empty,
             IsVrcPlusSupporter = isVrcPlus,
             TrustRank = rank,

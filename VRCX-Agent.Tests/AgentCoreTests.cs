@@ -3713,14 +3713,16 @@ INSERT INTO {acctPrefix}_friend_log_history (created_at, type, user_id, display_
     [Fact]
     public async Task VrcxdRename_ResolvesVersionFromRenamedAssembly_AndWebFallbackPrefersVrcxdAssetWithLegacyCompat()
     {
-        // 1. Assembly version resolution must work under renamed `VRCXD` assembly (prevents infinite auto-update loop)
+        // 1. Assembly version resolution must work under `VRCXD` assembly (and legacy `VRCX.Agent` / `VRCD`)
         Assert.Equal("1.14.8", AgentMetadata.Version);
-        Assert.Equal("1.15.9", AgentMetadata.ResolveVersionFromAssembly("VRCXD", "1.15.9+deadbeef"));
+        Assert.Equal("1.16.1", AgentMetadata.ResolveVersionFromAssembly("VRCXD", "1.16.1+abcdef12"));
+        Assert.Equal("1.15.9", AgentMetadata.ResolveVersionFromAssembly("VRCD", "1.15.9+deadbeef"));
         Assert.Equal("1.14.9", AgentMetadata.ResolveVersionFromAssembly("VRCX.Agent", "1.14.9+cafebabe"));
         Assert.Equal(AgentMetadata.FallbackVersion, AgentMetadata.ResolveVersionFromAssembly("VRCX-Agent.Tests", "1.0.0"));
 
         // 2. Web redirect fallback when GitHub API returns 403 rate limit prefers `VRCXD-<tag>-Setup-win-x64.exe`
         string newSha = new string('d', 64);
+        string legacyVrcdSha = new string('c', 64);
         string legacySha = new string('e', 64);
         string? observedUserAgent = null;
 
@@ -3751,7 +3753,29 @@ INSERT INTO {acctPrefix}_friend_log_history (created_at, type, user_id, display_
         Assert.Equal(newSha, relNew.ExpectedSha256);
         Assert.StartsWith("VRCXD/", observedUserAgent, StringComparison.Ordinal);
 
-        // 3. Legacy release fallback compatibility when an older tag HTML only lists `VRCX.Agent-<tag>-Setup-win-x64.exe`
+        // 3. Legacy `VRCD-<tag>-Setup-win-x64.exe` fallback compatibility
+        using var httpLegacyVrcd = new HttpClient(new StubHttpHandler(req =>
+        {
+            if (req.RequestUri!.AbsoluteUri == AgentUpdater.LatestApiUrl)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+            }
+            var webRes = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                RequestMessage = new HttpRequestMessage(HttpMethod.Get, "https://github.com/nuomew/VRCX-Worker/releases/tag/v1.15.0"),
+                Content = new StringContent(
+                    $"<li><code>VRCD-v1.15.0-Setup-win-x64.exe</code>: <code>{legacyVrcdSha}</code></li>",
+                    Encoding.UTF8,
+                    "text/html")
+            };
+            return Task.FromResult(webRes);
+        }));
+        var updaterLegacyVrcd = new AgentUpdater(httpLegacyVrcd);
+        AgentReleaseInfo relLegacyVrcd = await updaterLegacyVrcd.CheckForUpdateAsync("1.14.8", CancellationToken.None);
+        Assert.Equal("VRCD-v1.15.0-Setup-win-x64.exe", relLegacyVrcd.SetupFileName);
+        Assert.Equal(legacyVrcdSha, relLegacyVrcd.ExpectedSha256);
+
+        // 4. Legacy release fallback compatibility when an older tag HTML only lists `VRCX.Agent-<tag>-Setup-win-x64.exe`
         using var httpLegacy = new HttpClient(new StubHttpHandler(req =>
         {
             if (req.RequestUri!.AbsoluteUri == AgentUpdater.LatestApiUrl)

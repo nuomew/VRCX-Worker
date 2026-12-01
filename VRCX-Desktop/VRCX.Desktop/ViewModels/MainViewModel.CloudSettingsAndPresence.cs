@@ -87,8 +87,8 @@ public sealed partial class MainViewModel
     public bool HasOnlineCloudAgent => IsCloudConnected && OnlineCloudAgentCount > 0;
     public string StatusBarCloudLabel => HasOnlineCloudAgent ? _locale["status.cloud_win"] : _locale["status.cloud_idle"];
     public string StatusBarCloudTooltip => HasOnlineCloudAgent
-        ? $"云端已连接（{OnlineCloudAgentCount} 台 VRCXD 伴侣在线，实时同步 VRChat / SteamVR 状态）"
-        : (IsCloudConnected ? "云端已连接（当前无在线 VRCXD 伴侣）" : "未连接云端");
+        ? $"云端已连接（{OnlineCloudAgentCount} 台 VRCXD 伴侣/内置插件在线，实时同步 VRChat / SteamVR 状态）"
+        : (IsCloudConnected ? "云端已连接（当前无在线 VRCXD 伴侣或内置插件）" : "未连接云端");
 
     [ObservableProperty] private string _vrcSessionDurationText = string.Empty;
     [ObservableProperty] private string _steamVrSessionDurationText = string.Empty;
@@ -182,9 +182,21 @@ public sealed partial class MainViewModel
         if (localSteamVr && !_localSteamVrRunning) _localSteamVrStartedAtUtc = now;
         else if (!localSteamVr) _localSteamVrStartedAtUtc = null;
 
+        bool localVrcChanged = _localVrcRunning != localVrc;
         _localVrcRunning = localVrc;
         _localSteamVrRunning = localSteamVr;
         RecomputeAggregatedGamePresence();
+        if (localVrcChanged)
+        {
+            foreach (ChatAgentDeviceItem d in ChatAgentDevices)
+            {
+                if (d.IsLocalDirectOption)
+                {
+                    d.VrcRunning = localVrc;
+                }
+            }
+            NotifyChatDeviceDerivedProperties();
+        }
     }
 
     public void ApplyCloudPresenceSnapshot(CloudPresenceSnapshot snap, bool mergeConfigs = false)
@@ -256,7 +268,13 @@ public sealed partial class MainViewModel
         long nowMs = now.ToUnixTimeMilliseconds();
         foreach (ChatAgentDeviceItem d in devices)
         {
-            if (string.IsNullOrWhiteSpace(d.DeviceId)) continue;
+            // Never merge the desktop-only "__local__" virtual option into cloud companion presence counts or VrcRunning state.
+            if (string.IsNullOrWhiteSpace(d.DeviceId) ||
+                d.IsLocalDirectOption ||
+                string.Equals(d.DeviceId, ChatAgentDeviceItem.LocalDirectVirtualId, StringComparison.Ordinal))
+            {
+                continue;
+            }
             if (d.RealtimeConnected)
             {
                 _cloudWsAgentsOnline.Add(d.DeviceId);
@@ -318,6 +336,11 @@ public sealed partial class MainViewModel
         }
         foreach (ChatAgentDeviceItem d in ChatAgentDevices)
         {
+            if (d.IsLocalDirectOption ||
+                string.Equals(d.DeviceId, ChatAgentDeviceItem.LocalDirectVirtualId, StringComparison.Ordinal))
+            {
+                continue;
+            }
             if (!string.IsNullOrWhiteSpace(d.DeviceId) && (d.RealtimeConnected || d.Online))
             {
                 onlineSet.Add(d.DeviceId);
@@ -1218,6 +1241,36 @@ public sealed partial class MainViewModel
     [ObservableProperty] private bool _mysqlHyperdriveBound;
     [ObservableProperty] private string _mysqlHost = string.Empty;
     [ObservableProperty] private int _mysqlPort = 3306;
+    private string _mysqlPortText = "3306";
+    public string MysqlPortText
+    {
+        get => _mysqlPortText;
+        set
+        {
+            string incoming = value ?? string.Empty;
+            string digits = new string(incoming.Where(char.IsDigit).Take(5).ToArray());
+            if (!string.Equals(_mysqlPortText, digits, StringComparison.Ordinal) ||
+                !string.Equals(incoming, digits, StringComparison.Ordinal))
+            {
+                _mysqlPortText = digits;
+                OnPropertyChanged(nameof(MysqlPortText));
+            }
+            if (int.TryParse(digits, out int parsed) && parsed >= 1 && parsed <= 65535 && MysqlPort != parsed)
+            {
+                MysqlPort = parsed;
+            }
+        }
+    }
+    partial void OnMysqlPortChanged(int value)
+    {
+        int safe = Math.Clamp(value <= 0 ? 3306 : value, 1, 65535);
+        string text = safe.ToString(CultureInfo.InvariantCulture);
+        if (!string.Equals(_mysqlPortText, text, StringComparison.Ordinal))
+        {
+            _mysqlPortText = text;
+            OnPropertyChanged(nameof(MysqlPortText));
+        }
+    }
     [ObservableProperty] private string _mysqlDatabase = string.Empty;
     [ObservableProperty] private string _mysqlUsername = string.Empty;
     [ObservableProperty] private string _mysqlPasswordInput = string.Empty;
@@ -1339,6 +1392,7 @@ public sealed partial class MainViewModel
             MysqlHyperdriveBound = m.HyperdriveBound;
             MysqlHost = m.Host;
             MysqlPort = m.Port <= 0 ? 3306 : m.Port;
+            MysqlPortText = MysqlPort.ToString(CultureInfo.InvariantCulture);
             MysqlDatabase = m.Database;
             MysqlUsername = m.Username;
             MysqlHasSavedPassword = m.HasSavedPassword;
@@ -1392,14 +1446,29 @@ public sealed partial class MainViewModel
         finally { IsCloudStorageExtraLoading = false; }
     }
 
+    private bool TryValidateMysqlPortText(out int port)
+    {
+        string raw = (MysqlPortText ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(raw) || !int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed) || parsed < 1 || parsed > 65535)
+        {
+            port = MysqlPort;
+            CloudStorageStatusMessage = "MySQL 端口无效，请输入 1–65535 之间的纯数字端口号。";
+            return false;
+        }
+        MysqlPort = parsed;
+        port = parsed;
+        return true;
+    }
+
     [RelayCommand]
     public async Task TestCloudMysqlAsync()
     {
         if (IsCloudStorageExtraLoading) return;
+        if (!TryValidateMysqlPortText(out int port)) return;
         IsCloudStorageExtraLoading = true;
         try
         {
-            JToken? res = await _cloud.TestCloudMysqlConnectionAsync(_config, MysqlConnectionType, MysqlHost, MysqlPort, MysqlDatabase, MysqlUsername, MysqlPasswordInput, MysqlSslMode, MysqlTablePrefix, SnapshotLifeToken());
+            JToken? res = await _cloud.TestCloudMysqlConnectionAsync(_config, MysqlConnectionType, MysqlHost, port, MysqlDatabase, MysqlUsername, MysqlPasswordInput, MysqlSslMode, MysqlTablePrefix, SnapshotLifeToken());
             string ver = (res as JObject)?.Value<string>("mysqlVersion") ?? "MySQL";
             CloudStorageStatusMessage = $"MySQL 连接测试成功（{ver}）";
         }
@@ -1412,10 +1481,12 @@ public sealed partial class MainViewModel
     public async Task SaveCloudMysqlAsync()
     {
         if (IsCloudStorageExtraLoading) return;
+        int port = MysqlPort;
+        if (MysqlEnabled && !TryValidateMysqlPortText(out port)) return;
         IsCloudStorageExtraLoading = true;
         try
         {
-            await _cloud.SaveCloudMysqlConfigAsync(_config, MysqlEnabled, MysqlMode, MysqlConnectionType, MysqlHost, MysqlPort, MysqlDatabase, MysqlUsername, MysqlPasswordInput, MysqlSslMode, MysqlTablePrefix, SnapshotLifeToken());
+            await _cloud.SaveCloudMysqlConfigAsync(_config, MysqlEnabled, MysqlMode, MysqlConnectionType, MysqlHost, port, MysqlDatabase, MysqlUsername, MysqlPasswordInput, MysqlSslMode, MysqlTablePrefix, SnapshotLifeToken());
             MysqlPasswordInput = string.Empty;
             CloudStorageStatusMessage = MysqlEnabled ? "外部 MySQL 配置已保存至云端。" : "外部 MySQL 已停用，业务写入已回切 Cloudflare D1。";
             await LoadCloudStorageDetailsCoreAsync();

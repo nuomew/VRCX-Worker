@@ -68,6 +68,9 @@ public sealed class DesktopConfig
     /// <summary>True = Automatically write VRCX JSON PNG metadata when local VRChat screenshots are captured.</summary>
     public bool WritePngMetadata { get; set; } = true;
 
+    /// <summary>True = Built-in SyncPlugin also uploads captured VRChat screenshots to Cloud Gallery (zero ImageSharp).</summary>
+    public bool AutoUploadScreenshots { get; set; } = false;
+
     /// <summary>True = Enable local native Discord Rich Presence directly from VRCX.Desktop.</summary>
     public bool DiscordRpcEnabled { get; set; } = true;
 
@@ -111,6 +114,13 @@ public sealed class DesktopConfig
     public bool OscPlaySfx { get; set; } = true;
     public string OscTranslationProvider { get; set; } = "workers-ai"; // workers-ai | none
     public int OscSendPort { get; set; } = 9000;
+    /// <summary>
+    /// Desktop-local OSC chat send routing preference:
+    /// "" = Auto (direct loopback 127.0.0.1 when local VRChat/local device is selected, cloud relay for remote PCs);
+    /// "__local__" = Always direct loopback UDP to 127.0.0.1:{OscSendPort} (never overwrites cloud targetDeviceId);
+    /// "<deviceId>" = Specific target PC (local ID uses loopback UDP; remote ID uses Cloud Worker relay).
+    /// </summary>
+    public string OscSendTargetOverride { get; set; } = string.Empty;
     public bool Use24HourClock { get; set; } = true;
     public bool DiscordHidePrivateWorld { get; set; }
     public string TableDensity { get; set; } = "comfortable"; // standard (舒适) | comfortable (标准) | compact (紧凑)
@@ -207,7 +217,10 @@ public sealed class DesktopConfig
             SyncIntervalSeconds = Math.Clamp(SyncIntervalSeconds <= 0 ? 60 : SyncIntervalSeconds, 30, 3600),
             ProxyEnabled = ProxyEnabled,
             ProxyAddress = ProxyAddress.Trim(),
+            AutoUploadScreenshots = AutoUploadScreenshots,
+            AutoLaunchAppsEnabled = false,
             WritePngMetadata = WritePngMetadata,
+            OscSendPort = Math.Clamp(OscSendPort <= 0 ? 9000 : OscSendPort, 1024, 65535),
             VrChatLogDirectory = VrChatLogDirectory.Trim()
         };
     }
@@ -226,6 +239,7 @@ public sealed class DesktopConfig
         LocalDirectVrcApi = LocalDirectVrcApi,
         MinimizeToTrayOnClose = MinimizeToTrayOnClose,
         WritePngMetadata = WritePngMetadata,
+        AutoUploadScreenshots = AutoUploadScreenshots,
         DiscordRpcEnabled = DiscordRpcEnabled,
         ThemeMode = ThemeMode,
         ThemeColor = ThemeColor,
@@ -253,6 +267,7 @@ public sealed class DesktopConfig
         OscPlaySfx = OscPlaySfx,
         OscTranslationProvider = OscTranslationProvider,
         OscSendPort = Math.Clamp(OscSendPort <= 0 ? 9000 : OscSendPort, 1024, 65535),
+        OscSendTargetOverride = (OscSendTargetOverride ?? string.Empty).Trim(),
         Use24HourClock = Use24HourClock,
         DiscordHidePrivateWorld = DiscordHidePrivateWorld,
         TableDensity = TableDensity,
@@ -419,6 +434,7 @@ public sealed class SyncPluginRuntimeStatus
     public int Pid { get; set; }
     public string Mode { get; set; } = DesktopSyncModes.OnOpen;
     public bool Running { get; set; }
+    public string DeviceId { get; set; } = string.Empty;
     public string LastUploadAt { get; set; } = string.Empty;
     public string LastPullAt { get; set; } = string.Empty;
     public string LastRssSyncedAt { get; set; } = string.Empty;
@@ -428,6 +444,17 @@ public sealed class SyncPluginRuntimeStatus
     public int SyncIntervalSeconds { get; set; } = AgentConfig.DefaultSyncIntervalSeconds;
     public int WebSyncIntervalSeconds { get; set; } = 300;
     public string DeviceName { get; set; } = string.Empty;
+    public bool VrcRunning { get; set; }
+    public bool SteamVrRunning { get; set; }
+    public long CacheSizeBytes { get; set; }
+    public bool OscEnabled { get; set; } = true;
+    public bool OscRealtimeConnected { get; set; }
+    public bool OscListening { get; set; }
+    public int OscSendPort { get; set; } = OscProtocol.DefaultVrChatOscSendPort;
+    public int OscListenPort { get; set; } = OscProtocol.DefaultOscRelayListenPort;
+    public string OscListenError { get; set; } = string.Empty;
+    public bool YieldingToStandaloneAgent { get; set; }
+    public int ScreenshotsUploaded { get; set; }
     public string LastError { get; set; } = string.Empty;
     public string UpdatedAt { get; set; } = string.Empty;
 }

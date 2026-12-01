@@ -47,6 +47,24 @@ public sealed partial class UserDetailPanel : UserControl
         catch { /* handled cleanly inside VM */ }
     }
 
+    private async void OnCurrentAvatarThumbClick(object? sender, RoutedEventArgs e)
+    {
+        try { if (Vm != null) await Vm.OpenFullscreenLightboxWithUrlAsync(Vm.CurrentAvatarThumbBitmap, Vm.FullCurrentAvatarThumbUrl); }
+        catch { /* handled cleanly inside VM */ }
+    }
+
+    private async void OnRepresentedGroupIconClick(object? sender, RoutedEventArgs e)
+    {
+        try { if (Vm != null) await Vm.OpenFullscreenLightboxWithUrlAsync(Vm.RepresentedGroupIconBitmap, Vm.FullRepresentedGroupIconUrl); }
+        catch { /* handled cleanly inside VM */ }
+    }
+
+    private async void OnRepresentedGroupBannerClick(object? sender, RoutedEventArgs e)
+    {
+        try { if (Vm != null) await Vm.OpenFullscreenLightboxWithUrlAsync(Vm.RepresentedGroupBannerBitmap, Vm.FullRepresentedGroupBannerUrl); }
+        catch { /* handled cleanly inside VM */ }
+    }
+
     private async void OnBadgeItemClick(object? sender, RoutedEventArgs e)
     {
         try
@@ -129,7 +147,8 @@ public sealed partial class UserDetailPanel : UserControl
 
     private void OnRequestUnfriendClick(object? sender, RoutedEventArgs e) => Vm?.RequestUnfriendConfirm();
     private async void OnCopyDisplayNameClick(object? sender, RoutedEventArgs e) => await CopyAndToastAsync(Vm?.DisplayName, "已复制玩家昵称");
-    private async void OnCopyUserIdClick(object? sender, RoutedEventArgs e) => await CopyAndToastAsync(Vm?.UserId, "已复制玩家编号");
+    private async void OnCopyUsernameClick(object? sender, RoutedEventArgs e) => await CopyAndToastAsync(Vm?.Username, "已复制用户名");
+    private async void OnCopyUserIdClick(object? sender, RoutedEventArgs e) => await CopyAndToastAsync(Vm?.UserId, "已复制玩家 ID");
     private async void OnCopyDiscordClick(object? sender, RoutedEventArgs e) => await CopyAndToastAsync(Vm?.DiscordHandle, "已复制 Discord 账号");
     private async void OnCopyProfileUrlClick(object? sender, RoutedEventArgs e)
     {

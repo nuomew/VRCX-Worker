@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -265,6 +266,20 @@ public sealed class DualChannelSyncClient
             SplitUploadResponse single = await SendUploadOnceAsync(endpoint, config, events, cursor, state, batchIndex, ct).ConfigureAwait(false);
             return (single, 1);
         }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.RequestEntityTooLarge && events.Count == 1)
+        {
+            // Single oversized event: retry once with truncated fields (dropping large liveState) to prevent permanent head-of-line queue wedge.
+            GameLogEventItem compact = CloneTrimmedEvent(events[0], maxDataChars: 256);
+            try
+            {
+                SplitUploadResponse res = await SendUploadOnceAsync(endpoint, config, new[] { compact }, cursor, state: null, batchIndex, ct).ConfigureAwait(false);
+                return (res, 2);
+            }
+            catch (HttpRequestException ex2) when (ex2.StatusCode == HttpStatusCode.RequestEntityTooLarge)
+            {
+                return (new SplitUploadResponse { Accepted = 0 }, 2);
+            }
+        }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.RequestEntityTooLarge && events.Count > 1)
         {
             int mid = events.Count / 2;
@@ -375,7 +390,7 @@ public sealed class DualChannelSyncClient
         }
 
         RssJsCacheMeta existingMeta = cache.LoadMeta();
-        bool hasLocalManifest = cache.TryReadManifestJs(out _);
+        bool hasLocalManifest = cache.HasManifestJs();
 
         // Zero-request short-circuit when pull control already confirmed cloud RSS timestamp did not advance
         // and all referenced local chunks are intact.
@@ -431,7 +446,10 @@ public sealed class DualChannelSyncClient
                 if (token is not JObject desc) continue;
                 string key = desc.Value<string>("key") ?? string.Empty;
                 string relUrl = desc.Value<string>("url") ?? string.Empty;
-                if (!RssJsLocalCache.IsSafeChunkKey(key) || !relUrl.StartsWith("/api/desktop/rss/chunk/", StringComparison.Ordinal))
+                if (!RssJsLocalCache.IsSafeChunkKey(key) ||
+                    !relUrl.StartsWith("/api/desktop/rss/chunk/", StringComparison.Ordinal) ||
+                    relUrl.Contains("..", StringComparison.Ordinal) ||
+                    relUrl.Contains("//", StringComparison.Ordinal))
                 {
                     continue;
                 }
@@ -488,6 +506,153 @@ public sealed class DualChannelSyncClient
         res.EnsureSuccessStatusCode();
     }
 
+    /// <summary>
+    /// Companion HTTP fallback for OSC chat sync (`POST /api/agent/chat/sync`) when the dedicated
+    /// `/ws/chat-agent` WebSocket is temporarily disconnected: uploads locally captured OSC relay
+    /// messages, pulls authoritative Cloud OSC settings, and drains pending OSC commands.
+    /// </summary>
+    public async Task<AgentChatSyncResponse> SyncChatOscFallbackAsync(
+        DesktopConfig config,
+        IReadOnlyList<OscChatMessageUpload> messages,
+        CloudOscRuntimeConfig oscRuntimeConfig,
+        bool vrcRunning,
+        bool oscListening,
+        string listenError,
+        CancellationToken ct)
+    {
+        if (!TryNormalizeCloudUrl(config.CloudUrl, out string baseUrl))
+        {
+            throw new InvalidOperationException("Cloud URL is not configured.");
+        }
+
+        string endpoint = baseUrl + "/api/agent/chat/sync";
+        var payload = new Dictionary<string, object?>
+        {
+            ["messages"] = messages,
+            ["oscState"] = new
+            {
+                enabled = oscRuntimeConfig.Enabled,
+                sendPort = OscProtocol.IsValidOscPort(oscRuntimeConfig.SendPort)
+                    ? oscRuntimeConfig.SendPort
+                    : OscProtocol.DefaultVrChatOscSendPort,
+                listenEnabled = oscRuntimeConfig.Enabled && oscRuntimeConfig.ListenEnabled && oscListening,
+                listenPort = OscProtocol.IsValidOscPort(oscRuntimeConfig.ListenPort)
+                    ? oscRuntimeConfig.ListenPort
+                    : OscProtocol.DefaultOscRelayListenPort,
+                forwardToVrchat = oscRuntimeConfig.ForwardToVrchat,
+                vrcRunning,
+                listenError = listenError ?? string.Empty
+            }
+        };
+
+        string bodyJson = JsonConvert.SerializeObject(payload);
+        using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
+        {
+            Content = new StringContent(bodyJson, Encoding.UTF8, "application/json")
+        };
+        HmacSigner.ApplySyncAuthHeaders(req, config.ToAgentConfig());
+
+        using HttpResponseMessage res = await _httpProvider().SendAsync(req, ct).ConfigureAwait(false);
+        string text = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        if (!res.IsSuccessStatusCode)
+        {
+            throw new HttpRequestException($"OSC chat sync failed ({(int)res.StatusCode}): {ExtractErrorMessage(text, res.StatusCode)}", null, res.StatusCode);
+        }
+        return ParseEnvelopeData<AgentChatSyncResponse>(text, "/api/agent/chat/sync");
+    }
+
+    /// <summary>
+    /// Zero-ImageSharp screenshot uploader (`PUT /api/agent/media/screenshots/{sha256}`).
+    /// Returns (Uploaded: true, R2Stored: true) when persisted to Cloud R2/B2 storage.
+    /// </summary>
+    public async Task<(bool Uploaded, bool R2Stored, bool PermanentError, string Message)> UploadRawScreenshotAsync(
+        DesktopConfig config,
+        string screenshotId,
+        byte[] payloadBytes,
+        string contentType,
+        ScreenshotMetaPayload meta,
+        CancellationToken ct)
+    {
+        if (!TryNormalizeCloudUrl(config.CloudUrl, out string baseUrl))
+        {
+            return (false, false, false, "Cloud URL is not configured.");
+        }
+
+        string endpoint = $"{baseUrl}/api/agent/media/screenshots/{Uri.EscapeDataString(screenshotId)}";
+        using var req = new HttpRequestMessage(HttpMethod.Put, endpoint)
+        {
+            Content = new ByteArrayContent(payloadBytes)
+        };
+        req.Content.Headers.ContentType = new MediaTypeHeaderValue(string.IsNullOrWhiteSpace(contentType) ? "image/png" : contentType);
+        req.Headers.Add("X-Screenshot-Meta", EncodeBoundedScreenshotMetaHeader(meta));
+        HmacSigner.ApplySyncAuthHeaders(req, config.ToAgentConfig());
+
+        using HttpResponseMessage res = await _httpProvider().SendAsync(req, ct).ConfigureAwait(false);
+        string text = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        if (!res.IsSuccessStatusCode)
+        {
+            int statusCode = (int)res.StatusCode;
+            bool permanent = statusCode >= 400 && statusCode < 500
+                && statusCode != 401 && statusCode != 403 && statusCode != 408 && statusCode != 429;
+            return (false, false, permanent, ExtractErrorMessage(text, res.StatusCode));
+        }
+
+        bool r2Stored = true;
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            try
+            {
+                JObject root = JObject.Parse(text);
+                JToken? r2Tok = root["data"]?["r2Stored"];
+                if (r2Tok != null && r2Tok.Type == JTokenType.Boolean && !r2Tok.Value<bool>())
+                {
+                    r2Stored = false;
+                }
+            }
+            catch
+            {
+                // Treat non-JSON 200 test stubs as stored
+            }
+        }
+        return (true, r2Stored, false, r2Stored ? "ok" : "r2Stored=false");
+    }
+
+    private static string EncodeBoundedScreenshotMetaHeader(ScreenshotMetaPayload meta)
+    {
+        const int maxB64Length = 3900;
+        string json = JsonConvert.SerializeObject(meta);
+        string b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
+        if (b64.Length <= maxB64Length)
+        {
+            return b64;
+        }
+        var trimmed = new ScreenshotMetaPayload
+        {
+            TakenAt = meta.TakenAt,
+            LocalFilename = meta.LocalFilename,
+            WorldId = meta.WorldId,
+            WorldName = meta.WorldName,
+            InstanceId = meta.InstanceId,
+            Players = meta.Players.Count > 24 ? meta.Players.GetRange(0, 24) : meta.Players
+        };
+        string reduced = Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(trimmed)));
+        if (reduced.Length <= maxB64Length)
+        {
+            return reduced;
+        }
+        trimmed.Players = new List<Dictionary<string, string>>();
+        string noPlayers = Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(trimmed)));
+        if (noPlayers.Length <= maxB64Length)
+        {
+            return noPlayers;
+        }
+        static string Trunc(string? s, int max) => string.IsNullOrEmpty(s) ? string.Empty : (s.Length <= max ? s : s[..max]);
+        trimmed.WorldName = Trunc(trimmed.WorldName, 160);
+        trimmed.InstanceId = Trunc(trimmed.InstanceId, 200);
+        trimmed.LocalFilename = Trunc(trimmed.LocalFilename, 160);
+        return Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(trimmed)));
+    }
+
     private async Task<string> FetchRssJsRawAsync(string fullUrl, DesktopConfig config, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, fullUrl);
@@ -506,7 +671,7 @@ public sealed class DualChannelSyncClient
         if (meta.SingleShot) return true;
         foreach (string key in meta.ChunkKeys)
         {
-            if (!cache.TryReadChunkJs(key, out _))
+            if (!cache.HasChunkJs(key))
             {
                 return false;
             }
@@ -524,6 +689,32 @@ public sealed class DualChannelSyncClient
         }
         JToken? dataToken = root["data"];
         return dataToken != null ? dataToken.ToObject<T>() ?? new T() : new T();
+    }
+
+    private static GameLogEventItem CloneTrimmedEvent(GameLogEventItem src, int maxDataChars)
+    {
+        static string? Truncate(string? value, int limit)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length <= limit) return value;
+            return value.Substring(0, limit);
+        }
+
+        return new GameLogEventItem
+        {
+            Type = src.Type,
+            CreatedAt = src.CreatedAt,
+            Location = Truncate(src.Location, 256),
+            WorldId = Truncate(src.WorldId, 128),
+            WorldName = Truncate(src.WorldName, 192),
+            GroupName = Truncate(src.GroupName, 192),
+            DisplayName = Truncate(src.DisplayName, 128),
+            UserId = Truncate(src.UserId, 128),
+            Time = src.Time,
+            VideoUrl = Truncate(src.VideoUrl, 256),
+            VideoName = Truncate(src.VideoName, 192),
+            VideoId = Truncate(src.VideoId, 128),
+            Data = Truncate(src.Data, maxDataChars)
+        };
     }
 
     private static string ExtractErrorMessage(string body, HttpStatusCode status)

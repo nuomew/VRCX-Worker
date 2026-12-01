@@ -345,6 +345,14 @@ public sealed partial class ConnectionDialog : Window
             {
                 candidate.CloudSessionCookie = probe.SessionCookie;
             }
+            if (!string.IsNullOrWhiteSpace(probe.DeviceId))
+            {
+                candidate.DeviceId = probe.DeviceId.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(probe.DeviceName))
+            {
+                candidate.DeviceName = probe.DeviceName.Trim();
+            }
             PasscodeBox.Text = string.Empty;
             StaticPasscodeBox.Text = string.Empty;
             TotpBox.Text = string.Empty;

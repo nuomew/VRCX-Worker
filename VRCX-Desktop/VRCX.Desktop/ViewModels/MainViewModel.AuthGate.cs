@@ -427,6 +427,14 @@ public sealed partial class MainViewModel
             {
                 candidate.CloudSessionCookie = probe.SessionCookie;
             }
+            if (!string.IsNullOrWhiteSpace(probe.DeviceId))
+            {
+                candidate.DeviceId = probe.DeviceId.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(probe.DeviceName))
+            {
+                candidate.DeviceName = probe.DeviceName.Trim();
+            }
             GateSyncSecret = string.Empty;
             ResetGatePromptState(clearInputs: true);
             GateStatusMessage = probe.Message;

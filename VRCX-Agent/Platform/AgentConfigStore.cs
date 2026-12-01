@@ -18,7 +18,7 @@ public sealed class AgentConfigStore
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
     private const string RunRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunRegistryValueName = "VRCXD";
-    private const string LegacyRunRegistryValueName = "VRCX.Agent";
+    private static readonly string[] LegacyRunRegistryValueNames = { "VRCD", "VRCX.Agent" };
 
     public string DataDirectory { get; }
     private readonly string _configPath;
@@ -81,9 +81,18 @@ public sealed class AgentConfigStore
         try
         {
             using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunRegistryPath, writable: false);
-            bool hasCurrent = key?.GetValue(RunRegistryValueName) is string val && !string.IsNullOrWhiteSpace(val);
-            bool hasLegacy = key?.GetValue(LegacyRunRegistryValueName) is string legacyVal && !string.IsNullOrWhiteSpace(legacyVal);
-            return hasCurrent || hasLegacy;
+            if (key?.GetValue(RunRegistryValueName) is string val && !string.IsNullOrWhiteSpace(val))
+            {
+                return true;
+            }
+            foreach (string legacyName in LegacyRunRegistryValueNames)
+            {
+                if (key?.GetValue(legacyName) is string legacyVal && !string.IsNullOrWhiteSpace(legacyVal))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
         catch
         {
@@ -106,14 +115,20 @@ public sealed class AgentConfigStore
                     return false;
                 }
                 key.SetValue(RunRegistryValueName, $"\"{exePath}\" --autostart");
-                key.DeleteValue(LegacyRunRegistryValueName, throwOnMissingValue: false);
+                foreach (string legacyName in LegacyRunRegistryValueNames)
+                {
+                    key.DeleteValue(legacyName, throwOnMissingValue: false);
+                }
                 return true;
             }
 
             using RegistryKey? openKey = Registry.CurrentUser.OpenSubKey(RunRegistryPath, writable: true);
             if (openKey == null) return true;
             openKey.DeleteValue(RunRegistryValueName, throwOnMissingValue: false);
-            openKey.DeleteValue(LegacyRunRegistryValueName, throwOnMissingValue: false);
+            foreach (string legacyName in LegacyRunRegistryValueNames)
+            {
+                openKey.DeleteValue(legacyName, throwOnMissingValue: false);
+            }
             return true;
         }
         catch (Exception ex)

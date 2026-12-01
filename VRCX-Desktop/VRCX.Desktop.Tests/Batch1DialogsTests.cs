@@ -3981,7 +3981,9 @@ public sealed class Batch1DialogsTests : IDisposable
         Assert.Contains("catch (Exception ex)", transDlgCs, StringComparison.Ordinal);
 
         string chatVmCs = File.ReadAllText(Path.Combine(repoDesktopDir, "ViewModels", "MainViewModel.ChatTranslator.cs"));
-        Assert.Contains("sendToVrc: !directLocalNoCompanion", chatVmCs, StringComparison.Ordinal);
+        Assert.Contains("ResolveEffectiveOscSendRoute()", chatVmCs, StringComparison.Ordinal);
+        Assert.Contains("sendToVrc: false", chatVmCs, StringComparison.Ordinal);
+        Assert.Contains("sendToVrc: OscEnabled", chatVmCs, StringComparison.Ordinal);
         Assert.Contains("ApplyCloudChatConfig(new ChatTranslatorCloudConfigDto())", chatVmCs, StringComparison.Ordinal);
         Assert.Contains("UpdateChatPollTimerState()", chatVmCs, StringComparison.Ordinal);
         Assert.Contains("EnsureCloudTranslationApiLoadedAsync", chatVmCs, StringComparison.Ordinal);

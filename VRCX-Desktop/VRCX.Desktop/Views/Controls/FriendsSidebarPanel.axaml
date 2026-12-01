@@ -5,26 +5,11 @@
              xmlns:conv="using:VRCX.Desktop.Views.Converters"
              x:Class="VRCX.Desktop.Views.Controls.FriendsSidebarPanel">
   <UserControl.Resources>
-    <!-- 1:1 Web FriendItem Row (Flat Mode: Location / StatusDescription) -->
+    <!-- 1:1 Web FriendItem Row (Flat Mode: Location / StatusDescription; shared single ContextMenu on demand) -->
     <DataTemplate x:Key="FriendFlatRowTemplate" x:DataType="models:FriendItem">
       <Button Classes="friend-row-btn" Padding="6,5" CornerRadius="8"
-              Click="OnFriendRowClick" Tag="{Binding}"
+              Click="OnFriendRowClick" ContextRequested="OnFriendRowContextRequested" Tag="{Binding}"
               ToolTip.Tip="{Binding LocationDisplay}">
-        <Button.ContextMenu>
-          <ContextMenu Opening="OnFriendContextMenuOpening">
-            <MenuItem Header="查看用户资料" Click="OnFriendCtxActionClick" Tag="profile" />
-            <Separator />
-            <MenuItem Header="在 VRChat 中加入房间" IsVisible="{Binding IsRealWorldLocation}" Click="OnFriendCtxActionClick" Tag="join" />
-            <MenuItem Header="邀请自己前往该房间" IsVisible="{Binding CanInviteSelfToInstance}" Click="OnFriendCtxActionClick" Tag="self_invite" />
-            <MenuItem Header="发送加入申请" IsVisible="{Binding IsOnline}" Click="OnFriendCtxActionClick" Tag="request_invite" />
-            <MenuItem Header="发送邀请到当前房间" Click="OnFriendCtxActionClick" Tag="invite" />
-            <MenuItem Header="发送戳一戳" Click="OnFriendCtxActionClick" Tag="boop" />
-            <Separator />
-            <MenuItem Header="收藏 / 取消收藏" Click="OnFriendCtxActionClick" Tag="toggle_fav" />
-            <MenuItem Header="复制昵称" Click="OnFriendCtxActionClick" Tag="copy_name" />
-            <MenuItem Header="复制玩家编号" Click="OnFriendCtxActionClick" Tag="copy_id" />
-          </ContextMenu>
-        </Button.ContextMenu>
         <Grid ColumnDefinitions="Auto,*,Auto" HorizontalAlignment="Stretch" VerticalAlignment="Center">
           <!-- True Circular Avatar + Status Dot -->
           <Grid Width="34" Height="34" Margin="0,0,10,0">
@@ -79,25 +64,10 @@
       </Button>
     </DataTemplate>
 
-    <!-- 1:1 Web FriendItem Row (Grouped Inside SameInstance: Timer / StatusDescription) -->
+    <!-- 1:1 Web FriendItem Row (Grouped Inside SameInstance: Timer / StatusDescription; shared single ContextMenu on demand) -->
     <DataTemplate x:Key="FriendGroupedRowTemplate" x:DataType="models:FriendItem">
       <Button Classes="friend-row-btn" Padding="6,4.5" Margin="6,0,0,0" CornerRadius="8"
-              Click="OnFriendRowClick" Tag="{Binding}">
-        <Button.ContextMenu>
-          <ContextMenu Opening="OnFriendContextMenuOpening">
-            <MenuItem Header="查看用户资料" Click="OnFriendCtxActionClick" Tag="profile" />
-            <Separator />
-            <MenuItem Header="在 VRChat 中加入房间" IsVisible="{Binding IsRealWorldLocation}" Click="OnFriendCtxActionClick" Tag="join" />
-            <MenuItem Header="邀请自己前往该房间" IsVisible="{Binding CanInviteSelfToInstance}" Click="OnFriendCtxActionClick" Tag="self_invite" />
-            <MenuItem Header="发送加入申请" IsVisible="{Binding IsOnline}" Click="OnFriendCtxActionClick" Tag="request_invite" />
-            <MenuItem Header="发送邀请到当前房间" Click="OnFriendCtxActionClick" Tag="invite" />
-            <MenuItem Header="发送戳一戳" Click="OnFriendCtxActionClick" Tag="boop" />
-            <Separator />
-            <MenuItem Header="收藏 / 取消收藏" Click="OnFriendCtxActionClick" Tag="toggle_fav" />
-            <MenuItem Header="复制昵称" Click="OnFriendCtxActionClick" Tag="copy_name" />
-            <MenuItem Header="复制玩家编号" Click="OnFriendCtxActionClick" Tag="copy_id" />
-          </ContextMenu>
-        </Button.ContextMenu>
+              Click="OnFriendRowClick" ContextRequested="OnFriendRowContextRequested" Tag="{Binding}">
         <Grid ColumnDefinitions="Auto,*,Auto" HorizontalAlignment="Stretch" VerticalAlignment="Center">
           <Grid Width="32" Height="32" Margin="0,0,9,0">
             <Ellipse Width="32" Height="32" Fill="{DynamicResource ControlHoverBrush}" />
@@ -348,7 +318,7 @@
               <TextBlock Text="{Binding SameInstanceGroups.Count, StringFormat='同房 — {0}'}"
                          FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
             </Expander.Header>
-            <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding SameInstanceGroups}" ItemTemplate="{StaticResource SameInstanceGroupTemplate}" />
+            <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding SameInstanceGroupsAbove}" ItemTemplate="{StaticResource SameInstanceGroupTemplate}" />
           </Expander>
 
           <!-- Favorite Online Friends -->
@@ -370,7 +340,7 @@
               <TextBlock Text="{Binding SameInstanceGroups.Count, StringFormat='同房 — {0}'}"
                          FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
             </Expander.Header>
-            <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding SameInstanceGroups}" ItemTemplate="{StaticResource SameInstanceGroupTemplate}" />
+            <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding SameInstanceGroupsBelow}" ItemTemplate="{StaticResource SameInstanceGroupTemplate}" />
           </Expander>
 
           <!-- Online Friends (Non-Grouped or Flat Mode) -->
@@ -403,7 +373,7 @@
               <TextBlock Text="{Binding OfflineFriends.Count, StringFormat='离线 — {0}'}"
                          FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
             </Expander.Header>
-            <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding OfflineFriends}" ItemTemplate="{StaticResource FriendFlatRowTemplate}" />
+            <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding VisibleOfflineFriends}" ItemTemplate="{StaticResource FriendFlatRowTemplate}" />
           </Expander>
         </StackPanel>
       </ScrollViewer>

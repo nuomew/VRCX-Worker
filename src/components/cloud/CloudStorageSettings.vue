@@ -222,13 +222,15 @@
                                         {{ t('cloud_hub.storage.mysql_port_label') }}
                                     </label>
                                     <input
-                                        v-model.number="mysqlFormPort"
-                                        type="number"
-                                        min="1"
-                                        max="65535"
+                                        v-model="mysqlFormPort"
+                                        type="text"
+                                        inputmode="numeric"
+                                        maxlength="5"
+                                        autocomplete="off"
                                         placeholder="3306"
                                         :disabled="savingMysqlConfig || migratingMysql"
-                                        class="w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-xs text-foreground" />
+                                        class="w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                                        @input="handleMysqlPortInput" />
                                 </div>
 
                                 <div class="space-y-1">
@@ -1169,7 +1171,25 @@
     const mysqlFormMode = ref('new_writes_only');
     const mysqlFormConnType = ref('direct');
     const mysqlFormHost = ref('');
-    const mysqlFormPort = ref(3306);
+    const mysqlFormPort = ref('3306');
+
+    function handleMysqlPortInput(event) {
+        const el = event?.target;
+        const raw = el ? String(el.value || '') : String(mysqlFormPort.value || '');
+        const digits = raw.replace(/\D+/g, '').slice(0, 5);
+        mysqlFormPort.value = digits;
+        if (el && el.value !== digits) {
+            el.value = digits;
+        }
+    }
+
+    function parseValidMysqlPort() {
+        const raw = String(mysqlFormPort.value ?? '').trim();
+        if (!/^\d{1,5}$/.test(raw)) return null;
+        const parsed = Number(raw);
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) return null;
+        return parsed;
+    }
     const mysqlFormDatabase = ref('');
     const mysqlFormUsername = ref('');
     const mysqlFormPassword = ref('');
@@ -1313,7 +1333,7 @@
                 mysqlFormMode.value = cfg.mode === 'full_migrate' ? 'full_migrate' : 'new_writes_only';
                 mysqlFormConnType.value = cfg.connectionType === 'hyperdrive' ? 'hyperdrive' : 'direct';
                 mysqlFormHost.value = cfg.host || '';
-                mysqlFormPort.value = Number(cfg.port || 3306) || 3306;
+                mysqlFormPort.value = String(Number(cfg.port || 3306) || 3306);
                 mysqlFormDatabase.value = cfg.database || '';
                 mysqlFormUsername.value = cfg.username || '';
                 mysqlFormSslMode.value = cfg.sslMode || 'disabled';
@@ -1393,6 +1413,13 @@
 
     async function saveMysqlConfig() {
         if (savingMysqlConfig.value) return;
+        const parsedPort = parseValidMysqlPort();
+        if (mysqlFormConnType.value === 'direct' && parsedPort === null) {
+            mysqlError.value = 'MySQL 端口无效，请输入 1–65535 之间的整数。';
+            toast.error(mysqlError.value);
+            return;
+        }
+        const effectivePort = parsedPort ?? 3306;
         savingMysqlConfig.value = true;
         mysqlError.value = '';
         mysqlNotice.value = '';
@@ -1404,7 +1431,7 @@
                     mode: mysqlFormMode.value,
                     connectionType: mysqlFormConnType.value,
                     host: mysqlFormHost.value.trim(),
-                    port: Number(mysqlFormPort.value) || 3306,
+                    port: effectivePort,
                     database: mysqlFormDatabase.value.trim(),
                     username: mysqlFormUsername.value.trim(),
                     sslMode: mysqlFormSslMode.value,
@@ -1427,6 +1454,13 @@
 
     async function testMysqlConnection() {
         if (testingMysql.value) return;
+        const parsedPort = parseValidMysqlPort();
+        if (mysqlFormConnType.value === 'direct' && parsedPort === null) {
+            mysqlError.value = 'MySQL 端口无效，请输入 1–65535 之间的整数。';
+            toast.error(mysqlError.value);
+            return;
+        }
+        const effectivePort = parsedPort ?? 3306;
         testingMysql.value = true;
         mysqlError.value = '';
         mysqlNotice.value = '';
@@ -1436,7 +1470,7 @@
                 json: {
                     connectionType: mysqlFormConnType.value,
                     host: mysqlFormHost.value.trim(),
-                    port: Number(mysqlFormPort.value) || 3306,
+                    port: effectivePort,
                     database: mysqlFormDatabase.value.trim(),
                     username: mysqlFormUsername.value.trim(),
                     sslMode: mysqlFormSslMode.value,
@@ -1476,6 +1510,13 @@
 
     async function startMysqlMigration() {
         if (migratingMysql.value || savingMysqlConfig.value || !mysqlConfigReady.value) return;
+        const parsedPort = parseValidMysqlPort();
+        if (mysqlFormConnType.value === 'direct' && parsedPort === null) {
+            mysqlError.value = 'MySQL 端口无效，请输入 1–65535 之间的整数。';
+            toast.error(mysqlError.value);
+            return;
+        }
+        const effectivePort = parsedPort ?? 3306;
         migratingMysql.value = true;
         pauseMysqlRequested.value = false;
         mysqlError.value = '';
@@ -1495,7 +1536,7 @@
                         mode: 'full_migrate',
                         connectionType: mysqlFormConnType.value,
                         host: mysqlFormHost.value.trim(),
-                        port: Number(mysqlFormPort.value) || 3306,
+                        port: effectivePort,
                         database: mysqlFormDatabase.value.trim(),
                         username: mysqlFormUsername.value.trim(),
                         sslMode: mysqlFormSslMode.value,

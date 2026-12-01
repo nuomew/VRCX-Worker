@@ -1,0 +1,972 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using VRCX.Agent.Core;
+using VRCX.Desktop.Models;
+using VRCX.Desktop.Services;
+using VRCX.Desktop.Shared;
+using VRCX.Desktop.ViewModels;
+using VRCX.SyncPlugin;
+using Xunit;
+
+namespace VRCX.Desktop.Tests;
+
+/// <summary>
+/// Comprehensive runtime & structural tests covering:
+/// 1. Built-in `VRCX.SyncPlugin` full companion sync + OSC commands + HTTP fallback + VRCXD mutual exclusion yield
+/// 2. Desktop ChatTranslator OSC smart routing (Local IP direct + sendToVrc:false vs Remote PC pure cloud without local fallback)
+/// 3. Removal of port spinner buttons + MySQL port text validation
+/// 4. Standalone companion naming `VRCXD` while strictly preserving Desktop main app `云VRCXD`
+/// 5. 1:1 Cloud User Profile (`UserDetailPanel` / `UserDetailViewModel` / `VRCX 信息` / natural Chinese durations)
+/// 6. Desktop memory/CPU/visual-tree/image-cache optimization & background tray suspension
+/// </summary>
+public sealed class CompanionOscRoutingAndPerfTests : IDisposable
+{
+    private readonly string _tempDir;
+
+    public CompanionOscRoutingAndPerfTests()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), "vrcx-companion-perf-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_tempDir);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_tempDir, recursive: true); } catch { /* ignore */ }
+    }
+
+    private sealed class DelegatingHandlerStub : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, string, HttpResponseMessage> _handler;
+        public DelegatingHandlerStub(Func<HttpRequestMessage, string, HttpResponseMessage> handler) => _handler = handler;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            string body = request.Content != null ? await request.Content.ReadAsStringAsync(cancellationToken) : string.Empty;
+            return _handler(request, body);
+        }
+    }
+
+    private static HttpResponseMessage JsonOk(object payload) =>
+        new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonConvert.SerializeObject(payload), Encoding.UTF8, "application/json")
+        };
+
+    private static string ResolveRepoRoot()
+    {
+        DirectoryInfo? cur = new(AppContext.BaseDirectory);
+        while (cur != null)
+        {
+            if (File.Exists(Path.Combine(cur.FullName, "VRCX-Agent", "VRCX-Agent.csproj")) &&
+                File.Exists(Path.Combine(cur.FullName, "VRCX-Desktop", "VRCX.Desktop", "VRCX.Desktop.csproj")))
+            {
+                return cur.FullName;
+            }
+            cur = cur.Parent;
+        }
+        throw new DirectoryNotFoundException("Unable to locate VRCX-Worker repository root.");
+    }
+
+    // =========================================================================
+    // 1. Built-in SyncPlugin: Full Companion Sync + OSC + Fallback + VRCXD Yield
+    // =========================================================================
+    [Fact]
+    public async Task SyncPlugin_ExecutesOscCommands_HttpChatFallback_WritesAuthoritativeDeviceId_AndYieldsToStandaloneVrcxd()
+    {
+        string sub = Path.Combine(_tempDir, "plugin-companion");
+        var store = new DesktopConfigStore(sub);
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://companion-test.workers.dev",
+            SyncSecret = "vrcx_sync_0123456789abcdef0123456789abcdef",
+            CloudAuthMode = DesktopCloudAuthModes.SyncKey,
+            DeviceId = "dev_initial_local",
+            DeviceName = "LocalDesktopPC",
+            OscSendPort = 9000
+        };
+        store.SaveConfig(cfg);
+
+        var oscChatboxCalls = new List<(string Text, bool Immediate, bool PlaySfx, int Port)>();
+        var oscTypingCalls = new List<(bool Typing, int Port)>();
+        int uploadCalls = 0;
+        int chatSyncCalls = 0;
+        int pullClaimTrueCalls = 0;
+        int pullClaimFalseCalls = 0;
+        bool servePendingCmds = true;
+        bool standaloneVrcxdActive = false;
+
+        var httpHandler = new DelegatingHandlerStub((req, body) =>
+        {
+            string path = req.RequestUri!.AbsolutePath;
+            string query = req.RequestUri.Query;
+
+            if (path == "/api/agent/sync/upload")
+            {
+                uploadCalls++;
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        accepted = 0,
+                        duplicates = 0,
+                        deviceId = "dev_authoritative_99",
+                        deviceName = "PrimaryGamingRig",
+                        syncIntervalSeconds = 60,
+                        webSyncIntervalSeconds = 300
+                    }
+                });
+            }
+
+            if (path == "/api/agent/sync/pull")
+            {
+                if (query.Contains("claimCommands=0", StringComparison.Ordinal))
+                {
+                    pullClaimFalseCalls++;
+                    return JsonOk(new
+                    {
+                        ok = true,
+                        data = new
+                        {
+                            deviceId = "dev_authoritative_99",
+                            deviceName = "PrimaryGamingRig",
+                            syncIntervalSeconds = 60,
+                            webSyncIntervalSeconds = 300,
+                            pendingCommands = Array.Empty<object>(),
+                            rss = new { syncedAt = "2026-12-01T00:00:00Z" }
+                        }
+                    });
+                }
+
+                pullClaimTrueCalls++;
+                object[] cmds = servePendingCmds
+                    ? new object[]
+                    {
+                        new
+                        {
+                            cmdId = "cmd_osc_1",
+                            action = "send_osc_chatbox",
+                            @params = new { message = "Hello from Cloud", immediate = true, playSfx = false, oscPort = 9005 }
+                        },
+                        new
+                        {
+                            cmdId = "cmd_osc_2",
+                            action = "send_osc_typing",
+                            @params = new { typing = true, oscPort = 9005 }
+                        },
+                        new
+                        {
+                            cmdId = "cmd_osc_evil_host",
+                            action = "send_osc_chatbox",
+                            @params = new { message = "SSRF attempt", oscHost = "192.168.1.99", oscPort = 9000 }
+                        }
+                    }
+                    : Array.Empty<object>();
+                servePendingCmds = false;
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        deviceId = "dev_authoritative_99",
+                        deviceName = "PrimaryGamingRig",
+                        syncIntervalSeconds = 60,
+                        webSyncIntervalSeconds = 300,
+                        chatSessionActive = true,
+                        pendingCommands = cmds,
+                        rss = new { syncedAt = "2026-12-01T00:00:00Z" }
+                    }
+                });
+            }
+
+            if (path == "/api/agent/chat/sync")
+            {
+                chatSyncCalls++;
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        oscConfig = new
+                        {
+                            enabled = true,
+                            sendPort = 9011,
+                            listenEnabled = false,
+                            listenPort = 9013,
+                            forwardToVrchat = true
+                        },
+                        pendingCommands = chatSyncCalls == 1
+                            ? new object[]
+                            {
+                                new
+                                {
+                                    cmdId = "cmd_http_fallback_1",
+                                    action = "send_osc_chatbox",
+                                    @params = new { message = "HTTP Fallback Msg", immediate = true, playSfx = true, oscPort = 9000 }
+                                }
+                            }
+                            : Array.Empty<object>()
+                    }
+                });
+            }
+
+            if (path == "/api/desktop/rss/manifest.js")
+            {
+                string js = "(globalThis.__VRCX_RSS_CALLBACK__||function(k,d){})(\"manifest\"," +
+                            "{\"format\":\"vrcx-rss-js-v1\",\"changed\":false,\"syncedAt\":\"2026-12-01T00:00:00Z\",\"chunks\":[]});";
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(js, Encoding.UTF8, "application/javascript")
+                };
+            }
+
+            return JsonOk(new { ok = true, data = new { } });
+        });
+
+        string standaloneCloudUrl = "https://companion-test.workers.dev";
+        using var http = new HttpClient(httpHandler);
+        var syncClient = new DualChannelSyncClient(() => http);
+        string allowedShotRoot = Path.Combine(sub, "vrc-pics");
+        Directory.CreateDirectory(allowedShotRoot);
+        using var coordinator = new SplitSyncCoordinator(
+            store,
+            "mode1-foreground",
+            injectedClient: syncClient,
+            standaloneAgentDetector: () => standaloneVrcxdActive,
+            oscSendChatboxFunc: (text, imm, sfx, port, _) =>
+            {
+                oscChatboxCalls.Add((text, imm, sfx, port));
+                return Task.FromResult((true, "ok"));
+            },
+            oscSendTypingFunc: (typing, port, _) =>
+            {
+                oscTypingCalls.Add((typing, port));
+                return Task.FromResult((true, "ok"));
+            },
+            standaloneAgentSummaryProvider: () => (true, standaloneCloudUrl, "dev_vrcxd_same_origin"),
+            allowedScreenshotRootsOverride: new[] { allowedShotRoot });
+
+        // Phase A: Normal full companion + OSC execution (verifies non-default oscConfig sendPort/listenPort applied)
+        DualChannelCycleReport rep1 = await coordinator.RunParallelSyncCycleAsync(CancellationToken.None);
+        Assert.False(coordinator.IsYieldingToStandaloneAgent);
+        Assert.True(uploadCalls >= 1);
+        Assert.True(pullClaimTrueCalls >= 1);
+        Assert.True(chatSyncCalls >= 1);
+        Assert.Equal(9011, coordinator.OscRealtimeClient.GetRuntimeConfigSnapshot().SendPort);
+        Assert.Equal(9013, coordinator.OscRealtimeClient.GetRuntimeConfigSnapshot().ListenPort);
+        // Case-insensitive host override block & reverse-proxy subpath WS URI preservation
+        var badCaseHost = CommandValidator.ValidateRemoteCommand(
+            "send_osc_chatbox",
+            new Dictionary<string, object?> { ["message"] = "hi", ["OscHost"] = "10.0.0.5" });
+        Assert.False(badCaseHost.Ok);
+        Assert.True(OscChatRealtimeClient.TryBuildChatAgentWebSocketUri("https://proxy.example.com/vrcx", out Uri? wsUri));
+        Assert.Equal("/vrcx/ws/chat-agent", wsUri!.AbsolutePath);
+        Assert.Equal(2, oscChatboxCalls.Count);
+        Assert.Contains(oscChatboxCalls, c => c.Text == "Hello from Cloud" && c.Port == 9005 && !c.PlaySfx);
+        Assert.Contains(oscChatboxCalls, c => c.Text == "HTTP Fallback Msg" && c.Port == 9000 && c.PlaySfx);
+        Assert.Single(oscTypingCalls);
+        Assert.True(oscTypingCalls[0].Typing);
+        Assert.Equal(9005, oscTypingCalls[0].Port);
+
+        // Authoritative DeviceId persisted back to DesktopConfig & RuntimeStatus
+        DesktopConfig savedCfg = store.LoadConfig();
+        Assert.Equal("dev_authoritative_99", savedCfg.DeviceId);
+        Assert.Equal("PrimaryGamingRig", savedCfg.DeviceName);
+        Assert.Equal("dev_authoritative_99", store.LoadPluginStatus().DeviceId);
+
+        // Phase B: Same-origin standalone VRCXD running on same PC -> MUST yield companion upload/commands/OSC and pull RSS directly without touching sync/pull
+        int uploadsBeforeYield = uploadCalls;
+        int claimTrueBeforeYield = pullClaimTrueCalls;
+        int chatSyncBeforeYield = chatSyncCalls;
+        standaloneVrcxdActive = true;
+
+        DualChannelCycleReport rep2 = await coordinator.RunParallelSyncCycleAsync(CancellationToken.None);
+        Assert.True(coordinator.IsYieldingToStandaloneAgent);
+        Assert.Equal(uploadsBeforeYield, uploadCalls);
+        Assert.Equal(claimTrueBeforeYield, pullClaimTrueCalls);
+        Assert.Equal(chatSyncBeforeYield, chatSyncCalls);
+        Assert.Equal(0, pullClaimFalseCalls); // yielding directly pulls RSS manifest without refreshing agent last_seen_at
+        Assert.True(store.LoadPluginStatus().YieldingToStandaloneAgent);
+
+        // Phase C: Different-origin standalone VRCXD -> MUST NOT yield
+        standaloneCloudUrl = "https://other-worker.workers.dev";
+        DualChannelCycleReport rep3 = await coordinator.RunParallelSyncCycleAsync(CancellationToken.None);
+        Assert.False(coordinator.IsYieldingToStandaloneAgent);
+        Assert.True(uploadCalls > uploadsBeforeYield);
+        Assert.True(pullClaimTrueCalls > claimTrueBeforeYield);
+
+        // Phase D: Same-origin VRCXD exits -> resumes full companion sync cleanly
+        standaloneCloudUrl = "https://companion-test.workers.dev";
+        standaloneVrcxdActive = false;
+        DualChannelCycleReport rep4 = await coordinator.RunParallelSyncCycleAsync(CancellationToken.None);
+        Assert.False(coordinator.IsYieldingToStandaloneAgent);
+        Assert.False(store.LoadPluginStatus().YieldingToStandaloneAgent);
+
+        // Phase E: Screenshot path traversal / UNC rejection & >25 MiB metadata write rejection
+        bool uncAccepted = await coordinator.TryUploadScreenshotLightweightAsync(@"\\evil-smb\share\shot.png", DateTimeOffset.UtcNow.ToString("O"), null, CancellationToken.None);
+        Assert.False(uncAccepted);
+        string outsidePng = Path.Combine(sub, "outside.png");
+        File.WriteAllBytes(outsidePng, new byte[256]);
+        bool outsideAccepted = await coordinator.TryUploadScreenshotLightweightAsync(outsidePng, DateTimeOffset.UtcNow.ToString("O"), null, CancellationToken.None);
+        Assert.False(outsideAccepted);
+
+        string hugePng = Path.Combine(allowedShotRoot, "huge.png");
+        using (var fs = new FileStream(hugePng, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            fs.SetLength(26L * 1024L * 1024L); // exceeds 25 MiB safety cap
+        }
+        Assert.False(LightweightPngMetadataWriter.TryWriteVrcxMetadata(
+            hugePng,
+            new LogTailCollector.LiveRoomSnapshot("wrld_oversized:100", "wrld_oversized", "Oversized World", 1, new List<AgentPlayerSnapshot>(), new List<Dictionary<string, string>>())));
+    }
+
+    [Fact]
+    public async Task SyncPlugin_PasscodeModeWithoutSyncSecret_NeverCallsAgentSyncEndpoints()
+    {
+        string sub = Path.Combine(_tempDir, "plugin-passcode-gate");
+        var store = new DesktopConfigStore(sub);
+        store.SaveConfig(new DesktopConfig
+        {
+            CloudUrl = "https://passcode-only.workers.dev",
+            CloudAuthMode = DesktopCloudAuthModes.Passcode,
+            CloudSessionCookie = "vrcx_cloud_session=cookie_only",
+            SyncSecret = string.Empty
+        });
+
+        int agentEndpointCalls = 0;
+        var httpHandler = new DelegatingHandlerStub((req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath.StartsWith("/api/agent/", StringComparison.Ordinal))
+            {
+                agentEndpointCalls++;
+            }
+            return JsonOk(new { ok = true, data = new { } });
+        });
+
+        using var http = new HttpClient(httpHandler);
+        using var coordinator = new SplitSyncCoordinator(
+            store,
+            "mode1-foreground",
+            injectedClient: new DualChannelSyncClient(() => http),
+            standaloneAgentDetector: () => false);
+
+        DualChannelCycleReport report = await coordinator.RunParallelSyncCycleAsync(CancellationToken.None);
+        Assert.Equal(0, agentEndpointCalls);
+        Assert.Equal(0, report.UploadBatches);
+    }
+
+    // =========================================================================
+    // 2. Desktop ChatTranslator Smart OSC Routing (Local IP vs Remote Cloud)
+    // =========================================================================
+    [Fact]
+    public async Task ChatTranslator_SmartOscRouting_LocalDirectIpSendsUdpWithSendToVrcFalse_RemoteDeviceNeverFallsBackToLocalUdp()
+    {
+        NativeDesktopClientTests.EnsureHeadlessAvalonia();
+        string sub = Path.Combine(_tempDir, "chat-routing");
+        var store = new DesktopConfigStore(sub);
+        var cfg = new DesktopConfig
+        {
+            CloudUrl = "https://route-test.workers.dev",
+            SyncSecret = "vrcx_sync_abcdef0123456789abcdef0123456789",
+            CloudAuthMode = DesktopCloudAuthModes.SyncKey,
+            DeviceId = "dev_local_pc_1",
+            DeviceName = "MyLocalRig",
+            OscSendPort = 9000
+        };
+        store.SaveConfig(cfg);
+
+        var capturedChatSendBodies = new List<JObject>();
+        var capturedTypingBodies = new List<JObject>();
+        var capturedConfigBodies = new List<JObject>();
+
+        var httpHandler = new DelegatingHandlerStub((req, body) =>
+        {
+            string path = req.RequestUri!.AbsolutePath;
+            if (path == "/api/chat/send")
+            {
+                JObject jo = JObject.Parse(body);
+                capturedChatSendBodies.Add(jo);
+                bool sendToVrc = jo.Value<bool?>("sendToVrc") ?? true;
+                string localStatus = jo.Value<string>("localDeliveryStatus") ?? string.Empty;
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        deliveryStatus = sendToVrc ? "queued" : (string.IsNullOrEmpty(localStatus) ? "synced" : localStatus),
+                        message = new
+                        {
+                            id = "msg_" + capturedChatSendBodies.Count,
+                            direction = "web_to_vrc",
+                            sourceText = jo.Value<string>("sourceText"),
+                            sentText = jo.Value<string>("sentText"),
+                            status = sendToVrc ? "queued" : "sent",
+                            createdAt = DateTimeOffset.UtcNow.ToString("O")
+                        }
+                    }
+                });
+            }
+            if (path == "/api/chat/typing")
+            {
+                capturedTypingBodies.Add(JObject.Parse(body));
+                return JsonOk(new { ok = true, data = new { delivered = true } });
+            }
+            if (path == "/api/chat/config" && req.Method == HttpMethod.Put)
+            {
+                capturedConfigBodies.Add(JObject.Parse(body));
+                return JsonOk(new { ok = true, data = new { saved = true } });
+            }
+            return JsonOk(new { ok = true, data = new { } });
+        });
+
+        await Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            using var vrcDirect = new LocalVrcDirectClient(store);
+            using var cloud = new CloudWorkerClient(store, vrcDirect, new HttpClient(httpHandler));
+            using var native = new DesktopNativeEngine(store);
+            using var imgCache = new ImageCacheService(store, new HttpClient(httpHandler));
+            var pluginMgr = new PluginProcessManager(store);
+            var locale = new DesktopLocaleService("zh-CN");
+            using var vm = new MainViewModel(store, pluginMgr, cloud, native, imgCache, locale);
+
+            vm.IsCloudAuthenticated = true;
+            vm.OscEnabled = true;
+            vm.OscSendPort = 9000;
+            vm.OscAutoTranslate = false;
+
+            var localUdpChatboxCalls = new List<(string Text, int Port)>();
+            var localUdpTypingCalls = new List<(bool Typing, int Port)>();
+            vm.LocalOscChatboxSenderOverride = (text, _, _, port) =>
+            {
+                localUdpChatboxCalls.Add((text, port));
+                return Task.FromResult(true);
+            };
+            vm.LocalOscTypingSenderOverride = (typing, port) =>
+            {
+                localUdpTypingCalls.Add((typing, port));
+                return Task.FromResult(true);
+            };
+
+            vm.ChatAgentDevices.Clear();
+            vm.ChatAgentDevices.Add(new ChatAgentDeviceItem { DeviceId = ChatAgentDeviceItem.LocalDirectVirtualId, DeviceName = "本机直连", IsLocalMachine = true });
+            vm.ChatAgentDevices.Add(new ChatAgentDeviceItem { DeviceId = "dev_local_pc_1", DeviceName = "MyLocalRig", MachineName = Environment.MachineName, Online = true, RealtimeConnected = true, IsLocalMachine = true });
+            vm.ChatAgentDevices.Add(new ChatAgentDeviceItem { DeviceId = "dev_remote_rig_2", DeviceName = "LivingRoomVR", MachineName = "REMOTE-LIVINGROOM-PC", Online = true, RealtimeConnected = false, IsLocalMachine = false });
+
+            // Case A: Explicit Local Direct option ("__local__") -> direct UDP + cloud sendToVrc:false + localDeliveryStatus:sent
+            vm.OscTargetDeviceId = ChatAgentDeviceItem.LocalDirectVirtualId;
+            var routeLocal = vm.ResolveEffectiveOscSendRoute();
+            Assert.True(routeLocal.UseLocalDirectIp);
+            Assert.False(routeLocal.IsExplicitRemoteDevice);
+
+            vm.OscInputText = "Direct Local Hello";
+            await vm.SendOscChatAsync();
+            Assert.Single(localUdpChatboxCalls);
+            Assert.Equal(("Direct Local Hello", 9000), localUdpChatboxCalls[0]);
+            Assert.Single(capturedChatSendBodies);
+            Assert.False(capturedChatSendBodies[0].Value<bool>("sendToVrc"));
+            Assert.Equal("sent", capturedChatSendBodies[0].Value<string>("localDeliveryStatus"));
+            Assert.NotEqual(ChatAgentDeviceItem.LocalDirectVirtualId, capturedChatSendBodies[0].Value<string>("targetDeviceId"));
+            // "__local__" virtual ID must never pollute cloud config targetDeviceId
+            Assert.All(capturedConfigBodies, body => Assert.NotEqual(ChatAgentDeviceItem.LocalDirectVirtualId, body.Value<string>("targetDeviceId")));
+
+            // Local typing indicator routes directly to local UDP and does NOT hit /api/chat/typing
+            await vm.SendTypingIndicatorBestEffortAsync(true);
+            Assert.Single(localUdpTypingCalls);
+            Assert.Empty(capturedTypingBodies);
+
+            // Case B: Explicit Remote PC ("dev_remote_rig_2") -> MUST route via Cloud (sendToVrc:true + targetDeviceId) and NEVER invoke local UDP even on queued status!
+            vm.OscTargetDeviceId = "dev_remote_rig_2";
+            var routeRemote = vm.ResolveEffectiveOscSendRoute();
+            Assert.False(routeRemote.UseLocalDirectIp);
+            Assert.True(routeRemote.IsExplicitRemoteDevice);
+            Assert.Equal("dev_remote_rig_2", routeRemote.CloudTargetDeviceId);
+
+            vm.OscInputText = "Remote Rig Hello";
+            await vm.SendOscChatAsync();
+            Assert.Single(localUdpChatboxCalls); // MUST NOT increase! Zero local fallback for remote PC!
+            Assert.Equal(2, capturedChatSendBodies.Count);
+            Assert.True(capturedChatSendBodies[1].Value<bool>("sendToVrc"));
+            Assert.Equal("dev_remote_rig_2", capturedChatSendBodies[1].Value<string>("targetDeviceId"));
+
+            // Remote typing indicator routes to Cloud /api/chat/typing, NOT local UDP
+            await vm.SendTypingIndicatorBestEffortAsync(true);
+            Assert.Single(localUdpTypingCalls); // still 1
+            Assert.Single(capturedTypingBodies);
+            Assert.Equal("dev_remote_rig_2", capturedTypingBodies[0].Value<string>("targetDeviceId"));
+
+            // Case C: Explicit Local Companion real DeviceId ("dev_local_pc_1") -> direct local UDP + sendToVrc:false
+            vm.OscTargetDeviceId = "dev_local_pc_1";
+            var routeLocalRealId = vm.ResolveEffectiveOscSendRoute();
+            Assert.True(routeLocalRealId.UseLocalDirectIp);
+            Assert.False(routeLocalRealId.IsExplicitRemoteDevice);
+            vm.OscInputText = "Local Real DeviceId Msg";
+            await vm.SendOscChatAsync();
+            Assert.Equal(2, localUdpChatboxCalls.Count);
+            Assert.False(capturedChatSendBodies[2].Value<bool>("sendToVrc"));
+
+            // Case D: Auto mode ("") routing branches
+            vm.OscTargetDeviceId = string.Empty;
+            // D1: Local companion online -> prefers Local Direct IP
+            Assert.True(vm.ResolveEffectiveOscSendRoute().UseLocalDirectIp);
+
+            // D2: Only remote companion online -> routes via Cloud to remote PC
+            vm.ChatAgentDevices[1].Online = false;
+            vm.ChatAgentDevices[1].RealtimeConnected = false;
+            var autoRemote = vm.ResolveEffectiveOscSendRoute();
+            Assert.False(autoRemote.UseLocalDirectIp);
+            Assert.Equal("dev_remote_rig_2", autoRemote.CloudTargetDeviceId);
+
+            // D3: All companions offline -> falls back to Local Direct IP on Desktop
+            vm.ChatAgentDevices[2].Online = false;
+            vm.ChatAgentDevices[2].RealtimeConnected = false;
+            Assert.True(vm.ResolveEffectiveOscSendRoute().UseLocalDirectIp);
+
+            // Case E: Local UDP failure reports localDeliveryStatus:"failed" with sendToVrc:false (never duplicates via cloud)
+            vm.OscTargetDeviceId = ChatAgentDeviceItem.LocalDirectVirtualId;
+            vm.LocalOscChatboxSenderOverride = (_, _, _, _) => Task.FromResult(false);
+            vm.OscInputText = "Local Fail Msg";
+            await vm.SendOscChatAsync();
+            Assert.False(capturedChatSendBodies[3].Value<bool>("sendToVrc"));
+            Assert.Equal("failed", capturedChatSendBodies[3].Value<string>("localDeliveryStatus"));
+
+            // Case F: Virtual "__local__" option MUST NEVER inflate OnlineCloudAgentCount or flip IsAnyCloudAgentOnline
+            vm.MergeChatDevicesIntoCloudPresence(new[]
+            {
+                new ChatAgentDeviceItem
+                {
+                    DeviceId = ChatAgentDeviceItem.LocalDirectVirtualId,
+                    DeviceName = "本机直连",
+                    Online = true,
+                    RealtimeConnected = true,
+                    VrcRunning = true,
+                    IsLocalMachine = true
+                }
+            });
+            Assert.Equal(0, vm.OnlineCloudAgentCount);
+            Assert.False(vm.VrcRunning);
+        });
+    }
+
+    // =========================================================================
+    // 3 & 4. Port Inputs Spinner-Free + MySQL Port Validation + VRCXD Naming Isolation
+    // =========================================================================
+    [Fact]
+    public async Task PortInputs_ZeroNumericSpinners_MysqlPortValidated_AndVrcxdNamingStrictlyPreservesCloudVrcxd()
+    {
+        string repoRoot = ResolveRepoRoot();
+
+        // 3a. Static guard (Desktop XAML + Web Vue): zero spinner/number inputs for ANY port field across Desktop & Web
+        string settingsXaml = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Views", "Pages", "AnalyticsToolsSettingsView.axaml"));
+        Assert.DoesNotContain("Value=\"{Binding MysqlPort", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"{Binding MysqlPortText", settingsXaml, StringComparison.Ordinal);
+        Assert.Contains("Watermark=\"3306\"", settingsXaml, StringComparison.Ordinal);
+
+        string oscDlgXaml = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Views", "Dialogs", "CloudOscSettingsDialog.axaml"));
+        Assert.DoesNotContain("<NumericUpDown", oscDlgXaml, StringComparison.Ordinal);
+
+        // Web Vue port inputs MUST also be pure textboxes (type="text" inputmode="numeric", ZERO type="number" spinners)
+        string webChatVue = File.ReadAllText(Path.Combine(repoRoot, "src", "views", "Tools", "ChatTranslator.vue"));
+        Assert.DoesNotContain("type=\"number\"", webChatVue, StringComparison.Ordinal);
+        Assert.Contains("inputmode=\"numeric\"", webChatVue, StringComparison.Ordinal);
+        string webStorageVue = File.ReadAllText(Path.Combine(repoRoot, "src", "components", "cloud", "CloudStorageSettings.vue"));
+        int portIdx = webStorageVue.IndexOf("v-model=\"mysqlFormPort\"", StringComparison.Ordinal);
+        Assert.True(portIdx > 0, "CloudStorageSettings.vue must bind mysqlFormPort without .number modifier");
+        string portInputSnippet = webStorageVue.Substring(portIdx, Math.Min(350, webStorageVue.Length - portIdx));
+        Assert.Contains("type=\"text\"", portInputSnippet, StringComparison.Ordinal);
+        Assert.Contains("inputmode=\"numeric\"", portInputSnippet, StringComparison.Ordinal);
+        Assert.DoesNotContain("type=\"number\"", portInputSnippet, StringComparison.Ordinal);
+
+        // 3b. Runtime MysqlPortText digit filtering & empty/out-of-range block
+        NativeDesktopClientTests.EnsureHeadlessAvalonia();
+        string sub = Path.Combine(_tempDir, "mysql-port-check");
+        var store = new DesktopConfigStore(sub);
+        store.SaveConfig(new DesktopConfig { CloudUrl = "https://port-test.workers.dev", CloudAuthMode = DesktopCloudAuthModes.Passcode, CloudSessionCookie = "vrcx_session=ok" });
+        int mysqlTestCalls = 0;
+        var httpHandler = new DelegatingHandlerStub((req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/storage/mysql/test") mysqlTestCalls++;
+            return JsonOk(new { ok = true, data = new { mysqlVersion = "8.0" } });
+        });
+        await Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            using var vrcDirect = new LocalVrcDirectClient(store);
+            using var cloud = new CloudWorkerClient(store, vrcDirect, new HttpClient(httpHandler));
+            using var native = new DesktopNativeEngine(store);
+            using var imgCache = new ImageCacheService(store, new HttpClient(httpHandler));
+            var pluginMgr = new PluginProcessManager(store);
+            using var vm = new MainViewModel(store, pluginMgr, cloud, native, imgCache, new DesktopLocaleService("zh-CN"));
+
+            vm.MysqlPortText = "33a0b7";
+            Assert.Equal("3307", vm.MysqlPortText);
+            Assert.Equal(3307, vm.MysqlPort);
+
+            // Trailing space input must still raise PropertyChanged so UI textbox snaps back cleanly
+            int portChangedEvents = 0;
+            vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.MysqlPortText)) portChangedEvents++; };
+            vm.MysqlPortText = "3307 ";
+            Assert.Equal("3307", vm.MysqlPortText);
+            Assert.True(portChangedEvents >= 1);
+
+            vm.MysqlPortText = "";
+            await vm.TestCloudMysqlAsync();
+            Assert.Equal(0, mysqlTestCalls);
+            Assert.Contains("端口无效", vm.CloudStorageStatusMessage);
+
+            vm.MysqlPortText = "99999";
+            await vm.TestCloudMysqlAsync();
+            Assert.Equal(0, mysqlTestCalls);
+            Assert.Contains("端口无效", vm.CloudStorageStatusMessage);
+        });
+
+        // 4. VRCXD naming isolation: standalone companion = VRCXD, desktop main app = 云VRCXD, .iss preserves UTF-8 BOM & never deletes VRCXD.exe in [InstallDelete]
+        string agentCsproj = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Agent", "VRCX-Agent.csproj"));
+        Assert.Contains("<AssemblyName>VRCXD</AssemblyName>", agentCsproj, StringComparison.Ordinal);
+        Assert.Contains("<Product>VRCXD</Product>", agentCsproj, StringComparison.Ordinal);
+
+        string desktopCsproj = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "VRCX.Desktop.csproj"));
+        Assert.Contains("<AssemblyName>云VRCXD</AssemblyName>", desktopCsproj, StringComparison.Ordinal);
+
+        string issPath = Path.Combine(repoRoot, "VRCX-Agent", "Installer", "VRCX-Agent.iss");
+        byte[] issBytes = File.ReadAllBytes(issPath);
+        Assert.True(issBytes.Length >= 3 && issBytes[0] == 0xEF && issBytes[1] == 0xBB && issBytes[2] == 0xBF,
+            "VRCX-Agent.iss MUST retain UTF-8 BOM for Inno Setup Chinese strings!");
+        string issText = File.ReadAllText(issPath, Encoding.UTF8);
+        Assert.Contains("AppName=VRCXD", issText, StringComparison.Ordinal);
+        Assert.Contains("DefaultDirName={autopf}\\VRCXD", issText, StringComparison.Ordinal);
+        Assert.Contains("VRCXD.exe", issText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Type: files; Name: \"{app}\\VRCXD.exe\"", issText, StringComparison.Ordinal);
+        Assert.Contains("VRCX.Agent.exe", issText, StringComparison.Ordinal); // legacy cleanup
+        Assert.Contains("VRCD.exe", issText, StringComparison.Ordinal); // legacy cleanup
+    }
+
+    // =========================================================================
+    // 5. User Profile 1:1 Cloud Parity (`VRCX 信息`, natural durations, borderless cards)
+    // =========================================================================
+    [Fact]
+    public async Task UserProfile_1to1CloudParity_VrcxInfoOrder_NaturalChineseDuration_AndBorderlessCards()
+    {
+        string repoRoot = ResolveRepoRoot();
+
+        // 5a. Natural Chinese duration formatting matches Web screenshot ("54 分钟", no trailing "前")
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        Assert.Equal("54 分钟", VrchatLocationParser.FormatTimeAgoZh(now.AddMinutes(-54).ToString("O")));
+        Assert.Equal("54 分钟", VrchatLocationParser.FormatDurationAgoZh(54 * 60_000L));
+        Assert.Equal("1 小时 20 分", VrchatLocationParser.FormatDurationExactZh(80 * 60_000L));
+
+        // 5b. Runtime UserDetailViewModel VRCX 信息 stats for friend vs self
+        NativeDesktopClientTests.EnsureHeadlessAvalonia();
+        string sub = Path.Combine(_tempDir, "profile-parity");
+        var store = new DesktopConfigStore(sub);
+        store.SaveConfig(new DesktopConfig { CloudUrl = "https://profile-test.workers.dev" });
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            using var http = new HttpClient(new DelegatingHandlerStub((_, _) => JsonOk(new { ok = true, data = new { } })));
+            using var vrcDirect = new LocalVrcDirectClient(store);
+            using var cloud = new CloudWorkerClient(store, vrcDirect, http);
+            using var native = new DesktopNativeEngine(store);
+            using var imgCache = new ImageCacheService(store, http);
+            var pluginMgr = new PluginProcessManager(store);
+            using var mainVm = new MainViewModel(store, pluginMgr, cloud, native, imgCache, new DesktopLocaleService("zh-CN"));
+            mainVm.CurrentUser = new CurrentUserProfile { UserId = "usr_self_01", DisplayName = "SelfUser" };
+
+            var friend = new FriendItem
+            {
+                UserId = "usr_friend_02",
+                DisplayName = "FriendA",
+                State = "online",
+                Status = "active",
+                OnlineForMs = now.AddMinutes(-54).ToUnixTimeMilliseconds()
+            };
+            using var friendDetailVm = new UserDetailViewModel(mainVm, friend);
+            Assert.False(friendDetailVm.IsSelf);
+            Assert.Equal("本次在线时长", friendDetailVm.OnlineForHeader);
+            Assert.Equal("54 分钟", friendDetailVm.OnlineForText);
+
+            var stats = new UserVrcxInfoStats
+            {
+                LastSeenIso = now.AddDays(-2).ToString("O"),
+                LatestFriendLogType = "Friend",
+                LatestFriendLogAtIso = now.AddDays(-30).ToString("O"),
+                TimeSpentMs = 95 * 60_000L,
+                JoinCount = 7
+            };
+            friendDetailVm.ApplyVrcxInfoStats(stats);
+            Assert.Equal("7", friendDetailVm.JoinCountText);
+            Assert.Equal("1 小时, 35 分钟", friendDetailVm.TimeTogetherText);
+            Assert.Equal("添加为好友的时间", friendDetailVm.FriendedHeader);
+            Assert.Contains("天", friendDetailVm.LastSeenText);
+            Assert.Equal("1 个月", friendDetailVm.FriendedText);
+
+            var selfItem = new FriendItem { UserId = "usr_self_01", DisplayName = "SelfUser", State = "online", Status = "active" };
+            using var selfDetailVm = new UserDetailViewModel(mainVm, selfItem);
+            Assert.True(selfDetailVm.IsSelf);
+            Assert.False(selfDetailVm.HasCustomBannerColor); // default empty -> theme soft surface (no black box in Lookbook)
+            selfDetailVm.ApplyVrcxInfoStats(new UserVrcxInfoStats { TimeSpentMs = 125 * 60_000L });
+            Assert.Equal("2 小时, 5 分钟", selfDetailVm.SelfPlayTimeText);
+
+            // ShowMutualTab strictly checks CurrentUser.HasSharedConnectionsOptOut
+            Assert.True(friendDetailVm.ShowMutualTab);
+            mainVm.CurrentUser.HasSharedConnectionsOptOut = true;
+            using var friendOptOutVm = new UserDetailViewModel(mainVm, friend);
+            Assert.False(friendOptOutVm.ShowMutualTab);
+        });
+
+        // 5b2. Real HTTP API contract tests: user/{id}/economy/balance, users/{id}/clientConfig, gamelog/stats + friend-log/history
+        var requestedVrcUrls = new List<(string Method, string Url, string Body)>();
+        var requestedCloudPaths = new List<string>();
+        var contractHandler = new DelegatingHandlerStub((req, body) =>
+        {
+            string pathAndQuery = req.RequestUri!.PathAndQuery;
+            requestedCloudPaths.Add(pathAndQuery);
+
+            if (req.RequestUri.AbsolutePath == "/api/vrc/execute")
+            {
+                JObject jo = JObject.Parse(body);
+                string targetUrl = jo.Value<string>("url") ?? string.Empty;
+                string method = jo.Value<string>("method") ?? "GET";
+                string innerBody = jo["body"]?.ToString(Formatting.None) ?? string.Empty;
+                requestedVrcUrls.Add((method, targetUrl, innerBody));
+
+                if (targetUrl.Contains("/economy/balance", StringComparison.Ordinal))
+                {
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "{\"balance\":3450}" } });
+                }
+                if (targetUrl.Contains("/clientConfig", StringComparison.Ordinal))
+                {
+                    return JsonOk(new { ok = true, data = new { status = 200, data = "{\"accessReduceDecorAnim\":true}" } });
+                }
+                return JsonOk(new { ok = true, data = new { status = 200, data = "{}" } });
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/gamelog/stats")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new
+                    {
+                        joinCount = 12,
+                        timeSpent = 7_200_000L,
+                        lastSeen = now.AddHours(-5).ToString("O"),
+                        lastPresenceType = "Online",
+                        lastPresenceAt = now.AddMinutes(-35).ToString("O")
+                    }
+                });
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/friend-log/history")
+            {
+                return JsonOk(new
+                {
+                    ok = true,
+                    data = new[]
+                    {
+                        new { user_id = "usr_friend_02", type = "Friend", created_at = now.AddDays(-60).ToString("O") }
+                    }
+                });
+            }
+
+            return JsonOk(new { ok = true, data = new { } });
+        });
+
+        await Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            string sub2 = Path.Combine(_tempDir, "profile-http-contract");
+            var store2 = new DesktopConfigStore(sub2);
+            var cfg2 = new DesktopConfig { CloudUrl = "https://contract-test.workers.dev", CloudAuthMode = DesktopCloudAuthModes.Passcode, CloudSessionCookie = "vrcx_cloud_session=ok" };
+            store2.SaveConfig(cfg2);
+            using var http2 = new HttpClient(contractHandler);
+            using var vrcDirect2 = new LocalVrcDirectClient(store2);
+            using var cloud2 = new CloudWorkerClient(store2, vrcDirect2, http2);
+            using var native2 = new DesktopNativeEngine(store2);
+            using var imgCache2 = new ImageCacheService(store2, http2);
+            using var mainVm2 = new MainViewModel(store2, new PluginProcessManager(store2), cloud2, native2, imgCache2, new DesktopLocaleService("zh-CN"));
+            mainVm2.CurrentUser = new CurrentUserProfile { UserId = "usr_self_01", DisplayName = "SelfUser" };
+
+            int? credits = await cloud2.FetchUserVrchatCreditsAsync(cfg2, "usr_self_01");
+            Assert.Equal(3450, credits);
+            Assert.Contains(requestedVrcUrls, r => r.Method == "GET" && r.Url.EndsWith("/api/1/user/usr_self_01/economy/balance", StringComparison.Ordinal));
+
+            bool? reduceAnim = await cloud2.FetchUserClientConfigAsync(cfg2, "usr_self_01");
+            Assert.True(reduceAnim);
+            Assert.Contains(requestedVrcUrls, r => r.Method == "GET" && r.Url.EndsWith("/api/1/users/usr_self_01/clientConfig", StringComparison.Ordinal));
+
+            using var selfVm2 = new UserDetailViewModel(mainVm2, new FriendItem { UserId = "usr_self_01", DisplayName = "SelfUser", State = "online" });
+            selfVm2.HasReducedProfileAnimations = false;
+            await selfVm2.ToggleSelfPrivacyOptionAsync("hasReducedProfileAnimations");
+            Assert.True(selfVm2.HasReducedProfileAnimations);
+            Assert.Contains(requestedVrcUrls, r => r.Method == "PUT" && r.Url.EndsWith("/api/1/users/usr_self_01/clientConfig", StringComparison.Ordinal) && r.Body.Contains("accessReduceDecorAnim", StringComparison.Ordinal));
+
+            UserVrcxInfoStats fetchedStats = await cloud2.FetchUserVrcxInfoStatsAsync(cfg2, "usr_friend_02", isSelf: false, displayName: "FriendA");
+            Assert.Equal(12, fetchedStats.JoinCount);
+            Assert.Equal(7_200_000L, fetchedStats.TimeSpentMs);
+            Assert.Equal("Friend", fetchedStats.LatestFriendLogType);
+            Assert.Contains(requestedCloudPaths, p => p.StartsWith("/api/gamelog/stats?kind=user&userId=usr_friend_02", StringComparison.Ordinal));
+            Assert.Contains(requestedCloudPaths, p => p.StartsWith("/api/friend-log/history?userId=usr_friend_02", StringComparison.Ordinal));
+        });
+
+        // 5c. XAML visual parity guards
+        string panelXaml = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Views", "Controls", "UserDetailPanel.axaml"));
+        Assert.Contains("Classes=\"profile-card\"", panelXaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"VRCX 信息\"", panelXaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"{Binding FriendedHeader}\"", panelXaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"一起游玩的时长\"", panelXaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"见面的次数\"", panelXaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"玩家 ID\"", panelXaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"复制 ID\"", panelXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Text=\"统计信息\"", panelXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Text=\"VRC+\"", panelXaml, StringComparison.Ordinal);
+        // Must have zero non-BMP surrogate pairs in XAML (prevents NotoSansSC tofu glyphs)
+        Assert.DoesNotContain(panelXaml, ch => char.IsSurrogate(ch));
+    }
+
+    // =========================================================================
+    // 6. Desktop Resource Optimization: LRU Byte Budget + Tray Suspend + Visual-Tree Pruning
+    // =========================================================================
+    [Fact]
+    public async Task PerformanceOptimizations_ImageCacheLruByteBudget_TraySuspension_AndOnDemandVisualTreeProjections()
+    {
+        NativeDesktopClientTests.EnsureHeadlessAvalonia();
+        string sub = Path.Combine(_tempDir, "perf-opts");
+        var store = new DesktopConfigStore(sub);
+        store.SaveConfig(new DesktopConfig { CloudUrl = "https://perf-test.workers.dev", ThemeMode = "dark" });
+
+        // 6a. ImageCacheService real pixel byte budget LRU eviction + TrimMemoryCache + PruneDiskCache
+        // Each 64x64 BGRA8888 bitmap estimates 64 * 64 * 4 = 16,384 bytes (16 KiB).
+        // Set maxMemoryBytes to 64 KiB -> holds at most 4 bitmaps; inserting 6 must evict 2 oldest!
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            using var imgCache = new ImageCacheService(store, injectedHttp: new HttpClient(new DelegatingHandlerStub((_, _) => JsonOk(new { }))), maxMemoryBytes: 64L * 1024L);
+            var createdBitmaps = new List<WriteableBitmap>();
+            try
+            {
+                for (int i = 0; i < 6; i++)
+                {
+                    var wb = new WriteableBitmap(new PixelSize(64, 64), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+                    createdBitmaps.Add(wb);
+                    imgCache.StoreInMemory($"https://img.test/{i}.png", wb);
+                }
+
+                Assert.True(imgCache.CurrentMemoryBytes <= 64L * 1024L, $"Memory bytes {imgCache.CurrentMemoryBytes} exceeded 64 KiB budget!");
+                Assert.Equal(4, imgCache.MemoryEntryCount);
+
+                int trimmed = imgCache.TrimMemoryCache(32L * 1024L);
+                Assert.Equal(2, trimmed);
+                Assert.Equal(2, imgCache.MemoryEntryCount);
+                Assert.True(imgCache.CurrentMemoryBytes <= 32L * 1024L);
+
+                // Disk quota pruning deletes expired & over-quota .img files
+                string imgDir = Path.Combine(store.DataDirectory, "img-cache");
+                string oldFile = Path.Combine(imgDir, "old_expired.img");
+                File.WriteAllBytes(oldFile, new byte[4096]);
+                File.SetLastWriteTimeUtc(oldFile, DateTime.UtcNow.AddDays(-20));
+                for (int i = 0; i < 4; i++)
+                {
+                    string f = Path.Combine(imgDir, $"recent_{i}.img");
+                    File.WriteAllBytes(f, new byte[4096]);
+                    File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddMinutes(-10 + i));
+                }
+                int pruned = imgCache.PruneDiskCache(maxTotalBytes: 8192, maxAge: TimeSpan.FromDays(14));
+                Assert.False(File.Exists(oldFile));
+                Assert.True(pruned >= 3);
+
+                // 6b. MainViewModel background tray suspension throttles timers & trims cache, restores cleanly on wake
+                using var http = new HttpClient(new DelegatingHandlerStub((_, _) => JsonOk(new { ok = true, data = new { } })));
+                using var vrcDirect = new LocalVrcDirectClient(store);
+                using var cloud = new CloudWorkerClient(store, vrcDirect, http);
+                using var native = new DesktopNativeEngine(store);
+                var pluginMgr = new PluginProcessManager(store);
+                using var vm = new MainViewModel(store, pluginMgr, cloud, native, imgCache, new DesktopLocaleService("zh-CN"));
+
+                Assert.True(vm.IsClockTimerRunning);
+                Assert.Equal(TimeSpan.FromSeconds(10), vm.ProbeTimerInterval);
+
+                vm.SetWindowBackgroundSuspended(true);
+                Assert.True(vm.IsWindowBackgroundSuspended);
+                Assert.False(vm.IsClockTimerRunning);
+                Assert.Equal(TimeSpan.FromSeconds(30), vm.ProbeTimerInterval);
+
+                vm.SetWindowBackgroundSuspended(false);
+                Assert.False(vm.IsWindowBackgroundSuspended);
+                Assert.True(vm.IsClockTimerRunning);
+                Assert.Equal(TimeSpan.FromSeconds(10), vm.ProbeTimerInterval);
+
+                // 6c. On-demand visual-tree projections prevent 3x duplicate shell trees & 5x search card trees
+                vm.MergeFriendsList(new[]
+                {
+                    new FriendItem { UserId = "usr_1", DisplayName = "Alice", State = "online", IsFavorite = true, Location = "wrld_1:100~region(jp)" },
+                    new FriendItem { UserId = "usr_2", DisplayName = "Bob", State = "online", Location = "wrld_1:100~region(jp)" },
+                    new FriendItem { UserId = "usr_3", DisplayName = "Carol", State = "offline" }
+                });
+
+                // Classic Dark mode: hidden Lookbook & Archive shell bindings MUST be empty
+                Assert.True(vm.IsClassicShell);
+                Assert.Empty(vm.LookbookFavoriteOnlineFriends);
+                Assert.Empty(vm.LookbookOnlineFriends);
+                Assert.Empty(vm.LookbookOfflineFriends);
+                Assert.Empty(vm.ArchiveOnlineHaloFriends);
+
+                // SameInstance above vs below strictly mutually exclusive
+                vm.SidebarSameInstanceAboveFavorites = true;
+                Assert.NotEmpty(vm.SameInstanceGroupsAbove);
+                Assert.Empty(vm.SameInstanceGroupsBelow);
+                vm.SidebarSameInstanceAboveFavorites = false;
+                Assert.Empty(vm.SameInstanceGroupsAbove);
+                Assert.NotEmpty(vm.SameInstanceGroupsBelow);
+
+                // Collapsing Offline group releases VisibleOfflineFriends visual binding immediately
+                vm.IsSidebarOfflineExpanded = true;
+                Assert.NotEmpty(vm.VisibleOfflineFriends);
+                vm.IsSidebarOfflineExpanded = false;
+                Assert.Empty(vm.VisibleOfflineFriends);
+
+                // Switch to Lookbook shell -> Lookbook projections activate, Archive stays empty
+                vm.ThemeMode = "lookbook";
+                vm.IsEditorialAuxiliaryOpen = true;
+                Assert.NotEmpty(vm.LookbookFavoriteOnlineFriends);
+                Assert.Empty(vm.ArchiveOnlineHaloFriends);
+
+                // Search tabs: only the active tab exposes SearchResults, the other 4 hidden tabs stay empty
+                vm.SearchKind = "world";
+                vm.SearchResults.Add(new SearchResultCard { Id = "wrld_abc", Name = "TestWorld" });
+                Assert.Single(vm.SearchWorldResults);
+                Assert.Empty(vm.SearchUserResults);
+                Assert.Empty(vm.SearchGroupResults);
+                Assert.Empty(vm.SearchAvatarResults);
+                Assert.Empty(vm.SearchListingResults);
+
+                // Static XAML & code-behind guard: FriendsSidebarPanel uses single shared ContextMenu with A->B close-before-open, keyboard placement, and detach cleanup
+                string repoRoot = ResolveRepoRoot();
+                string sidebarXaml = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Views", "Controls", "FriendsSidebarPanel.axaml"));
+                Assert.Contains("ContextRequested=\"OnFriendRowContextRequested\"", sidebarXaml, StringComparison.Ordinal);
+                Assert.DoesNotContain("OnFriendContextMenuOpening", sidebarXaml, StringComparison.Ordinal);
+                string sidebarCs = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Views", "Controls", "FriendsSidebarPanel.axaml.cs"));
+                Assert.Contains("if (menu.IsOpen)", sidebarCs, StringComparison.Ordinal);
+                Assert.Contains("menu.Close();", sidebarCs, StringComparison.Ordinal);
+                Assert.Contains("PlacementMode.Pointer", sidebarCs, StringComparison.Ordinal);
+                Assert.Contains("DetachedFromVisualTree", sidebarCs, StringComparison.Ordinal);
+                Assert.DoesNotContain("OnFriendContextMenuOpening", sidebarCs, StringComparison.Ordinal);
+            }
+            finally
+            {
+                foreach (var wb in createdBitmaps)
+                {
+                    try { wb.Dispose(); } catch { /* ignore */ }
+                }
+            }
+        });
+    }
+}

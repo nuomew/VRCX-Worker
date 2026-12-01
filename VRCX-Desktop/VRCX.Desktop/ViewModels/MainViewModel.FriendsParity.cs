@@ -41,16 +41,33 @@ public sealed partial class MainViewModel
     public bool HasSameInstanceGroups => SidebarGroupByInstance && SameInstanceGroups.Count > 0;
     public bool HasSameInstanceAboveFavorites => HasSameInstanceGroups && SidebarSameInstanceAboveFavorites;
     public bool HasSameInstanceBelowFavorites => HasSameInstanceGroups && !SidebarSameInstanceAboveFavorites;
+    public IEnumerable<WorldLocationGroup> SameInstanceGroupsAbove =>
+        HasSameInstanceAboveFavorites ? SameInstanceGroups : Array.Empty<WorldLocationGroup>();
+    public IEnumerable<WorldLocationGroup> SameInstanceGroupsBelow =>
+        HasSameInstanceBelowFavorites ? SameInstanceGroups : Array.Empty<WorldLocationGroup>();
+    public IEnumerable<FriendItem> VisibleOfflineFriends =>
+        HasOfflineFriendsVisible && IsSidebarOfflineExpanded ? OfflineFriends : Array.Empty<FriendItem>();
     public bool HasVisibleOnlineFriends => VisibleOnlineFriends.Count > 0;
     public bool HasActiveWebFriends => ActiveWebFriends.Count > 0;
     public bool HasOfflineFriendsVisible => SidebarShowOfflineFriends && OfflineFriends.Count > 0;
     public bool HasUnreadNotifications => Notifications.Count > 0;
     public string VisibleOnlineFriendsHeader => $"在线 — {VisibleOnlineFriends.Count}";
 
+    partial void OnIsSidebarOfflineExpandedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(VisibleOfflineFriends));
+        if (value && SidebarShowOfflineFriends)
+        {
+            EnsureMissingFriendAvatarsLoaded();
+        }
+    }
+
     partial void OnSidebarSameInstanceAboveFavoritesChanged(bool value)
     {
         OnPropertyChanged(nameof(HasSameInstanceAboveFavorites));
         OnPropertyChanged(nameof(HasSameInstanceBelowFavorites));
+        OnPropertyChanged(nameof(SameInstanceGroupsAbove));
+        OnPropertyChanged(nameof(SameInstanceGroupsBelow));
         RebuildVisibleOnlineFriends();
         if (!_isHydratingConfig) SaveUiPreferencesQuietly();
     }
@@ -99,10 +116,13 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HasSameInstanceGroups));
         OnPropertyChanged(nameof(HasSameInstanceAboveFavorites));
         OnPropertyChanged(nameof(HasSameInstanceBelowFavorites));
+        OnPropertyChanged(nameof(SameInstanceGroupsAbove));
+        OnPropertyChanged(nameof(SameInstanceGroupsBelow));
         OnPropertyChanged(nameof(HasVisibleOnlineFriends));
         OnPropertyChanged(nameof(VisibleOnlineFriendsHeader));
         OnPropertyChanged(nameof(HasActiveWebFriends));
         OnPropertyChanged(nameof(HasOfflineFriendsVisible));
+        OnPropertyChanged(nameof(VisibleOfflineFriends));
         OnPropertyChanged(nameof(HasUnreadNotifications));
         OnPropertyChanged(nameof(TotalOnlineFriendsCount));
         OnPropertyChanged(nameof(OnlineFriendsCount));
@@ -298,17 +318,25 @@ public sealed partial class MainViewModel
 
     private void EnsureMissingFriendAvatarsLoaded()
     {
+        bool loadOfflineAvatars = ShouldLoadOfflineFriendAvatars();
+        int offlineBudget = 64;
         foreach (FriendItem f in AllFriends)
         {
             if (f.AvatarBitmap == null && !string.IsNullOrWhiteSpace(f.AvatarThumbnailUrl))
             {
+                bool isPrioritized = f.IsOnline || f.IsActiveWeb || f.IsFavorite;
+                if (!isPrioritized)
+                {
+                    if (!loadOfflineAvatars || offlineBudget <= 0) continue;
+                    offlineBudget--;
+                }
                 FriendItem cap = f;
-                _imageCache.LoadInto(cap.AvatarThumbnailUrl, _config, bmp => cap.AvatarBitmap = bmp);
+                _imageCache.LoadInto(cap.AvatarThumbnailUrl, _config, bmp => cap.AvatarBitmap = bmp, decodeWidth: 96);
             }
         }
         if (CurrentUserAvatarBitmap == null && !string.IsNullOrWhiteSpace(CurrentUser?.AvatarThumbnailUrl))
         {
-            _imageCache.LoadInto(CurrentUser!.AvatarThumbnailUrl, _config, bmp => CurrentUserAvatarBitmap = bmp);
+            _imageCache.LoadInto(CurrentUser!.AvatarThumbnailUrl, _config, bmp => CurrentUserAvatarBitmap = bmp, decodeWidth: 128);
         }
     }
 

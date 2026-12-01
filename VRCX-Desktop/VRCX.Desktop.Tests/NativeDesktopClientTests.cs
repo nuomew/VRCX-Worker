@@ -3505,7 +3505,7 @@ public sealed class NativeDesktopClientTests : IDisposable
             Assert.True(wired, $"Dialog missing global brightness overlay hook: {Path.GetFileName(df)}");
         }
 
-        // 5. VRCX-Agent renamed to VRCXD
+        // 5. VRCX-Agent named VRCXD (while Desktop main app stays 云VRCXD)
         string agentCsproj = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Agent", "VRCX-Agent.csproj"));
         Assert.Contains("<AssemblyName>VRCXD</AssemblyName>", agentCsproj, StringComparison.Ordinal);
         Assert.Contains("<Product>VRCXD</Product>", agentCsproj, StringComparison.Ordinal);
@@ -3851,7 +3851,7 @@ public sealed class NativeDesktopClientTests : IDisposable
     private static readonly object HeadlessInitLock = new();
     private static bool _headlessInitialized;
 
-    private static void EnsureHeadlessAvalonia()
+    internal static void EnsureHeadlessAvalonia()
     {
         if (_headlessInitialized) return;
         lock (HeadlessInitLock)

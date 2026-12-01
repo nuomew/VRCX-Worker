@@ -1260,6 +1260,19 @@
       <Setter Property="Padding" Value="12" />
     </Style>
 
+    <!-- 1:1 Web UserDialog profile-card token (soft borderless rounded-xl card, zero harsh outer outline) -->
+    <Style Selector="Border.profile-card">
+      <Setter Property="Background" Value="{DynamicResource ProfileCardBgBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="12" />
+    </Style>
+    <Style Selector="Border.profile-divider">
+      <Setter Property="Height" Value="1" />
+      <Setter Property="Background" Value="{DynamicResource AppBorderBrush}" />
+      <Setter Property="Opacity" Value="0.45" />
+    </Style>
+
     <Style Selector="Border.dlg-badge">
       <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />

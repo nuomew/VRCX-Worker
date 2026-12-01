@@ -809,7 +809,7 @@
                               <Run Text="收藏好友 " FontWeight="SemiBold" /><Run Text="{Binding FavoriteOnlineFriends.Count, StringFormat='— {0}'}" FontSize="10.5" />
                             </TextBlock>
                           </Expander.Header>
-                          <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding FavoriteOnlineFriends}">
+                          <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding LookbookFavoriteOnlineFriends}">
                             <ItemsControl.ItemTemplate>
                               <DataTemplate>
                                 <Button Classes="friend-row-btn" Padding="5,4" CornerRadius="7" Click="OnStripFriendClick" Tag="{Binding}">
@@ -846,7 +846,7 @@
                               <Run Text="在线 " FontWeight="SemiBold" /><Run Text="{Binding OnlineFriends.Count, StringFormat='— {0}'}" FontSize="10.5" />
                             </TextBlock>
                           </Expander.Header>
-                          <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding OnlineFriends}">
+                          <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding LookbookOnlineFriends}">
                             <ItemsControl.ItemTemplate>
                               <DataTemplate>
                                 <Button Classes="friend-row-btn" Padding="5,4" CornerRadius="7" Click="OnStripFriendClick" Tag="{Binding}">
@@ -883,7 +883,7 @@
                               <Run Text="活跃 " FontWeight="SemiBold" /><Run Text="{Binding ActiveWebFriends.Count, StringFormat='— {0}'}" FontSize="10.5" />
                             </TextBlock>
                           </Expander.Header>
-                          <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding ActiveWebFriends}">
+                          <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding LookbookActiveWebFriends}">
                             <ItemsControl.ItemTemplate>
                               <DataTemplate>
                                 <Button Classes="friend-row-btn" Padding="5,4" CornerRadius="7" Click="OnStripFriendClick" Tag="{Binding}">
@@ -920,7 +920,7 @@
                               <Run Text="离线 " FontWeight="SemiBold" /><Run Text="{Binding OfflineFriends.Count, StringFormat='— {0}'}" FontSize="10.5" />
                             </TextBlock>
                           </Expander.Header>
-                          <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding OfflineFriends}">
+                          <ItemsControl HorizontalAlignment="Stretch" ItemsSource="{Binding LookbookOfflineFriends}">
                             <ItemsControl.ItemTemplate>
                               <DataTemplate>
                                 <Button Classes="friend-row-btn" Padding="5,4" CornerRadius="7" Click="OnStripFriendClick" Tag="{Binding}">
@@ -1199,7 +1199,7 @@
                 <!-- Center Online Friends Halo Pills (True Circular Ellipse + Status Ring) -->
                 <Grid Grid.Column="1" VerticalAlignment="Center">
                   <ScrollViewer IsVisible="{Binding AllOnlineFriends.Count}" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
-                    <ItemsControl ItemsSource="{Binding AllOnlineFriends}">
+                    <ItemsControl ItemsSource="{Binding ArchiveOnlineHaloFriends}">
                       <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                           <StackPanel Orientation="Horizontal" Spacing="8" />

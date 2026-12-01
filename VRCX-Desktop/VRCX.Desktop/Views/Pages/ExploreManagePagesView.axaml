@@ -65,7 +65,7 @@
       <ScrollViewer VerticalScrollBarVisibility="Auto">
         <Grid>
           <!-- User Rows -->
-          <ItemsControl IsVisible="{Binding IsSearchUserTab}" ItemsSource="{Binding SearchResults}">
+          <ItemsControl IsVisible="{Binding IsSearchUserTab}" ItemsSource="{Binding SearchUserResults}">
             <ItemsControl.ItemTemplate>
               <DataTemplate>
                 <Button Classes="tool-card" Padding="10,8" Margin="0,0,0,6" Click="OnSearchResultClick" Tag="{Binding}">
@@ -94,7 +94,7 @@
           </ItemsControl>
 
           <!-- Group Horizontal Rows (Clickable) -->
-          <ItemsControl IsVisible="{Binding IsSearchGroupTab}" ItemsSource="{Binding SearchResults}">
+          <ItemsControl IsVisible="{Binding IsSearchGroupTab}" ItemsSource="{Binding SearchGroupResults}">
             <ItemsControl.ItemTemplate>
               <DataTemplate>
                 <Button Classes="tool-card" Padding="10,8" Margin="0,0,0,6" Click="OnSearchResultClick" Tag="{Binding}">
@@ -120,7 +120,7 @@
           </ItemsControl>
 
           <!-- World Grid (Clickable) -->
-          <ItemsControl IsVisible="{Binding IsSearchWorldTab}" ItemsSource="{Binding SearchResults}">
+          <ItemsControl IsVisible="{Binding IsSearchWorldTab}" ItemsSource="{Binding SearchWorldResults}">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate>
@@ -143,7 +143,7 @@
           </ItemsControl>
 
           <!-- Avatar Grid (Real Avatar Search + Clickable) -->
-          <ItemsControl IsVisible="{Binding IsSearchAvatarTab}" ItemsSource="{Binding SearchResults}">
+          <ItemsControl IsVisible="{Binding IsSearchAvatarTab}" ItemsSource="{Binding SearchAvatarResults}">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate>
@@ -165,7 +165,7 @@
           </ItemsControl>
 
           <!-- Marketplace / Listing Grid (Real Store Search + Clickable) -->
-          <ItemsControl IsVisible="{Binding IsSearchListingTab}" ItemsSource="{Binding SearchResults}">
+          <ItemsControl IsVisible="{Binding IsSearchListingTab}" ItemsSource="{Binding SearchListingResults}">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate>

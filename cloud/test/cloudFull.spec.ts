@@ -13555,4 +13555,133 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
             ]).catch(() => {});
         }
     });
+
+    it('sanitizes desktop virtual __local__ targetDeviceId, aligns sendToVrc:false localDeliveryStatus, and exposes machineName on /api/chat/devices', async () => {
+        const deviceId = 'dev_local_route_guard_01';
+        const nowIso = new Date().toISOString();
+        try {
+            // Seed a companion device with machineName in cloud_devices & cloud_device_states
+            await env.DB_CORE.batch([
+                env.DB_CORE.prepare(
+                    `INSERT OR REPLACE INTO cloud_devices (device_id, device_name, token_hash, hmac_secret_enc, created_at, last_seen_at)
+                     VALUES (?, ?, ?, ?, ?, ?)`
+                ).bind(deviceId, 'LocalGamingPC', 'sha256_dummy_test_hash', 'enc_dummy_test_secret', nowIso, nowIso),
+                env.DB_CORE.prepare(
+                    `INSERT OR REPLACE INTO cloud_device_states (device_id, state_json, updated_at)
+                     VALUES (?, ?, ?)`
+                ).bind(
+                    deviceId,
+                    JSON.stringify({
+                        machineName: 'DESKTOP-GAMING-01',
+                        vrcRunning: true,
+                        osc: { enabled: true, sendPort: 9000 }
+                    }),
+                    nowIso
+                )
+            ]);
+
+            // 1. PUT /api/chat/config: first persist a real remote targetDeviceId, then send "__local__" and prove it preserves the existing cloud targetDeviceId (zero pollution)
+            const seedCfg = await exports.default.fetch('http://example.com/api/chat/config', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({ oscEnabled: true, targetDeviceId: 'dev_remote_keep_99' })
+            });
+            expect(seedCfg.status).toBe(200);
+            const cfgPut = await exports.default.fetch('http://example.com/api/chat/config', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({ oscEnabled: true, targetDeviceId: '__local__' })
+            });
+            expect(cfgPut.status).toBe(200);
+            const cfgPutJson = (await cfgPut.json()) as { data: { config: { targetDeviceId: string } } };
+            expect(cfgPutJson.data.config.targetDeviceId).toBe('dev_remote_keep_99');
+
+            // Reset cloud targetDeviceId back to auto ("") for subsequent assertions
+            await exports.default.fetch('http://example.com/api/chat/config', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({ oscEnabled: true, targetDeviceId: '' })
+            });
+
+            // 2. POST /api/chat/send with sendToVrc:false + localDeliveryStatus:'sent' aligns deliveryStatus:'sent' and creates NO command
+            const localSentRes = await exports.default.fetch('http://example.com/api/chat/send', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({
+                    sourceText: '本机直连测试',
+                    sentText: 'Local Direct Test',
+                    sendToVrc: false,
+                    localDeliveryStatus: 'sent',
+                    targetDeviceId: '__local__'
+                })
+            });
+            expect(localSentRes.status).toBe(200);
+            const localSentJson = (await localSentRes.json()) as {
+                data: { deliveryStatus: string; message: { id: string; status: string; cmdId: string } };
+            };
+            expect(localSentJson.data.deliveryStatus).toBe('sent');
+            expect(localSentJson.data.message.status).toBe('sent');
+            expect(localSentJson.data.message.cmdId).toBe('');
+
+            // 3. POST /api/chat/send with sendToVrc:false + localDeliveryStatus:'failed' records failed status + error message
+            const localFailRes = await exports.default.fetch('http://example.com/api/chat/send', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({
+                    sourceText: '本机失败测试',
+                    sentText: 'Local Fail Test',
+                    sendToVrc: false,
+                    localDeliveryStatus: 'failed',
+                    localErrorMessage: 'UDP port 9000 unreachable',
+                    targetDeviceId: '__local__'
+                })
+            });
+            expect(localFailRes.status).toBe(200);
+            const localFailJson = (await localFailRes.json()) as {
+                data: { deliveryStatus: string; message: { status: string; errorMessage: string; cmdId: string } };
+            };
+            expect(localFailJson.data.deliveryStatus).toBe('failed');
+            expect(localFailJson.data.message.status).toBe('failed');
+            expect(localFailJson.data.message.errorMessage).toContain('UDP port 9000 unreachable');
+            expect(localFailJson.data.message.cmdId).toBe('');
+
+            // 4. POST /api/chat/typing with "__local__" sanitizes to empty instead of targeting a bogus "__local__" device
+            const typingRes = await exports.default.fetch('http://example.com/api/chat/typing', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+                body: JSON.stringify({ typing: true, targetDeviceId: '__local__', oscPort: 9000 })
+            });
+            expect(typingRes.status).toBe(200);
+            const typingJson = (await typingRes.json()) as {
+                data: { skipped: boolean; cmdId?: string; deliveryStatus?: string };
+            };
+            expect(typingJson.data.skipped).toBe(false);
+            if (typingJson.data.cmdId) {
+                const cmdRow = await env.DB_CORE.prepare(
+                    'SELECT target_device_id FROM cloud_commands WHERE cmd_id = ?'
+                )
+                    .bind(typingJson.data.cmdId)
+                    .first<{ target_device_id: string }>();
+                expect(cmdRow?.target_device_id).not.toBe('__local__');
+            }
+            const bogusLocalCmd = await env.DB_CORE.prepare(
+                "SELECT cmd_id FROM cloud_commands WHERE target_device_id = '__local__' LIMIT 1"
+            ).first<{ cmd_id: string }>();
+            expect(bogusLocalCmd).toBeNull();
+
+            // 5. GET /api/chat/messages exposes machineName on each companion device alongside deviceName
+            const msgRes = await exports.default.fetch('http://example.com/api/chat/messages?limit=5');
+            expect(msgRes.status).toBe(200);
+            const msgJson = (await msgRes.json()) as {
+                data: { devices: Array<{ deviceId: string; machineName?: string }> };
+            };
+            const found = msgJson.data.devices.find((d) => d.deviceId === deviceId);
+            expect(found?.machineName).toBe('DESKTOP-GAMING-01');
+        } finally {
+            await env.DB_CORE.batch([
+                env.DB_CORE.prepare('DELETE FROM cloud_devices WHERE device_id = ?').bind(deviceId),
+                env.DB_CORE.prepare('DELETE FROM cloud_device_states WHERE device_id = ?').bind(deviceId)
+            ]).catch(() => {});
+        }
+    });
 });

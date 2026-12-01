@@ -149,6 +149,42 @@ public sealed class RssJsLocalCache
         }
     }
 
+    public bool HasManifestJs()
+    {
+        lock (_lock)
+        {
+            try
+            {
+                var fi = new FileInfo(_manifestPath);
+                return fi.Exists && fi.Length > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    public bool HasChunkJs(string chunkKey)
+    {
+        if (!IsSafeChunkKey(chunkKey))
+        {
+            return false;
+        }
+        lock (_lock)
+        {
+            try
+            {
+                var fi = new FileInfo(GetChunkFilePath(chunkKey));
+                return fi.Exists && fi.Length > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
     public bool TryReadManifestJs(out string manifestJs)
     {
         lock (_lock)

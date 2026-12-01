@@ -169,6 +169,19 @@ public sealed record UserLanguageItem(string Key, string Label);
 
 public sealed record ActivityBarItem(string Label, int Count, double Ratio);
 
+public sealed class UserVrcxInfoStats
+{
+    public int JoinCount { get; set; }
+    public long TimeSpentMs { get; set; }
+    public string LastSeenIso { get; set; } = string.Empty;
+    public string SecondLastSeenIso { get; set; } = string.Empty;
+    public string LastPresenceType { get; set; } = string.Empty;
+    public string LastPresenceAtIso { get; set; } = string.Empty;
+    public string LatestFriendLogType { get; set; } = string.Empty; // Friend | Unfriend
+    public string LatestFriendLogAtIso { get; set; } = string.Empty;
+    public List<string> FriendLogHistoryLines { get; } = new();
+}
+
 public sealed class UserActivityStatsSummary
 {
     public int TotalEvents { get; set; }
@@ -207,6 +220,7 @@ public sealed class UserDetailFullPayload
     public bool IsBoopingEnabled { get; set; }
     public bool HasSharedConnectionsOptOut { get; set; }
     public bool HasDiscordFriendsOptOut { get; set; }
+    public bool HasReducedProfileAnimations { get; set; }
     public bool AgeVerified { get; set; }
     public string AgeVerificationStatus { get; set; } = string.Empty;
     public bool IsEconomyCreator { get; set; }

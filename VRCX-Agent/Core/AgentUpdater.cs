@@ -408,16 +408,24 @@ public sealed class AgentUpdater
 
         string normalizedTag = tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? tag : "v" + tag;
         string primaryFileName = $"VRCXD-{normalizedTag}-Setup-win-x64.exe";
-        string legacyFileName = $"VRCX.Agent-{normalizedTag}-Setup-win-x64.exe";
+        string[] legacyFileNames =
+        {
+            $"VRCX.Agent-{normalizedTag}-Setup-win-x64.exe",
+            $"VRCD-{normalizedTag}-Setup-win-x64.exe"
+        };
         string setupFileName = primaryFileName;
         string sha = ExtractSha256FromText(htmlBody, primaryFileName);
         if (string.IsNullOrEmpty(sha))
         {
-            string legacySha = ExtractSha256FromText(htmlBody, legacyFileName);
-            if (!string.IsNullOrEmpty(legacySha))
+            foreach (string legacyFileName in legacyFileNames)
             {
-                setupFileName = legacyFileName;
-                sha = legacySha;
+                string legacySha = ExtractSha256FromText(htmlBody, legacyFileName);
+                if (!string.IsNullOrEmpty(legacySha))
+                {
+                    setupFileName = legacyFileName;
+                    sha = legacySha;
+                    break;
+                }
             }
         }
         string setupUrl = $"https://github.com/{RepoOwner}/{RepoName}/releases/download/{normalizedTag}/{setupFileName}";

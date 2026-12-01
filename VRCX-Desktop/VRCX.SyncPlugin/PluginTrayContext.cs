@@ -5,14 +5,15 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using VRCX.Agent.Platform;
 using VRCX.Desktop.Shared;
 
 namespace VRCX.SyncPlugin;
 
 /// <summary>
-/// Ultra-lightweight WinForms message loop hosting the background sync loop, optional system tray icon
-/// (for `--background`/`--autostart` mode), parent-PID watcher (for `--attached-pid` mode),
-/// and cross-process wake events (`SyncNow`, `ConfigReload`, `Shutdown`).
+/// Ultra-lightweight WinForms message loop hosting the built-in companion sync + real-time OSC engine,
+/// optional system tray icon (`--background`/`--autostart`), parent-PID watcher (`--attached-pid`),
+/// adaptive fast GameLog/process watch (3s running / 10s idle), and cross-process wake events.
 /// </summary>
 internal sealed class PluginTrayContext : ApplicationContext
 {
@@ -20,17 +21,25 @@ internal sealed class PluginTrayContext : ApplicationContext
     private readonly SplitSyncCoordinator _coordinator;
     private readonly bool _showTrayIcon;
     private readonly int? _attachedDesktopPid;
+    private readonly SynchronizationContext? _uiSyncContext;
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
 
     private NotifyIcon? _trayIcon;
     private ToolStripMenuItem? _statusItem;
+    private ToolStripMenuItem? _oscStatusItem;
     private EventWaitHandle? _syncNowEvent;
     private EventWaitHandle? _configReloadEvent;
     private EventWaitHandle? _shutdownEvent;
     private Task? _syncLoopTask;
+    private Task? _fastWatchTask;
     private Task? _ipcWatchTask;
     private Task? _parentWatchTask;
+    private long _lastUrgentWakeMonoMs;
+    private int _urgentDirty;
+    private int _urgentFlushScheduled;
+    private int _exitRequested;
+    private int _completedCycles;
 
     public PluginTrayContext(
         DesktopConfigStore configStore,
@@ -41,7 +50,9 @@ internal sealed class PluginTrayContext : ApplicationContext
         _configStore = configStore;
         _showTrayIcon = showTrayIcon;
         _attachedDesktopPid = attachedDesktopPid;
+        _uiSyncContext = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _coordinator = new SplitSyncCoordinator(configStore, modeLabel);
+        _coordinator.WorldStateChanged += OnWorldStateChanged;
 
         if (_showTrayIcon)
         {
@@ -49,7 +60,9 @@ internal sealed class PluginTrayContext : ApplicationContext
         }
 
         StartEventListeners();
+        _coordinator.StartCompanionRealtime(_cts.Token);
         _syncLoopTask = Task.Run(() => RunSyncLoopAsync(_cts.Token));
+        _fastWatchTask = Task.Run(() => RunFastLocalWatchLoopAsync(_cts.Token));
 
         if (_attachedDesktopPid.HasValue && _attachedDesktopPid.Value > 0)
         {
@@ -60,12 +73,14 @@ internal sealed class PluginTrayContext : ApplicationContext
     private void InitializeTrayIcon()
     {
         var menu = new ContextMenuStrip();
-        _statusItem = new ToolStripMenuItem("云VRCXD 后台同步插件：就绪") { Enabled = false };
-        var syncNowItem = new ToolStripMenuItem("立即同步（并行上传 + RSS 拉取）", null, (_, _) => TriggerWake());
+        _statusItem = new ToolStripMenuItem("云VRCXD 内置伴侣同步插件：就绪") { Enabled = false };
+        _oscStatusItem = new ToolStripMenuItem("OSC 实时通道：等待连接") { Enabled = false };
+        var syncNowItem = new ToolStripMenuItem("立即同步（日志上传 + RSS 拉取）", null, (_, _) => TriggerWake());
         var openDesktopItem = new ToolStripMenuItem("打开 云VRCXD", null, (_, _) => LaunchDesktopMainApp());
         var exitItem = new ToolStripMenuItem("退出后台同步插件", null, (_, _) => RequestExit());
 
         menu.Items.Add(_statusItem);
+        menu.Items.Add(_oscStatusItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(syncNowItem);
         menu.Items.Add(openDesktopItem);
@@ -76,7 +91,7 @@ internal sealed class PluginTrayContext : ApplicationContext
         _trayIcon = new NotifyIcon
         {
             Icon = icon,
-            Text = "云VRCXD 轻量后台同步插件",
+            Text = "云VRCXD 轻量内置伴侣与 OSC 插件",
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -128,7 +143,7 @@ internal sealed class PluginTrayContext : ApplicationContext
                     }
                     else if (idx == 1)
                     {
-                        _coordinator.ReloadConfig();
+                        _coordinator.ReloadConfig(force: true);
                         TriggerWake();
                     }
                     else if (idx == 2 || idx == 3)
@@ -145,6 +160,86 @@ internal sealed class PluginTrayContext : ApplicationContext
         }
     }
 
+    private async Task RunFastLocalWatchLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            bool vrcRunning = false;
+            try
+            {
+                var (processChanged, running) = _coordinator.PollLocalStateAndLogsOnce();
+                vrcRunning = running;
+                if (processChanged)
+                {
+                    TriggerDebouncedUrgentWake(minGapMs: 5_000);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch
+            {
+                // Ignore transient OS probe failures
+            }
+
+            int delayMs = vrcRunning ? 3_000 : 10_000;
+            try
+            {
+                await Task.Delay(delayMs, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+        }
+    }
+
+    private void OnWorldStateChanged()
+    {
+        TriggerDebouncedUrgentWake(minGapMs: 10_000);
+    }
+
+    private void TriggerDebouncedUrgentWake(long minGapMs)
+    {
+        if (_cts.IsCancellationRequested) return;
+        long now = Environment.TickCount64;
+        long prev = Interlocked.Read(ref _lastUrgentWakeMonoMs);
+        long remaining = minGapMs - (now - prev);
+        if (remaining > 0)
+        {
+            // Never drop trailing world/player transitions during throttle window: schedule a single deferred flush.
+            Interlocked.Exchange(ref _urgentDirty, 1);
+            if (Interlocked.CompareExchange(ref _urgentFlushScheduled, 1, 0) == 0)
+            {
+                CancellationToken ct = _cts.Token;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay((int)Math.Clamp(remaining, 250, minGapMs), ct).ConfigureAwait(false);
+                    }
+                    catch { /* ignore cancellation */ }
+                    finally
+                    {
+                        Interlocked.Exchange(ref _urgentFlushScheduled, 0);
+                    }
+                    if (!ct.IsCancellationRequested && Interlocked.Exchange(ref _urgentDirty, 0) == 1)
+                    {
+                        Interlocked.Exchange(ref _lastUrgentWakeMonoMs, Environment.TickCount64);
+                        TriggerWake();
+                    }
+                });
+            }
+            return;
+        }
+        if (Interlocked.CompareExchange(ref _lastUrgentWakeMonoMs, now, prev) == prev)
+        {
+            Interlocked.Exchange(ref _urgentDirty, 0);
+            TriggerWake();
+        }
+    }
+
     private async Task RunSyncLoopAsync(CancellationToken ct)
     {
         // Trigger an immediate initial parallel sync shortly after boot
@@ -152,10 +247,23 @@ internal sealed class PluginTrayContext : ApplicationContext
 
         while (!ct.IsCancellationRequested)
         {
+            // Drain any stale boot/pre-cycle wake token so a fast-watch event at T=0 never causes immediate double-sync.
+            while (_wakeSignal.CurrentCount > 0)
+            {
+                try { if (!_wakeSignal.Wait(0)) break; } catch { break; }
+            }
+            Interlocked.Exchange(ref _urgentDirty, 0);
+            Interlocked.Exchange(ref _lastUrgentWakeMonoMs, Environment.TickCount64);
+
             try
             {
                 DualChannelCycleReport report = await _coordinator.RunParallelSyncCycleAsync(ct).ConfigureAwait(false);
                 UpdateTrayStatus(report);
+                _completedCycles++;
+                if (_completedCycles % 5 == 0)
+                {
+                    LocalProcessMonitor.TryTrimWorkingSet(compactLoh: false);
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -195,23 +303,64 @@ internal sealed class PluginTrayContext : ApplicationContext
     private void UpdateTrayStatus(DualChannelCycleReport report)
     {
         if (_statusItem == null || _trayIcon == null) return;
-        string summary = !string.IsNullOrEmpty(report.UploadError ?? report.PullError)
-            ? $"同步异常：{report.UploadError ?? report.PullError}"
-            : $"已同步 | 上传 {report.UploadedEvents} 条 | RSS 缓存 {report.RssCachedChunks} 片";
-
-        try
+        string summary;
+        if (report.YieldingToStandaloneAgent)
         {
-            _trayIcon.ContextMenuStrip?.BeginInvoke(() =>
-            {
-                if (_statusItem != null)
-                {
-                    _statusItem.Text = summary.Length > 60 ? summary.Substring(0, 60) + "…" : summary;
-                }
-            });
+            summary = $"已避让 VRCXD 伴侣 | RSS 缓存 {report.RssCachedChunks} 片";
         }
-        catch
+        else if (!string.IsNullOrEmpty(report.UploadError ?? report.PullError))
         {
-            // Ignore tray UI disposal race
+            summary = $"同步异常：{report.UploadError ?? report.PullError}";
+        }
+        else
+        {
+            summary = $"已同步 | 上传 {report.UploadedEvents} 条 | RSS 缓存 {report.RssCachedChunks} 片";
+        }
+
+        string oscText;
+        if (report.YieldingToStandaloneAgent)
+        {
+            oscText = "OSC 通道：由独立伴侣 VRCXD 接管";
+        }
+        else if (!string.IsNullOrWhiteSpace(report.OscListenError))
+        {
+            oscText = $"OSC 监听端口冲突：{report.OscListenError}";
+        }
+        else if (report.OscRealtimeConnected)
+        {
+            oscText = report.OscListening
+                ? "OSC 实时已连（双向收发中）"
+                : "OSC 实时已连（云端直推就绪）";
+        }
+        else
+        {
+            oscText = "OSC 实时重连中（HTTP 轮询保底）";
+        }
+
+        string safeSummary = summary.Length > 60 ? summary.Substring(0, 60) + "…" : summary;
+        string safeOsc = oscText.Length > 60 ? oscText.Substring(0, 60) + "…" : oscText;
+
+        void ApplyOnUi()
+        {
+            try
+            {
+                if (_statusItem != null) _statusItem.Text = safeSummary;
+                if (_oscStatusItem != null) _oscStatusItem.Text = safeOsc;
+            }
+            catch
+            {
+                // Ignore tray UI disposal race
+            }
+        }
+
+        // Dispatch via captured WinForms SynchronizationContext (works even before ContextMenuStrip handle is created).
+        if (_uiSyncContext != null)
+        {
+            try { _uiSyncContext.Post(_ => ApplyOnUi(), null); } catch { /* ignore */ }
+        }
+        else
+        {
+            ApplyOnUi();
         }
     }
 
@@ -265,38 +414,74 @@ internal sealed class PluginTrayContext : ApplicationContext
 
     private void RequestExit()
     {
-        if (!_cts.IsCancellationRequested)
-        {
-            _cts.Cancel();
-        }
+        if (Interlocked.Exchange(ref _exitRequested, 1) != 0) return;
         try
         {
-            ExitThread();
+            if (!_cts.IsCancellationRequested)
+            {
+                _cts.Cancel();
+            }
+            TriggerWake();
         }
-        catch
+        catch { /* ignore */ }
+
+        if (_uiSyncContext != null)
         {
-            // Ignore duplicate exit calls
+            try
+            {
+                _uiSyncContext.Post(_ =>
+                {
+                    try { ExitThread(); } catch { /* ignore */ }
+                }, null);
+                return;
+            }
+            catch { /* fall through */ }
         }
+
+        try { ExitThread(); } catch { /* ignore */ }
     }
 
     protected override void ExitThreadCore()
     {
-        if (!_cts.IsCancellationRequested)
+        _coordinator.WorldStateChanged -= OnWorldStateChanged;
+        try
         {
-            _cts.Cancel();
+            if (!_cts.IsCancellationRequested)
+            {
+                _cts.Cancel();
+            }
+            TriggerWake();
         }
+        catch { /* ignore */ }
+
+        // Bounded graceful join of background workers before disposing synchronization handles & coordinator.
+        var activeTasks = new System.Collections.Generic.List<Task>(4);
+        if (_syncLoopTask != null) activeTasks.Add(_syncLoopTask);
+        if (_fastWatchTask != null) activeTasks.Add(_fastWatchTask);
+        if (_ipcWatchTask != null) activeTasks.Add(_ipcWatchTask);
+        if (_parentWatchTask != null) activeTasks.Add(_parentWatchTask);
+        if (activeTasks.Count > 0)
+        {
+            try { Task.WhenAll(activeTasks).Wait(TimeSpan.FromMilliseconds(1500)); } catch { /* ignore */ }
+        }
+
         if (_trayIcon != null)
         {
-            _trayIcon.Visible = false;
-            _trayIcon.Dispose();
+            try
+            {
+                _trayIcon.Visible = false;
+                _trayIcon.ContextMenuStrip?.Dispose();
+                _trayIcon.Dispose();
+            }
+            catch { /* ignore */ }
             _trayIcon = null;
         }
-        _coordinator.Dispose();
-        _syncNowEvent?.Dispose();
-        _configReloadEvent?.Dispose();
-        _shutdownEvent?.Dispose();
-        _wakeSignal.Dispose();
-        _cts.Dispose();
+        try { _coordinator.Dispose(); } catch { /* ignore */ }
+        try { _syncNowEvent?.Dispose(); } catch { /* ignore */ }
+        try { _configReloadEvent?.Dispose(); } catch { /* ignore */ }
+        try { _shutdownEvent?.Dispose(); } catch { /* ignore */ }
+        try { _wakeSignal.Dispose(); } catch { /* ignore */ }
+        try { _cts.Dispose(); } catch { /* ignore */ }
         base.ExitThreadCore();
     }
 }

@@ -47,6 +47,7 @@ public sealed partial class MainViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasOscPortConflict))]
     [NotifyPropertyChangedFor(nameof(OscRelayStatusBadgeText))]
+    [NotifyPropertyChangedFor(nameof(ChatAgentStatusLabel))]
     private int _oscSendPort = Batch1ImageProcessor.DefaultOscSendPort;
 
     [ObservableProperty]
@@ -175,6 +176,7 @@ public sealed partial class MainViewModel
 
     private string _chatNextBefore = string.Empty;
     private string _chatNextBeforeId = string.Empty;
+    private string _lastCloudTargetDeviceId = string.Empty;
     private bool _isApplyingCloudChatConfig;
     private int _chatConfigSaveGeneration;
     private bool _chatConfigSaveInFlight;
@@ -189,6 +191,16 @@ public sealed partial class MainViewModel
     private DispatcherTimer? _chatPollTimer;
     private EventHandler? _chatPollTickHandler;
 
+    // Test seams for deterministic runtime routing verification without real UDP sockets
+    internal Func<string, bool, bool, int, Task<bool>>? LocalOscChatboxSenderOverride { get; set; }
+    internal Func<bool, int, Task<bool>>? LocalOscTypingSenderOverride { get; set; }
+
+    public sealed record OscSendRouteDecision(
+        bool UseLocalDirectIp,
+        string CloudTargetDeviceId,
+        string RouteDisplayLabel,
+        bool IsExplicitRemoteDevice);
+
     // --- Computed UI Bindings (1:1 ChatTranslator.vue) ---
     public bool HasOscMessages => OscMessages.Count > 0;
     public bool ShowChatEmptyState => OscMessages.Count == 0 && !IsChatLoadingMessages;
@@ -198,19 +210,157 @@ public sealed partial class MainViewModel
     public bool IsChatOscPaused => !OscEnabled;
     public bool HasOscPortConflict => Batch1ImageProcessor.HasOscPortConflict(OscListenEnabled, OscForwardToVrchat, OscListenPort, OscSendPort);
 
+    private HashSet<string> ResolveLocalDeviceIds()
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(_config.DeviceId))
+        {
+            ids.Add(_config.DeviceId.Trim());
+        }
+        try
+        {
+            string derived = HmacSigner.ResolveDeviceId(_config.ToAgentConfig());
+            if (!string.IsNullOrWhiteSpace(derived)) ids.Add(derived.Trim());
+        }
+        catch { /* ignore */ }
+
+        if (!string.IsNullOrWhiteSpace(_cachedPluginStatusDeviceId))
+        {
+            ids.Add(_cachedPluginStatusDeviceId.Trim());
+        }
+        if (DesktopConfigStore.TryReadStandaloneAgentSummary(out string agentUrl, out string agentDeviceId) &&
+            !string.IsNullOrWhiteSpace(agentDeviceId))
+        {
+            bool sameOrigin = string.IsNullOrWhiteSpace(agentUrl) ||
+                              string.IsNullOrWhiteSpace(_config.CloudUrl) ||
+                              HmacSigner.IsSameCloudOrigin(agentUrl, _config.CloudUrl);
+            if (sameOrigin)
+            {
+                ids.Add(agentDeviceId.Trim());
+            }
+        }
+        return ids;
+    }
+
+    private string _cachedPluginStatusDeviceId = string.Empty;
+
+    internal bool IsLocalChatDevice(string? deviceId, ChatAgentDeviceItem? item = null)
+    {
+        string trimmed = (deviceId ?? string.Empty).Trim();
+        if (string.Equals(trimmed, ChatAgentDeviceItem.LocalDirectVirtualId, StringComparison.Ordinal))
+        {
+            return true;
+        }
+        if (!string.IsNullOrEmpty(trimmed) && ResolveLocalDeviceIds().Contains(trimmed))
+        {
+            return true;
+        }
+        if (item != null)
+        {
+            if (item.IsLocalMachine || item.IsLocalDirectOption) return true;
+            if (!string.IsNullOrWhiteSpace(item.MachineName) &&
+                string.Equals(item.MachineName.Trim(), Environment.MachineName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Resolves whether desktop OSC chatbox / typing should transmit directly to loopback `127.0.0.1:{sendPort}`
+    /// (storing cloud history with `sendToVrc: false`) OR relay through Cloud Worker to a remote PC:
+    /// - Explicit `__local__` or selecting a local PC deviceId -> ALWAYS direct loopback `127.0.0.1`.
+    /// - Explicit remote PC deviceId -> ALWAYS Cloud Worker relay (NEVER local UDP).
+    /// - Auto (`""`) -> direct loopback if local VRChat is running OR auto-selected online device is this PC;
+    ///   otherwise Cloud Worker relay to the online remote PC.
+    /// </summary>
+    internal OscSendRouteDecision ResolveEffectiveOscSendRoute()
+    {
+        int sendPort = Batch1ImageProcessor.NormalizeOscPort(OscSendPort, Batch1ImageProcessor.DefaultOscSendPort);
+        string selected = (OscTargetDeviceId ?? string.Empty).Trim();
+
+        if (string.Equals(selected, ChatAgentDeviceItem.LocalDirectVirtualId, StringComparison.Ordinal))
+        {
+            string localId = ResolveLocalDeviceIds().FirstOrDefault() ?? string.Empty;
+            return new OscSendRouteDecision(
+                UseLocalDirectIp: true,
+                CloudTargetDeviceId: localId,
+                RouteDisplayLabel: $"本机直连 · 127.0.0.1:{sendPort}",
+                IsExplicitRemoteDevice: false);
+        }
+
+        if (!string.IsNullOrEmpty(selected))
+        {
+            ChatAgentDeviceItem? match = ChatAgentDevices.FirstOrDefault(d =>
+                string.Equals(d.DeviceId, selected, StringComparison.Ordinal));
+            if (IsLocalChatDevice(selected, match))
+            {
+                return new OscSendRouteDecision(
+                    UseLocalDirectIp: true,
+                    CloudTargetDeviceId: selected,
+                    RouteDisplayLabel: $"本机直连 · 127.0.0.1:{sendPort}",
+                    IsExplicitRemoteDevice: false);
+            }
+            string remoteName = string.IsNullOrWhiteSpace(match?.DeviceName) ? selected : match!.DeviceName;
+            return new OscSendRouteDecision(
+                UseLocalDirectIp: false,
+                CloudTargetDeviceId: selected,
+                RouteDisplayLabel: $"云端异地 · {remoteName}",
+                IsExplicitRemoteDevice: true);
+        }
+
+        // Auto mode (""): prefer local loopback when VRChat runs on this PC or the auto-selected device is this PC.
+        ChatAgentDeviceItem? autoDevice = ActiveChatDevice;
+        if (_localVrcRunning || (autoDevice != null && IsLocalChatDevice(autoDevice.DeviceId, autoDevice)))
+        {
+            string localId = autoDevice != null && IsLocalChatDevice(autoDevice.DeviceId, autoDevice)
+                ? autoDevice.DeviceId
+                : (ResolveLocalDeviceIds().FirstOrDefault() ?? string.Empty);
+            return new OscSendRouteDecision(
+                UseLocalDirectIp: true,
+                CloudTargetDeviceId: localId,
+                RouteDisplayLabel: $"本机直连 · 127.0.0.1:{sendPort}",
+                IsExplicitRemoteDevice: false);
+        }
+
+        if (autoDevice != null &&
+            !string.IsNullOrWhiteSpace(autoDevice.DeviceId) &&
+            (autoDevice.Online || autoDevice.RealtimeConnected))
+        {
+            return new OscSendRouteDecision(
+                UseLocalDirectIp: false,
+                CloudTargetDeviceId: autoDevice.DeviceId,
+                RouteDisplayLabel: $"云端异地 · {autoDevice.DeviceName}",
+                IsExplicitRemoteDevice: false);
+        }
+
+        // Fallback when no remote companion is online at all: use local direct loopback on desktop.
+        return new OscSendRouteDecision(
+            UseLocalDirectIp: true,
+            CloudTargetDeviceId: string.Empty,
+            RouteDisplayLabel: $"本机直连 · 127.0.0.1:{sendPort}",
+            IsExplicitRemoteDevice: false);
+    }
+
     public ChatAgentDeviceItem? ActiveChatDevice
     {
         get
         {
+            if (string.Equals(OscTargetDeviceId, ChatAgentDeviceItem.LocalDirectVirtualId, StringComparison.Ordinal))
+            {
+                return ChatAgentDevices.FirstOrDefault(d => !d.IsLocalDirectOption && !string.IsNullOrEmpty(d.DeviceId) && d.IsLocalMachine);
+            }
             if (!string.IsNullOrWhiteSpace(OscTargetDeviceId))
             {
                 return ChatAgentDevices.FirstOrDefault(d =>
+                    !d.IsLocalDirectOption &&
                     !string.IsNullOrEmpty(d.DeviceId) &&
                     string.Equals(d.DeviceId, OscTargetDeviceId, StringComparison.Ordinal));
             }
-            return ChatAgentDevices.FirstOrDefault(d => !string.IsNullOrEmpty(d.DeviceId) && d.RealtimeConnected)
-                ?? ChatAgentDevices.FirstOrDefault(d => !string.IsNullOrEmpty(d.DeviceId) && d.Online)
-                ?? ChatAgentDevices.FirstOrDefault(d => !string.IsNullOrEmpty(d.DeviceId));
+            return ChatAgentDevices.FirstOrDefault(d => !d.IsLocalDirectOption && !string.IsNullOrEmpty(d.DeviceId) && d.RealtimeConnected)
+                ?? ChatAgentDevices.FirstOrDefault(d => !d.IsLocalDirectOption && !string.IsNullOrEmpty(d.DeviceId) && d.Online)
+                ?? ChatAgentDevices.FirstOrDefault(d => !d.IsLocalDirectOption && !string.IsNullOrEmpty(d.DeviceId));
         }
     }
 
@@ -222,17 +372,57 @@ public sealed partial class MainViewModel
     {
         get
         {
-            string name = string.IsNullOrWhiteSpace(ActiveChatDevice?.DeviceName) ? "Windows PC" : ActiveChatDevice!.DeviceName;
-            if (HasRealtimeChatDevice) return $"OSC 实时直连 · {name}";
-            if (HasOnlineChatDevice) return $"伴侣在线 · {name}";
-            return "桌面端伴侣未在线";
+            OscSendRouteDecision route = ResolveEffectiveOscSendRoute();
+            if (route.UseLocalDirectIp)
+            {
+                return route.RouteDisplayLabel;
+            }
+            string name = string.IsNullOrWhiteSpace(ActiveChatDevice?.DeviceName) ? "异地电脑" : ActiveChatDevice!.DeviceName;
+            if (HasRealtimeChatDevice) return $"云端实时直推 · {name}";
+            if (HasOnlineChatDevice) return $"云端伴侣在线 · {name}";
+            return $"异地伴侣离线 · {name}";
         }
     }
 
-    public string ChatAgentDotColorHex => HasRealtimeChatDevice ? "#10B981" : (HasOnlineChatDevice ? "#0EA5E9" : "#F59E0B");
-    public string ChatAgentPillBgHex => HasRealtimeChatDevice ? "#1A10B981" : (HasOnlineChatDevice ? "#1A0EA5E9" : "#1AF59E0B");
-    public string ChatAgentPillBorderHex => HasRealtimeChatDevice ? "#6610B981" : (HasOnlineChatDevice ? "#660EA5E9" : "#66F59E0B");
-    public string ChatAgentPillFgHex => HasRealtimeChatDevice ? "#10B981" : (HasOnlineChatDevice ? "#0EA5E9" : "#D97706");
+    public string ChatAgentDotColorHex
+    {
+        get
+        {
+            OscSendRouteDecision route = ResolveEffectiveOscSendRoute();
+            if (route.UseLocalDirectIp) return "#10B981";
+            return HasRealtimeChatDevice ? "#10B981" : (HasOnlineChatDevice ? "#0EA5E9" : "#F59E0B");
+        }
+    }
+
+    public string ChatAgentPillBgHex
+    {
+        get
+        {
+            OscSendRouteDecision route = ResolveEffectiveOscSendRoute();
+            if (route.UseLocalDirectIp) return "#1A10B981";
+            return HasRealtimeChatDevice ? "#1A10B981" : (HasOnlineChatDevice ? "#1A0EA5E9" : "#1AF59E0B");
+        }
+    }
+
+    public string ChatAgentPillBorderHex
+    {
+        get
+        {
+            OscSendRouteDecision route = ResolveEffectiveOscSendRoute();
+            if (route.UseLocalDirectIp) return "#6610B981";
+            return HasRealtimeChatDevice ? "#6610B981" : (HasOnlineChatDevice ? "#660EA5E9" : "#66F59E0B");
+        }
+    }
+
+    public string ChatAgentPillFgHex
+    {
+        get
+        {
+            OscSendRouteDecision route = ResolveEffectiveOscSendRoute();
+            if (route.UseLocalDirectIp) return "#10B981";
+            return HasRealtimeChatDevice ? "#10B981" : (HasOnlineChatDevice ? "#0EA5E9" : "#D97706");
+        }
+    }
 
     public string OscRelayStatusBadgeText
     {
@@ -425,7 +615,19 @@ public sealed partial class MainViewModel
     partial void OnOscImmediateChanged(bool value) => PersistChatCloudConfigIfUserEdit();
     partial void OnOscSyncTypingChanged(bool value) => PersistChatCloudConfigIfUserEdit();
     partial void OnOscAutoTranslateDesktopChanged(bool value) => PersistChatCloudConfigIfUserEdit();
-    partial void OnOscTargetDeviceIdChanged(string value) => PersistChatCloudConfigIfUserEdit();
+    partial void OnOscTargetDeviceIdChanged(string value)
+    {
+        if (_isHydratingConfig || _isApplyingCloudChatConfig) return;
+        string normalized = (value ?? string.Empty).Trim();
+        if (string.Equals(normalized, ChatAgentDeviceItem.LocalDirectVirtualId, StringComparison.Ordinal))
+        {
+            // Keep local-direct preference strictly on this desktop without overwriting Web/mobile cloud targetDeviceId.
+            SaveUiPreferencesQuietly();
+            return;
+        }
+        _lastCloudTargetDeviceId = normalized;
+        PersistChatCloudConfigIfUserEdit();
+    }
 
     partial void OnOscListenPortChanged(int value)
     {
@@ -474,12 +676,24 @@ public sealed partial class MainViewModel
 
     private void EnsureDefaultChatDeviceOption()
     {
-        if (ChatAgentDevices.Count == 0 || !string.IsNullOrEmpty(ChatAgentDevices[0].DeviceId))
+        bool hasLocal = ChatAgentDevices.Any(d => d.IsLocalDirectOption);
+        bool hasAuto = ChatAgentDevices.Any(d => string.IsNullOrEmpty(d.DeviceId));
+        if (!hasAuto)
         {
             ChatAgentDevices.Insert(0, new ChatAgentDeviceItem
             {
                 DeviceId = string.Empty,
-                DeviceName = "自动选择在线伴侣"
+                DeviceName = "自动（本机直连 / 异地走云端）"
+            });
+        }
+        if (!hasLocal)
+        {
+            ChatAgentDevices.Insert(0, new ChatAgentDeviceItem
+            {
+                DeviceId = ChatAgentDeviceItem.LocalDirectVirtualId,
+                DeviceName = "本机直连 (127.0.0.1)",
+                IsLocalMachine = true,
+                Online = true
             });
         }
     }
@@ -487,19 +701,31 @@ public sealed partial class MainViewModel
     private void ReplaceChatDevices(IEnumerable<ChatAgentDeviceItem> incoming)
     {
         string savedSelection = OscTargetDeviceId;
+        HashSet<string> localIds = ResolveLocalDeviceIds();
         _isApplyingCloudChatConfig = true;
         try
         {
             ChatAgentDevices.Clear();
             ChatAgentDevices.Add(new ChatAgentDeviceItem
             {
+                DeviceId = ChatAgentDeviceItem.LocalDirectVirtualId,
+                DeviceName = "本机直连 (127.0.0.1)",
+                IsLocalMachine = true,
+                Online = true,
+                VrcRunning = _localVrcRunning
+            });
+            ChatAgentDevices.Add(new ChatAgentDeviceItem
+            {
                 DeviceId = string.Empty,
-                DeviceName = "自动选择在线伴侣"
+                DeviceName = "自动（本机直连 / 异地走云端）"
             });
             foreach (var d in incoming)
             {
                 if (!string.IsNullOrWhiteSpace(d.DeviceId))
                 {
+                    d.IsLocalMachine = localIds.Contains(d.DeviceId.Trim()) ||
+                        (!string.IsNullOrWhiteSpace(d.MachineName) &&
+                         string.Equals(d.MachineName.Trim(), Environment.MachineName, StringComparison.OrdinalIgnoreCase));
                     ChatAgentDevices.Add(d);
                 }
             }
@@ -532,7 +758,15 @@ public sealed partial class MainViewModel
             OscPlaySfx = cfg.PlaySfx;
             OscSyncTyping = cfg.SyncTyping;
             OscAutoTranslateDesktop = cfg.AutoTranslateDesktop;
-            OscTargetDeviceId = cfg.TargetDeviceId ?? string.Empty;
+            _lastCloudTargetDeviceId = cfg.TargetDeviceId ?? string.Empty;
+            if (!string.Equals(_config.OscSendTargetOverride?.Trim(), ChatAgentDeviceItem.LocalDirectVirtualId, StringComparison.Ordinal))
+            {
+                OscTargetDeviceId = _lastCloudTargetDeviceId;
+            }
+            else
+            {
+                OscTargetDeviceId = ChatAgentDeviceItem.LocalDirectVirtualId;
+            }
         }
         finally
         {
@@ -556,7 +790,9 @@ public sealed partial class MainViewModel
         PlaySfx = OscPlaySfx,
         SyncTyping = OscSyncTyping,
         AutoTranslateDesktop = OscAutoTranslateDesktop,
-        TargetDeviceId = OscTargetDeviceId ?? string.Empty
+        TargetDeviceId = string.Equals(OscTargetDeviceId, ChatAgentDeviceItem.LocalDirectVirtualId, StringComparison.Ordinal)
+            ? _lastCloudTargetDeviceId
+            : (OscTargetDeviceId ?? string.Empty)
     };
 
     private void PersistChatCloudConfigIfUserEdit()
@@ -815,6 +1051,7 @@ public sealed partial class MainViewModel
     private void UpdateChatPollTimerState()
     {
         bool shouldRun = Volatile.Read(ref _disposed) == 0 &&
+                         !_isWindowBackgroundSuspended &&
                          IsMainWorkspaceReady &&
                          IsCloudAuthenticated &&
                          string.Equals(ActiveNavKey, "gallery_tools", StringComparison.OrdinalIgnoreCase) &&
@@ -1288,110 +1525,101 @@ public sealed partial class MainViewModel
         {
             NotifyChatTypingStopped();
             int sendPort = Batch1ImageProcessor.NormalizeOscPort(OscSendPort, Batch1ImageProcessor.DefaultOscSendPort);
+            OscSendRouteDecision route = ResolveEffectiveOscSendRoute();
 
             if (_config.IsConfigured && IsCloudAuthenticated)
             {
-                // Pure local VRChat without any online cloud companion: store history only (`sendToVrc: false`)
-                // so Cloud never enqueues a 120s `cloud_commands` entry that would later double-chime on reconnect!
-                bool directLocalNoCompanion = !HasOnlineChatDevice &&
-                                              OscEnabled &&
-                                              VrcRunning &&
-                                              string.IsNullOrWhiteSpace(OscTargetDeviceId);
-
-                CloudChatSendResult sendRes = await _cloud.SendCloudChatMessageAsync(
-                    _config,
-                    sourceText,
-                    translatedText,
-                    sanitized.Text,
-                    OscSourceLang,
-                    OscTargetLang,
-                    displayMode,
-                    OscImmediate,
-                    OscPlaySfx,
-                    sendPort,
-                    OscTargetDeviceId,
-                    sendToVrc: !directLocalNoCompanion,
-                    ct: SnapshotLifeToken());
-
-                if (directLocalNoCompanion)
+                // Desktop smart OSC split routing:
+                // 1) Local PC target (`__local__`, local deviceId, or auto with local VRChat/local device):
+                //    transmit directly over loopback 127.0.0.1:{sendPort} UDP, then persist history to Cloud with
+                //    `sendToVrc: false` so Cloud NEVER double-dispatches or double-chimes!
+                // 2) Remote PC target: NEVER emit local UDP; always relay through Cloud Worker (`sendToVrc: true`).
+                if (OscEnabled && route.UseLocalDirectIp)
                 {
-                    bool localSent = await TrySendLocalOscUdpAsync(sanitized.Text, OscImmediate, OscPlaySfx, sendPort);
+                    bool localSent = await SendLocalOscChatboxUdpAsync(sanitized.Text, OscImmediate, OscPlaySfx, sendPort);
+                    string localErr = localSent ? string.Empty : $"本机 UDP 127.0.0.1:{sendPort} 发送失败";
+
+                    CloudChatSendResult sendRes = await _cloud.SendCloudChatMessageAsync(
+                        _config,
+                        sourceText,
+                        translatedText,
+                        sanitized.Text,
+                        OscSourceLang,
+                        OscTargetLang,
+                        displayMode,
+                        OscImmediate,
+                        OscPlaySfx,
+                        sendPort,
+                        route.CloudTargetDeviceId,
+                        sendToVrc: false,
+                        localDeliveryStatus: localSent ? "sent" : "failed",
+                        localErrorMessage: localErr,
+                        ct: SnapshotLifeToken());
+
                     if (sendRes.Message != null)
                     {
                         sendRes.Message.Status = localSent ? "sent" : "failed";
-                        sendRes.Message.ErrorMessage = localSent ? string.Empty : $"本机 UDP 127.0.0.1:{sendPort} 发送失败";
+                        sendRes.Message.ErrorMessage = localErr;
                         UpsertChatMessage(sendRes.Message, scrollToBottom: true);
                     }
                     if (localSent)
                     {
-                        GlobalStatusMessage = $"已同步云端并经本机 UDP :{sendPort} 发送至 VRChat 聊天框";
+                        GlobalStatusMessage = $"已通过本机 127.0.0.1:{sendPort} 直发 VRChat 并同步云端记录";
                     }
                     else
                     {
-                        GlobalErrorMessage = $"已同步云端，但本机 UDP :{sendPort} 发送失败，请检查 VRChat OSC 开关与端口";
+                        GlobalErrorMessage = $"已记录到云端，但本机 127.0.0.1:{sendPort} 发送失败，请检查 VRChat OSC 开关与端口";
                     }
                 }
                 else
                 {
+                    CloudChatSendResult sendRes = await _cloud.SendCloudChatMessageAsync(
+                        _config,
+                        sourceText,
+                        translatedText,
+                        sanitized.Text,
+                        OscSourceLang,
+                        OscTargetLang,
+                        displayMode,
+                        OscImmediate,
+                        OscPlaySfx,
+                        sendPort,
+                        route.CloudTargetDeviceId,
+                        sendToVrc: OscEnabled,
+                        ct: SnapshotLifeToken());
+
                     string delivery = (sendRes.DeliveryStatus ?? string.Empty).Trim().ToLowerInvariant();
-                    // NEVER fire local UDP for `dispatched` OR `queued` (120s cloud_commands queue would double-chime!)
-                    if (delivery == "failed" && OscEnabled && VrcRunning && string.IsNullOrWhiteSpace(OscTargetDeviceId))
+                    if (sendRes.Message != null)
                     {
-                        bool localSent = await TrySendLocalOscUdpAsync(sanitized.Text, OscImmediate, OscPlaySfx, sendPort);
-                        if (sendRes.Message != null)
-                        {
-                            if (localSent)
-                            {
-                                sendRes.Message.Status = "sent";
-                                sendRes.Message.ErrorMessage = string.Empty;
-                            }
-                            UpsertChatMessage(sendRes.Message, scrollToBottom: true);
-                        }
-                        if (localSent)
-                        {
-                            GlobalStatusMessage = $"云端下发失败，已通过本机 UDP :{sendPort} 兜底发送至 VRChat 聊天框";
-                        }
-                        else
-                        {
-                            GlobalErrorMessage = string.IsNullOrWhiteSpace(sendRes.ErrorMessage)
-                                ? $"云端下发与本机 UDP :{sendPort} 兜底均失败"
-                                : sendRes.ErrorMessage;
-                        }
+                        UpsertChatMessage(sendRes.Message, scrollToBottom: true);
+                    }
+                    if (!OscEnabled)
+                    {
+                        GlobalStatusMessage = "已记录至云端聊天库（OSC 发送当前已暂停）";
+                    }
+                    else if (delivery == "dispatched")
+                    {
+                        GlobalStatusMessage = $"已通过云端实时下发至 {route.RouteDisplayLabel}";
+                    }
+                    else if (delivery == "queued")
+                    {
+                        GlobalStatusMessage = $"已入队云端，等待目标电脑（{route.RouteDisplayLabel}）经 OSC 发送";
+                    }
+                    else if (delivery == "failed")
+                    {
+                        GlobalErrorMessage = string.IsNullOrWhiteSpace(sendRes.ErrorMessage)
+                            ? $"云端 OSC 下发失败（{route.RouteDisplayLabel}），请检查目标电脑同步插件或 VRCXD 伴侣状态"
+                            : sendRes.ErrorMessage;
                     }
                     else
                     {
-                        if (sendRes.Message != null)
-                        {
-                            UpsertChatMessage(sendRes.Message, scrollToBottom: true);
-                        }
-                        if (delivery == "dispatched")
-                        {
-                            GlobalStatusMessage = "已下发至桌面伴侣 OSC 发送";
-                        }
-                        else if (delivery == "queued")
-                        {
-                            GlobalStatusMessage = "已入队，等待桌面伴侣经 OSC 发送到 VRChat";
-                        }
-                        else if (!OscEnabled)
-                        {
-                            GlobalStatusMessage = "已记录至云端聊天库（OSC 发送当前已暂停）";
-                        }
-                        else if (delivery == "failed")
-                        {
-                            GlobalErrorMessage = string.IsNullOrWhiteSpace(sendRes.ErrorMessage)
-                                ? "云端 OSC 发送失败，请检查桌面伴侣状态"
-                                : sendRes.ErrorMessage;
-                        }
-                        else
-                        {
-                            GlobalStatusMessage = "已记录至云端聊天库";
-                        }
+                        GlobalStatusMessage = "已记录至云端聊天库";
                     }
                 }
             }
             else
             {
-                bool localOk = OscEnabled && await TrySendLocalOscUdpAsync(sanitized.Text, OscImmediate, OscPlaySfx, sendPort);
+                bool localOk = OscEnabled && await SendLocalOscChatboxUdpAsync(sanitized.Text, OscImmediate, OscPlaySfx, sendPort);
                 UpsertChatMessage(new OscChatMessageItem
                 {
                     Id = "local_" + Guid.NewGuid().ToString("N")[..10],
@@ -1408,7 +1636,7 @@ public sealed partial class MainViewModel
                     Status = localOk ? "sent" : "synced",
                     CreatedAt = DateTimeOffset.UtcNow.ToString("O")
                 }, scrollToBottom: true);
-                GlobalStatusMessage = localOk ? $"已通过本机 UDP :{sendPort} 发送至 VRChat 聊天框" : "已记录到本地对话流";
+                GlobalStatusMessage = localOk ? $"已通过本机 127.0.0.1:{sendPort} 发送至 VRChat 聊天框" : "已记录到本地对话流";
             }
 
             OscInputText = string.Empty;
@@ -1424,6 +1652,39 @@ public sealed partial class MainViewModel
         finally
         {
             IsChatSending = false;
+        }
+    }
+
+    private Task<bool> SendLocalOscChatboxUdpAsync(string text, bool immediate, bool playSfx, int port)
+    {
+        if (LocalOscChatboxSenderOverride != null)
+        {
+            return LocalOscChatboxSenderOverride(text, immediate, playSfx, port);
+        }
+        return TrySendLocalOscUdpAsync(text, immediate, playSfx, port);
+    }
+
+    private Task<bool> SendLocalOscTypingUdpAsync(bool typing, int port)
+    {
+        if (LocalOscTypingSenderOverride != null)
+        {
+            return LocalOscTypingSenderOverride(typing, port);
+        }
+        return TrySendLocalOscTypingUdpAsync(typing, port);
+    }
+
+    private static async Task<bool> TrySendLocalOscTypingUdpAsync(bool typing, int port)
+    {
+        try
+        {
+            byte[] pkt = OscProtocol.BuildChatboxTypingPacket(typing);
+            using var udp = new UdpClient();
+            await udp.SendAsync(pkt, pkt.Length, "127.0.0.1", Math.Clamp(port, 1024, 65535));
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -1649,20 +1910,20 @@ public sealed partial class MainViewModel
         }
     }
 
-    private async Task SendTypingIndicatorBestEffortAsync(bool typing)
+    internal async Task SendTypingIndicatorBestEffortAsync(bool typing)
     {
         try
         {
+            if (!OscEnabled) return;
             int port = Batch1ImageProcessor.NormalizeOscPort(OscSendPort, Batch1ImageProcessor.DefaultOscSendPort);
-            if (_config.IsConfigured && IsCloudAuthenticated && HasOnlineChatDevice)
+            OscSendRouteDecision route = ResolveEffectiveOscSendRoute();
+            if (route.UseLocalDirectIp)
             {
-                await _cloud.SendCloudChatTypingAsync(_config, typing, port, OscTargetDeviceId, SnapshotLifeToken());
+                await SendLocalOscTypingUdpAsync(typing, port);
             }
-            else if (OscEnabled && VrcRunning)
+            else if (_config.IsConfigured && IsCloudAuthenticated)
             {
-                byte[] pkt = OscProtocol.BuildChatboxTypingPacket(typing);
-                using var udp = new UdpClient();
-                await udp.SendAsync(pkt, pkt.Length, "127.0.0.1", port);
+                await _cloud.SendCloudChatTypingAsync(_config, typing, port, route.CloudTargetDeviceId, SnapshotLifeToken());
             }
         }
         catch { /* non-fatal typing indicator */ }

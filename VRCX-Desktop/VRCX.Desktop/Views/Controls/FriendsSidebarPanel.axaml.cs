@@ -1,5 +1,4 @@
-using System.ComponentModel;
-using System.Linq;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using VRCX.Desktop.Models;
@@ -10,10 +9,25 @@ namespace VRCX.Desktop.Views.Controls;
 public sealed partial class FriendsSidebarPanel : UserControl
 {
     private FriendItem? _contextFriend;
+    private ContextMenu? _sharedFriendContextMenu;
+    private MenuItem? _ctxJoinItem;
+    private MenuItem? _ctxSelfInviteItem;
+    private MenuItem? _ctxRequestInviteItem;
+    private MenuItem? _ctxToggleFavItem;
 
     public FriendsSidebarPanel()
     {
         InitializeComponent();
+        DetachedFromVisualTree += OnPanelDetachedFromVisualTree;
+    }
+
+    private void OnPanelDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        if (_sharedFriendContextMenu is { IsOpen: true })
+        {
+            _sharedFriendContextMenu.Close();
+        }
+        _contextFriend = null;
     }
 
     private void OnFriendRowClick(object? sender, RoutedEventArgs e)
@@ -53,19 +67,56 @@ public sealed partial class FriendsSidebarPanel : UserControl
         }
     }
 
-    private void OnFriendContextMenuOpening(object? sender, CancelEventArgs e)
+    private void OnFriendRowContextRequested(object? sender, ContextRequestedEventArgs e)
     {
-        if (sender is ContextMenu cm && cm.PlacementTarget is Control target && target.Tag is FriendItem friend)
+        if (sender is not Control target || target.Tag is not FriendItem friend) return;
+        _contextFriend = friend;
+        ContextMenu menu = EnsureSharedFriendContextMenu();
+        // Avalonia ContextMenu.Open() short-circuits when IsOpen is already true; close first so A -> B switching always retargets.
+        if (menu.IsOpen)
         {
-            _contextFriend = friend;
-            foreach (MenuItem mi in cm.Items.OfType<MenuItem>())
-            {
-                if (string.Equals(mi.Tag as string, "toggle_fav", System.StringComparison.Ordinal))
-                {
-                    mi.Header = friend.IsFavorite ? "取消收藏" : "收藏好友";
-                }
-            }
+            menu.Close();
         }
+        if (_ctxJoinItem != null) _ctxJoinItem.IsVisible = friend.IsRealWorldLocation;
+        if (_ctxSelfInviteItem != null) _ctxSelfInviteItem.IsVisible = friend.CanInviteSelfToInstance;
+        if (_ctxRequestInviteItem != null) _ctxRequestInviteItem.IsVisible = friend.IsOnline;
+        if (_ctxToggleFavItem != null) _ctxToggleFavItem.Header = friend.IsFavorite ? "取消收藏" : "收藏好友";
+        bool isPointer = e.TryGetPosition(null, out _);
+        menu.Placement = isPointer ? PlacementMode.Pointer : PlacementMode.Bottom;
+        menu.Open(target);
+        e.Handled = true;
+    }
+
+    private ContextMenu EnsureSharedFriendContextMenu()
+    {
+        if (_sharedFriendContextMenu != null) return _sharedFriendContextMenu;
+
+        MenuItem MakeItem(string header, string tag)
+        {
+            var mi = new MenuItem { Header = header, Tag = tag };
+            mi.Click += OnFriendCtxActionClick;
+            return mi;
+        }
+
+        _ctxJoinItem = MakeItem("在 VRChat 中加入房间", "join");
+        _ctxSelfInviteItem = MakeItem("邀请自己前往该房间", "self_invite");
+        _ctxRequestInviteItem = MakeItem("发送加入申请", "request_invite");
+        _ctxToggleFavItem = MakeItem("收藏好友", "toggle_fav");
+
+        var menu = new ContextMenu();
+        menu.Items.Add(MakeItem("查看用户资料", "profile"));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(_ctxJoinItem);
+        menu.Items.Add(_ctxSelfInviteItem);
+        menu.Items.Add(_ctxRequestInviteItem);
+        menu.Items.Add(MakeItem("发送邀请到当前房间", "invite"));
+        menu.Items.Add(MakeItem("发送戳一戳", "boop"));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(_ctxToggleFavItem);
+        menu.Items.Add(MakeItem("复制昵称", "copy_name"));
+        menu.Items.Add(MakeItem("复制玩家编号", "copy_id"));
+        _sharedFriendContextMenu = menu;
+        return menu;
     }
 
     private async void OnFriendCtxActionClick(object? sender, RoutedEventArgs e)
