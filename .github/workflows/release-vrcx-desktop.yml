@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Desktop release tag (e.g. desktop-v1.0.5)'
+        description: 'Desktop release tag (e.g. desktop-v1.0.6)'
         required: true
-        default: 'desktop-v1.0.5'
+        default: 'desktop-v1.0.6'
   push:
     tags:
       - 'desktop-v*'
