@@ -17,23 +17,40 @@ public sealed class LogTailCollector
 {
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
     private const int MaxOfflineQueueEntries = 20000;
+    private const int MaxBackfillQueueEntries = 10000;
     private const int BackfillQueueHighWatermark = 3500;
     private const int MaxHistoricalEventsPerPass = 1000;
     private const int MaxTrackedLogFiles = 500;
     private const int MaxLiveReadChunkBytes = 8 * 1024 * 1024;
+    private const int MaxPeekReceipts = 32;
     private static readonly System.Text.RegularExpressions.Regex OutputLogTimestampRegex = new(
         @"^output_log_(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})\.txt$",
         System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
+    private readonly struct PeekReceipt
+    {
+        public int LiveCount { get; init; }
+        public long LiveHeadSeq { get; init; }
+        public int BackfillCount { get; init; }
+        public long BackfillHeadSeq { get; init; }
+    }
+
     private readonly string _stateDir;
     private readonly string _cursorPath;
     private readonly string _queuePath;
+    private readonly string _backfillQueuePath;
     private readonly VrcLogParser _parser;
     private readonly object _pollLock = new();
 
     private LogCursorState _cursor = new();
     private readonly List<GameLogEventItem> _queue = new();
+    private readonly List<GameLogEventItem> _backfillQueue = new();
     private long _queueHeadSeq;
+    private long _backfillHeadSeq;
+    private long _nextPeekToken;
+    private readonly Dictionary<long, PeekReceipt> _peekReceipts = new();
+    private readonly Queue<long> _peekReceiptOrder = new();
+    private bool _cursorExistedOnLoad;
     private string _pendingLocationFileName = string.Empty;
     private long _pendingLocationDiskOffset = -1;
     private long _liveReadMemoryOffset = -1;
@@ -153,7 +170,7 @@ public sealed class LogTailCollector
         return StringComparer.OrdinalIgnoreCase.Compare(left.FileName, right.FileName);
     }
 
-    public int OfflineQueueCount
+    public int LiveQueueCount
     {
         get
         {
@@ -164,15 +181,178 @@ public sealed class LogTailCollector
         }
     }
 
+    public int BackfillQueueCount
+    {
+        get
+        {
+            lock (_queue)
+            {
+                return _backfillQueue.Count;
+            }
+        }
+    }
+
+    public int OfflineQueueCount
+    {
+        get
+        {
+            lock (_queue)
+            {
+                return _queue.Count + _backfillQueue.Count;
+            }
+        }
+    }
+
     public LogTailCollector(string stateDir, VrcLogParser? parser = null)
     {
         _stateDir = stateDir;
         Directory.CreateDirectory(_stateDir);
         _cursorPath = Path.Combine(_stateDir, "cursor.json");
         _queuePath = Path.Combine(_stateDir, "offline-queue.jsonl");
+        _backfillQueuePath = Path.Combine(_stateDir, "backfill-queue.jsonl");
         _parser = parser ?? new VrcLogParser();
 
         LoadPersistedState();
+    }
+
+    /// <summary>
+    /// Seeds completed historical file offsets once on first initialization from another same-origin
+    /// companion cursor (read-only), skipping the source's latest active file so trailing un-uploaded
+    /// events are still captured and deduplicated cleanly on the cloud without re-backfilling old logs.
+    /// Refuses to seed if the source companion still has pending unsent queue files or lacks an active FileName.
+    /// </summary>
+    public int TrySeedHistoricalOffsetsFromCursorFile(string sourceCursorPath)
+    {
+        if (string.IsNullOrWhiteSpace(sourceCursorPath) || !File.Exists(sourceCursorPath))
+        {
+            return 0;
+        }
+
+        lock (_pollLock)
+        {
+            if (_cursorExistedOnLoad || _cursor.FileOffsets.Count > 0 || !string.IsNullOrWhiteSpace(_cursor.FileName))
+            {
+                return 0;
+            }
+            lock (_queue)
+            {
+                if (_queue.Count > 0 || _backfillQueue.Count > 0)
+                {
+                    return 0;
+                }
+            }
+
+            try
+            {
+                // If the source companion still has unsent events sitting in its local queues, do not skip
+                // historical files — otherwise events stranded in the old companion's queue could be lost.
+                // Resolve full path first so relative filenames (e.g. "cursor.json") still inspect their directory.
+                string fullSourcePath = Path.GetFullPath(sourceCursorPath);
+                string? sourceDir = Path.GetDirectoryName(fullSourcePath);
+                if (!string.IsNullOrEmpty(sourceDir))
+                {
+                    if (HasPendingQueueEntries(Path.Combine(sourceDir, "offline-queue.jsonl")) ||
+                        HasPendingQueueEntries(Path.Combine(sourceDir, "backfill-queue.jsonl")))
+                    {
+                        Log.Info("Skipped seeding historical offsets from {Path}: source companion still has unsent queued events.", fullSourcePath);
+                        return 0;
+                    }
+                }
+
+                string raw = File.ReadAllText(fullSourcePath, Encoding.UTF8);
+                var parsed = JsonConvert.DeserializeObject<LogCursorState>(raw);
+                if (parsed?.FileOffsets == null || parsed.FileOffsets.Count == 0)
+                {
+                    return 0;
+                }
+
+                string skipActiveFile = (parsed.FileName ?? string.Empty).Trim();
+                if (!IsValidTrackedOutputLogFileName(skipActiveFile))
+                {
+                    // Without a valid active output_log_*.txt FileName we cannot safely distinguish the active file from completed ones.
+                    return 0;
+                }
+
+                var candidates = new List<(string FileName, long Offset)>();
+                foreach (var kvp in parsed.FileOffsets)
+                {
+                    string fileName = (kvp.Key ?? string.Empty).Trim();
+                    if (string.IsNullOrEmpty(fileName) || kvp.Value <= 0)
+                    {
+                        continue;
+                    }
+                    if (!IsValidTrackedOutputLogFileName(fileName))
+                    {
+                        continue;
+                    }
+                    if (string.Equals(fileName, skipActiveFile, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    candidates.Add((fileName, kvp.Value));
+                }
+
+                if (candidates.Count > MaxTrackedLogFiles)
+                {
+                    candidates.Sort((a, b) => CompareLogFilesChronologically(a.FileName, b.FileName));
+                    candidates.RemoveRange(0, candidates.Count - MaxTrackedLogFiles);
+                }
+
+                int imported = 0;
+                foreach ((string fileName, long offset) in candidates)
+                {
+                    _cursor.FileOffsets[fileName] = offset;
+                    imported++;
+                }
+
+                if (imported > 0)
+                {
+                    _cursorExistedOnLoad = true;
+                    SaveCursor();
+                    Log.Info("Seeded {Count} completed historical log offset(s) from existing companion cursor.", imported);
+                }
+                return imported;
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Skipped seeding historical offsets from {Path}", sourceCursorPath);
+                return 0;
+            }
+        }
+    }
+
+    private static bool IsValidTrackedOutputLogFileName(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return false;
+        if (fileName.IndexOfAny(new[] { '/', '\\', ':' }) >= 0) return false;
+        if (!string.Equals(Path.GetFileName(fileName), fileName, StringComparison.Ordinal)) return false;
+        return fileName.StartsWith("output_log_", StringComparison.OrdinalIgnoreCase) &&
+               fileName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool HasPendingQueueEntries(string queueFilePath)
+    {
+        try
+        {
+            var fi = new FileInfo(queueFilePath);
+            if (!fi.Exists || fi.Length == 0)
+            {
+                return false;
+            }
+            foreach (string line in File.ReadLines(queueFilePath, Encoding.UTF8))
+            {
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        catch
+        {
+            // Conservative fallback: if the source queue file exists but cannot be inspected, refuse to skip history.
+            return File.Exists(queueFilePath);
+        }
     }
 
     public static string ResolveDefaultVrChatLogDirectory()
@@ -204,60 +384,150 @@ public sealed class LogTailCollector
     }
 
     /// <summary>
-    /// Reads up to `maxCount` queued events without removing them so failed HTTP uploads retain durability.
+    /// Reads up to `maxCount` queued events without removing them or mutating receipt tracking,
+    /// so read-only callers never evict in-flight PeekBatchWithSeq receipts.
     /// </summary>
     public List<GameLogEventItem> PeekBatch(int maxCount = 50)
     {
-        return PeekBatchWithSeq(maxCount).Items;
+        lock (_queue)
+        {
+            return ReadBatchSliceLocked(maxCount, out _, out _);
+        }
     }
 
     /// <summary>
-    /// Reads up to `maxCount` queued events along with the current queue head sequence number so
-    /// concurrent max-queue eviction can never cause AcknowledgeBatch to drop un-uploaded events.
+    /// Reads up to `maxCount` queued events prioritizing live active-log events ahead of historical backfill,
+    /// along with a bounded receipt token so concurrent live arrivals or queue evictions never cause
+    /// AcknowledgeBatch to drop un-uploaded events.
     /// </summary>
     public (List<GameLogEventItem> Items, long HeadSeq) PeekBatchWithSeq(int maxCount = 50)
     {
         lock (_queue)
         {
-            int count = Math.Min(Math.Max(maxCount, 1), _queue.Count);
-            List<GameLogEventItem> items = count == 0 ? new List<GameLogEventItem>() : _queue.GetRange(0, count);
-            return (items, _queueHeadSeq);
+            List<GameLogEventItem> items = ReadBatchSliceLocked(maxCount, out int liveTaken, out int backfillTaken);
+            if (liveTaken == 0 && backfillTaken == 0)
+            {
+                return (items, 0L);
+            }
+
+            long token = ++_nextPeekToken;
+            _peekReceipts[token] = new PeekReceipt
+            {
+                LiveCount = liveTaken,
+                LiveHeadSeq = _queueHeadSeq,
+                BackfillCount = backfillTaken,
+                BackfillHeadSeq = _backfillHeadSeq
+            };
+            _peekReceiptOrder.Enqueue(token);
+            while (_peekReceiptOrder.Count > MaxPeekReceipts)
+            {
+                long staleToken = _peekReceiptOrder.Dequeue();
+                _peekReceipts.Remove(staleToken);
+            }
+            return (items, token);
         }
     }
 
+    private List<GameLogEventItem> ReadBatchSliceLocked(int maxCount, out int liveTaken, out int backfillTaken)
+    {
+        int cap = Math.Max(maxCount, 1);
+        liveTaken = Math.Min(cap, _queue.Count);
+        int remaining = cap - liveTaken;
+        backfillTaken = remaining > 0 ? Math.Min(remaining, _backfillQueue.Count) : 0;
+
+        var items = new List<GameLogEventItem>(liveTaken + backfillTaken);
+        if (liveTaken > 0)
+        {
+            items.AddRange(_queue.GetRange(0, liveTaken));
+        }
+        if (backfillTaken > 0)
+        {
+            items.AddRange(_backfillQueue.GetRange(0, backfillTaken));
+        }
+        return items;
+    }
+
     /// <summary>
-    /// Removes the oldest `count` events after the cloud Worker confirms HTTP 200 ingest.
+    /// Removes up to `count` oldest events (live first, then backfill) after HTTP 200 ingest confirmation.
     /// </summary>
     public void AcknowledgeBatch(int count)
     {
         if (count <= 0) return;
         lock (_queue)
         {
-            int removeCount = Math.Min(count, _queue.Count);
-            if (removeCount <= 0) return;
-            _queue.RemoveRange(0, removeCount);
-            _queueHeadSeq += removeCount;
-            PersistQueueLocked();
+            int remaining = count;
+            bool liveChanged = false;
+            bool backfillChanged = false;
+
+            int liveRemove = Math.Min(remaining, _queue.Count);
+            if (liveRemove > 0)
+            {
+                _queue.RemoveRange(0, liveRemove);
+                _queueHeadSeq += liveRemove;
+                remaining -= liveRemove;
+                liveChanged = true;
+            }
+            if (remaining > 0 && _backfillQueue.Count > 0)
+            {
+                int bfRemove = Math.Min(remaining, _backfillQueue.Count);
+                _backfillQueue.RemoveRange(0, bfRemove);
+                _backfillHeadSeq += bfRemove;
+                backfillChanged = true;
+            }
+
+            if (liveChanged) PersistQueueLocked();
+            if (backfillChanged) PersistBackfillQueueLocked();
         }
     }
 
     /// <summary>
-    /// Sequence-guarded acknowledgment: adjusts `count` by any items evicted from the head of the queue
-    /// while the HTTP sync request was in flight so un-uploaded events are never deleted.
+    /// Receipt-guarded acknowledgment: removes only the exact live/backfill slices observed when
+    /// `PeekBatchWithSeq` issued `expectedHeadSeq`, adjusted for any head evictions while the HTTP
+    /// request was in flight, so newly arriving live events are never accidentally dropped.
     /// </summary>
     public void AcknowledgeBatch(int count, long expectedHeadSeq)
     {
         if (count <= 0) return;
         lock (_queue)
         {
-            long alreadyEvicted = Math.Max(0L, _queueHeadSeq - expectedHeadSeq);
-            long remainingToAck = count - alreadyEvicted;
-            if (remainingToAck <= 0) return;
-            int removeCount = (int)Math.Min(remainingToAck, _queue.Count);
-            if (removeCount <= 0) return;
-            _queue.RemoveRange(0, removeCount);
-            _queueHeadSeq += removeCount;
-            PersistQueueLocked();
+            if (!_peekReceipts.Remove(expectedHeadSeq, out PeekReceipt receipt))
+            {
+                return;
+            }
+
+            int liveTarget = Math.Min(count, receipt.LiveCount);
+            int backfillTarget = Math.Min(Math.Max(0, count - liveTarget), receipt.BackfillCount);
+            bool liveChanged = false;
+            bool backfillChanged = false;
+
+            if (liveTarget > 0)
+            {
+                long liveEvicted = Math.Max(0L, _queueHeadSeq - receipt.LiveHeadSeq);
+                long liveRemaining = liveTarget - liveEvicted;
+                if (liveRemaining > 0 && _queue.Count > 0)
+                {
+                    int removeLive = (int)Math.Min(liveRemaining, _queue.Count);
+                    _queue.RemoveRange(0, removeLive);
+                    _queueHeadSeq += removeLive;
+                    liveChanged = true;
+                }
+            }
+
+            if (backfillTarget > 0)
+            {
+                long bfEvicted = Math.Max(0L, _backfillHeadSeq - receipt.BackfillHeadSeq);
+                long bfRemaining = backfillTarget - bfEvicted;
+                if (bfRemaining > 0 && _backfillQueue.Count > 0)
+                {
+                    int removeBf = (int)Math.Min(bfRemaining, _backfillQueue.Count);
+                    _backfillQueue.RemoveRange(0, removeBf);
+                    _backfillHeadSeq += removeBf;
+                    backfillChanged = true;
+                }
+            }
+
+            if (liveChanged) PersistQueueLocked();
+            if (backfillChanged) PersistBackfillQueueLocked();
         }
     }
 
@@ -333,14 +603,21 @@ public sealed class LogTailCollector
                 _liveParserWarmupDone = true;
             }
 
-            // 1. Backfill any unread historical output_log_*.txt files oldest-first (chunked & paused if offline queue is heavy).
+            // 1. Tail the active/latest output_log_*.txt FIRST so real-time room joins and player joins/leaves
+            //    enter the high-priority live queue immediately without ever waiting behind historical backfill.
+            totalParsed += ReadLatestLogFile(latestFile, latestInfo.Length, capturedScreenshots, out bool latestCursorUpdated, out bool latestMutated);
+            cursorDirty |= latestCursorUpdated;
+            worldStateMutated |= latestMutated;
+
+            // 2. Backfill any unread historical output_log_*.txt files oldest-first into the lower-priority
+            //    backfill queue (chunked & paused once BackfillQueueCount reaches BackfillQueueHighWatermark).
             foreach (FileInfo histInfo in orderedInfos)
             {
                 if (string.Equals(histInfo.Name, latestName, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
-                if (OfflineQueueCount >= BackfillQueueHighWatermark)
+                if (BackfillQueueCount >= BackfillQueueHighWatermark)
                 {
                     break;
                 }
@@ -353,11 +630,6 @@ public sealed class LogTailCollector
                 totalParsed += added;
                 cursorDirty |= fileCursorUpdated;
             }
-
-            // 2. Tail the active/latest output_log_*.txt file using the live parser (complete newline-terminated lines only).
-            totalParsed += ReadLatestLogFile(latestFile, latestInfo.Length, capturedScreenshots, out bool latestCursorUpdated, out bool latestMutated);
-            cursorDirty |= latestCursorUpdated;
-            worldStateMutated |= latestMutated;
 
             if (cursorDirty)
             {
@@ -530,7 +802,7 @@ public sealed class LogTailCollector
                 {
                     batch.Add(trailingLoc);
                 }
-                endPosition = fileLen;
+                endPosition = Math.Max(endPosition, fileLen);
             }
             else if (!hitEventCap && isolatedParser.HasPendingLocation && endPosition < fileLen)
             {
@@ -540,7 +812,7 @@ public sealed class LogTailCollector
                 {
                     batch.Add(trailingLoc);
                 }
-                endPosition = fileLen;
+                endPosition = Math.Max(endPosition, fileLen);
             }
         }
         catch (Exception ex)
@@ -551,7 +823,7 @@ public sealed class LogTailCollector
 
         if (batch.Count > 0)
         {
-            EnqueueEventsBatch(batch);
+            EnqueueBackfillEventsBatch(batch);
             Log.Info("Backfilled {Count} historical GameLog event(s) from {File}.", batch.Count, fileName);
         }
 
@@ -713,6 +985,7 @@ public sealed class LogTailCollector
         {
             batch.Add(trailingLoc);
             _cursor.LastEventDt = trailingLoc.CreatedAt;
+            stateMutated = true;
         }
         ClearPendingLocationTracking();
 
@@ -897,7 +1170,10 @@ public sealed class LogTailCollector
             }
         }
 
-        if (prevLoc != _parser.CurrentLocation || prevWorld != _parser.CurrentWorldName || prevPlayers != _parser.CurrentPlayerCount)
+        if (prevLoc != _parser.CurrentLocation ||
+            prevWorld != _parser.CurrentWorldName ||
+            prevPlayers != _parser.CurrentPlayerCount ||
+            (ev != null && ev.Type is "Location" or "OnPlayerJoined" or "OnPlayerLeft" or "PortalSpawn" or "Event"))
         {
             stateMutated = true;
         }
@@ -1014,6 +1290,7 @@ public sealed class LogTailCollector
                     EnqueueEventsBatch(new List<GameLogEventItem> { flushed });
                     _cursor.LastEventDt = flushed.CreatedAt;
                     flushedCount = 1;
+                    stateMutated = true;
                 }
                 _cursor.FileName = fileName;
                 _cursor.ByteOffset = offset;
@@ -1071,6 +1348,7 @@ public sealed class LogTailCollector
                     EnqueueEventsBatch(new List<GameLogEventItem> { flushed });
                     _cursor.LastEventDt = flushed.CreatedAt;
                     flushedCount = 1;
+                    stateMutated = true;
                 }
                 _cursor.FileName = fileName;
                 _cursor.ByteOffset = initialOffset;
@@ -1118,6 +1396,7 @@ public sealed class LogTailCollector
             {
                 batch.Add(flushed);
                 _cursor.LastEventDt = flushed.CreatedAt;
+                stateMutated = true;
             }
             safeDiskOffset = endPosition;
             ClearPendingLocationTracking();
@@ -1187,12 +1466,29 @@ public sealed class LogTailCollector
         }
     }
 
+    internal void EnqueueBackfillEventsBatch(IReadOnlyList<GameLogEventItem> items)
+    {
+        if (items.Count == 0) return;
+        lock (_queue)
+        {
+            _backfillQueue.AddRange(items);
+            if (_backfillQueue.Count > MaxBackfillQueueEntries)
+            {
+                int drop = _backfillQueue.Count - MaxBackfillQueueEntries;
+                _backfillQueue.RemoveRange(0, drop);
+                _backfillHeadSeq += drop;
+            }
+            PersistBackfillQueueLocked();
+        }
+    }
+
     private void LoadPersistedState()
     {
         try
         {
             if (File.Exists(_cursorPath))
             {
+                _cursorExistedOnLoad = true;
                 string raw = File.ReadAllText(_cursorPath, Encoding.UTF8);
                 var parsed = JsonConvert.DeserializeObject<LogCursorState>(raw);
                 if (parsed != null)
@@ -1214,12 +1510,18 @@ public sealed class LogTailCollector
             Log.Warn(ex, "Failed to read log cursor state; starting fresh.");
         }
 
+        LoadPersistedQueueFile(_queuePath, _queue, "offline queue");
+        LoadPersistedQueueFile(_backfillQueuePath, _backfillQueue, "backfill queue");
+    }
+
+    private static void LoadPersistedQueueFile(string path, List<GameLogEventItem> target, string label)
+    {
         try
         {
-            if (File.Exists(_queuePath))
+            if (File.Exists(path))
             {
                 int corruptedLines = 0;
-                foreach (string line in File.ReadLines(_queuePath, Encoding.UTF8))
+                foreach (string line in File.ReadLines(path, Encoding.UTF8))
                 {
                     if (string.IsNullOrWhiteSpace(line)) continue;
                     try
@@ -1227,7 +1529,7 @@ public sealed class LogTailCollector
                         var item = JsonConvert.DeserializeObject<GameLogEventItem>(line);
                         if (item != null)
                         {
-                            _queue.Add(item);
+                            target.Add(item);
                         }
                     }
                     catch
@@ -1237,13 +1539,13 @@ public sealed class LogTailCollector
                 }
                 if (corruptedLines > 0)
                 {
-                    Log.Warn("Skipped {Count} corrupted line(s) while loading offline queue; recovered {Valid} valid event(s).", corruptedLines, _queue.Count);
+                    Log.Warn("Skipped {Count} corrupted line(s) while loading {Label}; recovered {Valid} valid event(s).", corruptedLines, label, target.Count);
                 }
             }
         }
         catch (Exception ex)
         {
-            Log.Warn(ex, "Failed to read offline queue; starting empty.");
+            Log.Warn(ex, "Failed to read {Label}; starting empty.", label);
         }
     }
 
@@ -1264,21 +1566,31 @@ public sealed class LogTailCollector
 
     private void PersistQueueLocked()
     {
-        string tmp = $"{_queuePath}.{Guid.NewGuid():N}.tmp";
+        PersistQueueFileLocked(_queuePath, _queue, "offline queue");
+    }
+
+    private void PersistBackfillQueueLocked()
+    {
+        PersistQueueFileLocked(_backfillQueuePath, _backfillQueue, "backfill queue");
+    }
+
+    private static void PersistQueueFileLocked(string targetPath, List<GameLogEventItem> items, string label)
+    {
+        string tmp = $"{targetPath}.{Guid.NewGuid():N}.tmp";
         try
         {
             using (var sw = new StreamWriter(tmp, append: false, Encoding.UTF8))
             {
-                foreach (var item in _queue)
+                foreach (var item in items)
                 {
                     sw.WriteLine(JsonConvert.SerializeObject(item));
                 }
             }
-            File.Move(tmp, _queuePath, overwrite: true);
+            File.Move(tmp, targetPath, overwrite: true);
         }
         catch (Exception ex)
         {
-            Log.Debug(ex, "Failed to persist offline queue.");
+            Log.Debug(ex, "Failed to persist {Label}.", label);
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* ignore */ }
         }
     }

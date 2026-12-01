@@ -33,6 +33,8 @@ public sealed partial class HistoryTablePaginationController : ObservableObject
     private readonly HashSet<string> _partialMonths = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _monthLoadSeq = new(StringComparer.Ordinal);
     private int _navEpoch;
+    private int _resetGen;
+    private int _initInflightCount;
     private int _monthLoadInflightCount;
     private Task<(string DateFrom, string DateTo)?>? _initInflightTask;
     private bool _suppressPageSizeCallback;
@@ -233,6 +235,21 @@ public sealed partial class HistoryTablePaginationController : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Independent of <see cref="IsDateNavBusy"/>: true only when the user is viewing the latest recorded
+    /// day/month (or all/uninitialized), preventing background refreshes from overriding older date navigation
+    /// even while calendar month days are loading.
+    /// </summary>
+    public bool IsViewingLatestDate
+    {
+        get
+        {
+            if (!HasRecordedDates || IsAllMode) return true;
+            if (IsMonthMode) return string.Equals(SelectedMonth, RecordedMonths[0].Month, StringComparison.Ordinal);
+            return string.IsNullOrEmpty(LatestDay) || string.Equals(SelectedDate, LatestDay, StringComparison.Ordinal);
+        }
+    }
+
     // ── Property hooks ──
     partial void OnPageSizeChanged(int value)
     {
@@ -313,7 +330,9 @@ public sealed partial class HistoryTablePaginationController : ObservableObject
     public void ResetDateNavigator()
     {
         Interlocked.Increment(ref _navEpoch);
+        Interlocked.Increment(ref _resetGen);
         _initInflightTask = null;
+        _initInflightCount = 0;
         _monthLoadInflightCount = 0;
         _monthLoadSeq.Clear();
         DateNavInitialized = false;
@@ -370,6 +389,8 @@ public sealed partial class HistoryTablePaginationController : ObservableObject
     private async Task<(string DateFrom, string DateTo)?> RunInitializeCoreAsync(CancellationToken ct)
     {
         int epoch = Interlocked.Increment(ref _navEpoch);
+        int resetGen = Volatile.Read(ref _resetGen);
+        _initInflightCount++;
         IsLoadingDateIndex = true;
         using var linked = CreateLinkedLifetimeToken(ct);
         try
@@ -417,9 +438,10 @@ public sealed partial class HistoryTablePaginationController : ObservableObject
         }
         finally
         {
-            if (epoch == Volatile.Read(ref _navEpoch))
+            if (resetGen == Volatile.Read(ref _resetGen))
             {
-                IsLoadingDateIndex = false;
+                _initInflightCount = Math.Max(0, _initInflightCount - 1);
+                IsLoadingDateIndex = _initInflightCount > 0;
             }
         }
     }
@@ -586,6 +608,7 @@ public sealed partial class HistoryTablePaginationController : ObservableObject
             return cached;
         }
         int epoch = Volatile.Read(ref _navEpoch);
+        int resetGen = Volatile.Read(ref _resetGen);
         int seq = _monthLoadSeq.TryGetValue(month, out int prevSeq) ? prevSeq + 1 : 1;
         _monthLoadSeq[month] = seq;
         _monthLoadInflightCount++;
@@ -621,7 +644,7 @@ public sealed partial class HistoryTablePaginationController : ObservableObject
         catch { return cached ?? new List<string>(); }
         finally
         {
-            if (epoch == Volatile.Read(ref _navEpoch))
+            if (resetGen == Volatile.Read(ref _resetGen))
             {
                 _monthLoadInflightCount = Math.Max(0, _monthLoadInflightCount - 1);
                 IsLoadingMonthDays = _monthLoadInflightCount > 0;
@@ -705,7 +728,7 @@ public sealed partial class HistoryTablePaginationController : ObservableObject
     public async Task GoOlderDateAsync()
     {
         if (!CanGoOlder) return;
-        int epoch = Volatile.Read(ref _navEpoch);
+        int epoch = Interlocked.Increment(ref _navEpoch);
         if (IsMonthMode)
         {
             int idx = IndexOfMonth(SelectedMonth);
@@ -756,7 +779,7 @@ public sealed partial class HistoryTablePaginationController : ObservableObject
     public async Task GoNewerDateAsync()
     {
         if (!CanGoNewer) return;
-        int epoch = Volatile.Read(ref _navEpoch);
+        int epoch = Interlocked.Increment(ref _navEpoch);
         if (IsMonthMode)
         {
             int idx = IndexOfMonth(SelectedMonth);
@@ -811,7 +834,7 @@ public sealed partial class HistoryTablePaginationController : ObservableObject
         if (target is not ("day" or "month" or "all")) return;
         if (string.Equals(DateNavMode, target, StringComparison.Ordinal)) return;
 
-        int epoch = Volatile.Read(ref _navEpoch);
+        int epoch = Interlocked.Increment(ref _navEpoch);
         DateNavMode = target;
         if (target == "all")
         {
@@ -875,6 +898,7 @@ public sealed partial class HistoryTablePaginationController : ObservableObject
     public async Task SelectCalendarDayAsync(string? dateKey)
     {
         if (string.IsNullOrWhiteSpace(dateKey) || dateKey.Length != 10) return;
+        Interlocked.Increment(ref _navEpoch);
         DateNavMode = "day";
         SelectedDate = dateKey;
         SelectedMonth = dateKey[..7];
@@ -887,6 +911,7 @@ public sealed partial class HistoryTablePaginationController : ObservableObject
     public async Task SelectCalendarMonthAsync(string? monthKey)
     {
         if (string.IsNullOrWhiteSpace(monthKey) || monthKey.Length != 7) return;
+        Interlocked.Increment(ref _navEpoch);
         DateNavMode = "month";
         SelectedMonth = monthKey;
         ViewingCalendarMonth = monthKey;
@@ -1026,6 +1051,7 @@ public sealed partial class HistoryTablePaginationController : ObservableObject
         OnPropertyChanged(nameof(CanCalendarPrevMonth));
         OnPropertyChanged(nameof(CanCalendarNextMonth));
         OnPropertyChanged(nameof(CanJumpToLatest));
+        OnPropertyChanged(nameof(IsViewingLatestDate));
         OnPropertyChanged(nameof(ShowFallbackLoadMore));
     }
 

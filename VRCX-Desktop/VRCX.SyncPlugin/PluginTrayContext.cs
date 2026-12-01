@@ -244,6 +244,7 @@ internal sealed class PluginTrayContext : ApplicationContext
     {
         // Trigger an immediate initial parallel sync shortly after boot
         await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+        int consecutiveFastDrains = 0;
 
         while (!ct.IsCancellationRequested)
         {
@@ -255,9 +256,11 @@ internal sealed class PluginTrayContext : ApplicationContext
             Interlocked.Exchange(ref _urgentDirty, 0);
             Interlocked.Exchange(ref _lastUrgentWakeMonoMs, Environment.TickCount64);
 
+            DualChannelCycleReport? report = null;
+            int liveBefore = _coordinator.LogCollector.LiveQueueCount;
             try
             {
-                DualChannelCycleReport report = await _coordinator.RunParallelSyncCycleAsync(ct).ConfigureAwait(false);
+                report = await _coordinator.RunParallelSyncCycleAsync(ct).ConfigureAwait(false);
                 UpdateTrayStatus(report);
                 _completedCycles++;
                 if (_completedCycles % 5 == 0)
@@ -274,7 +277,16 @@ internal sealed class PluginTrayContext : ApplicationContext
                 // Transient error already captured in status
             }
 
-            int intervalSec = Math.Clamp(_coordinator.CurrentStatus.SyncIntervalSeconds, 30, 3600);
+            DesktopConfig cfg = _coordinator.CurrentConfig;
+            int effectiveLiveBefore = Math.Max(liveBefore, report?.LiveQueueBeforeUpload ?? 0);
+            int intervalSec = SplitSyncCoordinator.ComputeNextSyncIntervalSeconds(
+                report,
+                effectiveLiveBefore,
+                _coordinator.LogCollector.LiveQueueCount,
+                _coordinator.CurrentStatus.SyncIntervalSeconds,
+                cfg.IsConfigured && cfg.CanRunSyncKey,
+                consecutiveFastDrains,
+                out consecutiveFastDrains);
             try
             {
                 await _wakeSignal.WaitAsync(TimeSpan.FromSeconds(intervalSec), ct).ConfigureAwait(false);

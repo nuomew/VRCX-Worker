@@ -152,6 +152,9 @@ export async function fetchDesktopRssJsSnapshot(options = {}) {
         return {
             changed: false,
             syncedAt: manifest.syncedAt || since,
+            ...(typeof manifest.gamelogWatermark === 'string'
+                ? { gamelogWatermark: manifest.gamelogWatermark }
+                : {}),
             webSyncIntervalSeconds: manifest.webSyncIntervalSeconds,
             hasVrcSession: Boolean(manifest.hasVrcSession),
             onlineCount: Number(manifest.onlineCount || 0),
@@ -177,6 +180,9 @@ export async function fetchDesktopRssJsSnapshot(options = {}) {
         return {
             changed: true,
             syncedAt: manifest.syncedAt || '',
+            ...(typeof manifest.gamelogWatermark === 'string'
+                ? { gamelogWatermark: manifest.gamelogWatermark }
+                : {}),
             webSyncIntervalSeconds: manifest.webSyncIntervalSeconds,
             hasVrcSession: Boolean(manifest.hasVrcSession),
             onlineCount: Number(manifest.onlineCount || 0),
@@ -252,6 +258,9 @@ export async function fetchDesktopRssJsSnapshot(options = {}) {
     return {
         changed: true,
         syncedAt: manifest.syncedAt || '',
+        ...(typeof manifest.gamelogWatermark === 'string'
+            ? { gamelogWatermark: manifest.gamelogWatermark }
+            : {}),
         webSyncIntervalSeconds: manifest.webSyncIntervalSeconds,
         hasVrcSession: Boolean(manifest.hasVrcSession),
         onlineCount: Number(manifest.onlineCount || onlineFriends.length),

@@ -2198,6 +2198,7 @@ export async function runBackgroundFeedSync(
 export interface RssAggregatedFeedResponse {
     changed: boolean;
     syncedAt: string;
+    gamelogWatermark: string;
     webSyncIntervalSeconds: number;
     hasVrcSession: boolean;
     onlineCount: number;
@@ -2211,6 +2212,28 @@ export interface RssAggregatedFeedResponse {
     notificationsV1: Array<Record<string, unknown>>;
     notificationsV2: Array<Record<string, unknown>>;
     syncResult?: BackgroundFeedSyncResult;
+}
+
+const GAMELOG_WATERMARK_SQL =
+    "SELECT MAX(updated_at) AS latest_at, COALESCE(SUM(row_count), 0) AS total_rows FROM stats_counters WHERE counter_key IN ('gamelog_location', 'gamelog_join_leave', 'gamelog_portal_spawn', 'gamelog_video_play', 'gamelog_event', 'gamelog_external')";
+
+export function formatGameLogWatermark(row: { latest_at?: string | null; total_rows?: number | null } | null | undefined): string {
+    const latestAt = typeof row?.latest_at === 'string' ? row.latest_at.trim() : '';
+    const totalRows = Number(row?.total_rows ?? 0) || 0;
+    if (!latestAt && totalRows <= 0) return '';
+    return `${latestAt}|${totalRows}`;
+}
+
+export async function readGameLogWatermark(env: Env): Promise<string> {
+    try {
+        const row = await env.DB_CORE.prepare(GAMELOG_WATERMARK_SQL).first<{
+            latest_at?: string | null;
+            total_rows?: number | null;
+        }>();
+        return formatGameLogWatermark(row);
+    } catch {
+        return '';
+    }
 }
 
 /**
@@ -2227,6 +2250,7 @@ export async function getRssAggregatedFeed(
     let syncResult: BackgroundFeedSyncResult | undefined;
     let snapshot: RssSnapshotPayload | null = null;
     let presenceSnapshot: FriendSnapshotMap | null = null;
+    const gamelogWatermarkPromise = readGameLogWatermark(env);
 
     if (options.forceSync) {
         // Run sync directly so poller state is read strictly AFTER acquiring poller_lock (prevents TOCTOU duplicates).
@@ -2262,10 +2286,13 @@ export async function getRssAggregatedFeed(
         }
     }
 
+    const gamelogWatermark = await gamelogWatermarkPromise;
+
     if (!snapshot) {
         return {
             changed: false,
             syncedAt: '',
+            gamelogWatermark,
             webSyncIntervalSeconds,
             hasVrcSession,
             onlineCount: 0,
@@ -2287,6 +2314,7 @@ export async function getRssAggregatedFeed(
         return {
             changed: false,
             syncedAt: snapshot.syncedAt,
+            gamelogWatermark,
             webSyncIntervalSeconds,
             hasVrcSession,
             onlineCount: snapshot.onlineCount,
@@ -2486,6 +2514,7 @@ export async function getRssAggregatedFeed(
     return {
         changed: true,
         syncedAt: snapshot.syncedAt,
+        gamelogWatermark,
         webSyncIntervalSeconds,
         hasVrcSession,
         onlineCount: snapshot.onlineCount,

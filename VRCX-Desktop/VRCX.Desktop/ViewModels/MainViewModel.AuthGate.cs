@@ -592,6 +592,12 @@ public sealed partial class MainViewModel
         CancelPendingGameLogSearchDebounce();
         Interlocked.Increment(ref _gameLogLookupEpoch);
         Interlocked.Increment(ref _gameLogSessionsEpoch);
+        _lastSilentGameLogDateProbeUtc = DateTimeOffset.MinValue;
+        _lastObservedPluginTotalUploadedEvents = -1;
+        _lastObservedPluginGameLogUploadAt = string.Empty;
+        _lastObservedCloudGameLogWatermark = null;
+        Interlocked.Exchange(ref _pendingForceGameLogRefresh, 0);
+        Interlocked.Exchange(ref _pendingResumeGameLogRefresh, 0);
         GameLogEntries.Clear();
         FilteredGameLogEntries.Clear();
         PagedGameLogEntries.Clear();

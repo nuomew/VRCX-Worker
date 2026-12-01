@@ -136,7 +136,7 @@
 
 <script setup>
     import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-    import { computed, ref } from 'vue';
+    import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue';
     import { Logs, Star, Table2 } from 'lucide-vue-next';
     import { Toggle } from '@/components/ui/toggle';
     import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -153,7 +153,8 @@
     import GameLogSessions from './components/GameLogSessions.vue';
 
     const gameLogStore = useGameLogStore();
-    const { gameLogTableLookup, loadMoreGameLogHistory, setSessionsViewMode, gameLogDateNav } = gameLogStore;
+    const { gameLogTableLookup, refreshActiveGameLogView, loadMoreGameLogHistory, setSessionsViewMode, gameLogDateNav } =
+        gameLogStore;
     const { gameLogTable, gameLogTableData, sessionsViewMode } = storeToRefs(gameLogStore);
     const appearanceSettingsStore = useAppearanceSettingsStore();
     const vrcxStore = useVrcxStore();
@@ -251,6 +252,17 @@
         gameLogTable.value.pageSize = initialPageSize;
     }
 
+    watch(
+        () => pagination.value?.pageIndex,
+        (idx) => {
+            if (gameLogTable.value) {
+                const n = Number(idx);
+                gameLogTable.value.pageIndex = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+            }
+        },
+        { immediate: true }
+    );
+
     const totalItems = computed(() => {
         const length = table.getFilteredRowModel().rows.length;
         if (gameLogTable.value.historyExpanded) {
@@ -284,4 +296,48 @@
             setSessionsViewMode(mode);
         }
     }
+
+    const isWeb = typeof WEB !== 'undefined' && WEB;
+    let webGameLogRefreshTimer = null;
+
+    function startWebGameLogRefresh() {
+        if (!isWeb) return;
+        stopWebGameLogRefresh();
+        webGameLogRefreshTimer = setInterval(() => {
+            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+                if (typeof refreshActiveGameLogView === 'function') {
+                    void refreshActiveGameLogView();
+                }
+            }
+        }, 30_000);
+    }
+
+    function stopWebGameLogRefresh() {
+        if (webGameLogRefreshTimer !== null) {
+            clearInterval(webGameLogRefreshTimer);
+            webGameLogRefreshTimer = null;
+        }
+    }
+
+    onMounted(() => {
+        if (isWeb) {
+            startWebGameLogRefresh();
+        }
+    });
+
+    onActivated(() => {
+        if (isWeb) {
+            // Route watcher in useGameLogStore already performs initial load on activation;
+            // only restart the 30s background interval here to avoid duplicate concurrent lookups.
+            startWebGameLogRefresh();
+        }
+    });
+
+    onDeactivated(() => {
+        stopWebGameLogRefresh();
+    });
+
+    onUnmounted(() => {
+        stopWebGameLogRefresh();
+    });
 </script>

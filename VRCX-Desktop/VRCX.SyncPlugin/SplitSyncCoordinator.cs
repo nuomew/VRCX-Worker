@@ -20,6 +20,7 @@ public sealed class DualChannelCycleReport
 {
     public int UploadBatches { get; set; }
     public int UploadedEvents { get; set; }
+    public int LiveQueueBeforeUpload { get; set; }
     public int PullRequests { get; set; }
     public int RssRequests { get; set; }
     public int RssCachedChunks { get; set; }
@@ -68,6 +69,7 @@ public sealed class SplitSyncCoordinator : IDisposable
     private readonly OscChatRealtimeClient _oscRealtimeClient;
     private readonly Func<bool> _standaloneAgentDetector;
     private readonly Func<(bool Ok, string CloudUrl, string DeviceId)> _standaloneAgentSummaryProvider;
+    private readonly string? _standaloneAgentCursorPath;
     private readonly IReadOnlyList<string>? _allowedScreenshotRootsOverride;
     private readonly Func<string, bool, bool, int, CancellationToken, Task<(bool Ok, string Message)>> _oscSendChatboxFunc;
     private readonly Func<bool, int, CancellationToken, Task<(bool Ok, string Message)>> _oscSendTypingFunc;
@@ -104,13 +106,15 @@ public sealed class SplitSyncCoordinator : IDisposable
         Func<string, bool, bool, int, CancellationToken, Task<(bool Ok, string Message)>>? oscSendChatboxFunc = null,
         Func<bool, int, CancellationToken, Task<(bool Ok, string Message)>>? oscSendTypingFunc = null,
         Func<(bool Ok, string CloudUrl, string DeviceId)>? standaloneAgentSummaryProvider = null,
-        IReadOnlyList<string>? allowedScreenshotRootsOverride = null)
+        IReadOnlyList<string>? allowedScreenshotRootsOverride = null,
+        string? standaloneAgentCursorPath = null)
     {
         _configStore = configStore;
         _modeLabel = modeLabel;
         _standaloneAgentDetector = standaloneAgentDetector ?? DesktopConfigStore.IsStandaloneAgentRunning;
         _standaloneAgentSummaryProvider = standaloneAgentSummaryProvider ?? (() =>
             DesktopConfigStore.TryReadStandaloneAgentSummary(out string u, out string d) ? (true, u, d) : (false, string.Empty, string.Empty));
+        _standaloneAgentCursorPath = standaloneAgentCursorPath;
         _allowedScreenshotRootsOverride = allowedScreenshotRootsOverride;
         _oscSendChatboxFunc = oscSendChatboxFunc ?? OscProtocol.SendChatboxInputAsync;
         _oscSendTypingFunc = oscSendTypingFunc ?? OscProtocol.SendChatboxTypingAsync;
@@ -122,6 +126,10 @@ public sealed class SplitSyncCoordinator : IDisposable
         LoadUploadedScreenshotLedger();
 
         _logCollector = new LogTailCollector(configStore.PluginStateDirectory);
+        if (_config.IsConfigured && _config.CanRunSyncKey)
+        {
+            TrySeedHistoricalOffsetsFromStandaloneAgent();
+        }
         _logCollector.ScreenshotCaptured += OnScreenshotCaptured;
         _logCollector.WorldStateChanged += OnLogWorldStateChanged;
 
@@ -158,6 +166,44 @@ public sealed class SplitSyncCoordinator : IDisposable
     public OscChatBridge OscBridge => _oscBridge;
     public OscChatRealtimeClient OscRealtimeClient => _oscRealtimeClient;
     public bool IsYieldingToStandaloneAgent => _yieldingToStandaloneAgent;
+
+    /// <summary>
+    /// Computes the next sync loop wait interval in seconds.
+    /// Accelerates draining remaining live-queue backlog ONLY when SyncKey mode is active, not yielding,
+    /// neither upload nor pull errored, at least one upload batch succeeded, AND live queue strictly shrank;
+    /// applies stepped backoff (5s x 3 -> 15s x 2 -> normal interval) so non-progressing queues never spin.
+    /// </summary>
+    public static int ComputeNextSyncIntervalSeconds(
+        DualChannelCycleReport? report,
+        int liveQueueBefore,
+        int liveQueueAfter,
+        int configuredIntervalSeconds,
+        bool canRunSyncKey,
+        int consecutiveFastDrains,
+        out int nextFastDrains)
+    {
+        int normalSec = Math.Clamp(configuredIntervalSeconds, 30, 3600);
+        bool madeLiveDrainProgress =
+            report != null &&
+            canRunSyncKey &&
+            !report.YieldingToStandaloneAgent &&
+            string.IsNullOrEmpty(report.UploadError) &&
+            string.IsNullOrEmpty(report.PullError) &&
+            report.UploadBatches > 0 &&
+            liveQueueAfter > 0 &&
+            liveQueueAfter < liveQueueBefore;
+
+        if (!madeLiveDrainProgress)
+        {
+            nextFastDrains = 0;
+            return normalSec;
+        }
+
+        nextFastDrains = consecutiveFastDrains + 1;
+        if (nextFastDrains <= 3) return 5;
+        if (nextFastDrains <= 5) return 15;
+        return normalSec;
+    }
 
     /// <summary>
     /// Starts the dedicated isolated `/ws/chat-agent` real-time OSC loop for sub-second remote chatbox
@@ -252,8 +298,13 @@ public sealed class SplitSyncCoordinator : IDisposable
             }
         }
 
-        // Re-evaluate standalone VRCXD yield immediately when CloudUrl/auth changes.
+        // Re-evaluate standalone VRCXD yield immediately when CloudUrl/auth changes, and retry one-time
+        // historical cursor seeding when CloudUrl/SyncKey becomes configured after initial boot.
         EvaluateStandaloneAgentYield();
+        if (_config.IsConfigured && _config.CanRunSyncKey)
+        {
+            TrySeedHistoricalOffsetsFromStandaloneAgent();
+        }
 
         if (authOrOriginChanged || proxyChanged)
         {
@@ -309,6 +360,7 @@ public sealed class SplitSyncCoordinator : IDisposable
             {
                 Log.Warn(ex, "LogTailCollector poll failed.");
             }
+            report.LiveQueueBeforeUpload = _logCollector.LiveQueueCount;
 
             CloudOscRuntimeConfig oscCfg = _oscRealtimeClient.GetRuntimeConfigSnapshot();
             LogTailCollector.LiveRoomSnapshot room = _logCollector.SnapshotLiveRoomState();
@@ -346,6 +398,43 @@ public sealed class SplitSyncCoordinator : IDisposable
         finally
         {
             _cycleGate.Release();
+        }
+    }
+
+    private void TrySeedHistoricalOffsetsFromStandaloneAgent()
+    {
+        try
+        {
+            // Explicit empty string disables reading the host machine's %LocalAppData%\VRCX-Agent\cursor.json (used by isolated tests).
+            if (_standaloneAgentCursorPath != null && _standaloneAgentCursorPath.Length == 0)
+            {
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(_config.CloudUrl))
+            {
+                return;
+            }
+            var (ok, agentCloudUrl, _) = _standaloneAgentSummaryProvider();
+            if (!ok || string.IsNullOrWhiteSpace(agentCloudUrl) ||
+                !HmacSigner.IsSameCloudOrigin(agentCloudUrl, _config.CloudUrl))
+            {
+                return;
+            }
+            string cursorPath = _standaloneAgentCursorPath ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(cursorPath))
+            {
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrWhiteSpace(localAppData))
+                {
+                    return;
+                }
+                cursorPath = Path.Combine(localAppData, "VRCX-Agent", "cursor.json");
+            }
+            _logCollector.TrySeedHistoricalOffsetsFromCursorFile(cursorPath);
+        }
+        catch
+        {
+            // Non-fatal: fall back to normal prioritized live-first collection
         }
     }
 
@@ -854,6 +943,8 @@ public sealed class SplitSyncCoordinator : IDisposable
                 Running = _status.Running,
                 DeviceId = _status.DeviceId,
                 LastUploadAt = _status.LastUploadAt,
+                LastGameLogUploadAt = _status.LastGameLogUploadAt,
+                TotalUploadedEvents = _status.TotalUploadedEvents,
                 LastPullAt = _status.LastPullAt,
                 LastRssSyncedAt = _status.LastRssSyncedAt,
                 LastUploadBatches = _status.LastUploadBatches,
@@ -911,6 +1002,11 @@ public sealed class SplitSyncCoordinator : IDisposable
                 _status.LastUploadAt = nowIso;
                 _status.LastUploadBatches = report.UploadBatches;
                 _status.LastUploadedEvents = report.UploadedEvents;
+            }
+            if (report.UploadedEvents > 0)
+            {
+                _status.LastGameLogUploadAt = nowIso;
+                _status.TotalUploadedEvents += report.UploadedEvents;
             }
             if (string.IsNullOrEmpty(report.PullError) && report.PullRequests > 0)
             {

@@ -436,6 +436,8 @@ public sealed class SyncPluginRuntimeStatus
     public bool Running { get; set; }
     public string DeviceId { get; set; } = string.Empty;
     public string LastUploadAt { get; set; } = string.Empty;
+    public string LastGameLogUploadAt { get; set; } = string.Empty;
+    public long TotalUploadedEvents { get; set; }
     public string LastPullAt { get; set; } = string.Empty;
     public string LastRssSyncedAt { get; set; } = string.Empty;
     public int LastUploadBatches { get; set; }

@@ -1654,6 +1654,7 @@ public sealed class RssSnapshotBundle
 {
     public bool Changed { get; set; }
     public string SyncedAt { get; set; } = string.Empty;
+    public string? GameLogWatermark { get; set; }
     public int ChunksFetched { get; set; }
     public CurrentUserProfile? CurrentUser { get; set; }
     public List<FriendItem> Friends { get; } = new();

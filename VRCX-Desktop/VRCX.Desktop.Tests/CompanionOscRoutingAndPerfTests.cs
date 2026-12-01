@@ -257,7 +257,8 @@ public sealed class CompanionOscRoutingAndPerfTests : IDisposable
                 return Task.FromResult((true, "ok"));
             },
             standaloneAgentSummaryProvider: () => (true, standaloneCloudUrl, "dev_vrcxd_same_origin"),
-            allowedScreenshotRootsOverride: new[] { allowedShotRoot });
+            allowedScreenshotRootsOverride: new[] { allowedShotRoot },
+            standaloneAgentCursorPath: string.Empty);
 
         // Phase A: Normal full companion + OSC execution (verifies non-default oscConfig sendPort/listenPort applied)
         DualChannelCycleReport rep1 = await coordinator.RunParallelSyncCycleAsync(CancellationToken.None);
@@ -361,7 +362,8 @@ public sealed class CompanionOscRoutingAndPerfTests : IDisposable
             store,
             "mode1-foreground",
             injectedClient: new DualChannelSyncClient(() => http),
-            standaloneAgentDetector: () => false);
+            standaloneAgentDetector: () => false,
+            standaloneAgentCursorPath: string.Empty);
 
         DualChannelCycleReport report = await coordinator.RunParallelSyncCycleAsync(CancellationToken.None);
         Assert.Equal(0, agentEndpointCalls);

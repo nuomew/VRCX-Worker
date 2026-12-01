@@ -3221,4 +3221,92 @@ describe('WEB cloud adapter (stateless)', () => {
         expect(getCloudFriendPresenceTime('usr_arc')).toBeNull();
         resetBootstrapCache();
     });
+
+    it('refreshes active GameLog view when cloud RSS gamelogWatermark advances even with changed=false', () => {
+        resetCloudRssSyncState();
+        const refreshActiveGameLogView = vi.fn();
+        const overrides = {
+            friendStore: { friends: new Map(), runInSortedFriendsBatch: (fn) => fn() },
+            userStore: { currentUser: { id: 'usr_me' } },
+            feedStore: { feedTableLookup: vi.fn() },
+            notificationStore: { notificationTable: { data: [] }, unseenNotifications: [] },
+            gameLogStore: { refreshActiveGameLogView }
+        };
+
+        // First observation seeds the watermark without forcing an immediate redundant lookup.
+        applyCloudRssSnapshot(
+            {
+                changed: false,
+                syncedAt: '2026-12-01T08:40:00.000Z',
+                gamelogWatermark: '2026-12-01T04:24:00.000Z|10'
+            },
+            overrides
+        );
+        expect(refreshActiveGameLogView).not.toHaveBeenCalled();
+
+        // Companion uploads a live room join & friend join -> watermark advances even though friend RSS snapshot is unchanged.
+        applyCloudRssSnapshot(
+            {
+                changed: false,
+                syncedAt: '2026-12-01T08:40:00.000Z',
+                gamelogWatermark: '2026-12-01T08:46:10.000Z|12'
+            },
+            overrides
+        );
+        expect(refreshActiveGameLogView).toHaveBeenCalledTimes(1);
+
+        // Identical watermark does not re-trigger redundant refreshes.
+        applyCloudRssSnapshot(
+            {
+                changed: false,
+                syncedAt: '2026-12-01T08:40:00.000Z',
+                gamelogWatermark: '2026-12-01T08:46:10.000Z|12'
+            },
+            overrides
+        );
+        expect(refreshActiveGameLogView).toHaveBeenCalledTimes(1);
+
+        // Degraded empty watermark response does not trigger refresh or clobber established watermark.
+        applyCloudRssSnapshot(
+            {
+                changed: false,
+                syncedAt: '2026-12-01T08:40:00.000Z',
+                gamelogWatermark: ''
+            },
+            overrides
+        );
+        expect(refreshActiveGameLogView).toHaveBeenCalledTimes(1);
+        applyCloudRssSnapshot(
+            {
+                changed: false,
+                syncedAt: '2026-12-01T08:40:00.000Z',
+                gamelogWatermark: '2026-12-01T08:46:10.000Z|12'
+            },
+            overrides
+        );
+        expect(refreshActiveGameLogView).toHaveBeenCalledTimes(1);
+
+        // Empty DB (0 rows -> first room join) must refresh immediately on the first non-empty watermark.
+        resetCloudRssSyncState();
+        refreshActiveGameLogView.mockClear();
+        applyCloudRssSnapshot(
+            {
+                changed: false,
+                syncedAt: '2026-12-01T08:40:00.000Z',
+                gamelogWatermark: ''
+            },
+            overrides
+        );
+        expect(refreshActiveGameLogView).not.toHaveBeenCalled();
+        applyCloudRssSnapshot(
+            {
+                changed: false,
+                syncedAt: '2026-12-01T08:40:00.000Z',
+                gamelogWatermark: '2026-12-01T08:41:00.000Z|1'
+            },
+            overrides
+        );
+        expect(refreshActiveGameLogView).toHaveBeenCalledTimes(1);
+        expect(refreshActiveGameLogView).toHaveBeenCalledWith({ forceDateRefresh: true });
+    });
 });

@@ -13,11 +13,14 @@ import { setSuppressCloudFeedWrites } from '../services/database/cloud/index.js'
 import { applyBoopLegacyHandling } from '../shared/utils/notificationTransforms.js';
 import { useFeedStore } from '../stores/feed.js';
 import { useFriendStore } from '../stores/friend.js';
+import { useGameLogStore } from '../stores/gameLog/index.js';
 import { useNotificationStore } from '../stores/notification/index.js';
 import { useUserStore } from '../stores/user.js';
 import { watchState } from '../services/watchState.js';
 
 let lastRssSyncedAt = '';
+/** @type {string | null} */
+let lastGameLogWatermark = null;
 let inFlightRssPoll = null;
 let inFlightIsForce = false;
 let lastRssPollAttemptAt = 0;
@@ -29,6 +32,7 @@ let rssSyncEpoch = 0;
 export function resetCloudRssSyncState() {
     rssSyncEpoch++;
     lastRssSyncedAt = '';
+    lastGameLogWatermark = null;
     lastRssPollAttemptAt = 0;
     inFlightRssPoll = null;
     inFlightIsForce = false;
@@ -43,6 +47,7 @@ onCloudUnauthorized(resetCloudRssSyncState);
  * @param {{
  *     changed?: boolean;
  *     syncedAt?: string;
+ *     gamelogWatermark?: string;
  *     webSyncIntervalSeconds?: number;
  *     onlineFriendsTruncated?: boolean;
  *     onlineFriends?: Array<Record<string, any>>;
@@ -61,6 +66,33 @@ export function applyCloudRssSnapshot(data, storeOverrides = null) {
     if (typeof data.syncedAt === 'string' && data.syncedAt) {
         lastRssSyncedAt = data.syncedAt;
     }
+
+    // Track companion-uploaded GameLog watermark independently of friend RSS `changed` so open Web
+    // GameLog tabs automatically pick up new room joins & player joins/leaves without manual reload.
+    // Distinguish uninitialized (`null`) from an initially empty database (`""`) so the very first 0 -> N
+    // upload refreshes immediately, while degraded empty responses never clobber an established watermark.
+    const hasGameLogWatermarkField = typeof data.gamelogWatermark === 'string';
+    const nextGameLogWatermark = hasGameLogWatermarkField ? data.gamelogWatermark.trim() : '';
+    let gameLogAdvanced = false;
+    if (hasGameLogWatermarkField) {
+        if (lastGameLogWatermark !== null && nextGameLogWatermark && nextGameLogWatermark !== lastGameLogWatermark) {
+            gameLogAdvanced = true;
+        }
+        if (lastGameLogWatermark === null || nextGameLogWatermark) {
+            lastGameLogWatermark = nextGameLogWatermark;
+        }
+    }
+    if (gameLogAdvanced) {
+        try {
+            const gameLogStore = storeOverrides?.gameLogStore ?? useGameLogStore();
+            if (typeof gameLogStore?.refreshActiveGameLogView === 'function') {
+                void Promise.resolve(gameLogStore.refreshActiveGameLogView({ forceDateRefresh: true })).catch(() => {});
+            }
+        } catch {
+            // Ignore when Pinia is inactive in isolated unit tests
+        }
+    }
+
     if (!data.changed) {
         return;
     }

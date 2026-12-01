@@ -14,7 +14,10 @@ import {
     readRssSnapshotMeta,
     type RssSnapshotPayload
 } from '../cache/vrcCache';
-import { runBackgroundFeedSync } from '../sync/backgroundFeedSync';
+import {
+    readGameLogWatermark,
+    runBackgroundFeedSync
+} from '../sync/backgroundFeedSync';
 import { withStorageDegradedHeader } from '../db/storageResilience';
 
 // Strict Cloudflare Workers Free 10ms CPU & payload guardrails for Desktop RSS JS streaming.
@@ -40,6 +43,7 @@ export interface DesktopRssManifestPayload {
     changed: boolean;
     singleShot: boolean;
     syncedAt: string;
+    gamelogWatermark: string;
     version: string;
     webSyncIntervalSeconds: number;
     syncIntervalSeconds: number;
@@ -118,16 +122,24 @@ export function buildRssJsResponse(
     return new Response(jsSource, { status: 200, headers });
 }
 
-async function readDesktopSyncIntervalsAndSession(env: Env): Promise<{
+async function readDesktopSyncIntervalsAndSession(
+    env: Env,
+    options: { includeGameLogWatermark?: boolean } = {}
+): Promise<{
     webSyncIntervalSeconds: number;
     syncIntervalSeconds: number;
     hasVrcSession: boolean;
+    gamelogWatermark: string;
 }> {
-    const [cfgRow, vaultRow] = await env.DB_CORE.batch([
-        env.DB_CORE.prepare("SELECT payload_json FROM config_bundles WHERE bundle_key = 'vrcx_config' LIMIT 1"),
-        env.DB_CORE.prepare(
-            'SELECT 1 AS has_session FROM cloud_cookie_vault WHERE LENGTH(ciphertext_b64) > 0 LIMIT 1'
-        )
+    const includeWatermark = options.includeGameLogWatermark !== false;
+    const [[cfgRow, vaultRow], gamelogWatermark] = await Promise.all([
+        env.DB_CORE.batch([
+            env.DB_CORE.prepare("SELECT payload_json FROM config_bundles WHERE bundle_key = 'vrcx_config' LIMIT 1"),
+            env.DB_CORE.prepare(
+                'SELECT 1 AS has_session FROM cloud_cookie_vault WHERE LENGTH(ciphertext_b64) > 0 LIMIT 1'
+            )
+        ]),
+        includeWatermark ? readGameLogWatermark(env) : Promise.resolve('')
     ]);
     const cfgRaw = ((cfgRow as D1Result<{ payload_json?: string }>).results?.[0]?.payload_json) ?? '';
     const cfg = safeJsonParse<Record<string, unknown>>(cfgRaw, {});
@@ -135,7 +147,8 @@ async function readDesktopSyncIntervalsAndSession(env: Env): Promise<{
     return {
         webSyncIntervalSeconds: parseWebSyncIntervalSeconds(cfg['cloud:webSyncIntervalSeconds']),
         syncIntervalSeconds: parseCloudSyncIntervalSeconds(cfg['cloud:syncIntervalSeconds']),
-        hasVrcSession: Boolean(hasSessionRow?.has_session)
+        hasVrcSession: Boolean(hasSessionRow?.has_session),
+        gamelogWatermark
     };
 }
 
@@ -465,7 +478,7 @@ async function buildDesktopRssManifest(
         degradedReason = syncRes.degradedReason;
     }
 
-    const [{ webSyncIntervalSeconds, syncIntervalSeconds, hasVrcSession }, meta] = await Promise.all([
+    const [{ webSyncIntervalSeconds, syncIntervalSeconds, hasVrcSession, gamelogWatermark }, meta] = await Promise.all([
         readDesktopSyncIntervalsAndSession(env),
         readRssSnapshotMeta(env)
     ]);
@@ -478,6 +491,7 @@ async function buildDesktopRssManifest(
                 changed: false,
                 singleShot: true,
                 syncedAt: meta.syncedAt,
+                gamelogWatermark,
                 version: meta.syncedAt,
                 webSyncIntervalSeconds,
                 syncIntervalSeconds,
@@ -505,6 +519,7 @@ async function buildDesktopRssManifest(
                 changed: !since,
                 singleShot: true,
                 syncedAt: '',
+                gamelogWatermark,
                 version: 'empty',
                 webSyncIntervalSeconds,
                 syncIntervalSeconds,
@@ -561,6 +576,7 @@ async function buildDesktopRssManifest(
                     changed: true,
                     singleShot: true,
                     syncedAt: snapshot.syncedAt,
+                    gamelogWatermark,
                     version,
                     webSyncIntervalSeconds,
                     syncIntervalSeconds,
@@ -626,6 +642,7 @@ async function buildDesktopRssManifest(
             changed: true,
             singleShot: false,
             syncedAt: snapshot.syncedAt,
+            gamelogWatermark,
             version,
             webSyncIntervalSeconds,
             syncIntervalSeconds,
@@ -760,7 +777,9 @@ export async function handleDesktopRssRoutes(
         }
 
         if (chunkKey === 'presence-0') {
-            const { syncIntervalSeconds, webSyncIntervalSeconds } = await readDesktopSyncIntervalsAndSession(env);
+            const { syncIntervalSeconds, webSyncIntervalSeconds } = await readDesktopSyncIntervalsAndSession(env, {
+                includeGameLogWatermark: false
+            });
             const presence = await readDesktopPresenceSummary(env, syncIntervalSeconds, webSyncIntervalSeconds);
             return buildRssJsResponse(chunkKey, {
                 key: chunkKey,

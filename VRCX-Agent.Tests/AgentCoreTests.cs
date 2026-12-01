@@ -3825,6 +3825,420 @@ INSERT INTO {acctPrefix}_friend_log_history (created_at, type, user_id, display_
         Assert.Equal(newSha, dualParsed.ExpectedSha256);
     }
 
+    [Fact]
+    public void LogTailCollector_PrioritizesLiveRoomJoinEventsAheadOfLargeHistoricalBackfillAndPreservesInFlightLiveEvents()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "vrcx-live-prio-" + Guid.NewGuid().ToString("N"));
+        string logDir = Path.Combine(tempRoot, "logs");
+        string stateDir = Path.Combine(tempRoot, "state");
+        Directory.CreateDirectory(logDir);
+        Directory.CreateDirectory(stateDir);
+
+        try
+        {
+            // Seed 2 large historical log files (1,500 old events) older than today's active VRChat log.
+            string hist1 = Path.Combine(logDir, "output_log_2026-11-28_10-00-00.txt");
+            string hist2 = Path.Combine(logDir, "output_log_2026-11-29_10-00-00.txt");
+            var sb1 = new StringBuilder();
+            var sb2 = new StringBuilder();
+            for (int i = 0; i < 800; i++)
+            {
+                sb1.Append("2026.11.28 10:00:01 Log        -  [Video Playback] Attempting to resolve URL 'https://example.com/h1/")
+                   .Append(i).AppendLine("'");
+            }
+            for (int i = 0; i < 700; i++)
+            {
+                sb2.Append("2026.11.29 10:00:01 Log        -  [Video Playback] Attempting to resolve URL 'https://example.com/h2/")
+                   .Append(i).AppendLine("'");
+            }
+            File.WriteAllText(hist1, sb1.ToString(), new UTF8Encoding(false));
+            File.WriteAllText(hist2, sb2.ToString(), new UTF8Encoding(false));
+
+            // Today's active VRChat session log: player entered room and friend joined/left.
+            string liveLog = Path.Combine(logDir, "output_log_2026-12-01_16-40-00.txt");
+            File.WriteAllText(
+                liveLog,
+                "2026.12.01 16:41:00 Debug      -  [Behaviour] Entering Room: 崩铁小窝-愿此行，终抵群星 1.0.3-5\n" +
+                "2026.12.01 16:41:01 Debug      -  [Behaviour] Joining wrld_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:59681~private(usr_00000000-0000-0000-0000-000000000001)~region(jp)\n" +
+                "2026.12.01 16:46:10 Debug      -  [Behaviour] OnPlayerJoined 白いバラの夜 (usr_11111111-2222-3333-4444-555555555555)\n" +
+                "2026.12.01 16:51:33 Debug      -  [Behaviour] OnPlayerLeft 白いバラの夜 (usr_11111111-2222-3333-4444-555555555555)\n",
+                new UTF8Encoding(false));
+
+            int worldChanges = 0;
+            var collector = new LogTailCollector(stateDir);
+            collector.WorldStateChanged += () => worldChanges++;
+
+            int parsed = collector.PollLogDirectory(logDir);
+            Assert.True(parsed >= 1503);
+            Assert.True(worldChanges >= 1);
+
+            // CRITICAL: First 20-event upload batch MUST lead with today's live Location & OnPlayerJoined/OnPlayerLeft,
+            // never starved behind 1,500 historical backfill entries!
+            var (firstBatch, firstSeq) = collector.PeekBatchWithSeq(20);
+            Assert.Equal(20, firstBatch.Count);
+            Assert.Equal("Location", firstBatch[0].Type);
+            Assert.Equal("崩铁小窝-愿此行，终抵群星 1.0.3-5", firstBatch[0].WorldName);
+            Assert.Equal("OnPlayerJoined", firstBatch[1].Type);
+            Assert.Equal("白いバラの夜", firstBatch[1].DisplayName);
+            Assert.Equal("usr_11111111-2222-3333-4444-555555555555", firstBatch[1].UserId);
+            Assert.Equal("OnPlayerLeft", firstBatch[2].Type);
+            Assert.Equal("白いバラの夜", firstBatch[2].DisplayName);
+
+            // Simulate a new real-time friend join arriving while firstBatch is in flight.
+            File.AppendAllText(
+                liveLog,
+                "2026.12.01 16:55:00 Debug      -  [Behaviour] OnPlayerJoined 新来的朋友 (usr_22222222-3333-4444-5555-666666666666)\n",
+                new UTF8Encoding(false));
+            Assert.Equal(1, collector.PollLogDirectory(logDir));
+
+            // Acknowledge firstBatch (3 live + 17 backfill): the newly arrived in-flight live join MUST remain intact at head!
+            collector.AcknowledgeBatch(20, firstSeq);
+            var (secondBatch, secondSeq) = collector.PeekBatchWithSeq(20);
+            Assert.Equal("OnPlayerJoined", secondBatch[0].Type);
+            Assert.Equal("新来的朋友", secondBatch[0].DisplayName);
+            collector.AcknowledgeBatch(1, secondSeq);
+
+            // Re-joining with an already-present player or emitting an Event must still trigger WorldStateChanged.
+            int beforeRejoin = worldChanges;
+            File.AppendAllText(
+                liveLog,
+                "2026.12.01 16:56:00 Debug      -  [Behaviour] OnPlayerJoined 新来的朋友 (usr_22222222-3333-4444-5555-666666666666)\n",
+                new UTF8Encoding(false));
+            collector.PollLogDirectory(logDir);
+            Assert.True(worldChanges > beforeRejoin);
+
+            // Large world download (>15s between Entering Room and Joining) still preserves worldName; OnLeftRoom clears it.
+            var parser = new VrcLogParser();
+            Assert.Null(parser.ParseLine("2026.12.01 17:00:00 Debug      -  [Behaviour] Entering Room: 超大崩铁地图"));
+            GameLogEventItem? slowJoin = parser.ParseLine("2026.12.01 17:00:38 Debug      -  [Behaviour] Joining wrld_11111111-2222-3333-4444-555555555555:77777~region(jp)");
+            Assert.NotNull(slowJoin);
+            Assert.Equal("Location", slowJoin!.Type);
+            Assert.Equal("超大崩铁地图", slowJoin.WorldName);
+
+            // Read-only cursor seeding imports only completed historical files (skipping source active file) on fresh state only.
+            string seededStateDir = Path.Combine(tempRoot, "seeded-state");
+            Directory.CreateDirectory(seededStateDir);
+            string sourceCursorPath = Path.Combine(tempRoot, "standalone-cursor.json");
+            File.WriteAllText(
+                sourceCursorPath,
+                JsonConvert.SerializeObject(new LogCursorState
+                {
+                    FileName = Path.GetFileName(liveLog),
+                    ByteOffset = 99999,
+                    FileOffsets = new Dictionary<string, long>
+                    {
+                        [Path.GetFileName(hist1)] = new FileInfo(hist1).Length,
+                        [Path.GetFileName(hist2)] = new FileInfo(hist2).Length,
+                        [Path.GetFileName(liveLog)] = new FileInfo(liveLog).Length
+                    }
+                }),
+                Encoding.UTF8);
+
+            var freshSeeded = new LogTailCollector(seededStateDir);
+            int imported = freshSeeded.TrySeedHistoricalOffsetsFromCursorFile(sourceCursorPath);
+            Assert.Equal(2, imported); // hist1 & hist2 imported; liveLog skipped so trailing events are never missed
+            int seededParsed = freshSeeded.PollLogDirectory(logDir);
+            Assert.Equal(5, seededParsed); // Only today's liveLog (Location + Joined + Left + Joined + Joined), 0 historical re-scans
+            Assert.Equal(0, freshSeeded.BackfillQueueCount);
+            Assert.Equal(5, freshSeeded.LiveQueueCount);
+            // Calling seed again on an already-initialized collector is a strict no-op.
+            Assert.Equal(0, freshSeeded.TrySeedHistoricalOffsetsFromCursorFile(sourceCursorPath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LogTailCollector_DualQueuePersistencePartialAckReceiptProtectionOverflowSeedGuardsAndPendingTimeout()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "vrcx-dualq-edge-" + Guid.NewGuid().ToString("N"));
+        string logDir = Path.Combine(tempRoot, "logs");
+        string stateDir = Path.Combine(tempRoot, "state");
+        Directory.CreateDirectory(logDir);
+        Directory.CreateDirectory(stateDir);
+
+        try
+        {
+            // 1. Dual-queue persistence + reload keeps live ahead of backfill; read-only PeekBatch never evicts in-flight receipts.
+            string hist = Path.Combine(logDir, "output_log_2026-11-28_09-00-00.txt");
+            File.WriteAllText(
+                hist,
+                "2026.11.28 09:00:01 Log        -  [Video Playback] Attempting to resolve URL 'https://example.com/bf/1'\n" +
+                "2026.11.28 09:00:02 Log        -  [Video Playback] Attempting to resolve URL 'https://example.com/bf/2'\n" +
+                "2026.11.28 09:00:03 Log        -  [Video Playback] Attempting to resolve URL 'https://example.com/bf/3'\n",
+                new UTF8Encoding(false));
+            string live = Path.Combine(logDir, "output_log_2026-12-01_18-00-00.txt");
+            File.WriteAllText(
+                live,
+                "2026.12.01 18:00:01 Debug      -  [Behaviour] Entering Room: Live Priority Room\n" +
+                "2026.12.01 18:00:01 Debug      -  [Behaviour] Joining wrld_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:12345~region(jp)\n" +
+                "2026.12.01 18:00:05 Debug      -  [Behaviour] OnPlayerJoined LiveBuddy (usr_11111111-2222-3333-4444-555555555555)\n",
+                new UTF8Encoding(false));
+
+            var c1 = new LogTailCollector(stateDir);
+            Assert.Equal(5, c1.PollLogDirectory(logDir));
+            Assert.Equal(2, c1.LiveQueueCount);
+            Assert.Equal(3, c1.BackfillQueueCount);
+
+            // Restart collector from persisted offline-queue.jsonl + backfill-queue.jsonl
+            var c2 = new LogTailCollector(stateDir);
+            Assert.Equal(2, c2.LiveQueueCount);
+            Assert.Equal(3, c2.BackfillQueueCount);
+            var (mixed, mixedToken) = c2.PeekBatchWithSeq(5);
+            Assert.Equal(5, mixed.Count);
+            Assert.Equal("Location", mixed[0].Type);
+            Assert.Equal("OnPlayerJoined", mixed[1].Type);
+            Assert.Equal("VideoPlay", mixed[2].Type);
+
+            // Calling read-only PeekBatch 40 times (> MaxPeekReceipts=32) MUST NOT evict mixedToken!
+            for (int i = 0; i < 40; i++)
+            {
+                Assert.Equal(5, c2.PeekBatch(5).Count);
+            }
+
+            // Partial ack (e.g., dropping 1 poison-pill event on HTTP 413) removes ONLY the 1st live item.
+            c2.AcknowledgeBatch(1, mixedToken);
+            Assert.Equal(1, c2.LiveQueueCount);
+            Assert.Equal(3, c2.BackfillQueueCount);
+            var (afterPoison, afterToken) = c2.PeekBatchWithSeq(4);
+            Assert.Equal("OnPlayerJoined", afterPoison[0].Type);
+            Assert.Equal("VideoPlay", afterPoison[1].Type);
+
+            // Cross-boundary partial ack: batch has 1 live + 3 backfill -> AcknowledgeBatch(2, afterToken) removes 1 live + 1 backfill, leaving 2 backfill starting at bf/2.
+            c2.AcknowledgeBatch(2, afterToken);
+            Assert.Equal(0, c2.LiveQueueCount);
+            Assert.Equal(2, c2.BackfillQueueCount);
+            var (remBf, remToken) = c2.PeekBatchWithSeq(5);
+            Assert.Equal(2, remBf.Count);
+            Assert.Equal("https://example.com/bf/2", remBf[0].VideoUrl);
+            Assert.Equal("https://example.com/bf/3", remBf[1].VideoUrl);
+            c2.AcknowledgeBatch(2, remToken);
+            Assert.Equal(0, c2.OfflineQueueCount);
+
+            // Empty queue PeekBatchWithSeq returns token 0 without consuming a receipt slot.
+            var (emptyItems, emptyToken) = c2.PeekBatchWithSeq(10);
+            Assert.Empty(emptyItems);
+            Assert.Equal(0L, emptyToken);
+
+            // 2a. Real live-queue overflow (>20,000 entries) calibrates in-flight receipt via _queueHeadSeq so newer items are never over-deleted.
+            string liveOverflowState = Path.Combine(tempRoot, "live-overflow-state");
+            Directory.CreateDirectory(liveOverflowState);
+            var liveSeed = new List<string>(19998);
+            for (int i = 0; i < 19998; i++)
+            {
+                liveSeed.Add($"{{\"type\":\"Event\",\"created_at\":\"2026-12-01T00:00:00Z\",\"data\":\"live-{i}\"}}");
+            }
+            File.WriteAllLines(Path.Combine(liveOverflowState, "offline-queue.jsonl"), liveSeed, Encoding.UTF8);
+            var cLiveOverflow = new LogTailCollector(liveOverflowState);
+            Assert.Equal(19998, cLiveOverflow.LiveQueueCount);
+            var (peekedLive, liveOverflowToken) = cLiveOverflow.PeekBatchWithSeq(10);
+            Assert.Equal("live-0", peekedLive[0].Data);
+            // Enqueue 5 more live items -> 20,003 exceeds cap 20,000 -> evicts 3 oldest (live-0..live-2), advancing _queueHeadSeq from 0 to 3.
+            for (int i = 0; i < 5; i++)
+            {
+                cLiveOverflow.EnqueueEvent(new GameLogEventItem { Type = "Event", CreatedAt = "2026-12-01T01:00:00Z", Data = $"live-new-{i}" });
+            }
+            Assert.Equal(20000, cLiveOverflow.LiveQueueCount);
+            // Acknowledge original 10-item receipt: must remove ONLY the remaining 7 un-evicted items (live-3..live-9), leaving live-10 at head!
+            cLiveOverflow.AcknowledgeBatch(10, liveOverflowToken);
+            Assert.Equal(19993, cLiveOverflow.LiveQueueCount);
+            Assert.Equal("live-10", cLiveOverflow.PeekBatch(1)[0].Data);
+
+            // 2b. Real backfill-queue overflow (>10,000 entries) calibrates in-flight receipt via _backfillHeadSeq AND preserves concurrent live events.
+            string overflowState = Path.Combine(tempRoot, "overflow-state");
+            Directory.CreateDirectory(overflowState);
+            var bfSeed = new List<string>(9998);
+            for (int i = 0; i < 9998; i++)
+            {
+                bfSeed.Add($"{{\"type\":\"VideoPlay\",\"created_at\":\"2026-11-20T00:00:00Z\",\"data\":\"old-{i}\"}}");
+            }
+            File.WriteAllLines(Path.Combine(overflowState, "backfill-queue.jsonl"), bfSeed, Encoding.UTF8);
+            var cOverflow = new LogTailCollector(overflowState);
+            Assert.Equal(9998, cOverflow.BackfillQueueCount);
+            var (peekedBeforeOverflow, overflowToken) = cOverflow.PeekBatchWithSeq(10);
+            Assert.Equal("old-0", peekedBeforeOverflow[0].Data);
+
+            // Push 5 backfill items -> 10,003 exceeds cap 10,000 -> evicts 3 oldest (old-0..old-2), advancing _backfillHeadSeq from 0 to 3.
+            var extraBackfill = new List<GameLogEventItem>();
+            for (int i = 0; i < 5; i++)
+            {
+                extraBackfill.Add(new GameLogEventItem { Type = "VideoPlay", CreatedAt = "2026-11-21T01:00:01Z", Data = $"bf-new-{i}" });
+            }
+            cOverflow.EnqueueBackfillEventsBatch(extraBackfill);
+            Assert.Equal(10000, cOverflow.BackfillQueueCount);
+            // Also arrive 5 new real-time live events while backfill receipt is in flight.
+            for (int i = 0; i < 5; i++)
+            {
+                cOverflow.EnqueueEvent(new GameLogEventItem { Type = "Event", CreatedAt = "2026-12-01T00:00:00Z", Data = $"live-{i}" });
+            }
+            // Acknowledge original 10-item backfill receipt: must preserve all 5 live events AND remove only remaining 7 backfill items (old-3..old-9)!
+            cOverflow.AcknowledgeBatch(10, overflowToken);
+            Assert.Equal(5, cOverflow.LiveQueueCount);
+            Assert.Equal(9993, cOverflow.BackfillQueueCount);
+            cOverflow.AcknowledgeBatch(5); // clear the 5 live events to verify backfill head
+            Assert.Equal(0, cOverflow.LiveQueueCount);
+            Assert.Equal("old-10", cOverflow.PeekBatch(1)[0].Data);
+
+            // 3. Cursor seed guards: refuse non-empty source queue (including relative path), invalid/empty FileName, corrupt JSON, invalid keys, and clamp >500 files keeping newest 500.
+            string srcDir = Path.Combine(tempRoot, "src-agent");
+            Directory.CreateDirectory(srcDir);
+            string srcCursor = Path.Combine(srcDir, "cursor.json");
+            File.WriteAllText(srcCursor, JsonConvert.SerializeObject(new LogCursorState
+            {
+                FileName = "output_log_2026-12-01_18-00-00.txt",
+                ByteOffset = 100,
+                FileOffsets = new Dictionary<string, long>
+                {
+                    ["output_log_2026-11-28_09-00-00.txt"] = 500,
+                    ["../traversal.txt"] = 999,
+                    ["random.log"] = 999,
+                    ["output_log_2026-12-01_18-00-00.txt"] = 100
+                }
+            }), Encoding.UTF8);
+
+            // 3a. Non-empty offline-queue.jsonl -> refuses to seed (both absolute and relative path)
+            string srcOfflineQueue = Path.Combine(srcDir, "offline-queue.jsonl");
+            File.WriteAllText(srcOfflineQueue, "{\"type\":\"Location\"}\n", Encoding.UTF8);
+            string guardState1 = Path.Combine(tempRoot, "guard-state-1");
+            var cGuard1 = new LogTailCollector(guardState1);
+            Assert.Equal(0, cGuard1.TrySeedHistoricalOffsetsFromCursorFile(srcCursor));
+            string relCursor = Path.GetRelativePath(Environment.CurrentDirectory, srcCursor);
+            Assert.Equal(0, cGuard1.TrySeedHistoricalOffsetsFromCursorFile(relCursor));
+            // Once source queue drains, same fresh collector can still seed safely (not poisoned as existed).
+            File.WriteAllText(srcOfflineQueue, string.Empty, Encoding.UTF8);
+            Assert.Equal(1, cGuard1.TrySeedHistoricalOffsetsFromCursorFile(srcCursor));
+            LogCursorState seededSnap = cGuard1.SnapshotCursor();
+            Assert.True(seededSnap.FileOffsets.ContainsKey("output_log_2026-11-28_09-00-00.txt"));
+            Assert.False(seededSnap.FileOffsets.ContainsKey("../traversal.txt"));
+            Assert.False(seededSnap.FileOffsets.ContainsKey("random.log"));
+            Assert.False(seededSnap.FileOffsets.ContainsKey("output_log_2026-12-01_18-00-00.txt"));
+
+            // 3b. Non-empty backfill-queue.jsonl -> refuses to seed
+            File.WriteAllText(Path.Combine(srcDir, "backfill-queue.jsonl"), "{\"type\":\"VideoPlay\"}\n", Encoding.UTF8);
+            var cGuardBf = new LogTailCollector(Path.Combine(tempRoot, "guard-state-bf"));
+            Assert.Equal(0, cGuardBf.TrySeedHistoricalOffsetsFromCursorFile(srcCursor));
+            File.Delete(Path.Combine(srcDir, "backfill-queue.jsonl"));
+
+            // 3c. Missing/invalid FileName & corrupt JSON -> refuses to seed
+            string emptyActiveCursor = Path.Combine(tempRoot, "empty-active-cursor.json");
+            File.WriteAllText(emptyActiveCursor, "{\"fileName\":\"\",\"fileOffsets\":{\"output_log_2026-11-28_09-00-00.txt\":500}}", Encoding.UTF8);
+            var cGuard2 = new LogTailCollector(Path.Combine(tempRoot, "guard-state-2"));
+            Assert.Equal(0, cGuard2.TrySeedHistoricalOffsetsFromCursorFile(emptyActiveCursor));
+            string invalidActiveCursor = Path.Combine(tempRoot, "invalid-active-cursor.json");
+            File.WriteAllText(invalidActiveCursor, "{\"fileName\":\"not-a-log.log\",\"fileOffsets\":{\"output_log_2026-11-28_09-00-00.txt\":500}}", Encoding.UTF8);
+            Assert.Equal(0, cGuard2.TrySeedHistoricalOffsetsFromCursorFile(invalidActiveCursor));
+            string corruptCursor = Path.Combine(tempRoot, "corrupt-cursor.json");
+            File.WriteAllText(corruptCursor, "{not-valid-json", Encoding.UTF8);
+            Assert.Equal(0, cGuard2.TrySeedHistoricalOffsetsFromCursorFile(corruptCursor));
+
+            // 3d. >500 historical offsets clamped strictly to the NEWEST 500 entries (oldest 20 dropped, newest retained)
+            var hugeOffsets = new Dictionary<string, long>();
+            string oldestKey = string.Empty;
+            string twentiethOldestKey = string.Empty;
+            string newestKey = string.Empty;
+            for (int i = 0; i < 520; i++)
+            {
+                DateTime dt = new DateTime(2025, 1, 1, 0, 0, 0).AddHours(i);
+                string key = $"output_log_{dt:yyyy-MM-dd_HH-mm-ss}.txt";
+                hugeOffsets[key] = 1234;
+                if (i == 0) oldestKey = key;
+                if (i == 19) twentiethOldestKey = key;
+                if (i == 519) newestKey = key;
+            }
+            hugeOffsets["output_log_2026-12-01_18-00-00.txt"] = 99;
+            string hugeCursor = Path.Combine(tempRoot, "huge-cursor.json");
+            File.WriteAllText(hugeCursor, JsonConvert.SerializeObject(new LogCursorState
+            {
+                FileName = "output_log_2026-12-01_18-00-00.txt",
+                FileOffsets = hugeOffsets
+            }), Encoding.UTF8);
+            var cGuardHuge = new LogTailCollector(Path.Combine(tempRoot, "guard-state-huge"));
+            Assert.Equal(500, cGuardHuge.TrySeedHistoricalOffsetsFromCursorFile(hugeCursor));
+            LogCursorState hugeSnap = cGuardHuge.SnapshotCursor();
+            Assert.False(hugeSnap.FileOffsets.ContainsKey(oldestKey));
+            Assert.False(hugeSnap.FileOffsets.ContainsKey(twentiethOldestKey));
+            Assert.True(hugeSnap.FileOffsets.ContainsKey(newestKey));
+
+            // 4. PendingLocation timeout flush fires WorldStateChanged even with no new lines or partial trailing line,
+            //    and after flushing a nameless Joining, a subsequent room hop without OnLeftRoom MUST NOT misname the old room.
+            string pendingLogDir = Path.Combine(tempRoot, "pending-logs");
+            string pendingStateDir = Path.Combine(tempRoot, "pending-state");
+            Directory.CreateDirectory(pendingLogDir);
+            Directory.CreateDirectory(pendingStateDir);
+            string pendingFile = Path.Combine(pendingLogDir, "output_log_2026-12-01_19-00-00.txt");
+            File.WriteAllText(
+                pendingFile,
+                "2026.12.01 19:00:01 Debug      -  [Behaviour] Joining wrld_99999999-8888-7777-6666-555555555555:777~region(jp)\n",
+                new UTF8Encoding(false));
+
+            var cPending = new LogTailCollector(pendingStateDir)
+            {
+                PendingLocationFlushDelay = TimeSpan.FromMilliseconds(30)
+            };
+            int pendingWorldEvents = 0;
+            cPending.WorldStateChanged += () => pendingWorldEvents++;
+            Assert.Equal(0, cPending.PollLogDirectory(pendingLogDir));
+            int afterInitial = pendingWorldEvents;
+            Thread.Sleep(50);
+            // Poll with fileLen <= offset (no new bytes): timeout flush MUST fire WorldStateChanged!
+            Assert.Equal(1, cPending.PollLogDirectory(pendingLogDir));
+            Assert.True(pendingWorldEvents > afterInitial);
+            Assert.Equal("Location", cPending.PeekBatch(5)[0].Type);
+            cPending.AcknowledgeBatch(1);
+
+            // Subsequent direct hop without OnLeftRoom at +11s (strictly within the 15s reverse-order window!):
+            // because FlushPendingLocation sealed the timed-out room, Entering Room: Clean Next World MUST pair with wrld_77777777, NOT misname wrld_99999999!
+            File.AppendAllText(
+                pendingFile,
+                "2026.12.01 19:00:12 Debug      -  [Behaviour] Entering Room: Clean Next World\n" +
+                "2026.12.01 19:00:13 Debug      -  [Behaviour] Joining wrld_77777777-6666-5555-4444-333333333333:778~region(jp)\n",
+                new UTF8Encoding(false));
+            Assert.Equal(1, cPending.PollLogDirectory(pendingLogDir));
+            List<GameLogEventItem> nextHop = cPending.PeekBatch(5);
+            Assert.Single(nextHop);
+            Assert.Equal("wrld_77777777-6666-5555-4444-333333333333:778~region(jp)", nextHop[0].Location);
+            Assert.Equal("Clean Next World", nextHop[0].WorldName);
+            cPending.AcknowledgeBatch(1);
+
+            // Also verify partial trailing line timeout path triggers WorldStateChanged.
+            File.AppendAllText(
+                pendingFile,
+                "2026.12.01 19:05:01 Debug      -  [Behaviour] Joining wrld_88888888-7777-6666-5555-444444444444:888~region(jp)\n2026.12.01 19:05:02 incomplete-no-newline",
+                new UTF8Encoding(false));
+            cPending.PendingLocationFlushDelay = TimeSpan.FromMilliseconds(30);
+            Assert.Equal(0, cPending.PollLogDirectory(pendingLogDir));
+            int beforePartialTimeout = pendingWorldEvents;
+            Thread.Sleep(50);
+            Assert.Equal(1, cPending.PollLogDirectory(pendingLogDir));
+            Assert.True(pendingWorldEvents > beforePartialTimeout);
+
+            // 5. VrcLogParser reverse-order Entering Room within 15s pairs cleanly, >15s does not mispair, and '/' is stripped.
+            var parser = new VrcLogParser();
+            Assert.Null(parser.ParseLine("2026.12.01 20:00:00 Debug      -  [Behaviour] Joining wrld_12345678-1234-1234-1234-1234567890ab:9001/~region(jp)"));
+            GameLogEventItem? revNamed = parser.ParseLine("2026.12.01 20:00:08 Debug      -  [Behaviour] Entering Room: Quick Reverse World");
+            Assert.NotNull(revNamed);
+            Assert.Equal("Location", revNamed!.Type);
+            Assert.Equal("Quick Reverse World", revNamed.WorldName);
+            Assert.DoesNotContain("/", revNamed.Location);
+
+            // >15s reverse gap must NOT overwrite old room name; flushes nameless old room and buffers new world for next Joining.
+            Assert.Null(parser.ParseLine("2026.12.01 20:10:00 Debug      -  [Behaviour] Joining wrld_12345678-1234-1234-1234-1234567890ab:9002~region(jp)"));
+            GameLogEventItem? timedOutLoc = parser.ParseLine("2026.12.01 20:10:25 Debug      -  [Behaviour] Entering Room: Next World");
+            Assert.NotNull(timedOutLoc);
+            Assert.Equal("wrld_12345678-1234-1234-1234-1234567890ab:9002~region(jp)", timedOutLoc!.Location);
+            Assert.Equal(string.Empty, timedOutLoc.WorldName);
+            GameLogEventItem? nextNamed = parser.ParseLine("2026.12.01 20:10:55 Debug      -  [Behaviour] Joining wrld_12345678-1234-1234-1234-1234567890ab:9003~region(jp)");
+            Assert.NotNull(nextNamed);
+            Assert.Equal("Next World", nextNamed!.WorldName); // forward Entering Room -> Joining still tolerates 30s (<=60s) heavy world load!
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
     private sealed class StubHttpHandler : HttpMessageHandler
     {
         private readonly Func<HttpRequestMessage, Task<HttpResponseMessage>> _responder;

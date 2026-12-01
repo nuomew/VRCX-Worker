@@ -191,15 +191,18 @@ public sealed class VrcLogParser
 
         // 1. Entering Room: <worldName>
         // In real VRChat output_log_*.txt (see Dotnet/LogWatcher.cs), "Entering Room: <name>" precedes
-        // "Joining wrld_xxx:instance". Buffer the world name for the upcoming Joining line, while also
-        // supporting reverse-order logs where Joining arrived immediately before Entering Room.
+        // "Joining wrld_xxx:instance" (forward pairing below tolerates up to 60s for heavy world downloads).
+        // Reverse-order logs (Joining before Entering Room) are paired ONLY while the pending nameless Joining
+        // has not been flushed yet (`!_lastJoiningHadWorldName`, within 15s); once FlushPendingLocation() emits
+        // the nameless Location (e.g., after LogTailCollector's 10s real-time flush or another event), sealing
+        // `_lastJoiningHadWorldName = true` prevents a subsequent room hop without OnLeftRoom from misnaming the old room.
         Match enterMatch = EnteringRoomRegex.Match(body);
         if (enterMatch.Success)
         {
             string worldName = enterMatch.Groups[1].Value.Trim();
             if (!_lastJoiningHadWorldName &&
                 !string.IsNullOrEmpty(_currentLocation) &&
-                Math.Abs((eventTime - _lastJoiningAt).TotalSeconds) <= 10)
+                Math.Abs((eventTime - _lastJoiningAt).TotalSeconds) <= 15)
             {
                 _currentWorldName = worldName;
                 _lastJoiningHadWorldName = true;
@@ -246,7 +249,7 @@ public sealed class VrcLogParser
         Match joinMatch = JoiningWorldRegex.Match(body);
         if (joinMatch.Success)
         {
-            string loc = joinMatch.Groups[1].Value.Trim();
+            string loc = joinMatch.Groups[1].Value.Trim().Replace("/", string.Empty);
             if (loc.StartsWith("local:", StringComparison.OrdinalIgnoreCase))
             {
                 return null;
@@ -263,7 +266,7 @@ public sealed class VrcLogParser
 
             bool hasFreshPendingWorldName = !string.IsNullOrEmpty(_pendingWorldName) &&
                 _pendingWorldNameAt != DateTimeOffset.MinValue &&
-                (eventTime - _pendingWorldNameAt).Duration() <= TimeSpan.FromSeconds(15);
+                (eventTime - _pendingWorldNameAt).Duration() <= TimeSpan.FromSeconds(60);
             if (hasFreshPendingWorldName)
             {
                 string worldName = _pendingWorldName;

@@ -169,4 +169,82 @@ describe('desktopRssLoader', () => {
         expect(resolveSystemLocale(['ko-KR'])).toBe('ko');
         expect(resolveSystemLocale(['xx-YY'])).toBe('en');
     });
+
+    it('preserves tri-state gamelogWatermark across unchanged, singleShot, and multi-chunk paths (omits when legacy Worker lacks field)', async () => {
+        // 1. changed: false with non-empty string watermark
+        const unchangedWithWm = vi.fn().mockResolvedValueOnce(
+            makeJsResponse('manifest', {
+                changed: false,
+                syncedAt: '2026-12-01T09:00:00.000Z',
+                gamelogWatermark: '2026-12-01T09:00:00.000Z|12'
+            })
+        );
+        const r1 = await fetchDesktopRssJsSnapshot({ fetchImpl: /** @type {any} */ (unchangedWithWm) });
+        expect(r1.gamelogWatermark).toBe('2026-12-01T09:00:00.000Z|12');
+
+        // 2. changed: false on legacy Worker (field missing -> omitted, NOT coerced to "")
+        const unchangedLegacy = vi.fn().mockResolvedValueOnce(
+            makeJsResponse('manifest', {
+                changed: false,
+                syncedAt: '2026-12-01T09:00:00.000Z'
+            })
+        );
+        const r2 = await fetchDesktopRssJsSnapshot({ fetchImpl: /** @type {any} */ (unchangedLegacy) });
+        expect('gamelogWatermark' in r2).toBe(false);
+
+        // 3. singleShot with empty-DB "" baseline vs missing
+        const singleShotEmpty = vi.fn().mockResolvedValueOnce(
+            makeJsResponse('manifest', {
+                changed: true,
+                singleShot: true,
+                syncedAt: '2026-12-01T09:01:00.000Z',
+                gamelogWatermark: '',
+                inline: { onlineFriends: [], recentFeeds: [], notificationsV1: [], notificationsV2: [], presence: {} }
+            })
+        );
+        const r3 = await fetchDesktopRssJsSnapshot({ fetchImpl: /** @type {any} */ (singleShotEmpty) });
+        expect('gamelogWatermark' in r3).toBe(true);
+        expect(r3.gamelogWatermark).toBe('');
+
+        const singleShotLegacy = vi.fn().mockResolvedValueOnce(
+            makeJsResponse('manifest', {
+                changed: true,
+                singleShot: true,
+                syncedAt: '2026-12-01T09:01:00.000Z',
+                inline: { onlineFriends: [], recentFeeds: [], notificationsV1: [], notificationsV2: [], presence: {} }
+            })
+        );
+        const r4 = await fetchDesktopRssJsSnapshot({ fetchImpl: /** @type {any} */ (singleShotLegacy) });
+        expect('gamelogWatermark' in r4).toBe(false);
+
+        // 4. multi-chunk with string watermark vs missing
+        const multiChunkWithWm = vi.fn(async (url) => {
+            if (url === '/api/desktop/rss/manifest.js') {
+                return makeJsResponse('manifest', {
+                    changed: true,
+                    singleShot: false,
+                    syncedAt: '2026-12-01T09:02:00.000Z',
+                    gamelogWatermark: '2026-12-01T09:02:00.000Z|13',
+                    chunks: [{ key: 'presence-0', kind: 'presence', url: '/api/desktop/rss/chunk/presence-0.js', index: 0 }]
+                });
+            }
+            return makeJsResponse('presence-0', { kind: 'presence', index: 0 });
+        });
+        const r5 = await fetchDesktopRssJsSnapshot({ fetchImpl: /** @type {any} */ (multiChunkWithWm) });
+        expect(r5.gamelogWatermark).toBe('2026-12-01T09:02:00.000Z|13');
+
+        const multiChunkLegacy = vi.fn(async (url) => {
+            if (url === '/api/desktop/rss/manifest.js') {
+                return makeJsResponse('manifest', {
+                    changed: true,
+                    singleShot: false,
+                    syncedAt: '2026-12-01T09:02:00.000Z',
+                    chunks: [{ key: 'presence-0', kind: 'presence', url: '/api/desktop/rss/chunk/presence-0.js', index: 0 }]
+                });
+            }
+            return makeJsResponse('presence-0', { kind: 'presence', index: 0 });
+        });
+        const r6 = await fetchDesktopRssJsSnapshot({ fetchImpl: /** @type {any} */ (multiChunkLegacy) });
+        expect('gamelogWatermark' in r6).toBe(false);
+    });
 });

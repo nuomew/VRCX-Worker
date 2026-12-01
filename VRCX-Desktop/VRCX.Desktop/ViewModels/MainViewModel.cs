@@ -48,6 +48,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _backgroundTrimCts;
     private DateTime _lastPluginStatusWriteUtc = DateTime.MinValue;
     private SyncPluginRuntimeStatus _cachedPluginStatus = new();
+    private long _lastObservedPluginTotalUploadedEvents = -1;
+    private string _lastObservedPluginGameLogUploadAt = string.Empty;
+    private string? _lastObservedCloudGameLogWatermark;
+    private int _silentGameLogRefreshInFlight;
+    private int _pendingForceGameLogRefresh;
+    private int _pendingResumeGameLogRefresh;
+    private DateTimeOffset _lastSilentGameLogDateProbeUtc = DateTimeOffset.MinValue;
     private bool _discordHasBeenActivated;
     private string _lastDiscordPayloadFingerprint = string.Empty;
 
@@ -274,7 +281,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     // --- Connection & Sync State ---
-    [ObservableProperty] private bool _isCloudConfigured;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PluginStatusText))]
+    private bool _isCloudConfigured;
     [ObservableProperty] private bool _isCloudConnected;
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private string _globalStatusMessage = string.Empty;
@@ -290,7 +299,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PluginStatusText))]
     private bool _pluginRunning;
-    public string PluginStatusText => PluginRunning ? "运行中" : "未运行";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PluginStatusText))]
+    private bool _pluginYieldingToStandaloneAgent;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PluginStatusText))]
+    private bool _isSyncKeyAuthMode = true;
+    public string PluginStatusText
+    {
+        get
+        {
+            if (IsCloudConfigured && !IsSyncKeyAuthMode)
+            {
+                return PluginRunning ? "运行中（口令模式不上传本地日志）" : "待机（口令模式不上传本地日志）";
+            }
+            if (PluginRunning && PluginYieldingToStandaloneAgent)
+            {
+                return "运行中（日志由独立 VRCXD 接管）";
+            }
+            return PluginRunning ? "运行中" : "未运行";
+        }
+    }
     [ObservableProperty] private bool _pluginAutoStartRegistered;
     [ObservableProperty] private bool _minimizeToTrayOnClose;
     [ObservableProperty] private bool _writePngMetadata = true;
@@ -623,11 +652,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 if (IsMainWorkspaceReady && Volatile.Read(ref _disposed) == 0)
                 {
-                    await PullCloudRssIncrementallyAsync(forceSync: false);
-                    if (string.Equals(ActiveNavKey, "player_list", StringComparison.OrdinalIgnoreCase) &&
-                        Volatile.Read(ref _disposed) == 0)
+                    bool watermarkAdvanced = await PullCloudRssIncrementallyCoreAsync(forceSync: false);
+                    if (Volatile.Read(ref _disposed) != 0) return;
+                    if (string.Equals(ActiveNavKey, "player_list", StringComparison.OrdinalIgnoreCase))
                     {
                         await LoadPlayerListAsync();
+                    }
+                    else if (string.Equals(ActiveNavKey, "game_log", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await RefreshActiveGameLogSilentlyAsync(forceDateRefresh: watermarkAdvanced);
                     }
                 }
             }
@@ -1093,6 +1126,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             _config = cfg.Clone();
             IsCloudConfigured = cfg.IsConfigured;
+            IsSyncKeyAuthMode = cfg.CanRunSyncKey;
             CloudUrlDisplay = cfg.CloudUrl;
             DeviceNameDisplay = cfg.DeviceName;
             LocalDirectVrcApi = cfg.LocalDirectVrcApi;
@@ -2010,6 +2044,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     RebuildSameInstanceAndGroupCollections();
                     break;
                 case "game_log":
+                    if (!IsGameLogSessionsMode &&
+                        string.IsNullOrWhiteSpace(GameLogSearchQuery) &&
+                        GameLogPagination is { DateNavEnabled: true, DateNavInitialized: true, IsAllMode: false, IsViewingLatestDate: true, IsDateNavBusy: false })
+                    {
+                        await GameLogPagination.EnsureInitializedAsync(forceRefresh: true, SnapshotLifeToken());
+                        if (Volatile.Read(ref _disposed) != 0 ||
+                            !string.Equals(ActiveNavKey, "game_log", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return;
+                        }
+                    }
                     await LoadGameLogAsync();
                     break;
                 case "player_list":
@@ -2066,18 +2111,37 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public async Task PullCloudRssIncrementallyAsync(bool forceSync)
+    public Task PullCloudRssIncrementallyAsync(bool forceSync) =>
+        PullCloudRssIncrementallyCoreAsync(forceSync);
+
+    internal async Task<bool> PullCloudRssIncrementallyCoreAsync(bool forceSync)
     {
-        if (!_config.IsConfigured || !IsCloudAuthenticated) return;
+        if (!_config.IsConfigured || !IsCloudAuthenticated) return false;
+        bool gameLogWatermarkAdvanced = false;
         try
         {
-            RssSnapshotBundle snap = await _cloud.PullRssJsSnapshotAsync(_config, forceSync ? null : _lastRssSyncedAt, forceSync, _lifeCts.Token);
+            CancellationToken ct = SnapshotLifeToken();
+            RssSnapshotBundle snap = await _cloud.PullRssJsSnapshotAsync(_config, forceSync ? null : _lastRssSyncedAt, forceSync, ct);
             IsCloudConnected = true;
+            if (snap.GameLogWatermark != null)
+            {
+                string nextWatermark = snap.GameLogWatermark.Trim();
+                if (_lastObservedCloudGameLogWatermark != null &&
+                    !string.IsNullOrEmpty(nextWatermark) &&
+                    !string.Equals(_lastObservedCloudGameLogWatermark, nextWatermark, StringComparison.Ordinal))
+                {
+                    gameLogWatermarkAdvanced = true;
+                }
+                if (_lastObservedCloudGameLogWatermark == null || !string.IsNullOrEmpty(nextWatermark))
+                {
+                    _lastObservedCloudGameLogWatermark = nextWatermark;
+                }
+            }
             if (snap.Changed)
             {
                 ApplyRssSnapshot(snap);
             }
-            var (healthy, statusText) = await _cloud.FetchVrchatServiceStatusAsync(_config, _lifeCts.Token);
+            var (healthy, statusText) = await _cloud.FetchVrchatServiceStatusAsync(_config, ct);
             VrcServerHealthy = healthy;
             VrcServerStatusText = statusText;
         }
@@ -2086,6 +2150,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             HandleCloudOrGeneralError(ex);
         }
+        return gameLogWatermarkAdvanced;
     }
 
     [RelayCommand]
@@ -2095,10 +2160,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             _pluginManager.SignalSyncNow();
             await PullCloudRssIncrementallyAsync(forceSync: true);
-            if (string.Equals(ActiveNavKey, "player_list", StringComparison.OrdinalIgnoreCase) &&
-                Volatile.Read(ref _disposed) == 0)
+            if (Volatile.Read(ref _disposed) == 0)
             {
-                await LoadPlayerListAsync();
+                if (string.Equals(ActiveNavKey, "player_list", StringComparison.OrdinalIgnoreCase))
+                {
+                    await LoadPlayerListAsync();
+                }
+                else if (string.Equals(ActiveNavKey, "game_log", StringComparison.OrdinalIgnoreCase))
+                {
+                    await RefreshActiveGameLogSilentlyAsync(forceDateRefresh: true);
+                }
             }
             ProbeLocalHardwareAndPlugin();
             GlobalStatusMessage = "数据同步已触发";
@@ -2113,6 +2184,104 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public Task LoadGameLogAsync() =>
         IsGameLogSessionsMode ? LoadGameLogSessionsAsync() : LookupGameLogTableAsync();
+
+    internal async Task RefreshActiveGameLogSilentlyAsync(bool forceDateRefresh)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || !_config.IsConfigured || !IsMainWorkspaceReady) return;
+        if (!string.Equals(ActiveNavKey, "game_log", StringComparison.OrdinalIgnoreCase)) return;
+        if (!string.IsNullOrWhiteSpace(GameLogSearchQuery)) return;
+        if (Interlocked.CompareExchange(ref _silentGameLogRefreshInFlight, 1, 0) != 0)
+        {
+            if (forceDateRefresh)
+            {
+                Interlocked.Exchange(ref _pendingForceGameLogRefresh, 1);
+            }
+            return;
+        }
+
+        CancellationToken ct = SnapshotLifeToken();
+        if (ct.IsCancellationRequested)
+        {
+            Interlocked.Exchange(ref _silentGameLogRefreshInFlight, 0);
+            return;
+        }
+
+        bool runPendingFollowUp = false;
+        try
+        {
+            if (IsGameLogSessionsMode)
+            {
+                // Preserve user's explicit session date filter or manually expanded session history (>20 segments).
+                if (GameLogSessionsLoading || HasGameLogDateFilter || _sessionsRawLocations.Count > 20)
+                {
+                    return;
+                }
+                await LoadGameLogSessionsAsync(silent: true);
+                return;
+            }
+
+            int pageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(GameLogPageSize);
+            if (GameLogLoading || GameLogLoadingMore || GameLogPageIndex > 0 || GameLogEntries.Count > pageSize)
+            {
+                return;
+            }
+
+            if (GameLogPagination != null && GameLogPagination.DateNavEnabled && GameLogPagination.DateNavInitialized)
+            {
+                // Never disrupt users while calendar metadata is loading or while viewing an older recorded date.
+                if (GameLogPagination.IsDateNavBusy)
+                {
+                    return;
+                }
+                if (!GameLogPagination.IsAllMode && !GameLogPagination.IsViewingLatestDate)
+                {
+                    return;
+                }
+
+                string todayLocal = DateTime.Now.ToString("yyyy-MM-dd");
+                bool dateBehindToday = string.IsNullOrEmpty(GameLogPagination.LatestDay) ||
+                                       string.CompareOrdinal(todayLocal, GameLogPagination.LatestDay) > 0;
+                bool allowMidnightProbe = dateBehindToday &&
+                                          (DateTimeOffset.UtcNow - _lastSilentGameLogDateProbeUtc) >= TimeSpan.FromMinutes(10);
+                if (!GameLogPagination.IsAllMode && (forceDateRefresh || allowMidnightProbe))
+                {
+                    _lastSilentGameLogDateProbeUtc = DateTimeOffset.UtcNow;
+                    await GameLogPagination.EnsureInitializedAsync(forceRefresh: true, ct);
+                    if (Volatile.Read(ref _disposed) != 0 || ct.IsCancellationRequested) return;
+
+                    // Re-verify view state after awaiting date index in case user navigated away, started a non-silent load, or picked an older date.
+                    if (!string.Equals(ActiveNavKey, "game_log", StringComparison.OrdinalIgnoreCase) ||
+                        IsGameLogSessionsMode ||
+                        GameLogLoading ||
+                        GameLogLoadingMore ||
+                        !string.IsNullOrWhiteSpace(GameLogSearchQuery) ||
+                        GameLogPageIndex > 0 ||
+                        GameLogEntries.Count > pageSize ||
+                        GameLogPagination.IsDateNavBusy ||
+                        (!GameLogPagination.IsAllMode && !GameLogPagination.IsViewingLatestDate))
+                    {
+                        return;
+                    }
+                }
+            }
+
+            await LookupGameLogTableAsync(silent: true);
+        }
+        catch (OperationCanceledException) { /* ignore cancellation */ }
+        catch (Exception ex) { HandleCloudOrGeneralError(ex); }
+        finally
+        {
+            runPendingFollowUp = Interlocked.Exchange(ref _pendingForceGameLogRefresh, 0) == 1 &&
+                                 Volatile.Read(ref _disposed) == 0 &&
+                                 !ct.IsCancellationRequested;
+            Interlocked.Exchange(ref _silentGameLogRefreshInFlight, 0);
+        }
+
+        if (runPendingFollowUp)
+        {
+            await RefreshActiveGameLogSilentlyAsync(forceDateRefresh: true);
+        }
+    }
 
     [RelayCommand]
     public async Task LoadPlayerListAsync()
@@ -4289,12 +4458,43 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     LocalCacheSizeText = cacheSizeText;
                     LocalCacheLocation = cacheLocation;
                     PluginRunning = pluginRunning;
+                    PluginYieldingToStandaloneAgent = pStatus.YieldingToStandaloneAgent;
+                    IsSyncKeyAuthMode = _config.CanRunSyncKey;
                     PluginAutoStartRegistered = pluginAutoStart;
                     UpdateLocalHardwarePresence(vrcRunning, steamRunning);
 
                     if (!string.IsNullOrWhiteSpace(pStatus.LastUploadAt))
                     {
-                        LastUploadAtText = FeedEntryItem.FormatShortTime(pStatus.LastUploadAt);
+                        LastUploadAtText = FeedEntryItem.FormatShortTime(pStatus.LastUploadAt.Trim());
+                    }
+
+                    // Only auto-refresh GameLog/PlayerList when actual GameLog events were uploaded (ignore 0-event heartbeats).
+                    string nextGameLogUploadAt = (pStatus.LastGameLogUploadAt ?? string.Empty).Trim();
+                    long nextTotalUploaded = Math.Max(0L, pStatus.TotalUploadedEvents);
+                    bool hadBaseline = _lastObservedPluginTotalUploadedEvents >= 0 || !string.IsNullOrEmpty(_lastObservedPluginGameLogUploadAt);
+                    bool gameLogUploadAdvanced = hadBaseline &&
+                                                 ((nextTotalUploaded > 0 && nextTotalUploaded > Math.Max(0L, _lastObservedPluginTotalUploadedEvents)) ||
+                                                  (!string.IsNullOrEmpty(nextGameLogUploadAt) &&
+                                                   !string.Equals(_lastObservedPluginGameLogUploadAt, nextGameLogUploadAt, StringComparison.Ordinal)));
+                    _lastObservedPluginTotalUploadedEvents = nextTotalUploaded;
+                    if (!string.IsNullOrEmpty(nextGameLogUploadAt))
+                    {
+                        _lastObservedPluginGameLogUploadAt = nextGameLogUploadAt;
+                    }
+                    if (gameLogUploadAdvanced && IsMainWorkspaceReady)
+                    {
+                        if (_isWindowBackgroundSuspended)
+                        {
+                            Interlocked.Exchange(ref _pendingResumeGameLogRefresh, 1);
+                        }
+                        else if (string.Equals(ActiveNavKey, "game_log", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _ = RefreshActiveGameLogSilentlyAsync(forceDateRefresh: true);
+                        }
+                        else if (string.Equals(ActiveNavKey, "player_list", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _ = LoadPlayerListAsync();
+                        }
                     }
                     if (!string.IsNullOrWhiteSpace(pStatus.DeviceName))
                     {
@@ -4450,6 +4650,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             try { _clockTimer.Start(); } catch { /* ignore */ }
             UpdateClocksAndUptime();
             UpdateChatPollTimerState();
+            if (Interlocked.Exchange(ref _pendingResumeGameLogRefresh, 0) == 1 &&
+                IsMainWorkspaceReady &&
+                Volatile.Read(ref _disposed) == 0)
+            {
+                if (string.Equals(ActiveNavKey, "game_log", StringComparison.OrdinalIgnoreCase))
+                {
+                    _ = RefreshActiveGameLogSilentlyAsync(forceDateRefresh: true);
+                }
+                else if (string.Equals(ActiveNavKey, "player_list", StringComparison.OrdinalIgnoreCase))
+                {
+                    _ = LoadPlayerListAsync();
+                }
+            }
         }
     }
 

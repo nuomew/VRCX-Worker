@@ -584,7 +584,7 @@ public sealed partial class MainViewModel
             },
             allowAllMode: true,
             defaultMode: "day",
-            getLifetimeToken: () => _lifeCts.Token);
+            getLifetimeToken: SnapshotLifeToken);
         FeedPagination.SetPageSizeSilently(FeedPageSize);
 
         GameLogPagination = new HistoryTablePaginationController(
@@ -614,7 +614,7 @@ public sealed partial class MainViewModel
             },
             allowAllMode: true,
             defaultMode: "day",
-            getLifetimeToken: () => _lifeCts.Token);
+            getLifetimeToken: SnapshotLifeToken);
         GameLogPagination.SetPageSizeSilently(GameLogPageSize);
     }
 
@@ -1320,13 +1320,18 @@ public sealed partial class MainViewModel
         }
     }
 
-    public async Task LoadGameLogSessionsAsync()
+    public async Task LoadGameLogSessionsAsync(bool silent = false)
     {
         if (!_config.IsConfigured)
         {
             RebuildGameLogSessionsFromRaw();
             return;
         }
+        // Never bump _gameLogSessionsEpoch or interrupt an active non-silent sessions load.
+        if (silent && GameLogSessionsLoading) return;
+        CancellationToken ct = SnapshotLifeToken();
+        if (ct.IsCancellationRequested) return;
+
         int epoch = Interlocked.Increment(ref _gameLogSessionsEpoch);
         long sessionEpoch = CurrentSwrSessionEpoch;
         string swrScope = CurrentSwrScopeKey;
@@ -1335,7 +1340,7 @@ public sealed partial class MainViewModel
                                      string.IsNullOrWhiteSpace(GameLogDateFromApplied) &&
                                      string.IsNullOrWhiteSpace(GameLogDateToApplied);
         string? hydratedSessHash = null;
-        if (isDefaultSessionQuery && !string.IsNullOrEmpty(swrScope) && _sessionsRawLocations.Count == 0 &&
+        if (!silent && isDefaultSessionQuery && !string.IsNullOrEmpty(swrScope) && _sessionsRawLocations.Count == 0 &&
             _swrCache.TryRead<SwrGameLogSessionsSnapshot>(swrScope, "gamelog_sessions_default", out var cachedSess, out string cHash) &&
             cachedSess != null && cachedSess.Locations.Count > 0)
         {
@@ -1347,8 +1352,12 @@ public sealed partial class MainViewModel
             GameLogSessionsHasMore = cachedSess.HasMore;
             RebuildGameLogSessionsFromRaw();
         }
-        GameLogSessionsLoading = hydratedSessHash == null;
-        IsLoading = hydratedSessHash == null;
+        bool showLoading = !silent && hydratedSessHash == null;
+        if (showLoading)
+        {
+            GameLogSessionsLoading = true;
+            IsLoading = true;
+        }
         try
         {
             string searchQ = searchQInit;
@@ -1378,7 +1387,7 @@ public sealed partial class MainViewModel
                     beforeId: cursorBeforeId,
                     limit: fetchCount,
                     sinceDate: (cursorBeforeId == 0 && !string.IsNullOrEmpty(fromIso)) ? fromIso : null,
-                    ct: _lifeCts.Token);
+                    ct: ct);
                 if (epoch != Volatile.Read(ref _gameLogSessionsEpoch)) return;
 
                 if (locations.Count == 0)
@@ -1403,7 +1412,7 @@ public sealed partial class MainViewModel
 
                 if (relevantLocations.Count > 0)
                 {
-                    var events = await FetchEventsForSessionLocationsAsync(relevantLocations, _lifeCts.Token);
+                    var events = await FetchEventsForSessionLocationsAsync(relevantLocations, ct);
                     if (epoch != Volatile.Read(ref _gameLogSessionsEpoch)) return;
                     fetchedLocations.AddRange(relevantLocations);
                     fetchedEvents.AddRange(events);
@@ -1434,6 +1443,15 @@ public sealed partial class MainViewModel
 
             bool needReplaceSessionsUi = true;
             if (CurrentSwrSessionEpoch != sessionEpoch || !IsCloudAuthenticated) return;
+            if (silent &&
+                (!IsGameLogSessionsMode ||
+                 GameLogSessionsLoading ||
+                 HasGameLogDateFilter ||
+                 _sessionsRawLocations.Count > 20 ||
+                 !string.IsNullOrWhiteSpace(GameLogSearchQuery)))
+            {
+                return;
+            }
             if (isDefaultSessionQuery && !string.IsNullOrEmpty(swrScope) && IsSwrContextValid(swrScope, sessionEpoch))
             {
                 var sessSnap = new SwrGameLogSessionsSnapshot
@@ -1453,6 +1471,12 @@ public sealed partial class MainViewModel
                 }
             }
 
+            if (silent && needReplaceSessionsUi &&
+                AreSessionsPayloadsEqual(_sessionsRawLocations, _sessionsRawEvents, _sessionsOldestLocationId, GameLogSessionsHasMore, fetchedLocations, fetchedEvents, oldestLocationId, hasMore))
+            {
+                needReplaceSessionsUi = false;
+            }
+
             if (needReplaceSessionsUi)
             {
                 _sessionsRawLocations.Clear();
@@ -1469,12 +1493,58 @@ public sealed partial class MainViewModel
         catch (Exception ex) { HandleCloudOrGeneralError(ex); }
         finally
         {
-            if (epoch == Volatile.Read(ref _gameLogSessionsEpoch))
+            if (showLoading && epoch == Volatile.Read(ref _gameLogSessionsEpoch))
             {
                 GameLogSessionsLoading = false;
                 IsLoading = false;
             }
         }
+    }
+
+    private static bool AreSessionsPayloadsEqual(
+        IReadOnlyList<Services.Batch1ImageProcessor.GameLogLocationSegmentRaw> curLocs,
+        IReadOnlyList<Services.Batch1ImageProcessor.GameLogSessionRawEvent> curEvents,
+        long curOldestId,
+        bool curHasMore,
+        IReadOnlyList<Services.Batch1ImageProcessor.GameLogLocationSegmentRaw> nextLocs,
+        IReadOnlyList<Services.Batch1ImageProcessor.GameLogSessionRawEvent> nextEvents,
+        long nextOldestId,
+        bool nextHasMore)
+    {
+        if (curHasMore != nextHasMore || curOldestId != nextOldestId ||
+            curLocs.Count != nextLocs.Count || curEvents.Count != nextEvents.Count)
+        {
+            return false;
+        }
+        for (int i = 0; i < curLocs.Count; i++)
+        {
+            var a = curLocs[i];
+            var b = nextLocs[i];
+            if (a.Id != b.Id || a.TimeMs != b.TimeMs ||
+                !string.Equals(a.CreatedAt, b.CreatedAt, StringComparison.Ordinal) ||
+                !string.Equals(a.Location, b.Location, StringComparison.Ordinal) ||
+                !string.Equals(a.WorldName, b.WorldName, StringComparison.Ordinal) ||
+                !string.Equals(a.GroupName, b.GroupName, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        for (int i = 0; i < curEvents.Count; i++)
+        {
+            var a = curEvents[i];
+            var b = nextEvents[i];
+            if (!string.Equals(a.Type, b.Type, StringComparison.Ordinal) ||
+                !string.Equals(a.CreatedAt, b.CreatedAt, StringComparison.Ordinal) ||
+                !string.Equals(a.UserId, b.UserId, StringComparison.Ordinal) ||
+                !string.Equals(a.DisplayName, b.DisplayName, StringComparison.Ordinal) ||
+                !string.Equals(a.Location, b.Location, StringComparison.Ordinal) ||
+                !string.Equals(a.VideoUrl, b.VideoUrl, StringComparison.Ordinal) ||
+                !string.Equals(a.VideoName, b.VideoName, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     [RelayCommand]
@@ -1571,17 +1641,29 @@ public sealed partial class MainViewModel
             ct);
     }
 
-    public async Task LookupGameLogTableAsync()
+    public async Task LookupGameLogTableAsync(bool silent = false)
     {
-        CancelPendingGameLogSearchDebounce();
+        if (!silent)
+        {
+            CancelPendingGameLogSearchDebounce();
+        }
         if (!_config.IsConfigured)
         {
             _gameLogLastLookupWasServerSearch = false;
             RebuildFilteredGameLogTable();
             return;
         }
+        // Never bump _gameLogLookupEpoch or reset GameLogLoadingMore while a non-silent lookup/loadMore is active,
+        // otherwise the in-flight non-silent request would discard its results and leave GameLogLoading/IsLoading stuck true.
+        if (silent && (GameLogLoading || GameLogLoadingMore)) return;
+        CancellationToken ct = SnapshotLifeToken();
+        if (ct.IsCancellationRequested) return;
+
         int epoch = Interlocked.Increment(ref _gameLogLookupEpoch);
-        GameLogLoadingMore = false;
+        if (!silent)
+        {
+            GameLogLoadingMore = false;
+        }
 
         int pageSize = Services.Batch1ImageProcessor.NormalizeFeedPageSize(GameLogPageSize);
         string search = (GameLogSearchQuery ?? string.Empty).Trim();
@@ -1604,7 +1686,7 @@ public sealed partial class MainViewModel
 
         long sessionEpoch = CurrentSwrSessionEpoch;
         string swrScope = CurrentSwrScopeKey;
-        bool canUseDefaultGlCache = !isSearch && !GameLogVipOnly && _selectedGameLogTypes.Count == 0 &&
+        bool canUseDefaultGlCache = !silent && !isSearch && !GameLogVipOnly && _selectedGameLogTypes.Count == 0 &&
                                     string.IsNullOrEmpty(GameLogPagination?.ActiveDateFromIso) &&
                                     string.IsNullOrEmpty(GameLogPagination?.ActiveDateToIso);
         string glCacheKey = $"gamelog_default_{pageSize}";
@@ -1624,13 +1706,17 @@ public sealed partial class MainViewModel
             RebuildFilteredGameLogTable();
         }
 
-        GameLogLoading = hydratedGlHash == null;
-        IsLoading = hydratedGlHash == null;
+        bool showLoading = !silent && hydratedGlHash == null;
+        if (showLoading)
+        {
+            GameLogLoading = true;
+            IsLoading = true;
+        }
         try
         {
             if (!isSearch && GameLogPagination != null && GameLogPagination.DateNavEnabled)
             {
-                await GameLogPagination.EnsureInitializedAsync(_lifeCts.Token);
+                await GameLogPagination.EnsureInitializedAsync(ct);
                 if (epoch != Volatile.Read(ref _gameLogLookupEpoch)) return;
             }
 
@@ -1647,8 +1733,19 @@ public sealed partial class MainViewModel
                 Limit = requestLimit,
                 DateFrom = dateFrom,
                 DateTo = dateTo
-            }, _lifeCts.Token);
+            }, ct);
             if (epoch != Volatile.Read(ref _gameLogLookupEpoch) || CurrentSwrSessionEpoch != sessionEpoch || !IsCloudAuthenticated) return;
+            if (silent &&
+                (!IsGameLogTableMode ||
+                 GameLogLoading ||
+                 GameLogLoadingMore ||
+                 GameLogPageIndex > 0 ||
+                 GameLogEntries.Count > pageSize ||
+                 !string.IsNullOrWhiteSpace(GameLogSearchQuery) ||
+                 (GameLogPagination is { DateNavEnabled: true, DateNavInitialized: true, IsAllMode: false, IsViewingLatestDate: false })))
+            {
+                return;
+            }
 
             bool hasMore = !isSearch && (raw.Count > pageSize || (pageSize >= 200 && raw.Count >= requestLimit));
             List<GameLogRowItem> finalRows = (!isSearch && raw.Count > pageSize) ? raw.Take(pageSize).ToList() : raw;
@@ -1670,6 +1767,12 @@ public sealed partial class MainViewModel
                 }
             }
 
+            if (silent && needReplaceGlUi &&
+                AreGameLogTableRowsEqual(GameLogEntries, GameLogHasMore, finalRows, hasMore))
+            {
+                needReplaceGlUi = false;
+            }
+
             if (needReplaceGlUi)
             {
                 GameLogEntries.Clear();
@@ -1686,12 +1789,46 @@ public sealed partial class MainViewModel
         catch (Exception ex) { HandleCloudOrGeneralError(ex); }
         finally
         {
-            if (epoch == Volatile.Read(ref _gameLogLookupEpoch))
+            if (showLoading && epoch == Volatile.Read(ref _gameLogLookupEpoch))
             {
                 GameLogLoading = false;
                 IsLoading = false;
             }
         }
+    }
+
+    private static bool AreGameLogTableRowsEqual(
+        IReadOnlyList<GameLogRowItem> currentRows,
+        bool currentHasMore,
+        IReadOnlyList<GameLogRowItem> nextRows,
+        bool nextHasMore)
+    {
+        if (currentHasMore != nextHasMore || currentRows.Count != nextRows.Count)
+        {
+            return false;
+        }
+        for (int i = 0; i < currentRows.Count; i++)
+        {
+            GameLogRowItem a = currentRows[i];
+            GameLogRowItem b = nextRows[i];
+            if (!string.Equals(
+                    Services.Batch1ImageProcessor.BuildGameLogRowDedupKey(a),
+                    Services.Batch1ImageProcessor.BuildGameLogRowDedupKey(b),
+                    StringComparison.Ordinal) ||
+                a.DurationMs != b.DurationMs ||
+                a.IsFriend != b.IsFriend ||
+                a.IsFavorite != b.IsFavorite ||
+                !string.Equals(a.WorldName, b.WorldName, StringComparison.Ordinal) ||
+                !string.Equals(a.GroupName, b.GroupName, StringComparison.Ordinal) ||
+                !string.Equals(a.UserId, b.UserId, StringComparison.Ordinal) ||
+                !string.Equals(a.DisplayName, b.DisplayName, StringComparison.Ordinal) ||
+                !string.Equals(a.VideoName, b.VideoName, StringComparison.Ordinal) ||
+                !string.Equals(a.Detail, b.Detail, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     public async Task<int> LoadMoreGameLogHistoryAsync()

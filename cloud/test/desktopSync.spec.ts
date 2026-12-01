@@ -597,4 +597,145 @@ describe('Desktop Cloud Auth, <10ms RSS JS Chunks & Split Parallel Sync', () => 
             }
         }
     });
+
+    it('exposes advancing gamelogWatermark on RSS feed and Desktop RSS manifest even when friend snapshot is unchanged', async () => {
+        const testSyncKey = 'vrcx_gamelog_watermark_key_0123456789abcdef';
+        const authEnv: Env = { ...baseEnv, AGENT_SYNC_KEY: testSyncKey };
+
+        // Seed an RSS snapshot so `since === syncedAt` takes the fast `changed: false` path.
+        const fixedSyncedAt = '2026-12-01T08:40:00.000Z';
+        await writeRssSnapshot(authEnv, {
+            syncedAt: fixedSyncedAt,
+            onlineCount: 0,
+            feedInserted: 0,
+            notificationsInserted: 0,
+            bioChecked: 0,
+            onlineFriends: []
+        });
+
+        const beforeFeedRes = await worker.fetch(
+            new Request(`https://vrcx.example.com/api/rss/feed?since=${encodeURIComponent(fixedSyncedAt)}`, {
+                headers: { Authorization: `Bearer ${testSyncKey}` }
+            }),
+            authEnv
+        );
+        expect(beforeFeedRes.status).toBe(200);
+        const beforeFeedJson = (await beforeFeedRes.json()) as {
+            ok: boolean;
+            data: { changed: boolean; gamelogWatermark?: string };
+        };
+        expect(beforeFeedJson.data.changed).toBe(false);
+        const watermarkBefore = beforeFeedJson.data.gamelogWatermark ?? '';
+
+        // Upload a fresh live room join + player join via split upload channel
+        const uploadRes = await worker.fetch(
+            new Request('https://vrcx.example.com/api/agent/sync/upload', {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${testSyncKey}`,
+                    'X-Device-Id': 'desk-wm-1',
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    deviceName: 'Princess-PC',
+                    agentVersion: '1.0.5',
+                    events: [
+                        {
+                            type: 'Location',
+                            created_at: '2026-12-01T08:41:00.000Z',
+                            location: 'wrld_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:59681~private(usr_self)',
+                            worldId: 'wrld_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+                            worldName: '崩铁小窝-愿此行，终抵群星 1.0.3-5'
+                        },
+                        {
+                            type: 'OnPlayerJoined',
+                            created_at: '2026-12-01T08:46:10.000Z',
+                            location: 'wrld_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:59681~private(usr_self)',
+                            displayName: '白いバラの夜',
+                            userId: 'usr_friend_rose'
+                        }
+                    ]
+                })
+            }),
+            authEnv
+        );
+        expect(uploadRes.status).toBe(200);
+
+        const afterFeedRes = await worker.fetch(
+            new Request(`https://vrcx.example.com/api/rss/feed?since=${encodeURIComponent(fixedSyncedAt)}`, {
+                headers: { Authorization: `Bearer ${testSyncKey}` }
+            }),
+            authEnv
+        );
+        expect(afterFeedRes.status).toBe(200);
+        const afterFeedJson = (await afterFeedRes.json()) as {
+            ok: boolean;
+            data: { changed: boolean; gamelogWatermark?: string };
+        };
+        expect(afterFeedJson.data.gamelogWatermark).toBeTruthy();
+        expect(afterFeedJson.data.gamelogWatermark).not.toBe(watermarkBefore);
+
+        const manifestRes = await worker.fetch(
+            new Request(
+                `https://vrcx.example.com/api/desktop/rss/manifest.js?since=${encodeURIComponent(fixedSyncedAt)}`,
+                {
+                    headers: { Authorization: `Bearer ${testSyncKey}` }
+                }
+            ),
+            authEnv
+        );
+        expect(manifestRes.status).toBe(200);
+        const manifestParsed = parseRssJsFile<DesktopRssManifestPayload & { gamelogWatermark?: string }>(
+            await manifestRes.text()
+        );
+        expect(manifestParsed.data.gamelogWatermark).toBe(afterFeedJson.data.gamelogWatermark);
+
+        // Fault isolation: if stats_counters gamelog watermark query throws, manifest.js must still return 200 with empty watermark (never 500).
+        let presenceSawWatermarkQuery = false;
+        const proxiedCore = new Proxy(authEnv.DB_CORE, {
+            get(target, prop) {
+                if (prop === 'prepare') {
+                    return (sql: string) => {
+                        if (sql.includes('gamelog_location') && sql.includes('stats_counters')) {
+                            presenceSawWatermarkQuery = true;
+                            return {
+                                first: async () => {
+                                    throw new Error('simulated stats_counters outage');
+                                }
+                            };
+                        }
+                        return target.prepare(sql);
+                    };
+                }
+                const value = Reflect.get(target, prop, target);
+                return typeof value === 'function' ? value.bind(target) : value;
+            }
+        });
+        const degradedEnv: Env = { ...authEnv, DB_CORE: proxiedCore };
+        const degradedManifestRes = await worker.fetch(
+            new Request(
+                `https://vrcx.example.com/api/desktop/rss/manifest.js?since=${encodeURIComponent(fixedSyncedAt)}`,
+                {
+                    headers: { Authorization: `Bearer ${testSyncKey}` }
+                }
+            ),
+            degradedEnv
+        );
+        expect(degradedManifestRes.status).toBe(200);
+        const degradedParsed = parseRssJsFile<DesktopRssManifestPayload & { gamelogWatermark?: string }>(
+            await degradedManifestRes.text()
+        );
+        expect(degradedParsed.data.gamelogWatermark).toBe('');
+
+        // presence-0.js chunk must skip the unused gamelog watermark query entirely.
+        presenceSawWatermarkQuery = false;
+        const presenceRes = await worker.fetch(
+            new Request('https://vrcx.example.com/api/desktop/rss/chunk/presence-0.js', {
+                headers: { Authorization: `Bearer ${testSyncKey}` }
+            }),
+            degradedEnv
+        );
+        expect(presenceRes.status).toBe(200);
+        expect(presenceSawWatermarkQuery).toBe(false);
+    });
 });

@@ -87,11 +87,17 @@ export const useGameLogStore = defineStore('GameLog', () => {
         search: '',
         filter: [],
         pageSize: resolveHistoryPageBatchSize('gameLog', 20, GAMELOG_CLOUD_MAX_REQUEST_LIMIT),
+        pageIndex: 0,
         pageSizeLinked: true,
         vip: false
     });
     let gameLogLookupEpoch = 0;
     let gameLogHistoryCapacity = 0;
+    let hasLoadedOlderPages = false;
+    let nonSilentGameLogLookupInFlight = 0;
+    let silentRefreshInFlight = false;
+    let pendingForceGameLogRefresh = false;
+    let lastSilentDateProbeAtMs = 0;
 
     function getGameLogCloudPageSize() {
         const raw = Number(gameLogTable.value.pageSize);
@@ -165,6 +171,8 @@ export const useGameLogStore = defineStore('GameLog', () => {
     const sessionsRawLocations = shallowRef([]);
     const sessionsRawEvents = shallowRef([]);
     let sessionsReloadPending = false;
+    let sessionsEpoch = 0;
+    let sessionsHistoryBrowsing = false;
     const sessionsEventFilterSelection = computed({
         get() {
             return sessionsEventFilters.value.length === 0 ? [SESSIONS_EVENT_FILTER_ALL] : sessionsEventFilters.value;
@@ -191,12 +199,20 @@ export const useGameLogStore = defineStore('GameLog', () => {
         () => watchState.isLoggedIn,
         (isLoggedIn) => {
             gameLogLookupEpoch++;
+            sessionsEpoch++;
+            sessionsReloadPending = false;
+            hasLoadedOlderPages = false;
+            sessionsHistoryBrowsing = false;
+            pendingForceGameLogRefresh = false;
+            lastSilentDateProbeAtMs = 0;
             gameLogTableData.value = [];
             gameLogTable.value.dateFrom = '';
             gameLogTable.value.dateTo = '';
             gameLogTable.value.hasMore = false;
+            gameLogTable.value.loading = false;
             gameLogTable.value.loadingMore = false;
             gameLogTable.value.historyExpanded = false;
+            gameLogTable.value.pageIndex = 0;
             gameLogDateNav.reset();
             sessionsSegments.value = [];
             sessionsRawLocations.value = [];
@@ -237,12 +253,20 @@ export const useGameLogStore = defineStore('GameLog', () => {
                 }
             } else {
                 gameLogLookupEpoch++;
+                sessionsEpoch++;
+                sessionsReloadPending = false;
+                hasLoadedOlderPages = false;
+                sessionsHistoryBrowsing = false;
+                pendingForceGameLogRefresh = false;
+                lastSilentDateProbeAtMs = 0;
                 gameLogTableData.value = [];
                 gameLogTable.value.dateFrom = '';
                 gameLogTable.value.dateTo = '';
                 gameLogTable.value.hasMore = false;
+                gameLogTable.value.loading = false;
                 gameLogTable.value.loadingMore = false;
                 gameLogTable.value.historyExpanded = false;
+                gameLogTable.value.pageIndex = 0;
                 gameLogDateNav.reset();
                 sessionsSegments.value = [];
                 sessionsRawLocations.value = [];
@@ -486,31 +510,73 @@ export const useGameLogStore = defineStore('GameLog', () => {
         return friendStore.localFavoriteFriends.has(row.userId);
     }
 
-    async function gameLogTableLookup() {
-        await configRepository.setString('VRCX_gameLogTableFilters', JSON.stringify(gameLogTable.value.filter));
-        await configRepository.setBool('VRCX_gameLogTableVIPFilter', gameLogTable.value.vip);
+    function areGameLogTableRowsEqual(currentRows, currentHasMore, nextRows, nextHasMore) {
+        if (Boolean(currentHasMore) !== Boolean(nextHasMore) || currentRows.length !== nextRows.length) {
+            return false;
+        }
+        for (let i = 0; i < currentRows.length; i++) {
+            const a = currentRows[i];
+            const b = nextRows[i];
+            if (
+                gameLogRowDedupKey(a) !== gameLogRowDedupKey(b) ||
+                Number(a?.time ?? 0) !== Number(b?.time ?? 0) ||
+                String(a?.worldName ?? '') !== String(b?.worldName ?? '') ||
+                String(a?.groupName ?? '') !== String(b?.groupName ?? '') ||
+                String(a?.userId ?? '') !== String(b?.userId ?? '') ||
+                String(a?.displayName ?? '') !== String(b?.displayName ?? '') ||
+                String(a?.videoName ?? '') !== String(b?.videoName ?? '') ||
+                String(a?.data ?? '') !== String(b?.data ?? '')
+            ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    async function gameLogTableLookup(options = {}) {
+        const silent = Boolean(options && typeof options === 'object' && options.silent === true);
+        // Never bump gameLogLookupEpoch while a non-silent lookup (including SWR revalidation) or loadMore is in flight,
+        // otherwise the in-flight non-silent request would discard results and leave loading/loadingMore stuck true.
+        if (
+            silent &&
+            (gameLogTable.value.loading ||
+                gameLogTable.value.loadingMore ||
+                nonSilentGameLogLookupInFlight > 0)
+        ) {
+            return;
+        }
         const epoch = ++gameLogLookupEpoch;
-        gameLogTable.value.loading = true;
-        gameLogTable.value.loadingMore = false;
-        gameLogTable.value.historyExpanded = false;
-        gameLogHistoryCapacity = 0;
-        const pageSize = getGameLogCloudPageSize();
-        const search = gameLogTable.value.search.trim();
-        const isWebMode = typeof WEB !== 'undefined' && WEB;
-        const swrEligible = Boolean(
-            isWebMode &&
-                cloudState.authenticated &&
-                watchState.isLoggedIn &&
-                dbVars.userId &&
-                !search &&
-                !gameLogTable.value.vip &&
-                (!gameLogTable.value.filter || gameLogTable.value.filter.length === 0) &&
-                !gameLogTable.value.dateFrom &&
-                !gameLogTable.value.dateTo &&
-                (!gameLogDateNav.enabled.value || !gameLogDateNav.initialized.value)
-        );
-        const swrSignature = swrEligible ? `${dbVars.userId}|${pageSize}|default` : '';
+        if (!silent) {
+            nonSilentGameLogLookupInFlight += 1;
+        }
         try {
+            if (!silent) {
+                await configRepository.setString('VRCX_gameLogTableFilters', JSON.stringify(gameLogTable.value.filter));
+                await configRepository.setBool('VRCX_gameLogTableVIPFilter', gameLogTable.value.vip);
+                if (epoch !== gameLogLookupEpoch) return;
+                gameLogTable.value.loading = true;
+                gameLogTable.value.loadingMore = false;
+                gameLogTable.value.historyExpanded = false;
+                gameLogHistoryCapacity = 0;
+                hasLoadedOlderPages = false;
+            }
+            const pageSize = getGameLogCloudPageSize();
+            const search = gameLogTable.value.search.trim();
+            const isWebMode = typeof WEB !== 'undefined' && WEB;
+            const swrEligible = Boolean(
+                !silent &&
+                    isWebMode &&
+                    cloudState.authenticated &&
+                    watchState.isLoggedIn &&
+                    dbVars.userId &&
+                    !search &&
+                    !gameLogTable.value.vip &&
+                    (!gameLogTable.value.filter || gameLogTable.value.filter.length === 0) &&
+                    !gameLogTable.value.dateFrom &&
+                    !gameLogTable.value.dateTo &&
+                    (!gameLogDateNav.enabled.value || !gameLogDateNav.initialized.value)
+            );
+            const swrSignature = swrEligible ? `${dbVars.userId}|${pageSize}|default` : '';
             if (swrEligible) {
                 await hydrateHistoryTableFromSwr({
                     subject: cloudState.subject,
@@ -562,6 +628,23 @@ export const useGameLogStore = defineStore('GameLog', () => {
                 rows = await database.lookupGameLogDatabase(gameLogTable.value.filter, vipList);
             }
             if (epoch !== gameLogLookupEpoch) return;
+            if (silent) {
+                // Guard against user paging, loadMore, search, or date switch occurring while silent query was in flight.
+                if (
+                    !watchState.isLoggedIn ||
+                    !isActiveGameLogRoute() ||
+                    sessionsViewMode.value !== 'table' ||
+                    gameLogTable.value.loading ||
+                    gameLogTable.value.loadingMore ||
+                    nonSilentGameLogLookupInFlight > 0 ||
+                    hasLoadedOlderPages ||
+                    Number(gameLogTable.value.pageIndex || 0) > 0 ||
+                    gameLogTable.value.search.trim() ||
+                    (supportsDateNav && gameLogDateNav.initialized.value && !gameLogDateNav.isViewingLatest.value)
+                ) {
+                    return;
+                }
+            }
 
             const rawList = Array.isArray(rows) ? [...rows] : [];
             const isPagedCloudLookup = supportsCursor && !search;
@@ -576,8 +659,16 @@ export const useGameLogStore = defineStore('GameLog', () => {
                 row.isFriend = gameLogIsFriend(row);
                 row.isFavorite = gameLogIsFavorite(row);
             }
+
+            if (silent && areGameLogTableRowsEqual(gameLogTableData.value, gameLogTable.value.hasMore, list, hasMore)) {
+                return;
+            }
+
             gameLogTableData.value = list;
             gameLogHistoryCapacity = Math.max(gameLogHistoryCapacity, list.length);
+            if (!silent) {
+                hasLoadedOlderPages = false;
+            }
             gameLogTable.value.historyExpanded = Boolean(
                 (supportsDateNav && !search && (dateFrom || dateTo)) || list.length > vrcxStore.maxTableSize
             );
@@ -592,8 +683,11 @@ export const useGameLogStore = defineStore('GameLog', () => {
         } catch (err) {
             console.warn('[gameLog] Failed to lookup GameLog table:', err);
         } finally {
-            if (epoch === gameLogLookupEpoch) {
-                gameLogTable.value.loading = false;
+            if (!silent) {
+                nonSilentGameLogLookupInFlight = Math.max(0, nonSilentGameLogLookupInFlight - 1);
+                if (epoch === gameLogLookupEpoch) {
+                    gameLogTable.value.loading = false;
+                }
             }
         }
     }
@@ -668,6 +762,7 @@ export const useGameLogStore = defineStore('GameLog', () => {
                 const pageRows = hasExtraInBatch ? newRows.slice(0, pageSize) : newRows;
                 gameLogTableData.value = [...gameLogTableData.value, ...pageRows];
                 gameLogHistoryCapacity = Math.max(gameLogHistoryCapacity, gameLogTableData.value.length);
+                hasLoadedOlderPages = true;
                 gameLogTable.value.historyExpanded = true;
                 gameLogTable.value.hasMore =
                     hasExtraInBatch || (Array.isArray(fetched) && fetched.length >= requestLimit);
@@ -1097,8 +1192,52 @@ export const useGameLogStore = defineStore('GameLog', () => {
         sessionsLoading.value = false;
         if (sessionsReloadPending) {
             sessionsReloadPending = false;
-            await loadSessionsSegments();
+            if (watchState.isLoggedIn && isActiveGameLogRoute() && sessionsViewMode.value === 'sessions') {
+                await loadSessionsSegments();
+            }
         }
+    }
+
+    function areSessionsDataEqual(curLocs, curEvents, curHasMore, curCursor, nextLocs, nextEvents, nextHasMore, nextCursor) {
+        if (
+            Boolean(curHasMore) !== Boolean(nextHasMore) ||
+            curCursor !== nextCursor ||
+            curLocs.length !== nextLocs.length ||
+            curEvents.length !== nextEvents.length
+        ) {
+            return false;
+        }
+        for (let i = 0; i < curLocs.length; i++) {
+            const a = curLocs[i];
+            const b = nextLocs[i];
+            if (
+                a?.id !== b?.id ||
+                Number(a?.time ?? 0) !== Number(b?.time ?? 0) ||
+                String(a?.created_at ?? '') !== String(b?.created_at ?? '') ||
+                String(a?.location ?? '') !== String(b?.location ?? '') ||
+                String(a?.worldName ?? '') !== String(b?.worldName ?? '') ||
+                String(a?.groupName ?? '') !== String(b?.groupName ?? '')
+            ) {
+                return false;
+            }
+        }
+        for (let i = 0; i < curEvents.length; i++) {
+            const a = curEvents[i];
+            const b = nextEvents[i];
+            if (
+                String(a?.type ?? '') !== String(b?.type ?? '') ||
+                Number(a?.time ?? 0) !== Number(b?.time ?? 0) ||
+                String(a?.created_at ?? '') !== String(b?.created_at ?? '') ||
+                String(a?.userId ?? '') !== String(b?.userId ?? '') ||
+                String(a?.displayName ?? '') !== String(b?.displayName ?? '') ||
+                String(a?.location ?? '') !== String(b?.location ?? '') ||
+                String(a?.videoUrl ?? '') !== String(b?.videoUrl ?? '') ||
+                String(a?.videoName ?? '') !== String(b?.videoName ?? '')
+            ) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -1106,16 +1245,38 @@ export const useGameLogStore = defineStore('GameLog', () => {
      * Uses maxTableSize as a total-event budget: divide by ~50 to estimate
      * a reasonable number of location segments. Fetches one extra and drops
      * the oldest to ensure the boundary has complete event data.
+     *
+     * @param {{ silent?: boolean }} [options]
      */
-    async function loadSessionsSegments() {
+    async function loadSessionsSegments(options = {}) {
+        const silent = Boolean(options && typeof options === 'object' && options.silent === true);
         if (sessionsLoading.value) {
-            sessionsReloadPending = true;
+            if (!silent) {
+                sessionsReloadPending = true;
+            }
             return;
         }
-        sessionsLoading.value = true;
+        if (
+            silent &&
+            (!watchState.isLoggedIn ||
+                !isActiveGameLogRoute() ||
+                sessionsViewMode.value !== 'sessions' ||
+                sessionsSearch.value.trim() ||
+                sessionsDateRangeActive.value ||
+                sessionsHistoryBrowsing)
+        ) {
+            return;
+        }
+        const epoch = ++sessionsEpoch;
+        if (!silent) {
+            sessionsLoading.value = true;
+            sessionsHistoryBrowsing = false;
+        }
         try {
-            sessionsCursor.value = null;
-            sessionsHasMore.value = true;
+            if (!silent) {
+                sessionsCursor.value = null;
+                sessionsHasMore.value = true;
+            }
 
             // Derive location budget from maxTableSize (total event budget)
             const locationBudget = Math.max(5, Math.ceil(vrcxStore.maxTableSize / 50));
@@ -1132,6 +1293,7 @@ export const useGameLogStore = defineStore('GameLog', () => {
 
                 while (hasMore && sessionsSegments.value.length === 0 && attempts < SESSIONS_SEARCH_BATCH_ATTEMPTS) {
                     const nextBatch = await loadSessionsSearchBatch(beforeId, fetchCount);
+                    if (epoch !== sessionsEpoch) return;
                     beforeId = nextBatch.beforeId;
                     hasMore = nextBatch.hasMore;
                     attempts += 1;
@@ -1156,6 +1318,7 @@ export const useGameLogStore = defineStore('GameLog', () => {
                                   fetchCount
                               )
                             : await database.getSessionsLocationSegments(beforeId, fetchCount);
+                    if (epoch !== sessionsEpoch) return;
                     if (locations.length === 0) {
                         hasMore = false;
                         break;
@@ -1190,6 +1353,7 @@ export const useGameLogStore = defineStore('GameLog', () => {
                     }
 
                     const events = await fetchEventsForLocations(inRangeLocations);
+                    if (epoch !== sessionsEpoch) return;
                     sessionsRawLocations.value = [...sessionsRawLocations.value, ...inRangeLocations];
                     sessionsRawEvents.value = [...sessionsRawEvents.value, ...events];
                     beforeId = locations[locations.length - 1].id;
@@ -1202,10 +1366,27 @@ export const useGameLogStore = defineStore('GameLog', () => {
             }
 
             const locations = await database.getSessionsLocationSegments(null, fetchCount);
+            if (epoch !== sessionsEpoch) return;
+            if (
+                silent &&
+                (!watchState.isLoggedIn ||
+                    !isActiveGameLogRoute() ||
+                    sessionsViewMode.value !== 'sessions' ||
+                    sessionsLoading.value ||
+                    sessionsHistoryBrowsing ||
+                    sessionsSearch.value.trim() ||
+                    sessionsDateRangeActive.value)
+            ) {
+                return;
+            }
             if (locations.length === 0) {
+                if (silent && sessionsRawLocations.value.length === 0 && !sessionsHasMore.value) {
+                    return;
+                }
                 sessionsRawLocations.value = [];
                 sessionsRawEvents.value = [];
                 sessionsSegments.value = [];
+                sessionsCursor.value = null;
                 sessionsHasMore.value = false;
                 return;
             }
@@ -1217,14 +1398,47 @@ export const useGameLogStore = defineStore('GameLog', () => {
             }
 
             const events = await fetchEventsForLocations(locations);
+            if (epoch !== sessionsEpoch) return;
+            if (
+                silent &&
+                (!watchState.isLoggedIn ||
+                    !isActiveGameLogRoute() ||
+                    sessionsViewMode.value !== 'sessions' ||
+                    sessionsLoading.value ||
+                    sessionsHistoryBrowsing ||
+                    sessionsSearch.value.trim() ||
+                    sessionsDateRangeActive.value)
+            ) {
+                return;
+            }
+            const nextCursor = locations[locations.length - 1].id;
+            if (
+                silent &&
+                areSessionsDataEqual(
+                    sessionsRawLocations.value,
+                    sessionsRawEvents.value,
+                    sessionsHasMore.value,
+                    sessionsCursor.value,
+                    locations,
+                    events,
+                    hasExtraTail,
+                    nextCursor
+                )
+            ) {
+                return;
+            }
+
             sessionsRawLocations.value = locations;
             sessionsRawEvents.value = events;
+            sessionsHistoryBrowsing = false;
             rebuildSessions();
 
-            sessionsCursor.value = locations[locations.length - 1].id;
+            sessionsCursor.value = nextCursor;
             sessionsHasMore.value = hasExtraTail;
         } finally {
-            await finishSessionsLoad();
+            if (!silent) {
+                await finishSessionsLoad();
+            }
         }
     }
 
@@ -1233,6 +1447,7 @@ export const useGameLogStore = defineStore('GameLog', () => {
      */
     async function loadMoreSessionsSegments() {
         if (sessionsLoading.value || !sessionsHasMore.value) return;
+        const epoch = ++sessionsEpoch;
         sessionsLoading.value = true;
         try {
             const batchBudget = Math.max(3, Math.ceil(vrcxStore.maxTableSize / 100));
@@ -1253,17 +1468,20 @@ export const useGameLogStore = defineStore('GameLog', () => {
                     attempts < SESSIONS_SEARCH_BATCH_ATTEMPTS
                 ) {
                     const nextBatch = await loadSessionsSearchBatch(beforeId, fetchCount);
+                    if (epoch !== sessionsEpoch) return;
                     beforeId = nextBatch.beforeId;
                     hasMore = nextBatch.hasMore;
                     attempts += 1;
                 }
 
+                sessionsHistoryBrowsing = true;
                 sessionsCursor.value = beforeId;
                 sessionsHasMore.value = hasMore;
                 return;
             }
 
             const moreLocations = await database.getSessionsLocationSegments(sessionsCursor.value, fetchCount);
+            if (epoch !== sessionsEpoch) return;
             if (moreLocations.length === 0) {
                 sessionsHasMore.value = false;
                 return;
@@ -1275,7 +1493,9 @@ export const useGameLogStore = defineStore('GameLog', () => {
             }
 
             const moreEvents = await fetchEventsForLocations(moreLocations);
+            if (epoch !== sessionsEpoch) return;
 
+            sessionsHistoryBrowsing = true;
             sessionsRawLocations.value = [...sessionsRawLocations.value, ...moreLocations];
             sessionsRawEvents.value = [...sessionsRawEvents.value, ...moreEvents];
             rebuildSessions();
@@ -1298,12 +1518,15 @@ export const useGameLogStore = defineStore('GameLog', () => {
      */
     async function jumpToSessionsAnchor(hours) {
         if (sessionsLoading.value) return;
+        const epoch = ++sessionsEpoch;
         sessionsLoading.value = true;
+        sessionsHistoryBrowsing = true;
         try {
             const sinceDate = new Date(Date.now() - hours * 3600 * 1000).toISOString();
             const maxSegments = Math.max(10, Math.ceil(vrcxStore.maxTableSize / 25));
 
             const locations = await database.getSessionsLocationSegmentsByAnchor(sinceDate, maxSegments + 1);
+            if (epoch !== sessionsEpoch) return;
             if (locations.length === 0) {
                 sessionsRawLocations.value = [];
                 sessionsRawEvents.value = [];
@@ -1320,6 +1543,7 @@ export const useGameLogStore = defineStore('GameLog', () => {
             }
 
             const events = await fetchEventsForLocations(locations);
+            if (epoch !== sessionsEpoch) return;
             sessionsRawLocations.value = locations;
             sessionsRawEvents.value = events;
             rebuildSessions();
@@ -1419,12 +1643,188 @@ export const useGameLogStore = defineStore('GameLog', () => {
             return;
         }
         sessionsViewMode.value = mode;
+        if (mode === 'table') {
+            sessionsEpoch++;
+            sessionsReloadPending = false;
+        } else {
+            gameLogLookupEpoch++;
+            gameLogTable.value.loading = false;
+            gameLogTable.value.loadingMore = false;
+        }
         await configRepository.setString('VRCX_gameLogViewMode', mode);
+        if (sessionsViewMode.value !== mode) {
+            return;
+        }
         if (mode === 'table') {
             await gameLogTableLookup();
         } else {
             gameLogTableData.value = [];
             await loadSessionsSegments();
+        }
+    }
+
+    function getLocalTodayDayStr() {
+        const now = new Date();
+        const y = now.getFullYear();
+        const m = String(now.getMonth() + 1).padStart(2, '0');
+        const d = String(now.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+
+    function isActiveGameLogRoute() {
+        const route = router.currentRoute.value;
+        const isDashboardPanel =
+            route?.name === 'dashboard' && dashboardStore.getDashboard(route?.params?.id, 'game-log');
+        return route?.name === 'game-log' || Boolean(isDashboardPanel);
+    }
+
+    /**
+     * Silently refreshes the active GameLog view (table or sessions) when viewing the latest date
+     * without interrupting historical date browsing, active search queries, multi-page browsing, or flashing loaders.
+     *
+     * @param {{ forceDateRefresh?: boolean }} [options]
+     */
+    async function refreshActiveGameLogView(options = {}) {
+        const forceDateRefresh = Boolean(options?.forceDateRefresh);
+        if (!watchState.isLoggedIn || !isActiveGameLogRoute()) {
+            return;
+        }
+        if (silentRefreshInFlight) {
+            if (forceDateRefresh) {
+                pendingForceGameLogRefresh = true;
+            }
+            return;
+        }
+
+        silentRefreshInFlight = true;
+        let runPendingFollowUp = false;
+        try {
+            if (sessionsViewMode.value === 'sessions') {
+                if (
+                    sessionsLoading.value ||
+                    sessionsSearch.value.trim() ||
+                    sessionsDateRangeActive.value ||
+                    sessionsHistoryBrowsing
+                ) {
+                    return;
+                }
+                await loadSessionsSegments({ silent: true });
+                return;
+            }
+
+            if (
+                gameLogTable.value.loading ||
+                gameLogTable.value.loadingMore ||
+                nonSilentGameLogLookupInFlight > 0 ||
+                gameLogTable.value.search.trim() ||
+                hasLoadedOlderPages ||
+                Number(gameLogTable.value.pageIndex || 0) > 0
+            ) {
+                return;
+            }
+
+            const supportsDateNav = Boolean(gameLogDateNav.enabled.value);
+            if (supportsDateNav && gameLogDateNav.initialized.value) {
+                if (gameLogDateNav.loadingIndex.value || gameLogDateNav.loadingMonth.value) {
+                    return;
+                }
+                if (!gameLogDateNav.isViewingLatest.value) {
+                    return;
+                }
+
+                const modeBefore = gameLogDateNav.mode.value;
+                const prevSelectedDate = gameLogDateNav.selectedDate.value;
+                const prevSelectedMonth = gameLogDateNav.selectedMonth.value;
+
+                if (modeBefore !== 'all') {
+                    const todayStr = getLocalTodayDayStr();
+                    const todayMonthStr = todayStr.slice(0, 7);
+                    const dateBehindToday =
+                        modeBefore === 'month'
+                            ? !gameLogDateNav.maxMonth.value || todayMonthStr > gameLogDateNav.maxMonth.value
+                            : !gameLogDateNav.latestDay.value || todayStr > gameLogDateNav.latestDay.value;
+                    const nowMs = Date.now();
+                    const allowMidnightProbe = dateBehindToday && nowMs - lastSilentDateProbeAtMs >= 10 * 60 * 1000;
+                    const needDateIndexRefresh = forceDateRefresh || allowMidnightProbe;
+
+                    if (needDateIndexRefresh) {
+                        lastSilentDateProbeAtMs = nowMs;
+                        const bounds = await gameLogDateNav.ensureInitialized(true);
+
+                        // Re-verify live state after awaiting date index so user interactions are never overridden.
+                        // Allow empty -> first-day auto-selection when the database transitions from 0 rows to its first record.
+                        if (
+                            !watchState.isLoggedIn ||
+                            !isActiveGameLogRoute() ||
+                            sessionsViewMode.value !== 'table' ||
+                            gameLogTable.value.loading ||
+                            gameLogTable.value.loadingMore ||
+                            nonSilentGameLogLookupInFlight > 0 ||
+                            gameLogTable.value.search.trim() ||
+                            hasLoadedOlderPages ||
+                            Number(gameLogTable.value.pageIndex || 0) > 0 ||
+                            gameLogDateNav.mode.value !== modeBefore ||
+                            (prevSelectedDate && gameLogDateNav.selectedDate.value !== prevSelectedDate) ||
+                            (prevSelectedMonth && gameLogDateNav.selectedMonth.value !== prevSelectedMonth)
+                        ) {
+                            return;
+                        }
+
+                        const nextLatestDay = gameLogDateNav.latestDay.value;
+                        const nextMaxMonth = gameLogDateNav.maxMonth.value;
+                        let pendingBounds = bounds;
+                        if (
+                            modeBefore === 'day' &&
+                            nextLatestDay &&
+                            prevSelectedDate &&
+                            nextLatestDay > prevSelectedDate &&
+                            typeof gameLogDateNav.selectDay === 'function'
+                        ) {
+                            await gameLogDateNav.selectDay(nextLatestDay, { notify: false });
+                            pendingBounds = gameLogDateNav.currentBounds?.value || pendingBounds;
+                        } else if (
+                            modeBefore === 'month' &&
+                            nextMaxMonth &&
+                            prevSelectedMonth &&
+                            nextMaxMonth > prevSelectedMonth &&
+                            typeof gameLogDateNav.selectMonth === 'function'
+                        ) {
+                            await gameLogDateNav.selectMonth(nextMaxMonth, { notify: false });
+                            pendingBounds = gameLogDateNav.currentBounds?.value || pendingBounds;
+                        }
+
+                        // Re-verify again after awaiting selectDay/selectMonth before mutating date bounds or dispatching silent lookup.
+                        if (
+                            !watchState.isLoggedIn ||
+                            !isActiveGameLogRoute() ||
+                            sessionsViewMode.value !== 'table' ||
+                            gameLogTable.value.loading ||
+                            gameLogTable.value.loadingMore ||
+                            nonSilentGameLogLookupInFlight > 0 ||
+                            gameLogTable.value.search.trim() ||
+                            hasLoadedOlderPages ||
+                            Number(gameLogTable.value.pageIndex || 0) > 0 ||
+                            !gameLogDateNav.isViewingLatest.value
+                        ) {
+                            return;
+                        }
+
+                        if (pendingBounds) {
+                            gameLogTable.value.dateFrom = pendingBounds.dateFrom;
+                            gameLogTable.value.dateTo = pendingBounds.dateTo;
+                        }
+                    }
+                }
+            }
+
+            await gameLogTableLookup({ silent: true });
+        } finally {
+            runPendingFollowUp = pendingForceGameLogRefresh && watchState.isLoggedIn && isActiveGameLogRoute();
+            pendingForceGameLogRefresh = false;
+            silentRefreshInFlight = false;
+        }
+        if (runPendingFollowUp) {
+            await refreshActiveGameLogView({ forceDateRefresh: true });
         }
     }
 
@@ -1459,6 +1859,7 @@ export const useGameLogStore = defineStore('GameLog', () => {
         gameLogIsFriend,
         gameLogIsFavorite,
         gameLogTableLookup,
+        refreshActiveGameLogView,
         loadMoreGameLogHistory,
         setGameLogPageSize,
         addGameLog,

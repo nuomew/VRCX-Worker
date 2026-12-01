@@ -1574,12 +1574,16 @@ public sealed partial class CloudWorkerClient : IDisposable
         var (_, manifest) = RssJsLocalCache.ParseRssJsPayload(manifestJs);
         bool changed = manifest.Value<bool?>("changed") ?? false;
         string syncedAt = manifest.Value<string>("syncedAt") ?? string.Empty;
+        string? gamelogWatermark = manifest["gamelogWatermark"]?.Type == JTokenType.String
+            ? manifest.Value<string>("gamelogWatermark")
+            : null;
         bool singleShot = manifest.Value<bool?>("singleShot") ?? false;
 
         var bundle = new RssSnapshotBundle
         {
             Changed = changed,
             SyncedAt = syncedAt,
+            GameLogWatermark = gamelogWatermark,
             SyncIntervalSeconds = manifest.Value<int?>("syncIntervalSeconds") ?? 60,
             WebSyncIntervalSeconds = manifest.Value<int?>("webSyncIntervalSeconds") ?? 300
         };
