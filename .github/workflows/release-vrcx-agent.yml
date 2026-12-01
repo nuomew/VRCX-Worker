@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.10.8)'
+        description: 'Release tag (e.g. v1.14.9)'
         required: true
-        default: 'v1.10.8'
+        default: 'v1.14.9'
   push:
     tags:
       - 'v*'
@@ -26,7 +26,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Run VRCX.Agent unit tests
+      - name: Run VRCXD unit tests
         run: dotnet test VRCX-Agent.Tests/VRCX-Agent.Tests.csproj -c Release
 
       - name: Determine version & tag
@@ -35,11 +35,11 @@ jobs:
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
           $ver = $tag.TrimStart('v', 'V')
-          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = '1.10.8' }
+          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = '1.14.9' }
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
           echo "ver=$ver" >> $env:GITHUB_OUTPUT
 
-      - name: Publish VRCX.Agent (Setup installer + standalone + portable)
+      - name: Publish VRCXD (Setup installer + standalone + portable)
         id: publish
         shell: pwsh
         run: |
@@ -56,6 +56,9 @@ jobs:
             -p:DebugType=None -p:DebugSymbols=false `
             -p:Version=$ver `
             -o "$stage\standalone"
+          if ($LASTEXITCODE -ne 0) {
+            throw "dotnet publish VRCXD (standalone) failed with exit code $LASTEXITCODE"
+          }
 
           Copy-Item "images\VRCX.ico" "$stage\standalone\VRCX.ico" -Force
 
@@ -64,6 +67,25 @@ jobs:
             -p:DebugType=None -p:DebugSymbols=false `
             -p:Version=$ver `
             -o "$stage\portable"
+          if ($LASTEXITCODE -ne 0) {
+            throw "dotnet publish VRCXD (portable) failed with exit code $LASTEXITCODE"
+          }
+
+          # Hard gate: verify required VRCXD binaries exist and ZERO legacy binary names or .pdb symbols slipped in
+          foreach ($req in @("$stage\standalone\VRCXD.exe", "$stage\standalone\VRCX.ico", "$stage\portable\VRCXD.exe")) {
+            if (-not (Test-Path $req)) {
+              throw "Required VRCXD release artifact missing: $req"
+            }
+          }
+          foreach ($forbid in @("$stage\standalone\VRCX.Agent.exe", "$stage\standalone\VRCD.exe", "$stage\portable\VRCX.Agent.exe", "$stage\portable\VRCD.exe")) {
+            if (Test-Path $forbid) {
+              throw "Forbidden legacy binary detected in VRCXD publish output: $forbid"
+            }
+          }
+          $pdbHits = Get-ChildItem -Path "$stage\standalone", "$stage\portable" -Recurse -Filter "*.pdb" -ErrorAction SilentlyContinue
+          if ($pdbHits) {
+            throw "Forbidden .pdb debug symbol detected in VRCXD release output: $($pdbHits.FullName -join ', ')"
+          }
 
           # Locate or install/upgrade Inno Setup 6 compiler (ISCC.exe)
           $isccCandidates = @(
@@ -77,7 +99,14 @@ jobs:
           }
           if (-not $iscc) {
             choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) {
+              throw "choco install innosetup failed with exit code $LASTEXITCODE"
+            }
             $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $iscc) {
+              $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+              if ($cmd) { $iscc = $cmd.Source }
+            }
           }
           if (-not $iscc -or -not (Test-Path $iscc)) {
             throw "Could not locate Inno Setup 6 ISCC.exe"
@@ -88,7 +117,17 @@ jobs:
           $localCnIsl = Join-Path $innoDir "Languages\ChineseSimplified.isl"
           if (-not (Test-Path $localCnIsl)) {
             choco upgrade innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) {
+              throw "choco upgrade innosetup failed with exit code $LASTEXITCODE"
+            }
             $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $iscc) {
+              $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+              if ($cmd) { $iscc = $cmd.Source }
+            }
+            if (-not $iscc -or -not (Test-Path $iscc)) {
+              throw "Could not locate Inno Setup 6 ISCC.exe after upgrade"
+            }
             $innoDir = Split-Path -Parent $iscc
             $localCnIsl = Join-Path $innoDir "Languages\ChineseSimplified.isl"
           }
@@ -106,25 +145,20 @@ jobs:
           if (-not (Test-Path $cnIslPath) -or (Get-Item $cnIslPath).Length -lt 1024) {
             throw "Failed to obtain valid ChineseSimplified.isl for Inno Setup"
           }
-          # Ensure UTF-8 BOM on .isl so Inno Setup parses Chinese cleanly on English Windows runners
-          $islBytes = [System.IO.File]::ReadAllBytes($cnIslPath)
-          if ($islBytes.Length -lt 3 -or $islBytes[0] -ne 0xEF -or $islBytes[1] -ne 0xBB -or $islBytes[2] -ne 0xBF) {
-            $islText = [System.Text.Encoding]::UTF8.GetString($islBytes)
-            $utf8Bom = New-Object System.Text.UTF8Encoding($true)
-            [System.IO.File]::WriteAllText($cnIslPath, $islText, $utf8Bom)
+
+          # Stage .iss copy in temp directory so we never mutate tracked workspace files when ensuring UTF-8 BOM
+          $stagedIssPath = Join-Path $stage "VRCX-Agent.iss"
+          Copy-Item (Resolve-Path "VRCX-Agent\Installer\VRCX-Agent.iss").Path $stagedIssPath -Force
+          $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+          foreach ($f in @($cnIslPath, $stagedIssPath)) {
+            $b = [System.IO.File]::ReadAllBytes($f)
+            if ($b.Length -lt 3 -or $b[0] -ne 0xEF -or $b[1] -ne 0xBB -or $b[2] -ne 0xBF) {
+              [System.IO.File]::WriteAllText($f, [System.Text.Encoding]::UTF8.GetString($b), $utf8Bom)
+            }
           }
 
           $setupBase = "VRCXD-$tag-Setup-win-x64"
-          $issPath = (Resolve-Path "VRCX-Agent\Installer\VRCX-Agent.iss").Path
           $iconPath = (Resolve-Path "images\VRCX.ico").Path
-
-          # Ensure UTF-8 BOM on .iss so Inno Setup parses Chinese [CustomMessages] cleanly on English runners
-          $issBytes = [System.IO.File]::ReadAllBytes($issPath)
-          if ($issBytes.Length -lt 3 -or $issBytes[0] -ne 0xEF -or $issBytes[1] -ne 0xBB -or $issBytes[2] -ne 0xBF) {
-            $issText = [System.IO.File]::ReadAllText($issPath)
-            $utf8Bom = New-Object System.Text.UTF8Encoding($true)
-            [System.IO.File]::WriteAllText($issPath, $issText, $utf8Bom)
-          }
 
           & $iscc `
             "/DAppVersion=$ver" `
@@ -133,22 +167,41 @@ jobs:
             "/DOutputBaseFilename=$setupBase" `
             "/DIconPath=$iconPath" `
             "/DChineseIslPath=$cnIslPath" `
-            $issPath
+            $stagedIssPath
           if ($LASTEXITCODE -ne 0) {
             throw "ISCC failed with exit code $LASTEXITCODE"
           }
 
           $setupExe = Join-Path "$stage\installer" "$setupBase.exe"
-          if (-not (Test-Path $setupExe)) {
-            throw "Installer output not found: $setupExe"
+          if (-not (Test-Path $setupExe) -or (Get-Item $setupExe).Length -lt 1048576) {
+            throw "Installer output missing or truncated: $setupExe"
+          }
+
+          # Keep a byte-identical legacy compatibility alias (`VRCX.Agent-<tag>-Setup-win-x64.exe`)
+          # so existing <= v1.14.8 clients falling back to GitHub web redirect on API 403/429 still
+          # auto-update seamlessly with verified SHA-256 into VRCXD.
+          $legacySetupExe = Join-Path "$stage\installer" "VRCX.Agent-$tag-Setup-win-x64.exe"
+          Copy-Item $setupExe $legacySetupExe -Force
+          if (-not (Test-Path $legacySetupExe)) {
+            throw "Legacy alias installer output missing: $legacySetupExe"
           }
 
           $standaloneZip = Join-Path $stage "VRCXD-$tag-win-x64-standalone.zip"
           $portableZip = Join-Path $stage "VRCXD-$tag-win-x64-portable.zip"
           Compress-Archive -Path "$stage\standalone\*" -DestinationPath $standaloneZip -Force
           Compress-Archive -Path "$stage\portable\*" -DestinationPath $portableZip -Force
+          if (-not (Test-Path $standaloneZip) -or (Get-Item $standaloneZip).Length -lt 1048576) {
+            throw "Standalone ZIP missing or truncated: $standaloneZip"
+          }
+          if (-not (Test-Path $portableZip) -or (Get-Item $portableZip).Length -lt 65536) {
+            throw "Portable ZIP missing or truncated: $portableZip"
+          }
 
           $shaSetup = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLower()
+          $shaLegacySetup = (Get-FileHash $legacySetupExe -Algorithm SHA256).Hash.ToLower()
+          if ($shaLegacySetup -ne $shaSetup) {
+            throw "Legacy compatibility alias SHA-256 mismatch: $shaLegacySetup vs $shaSetup"
+          }
           $shaStandalone = (Get-FileHash $standaloneZip -Algorithm SHA256).Hash.ToLower()
           $shaPortable = (Get-FileHash $portableZip -Algorithm SHA256).Hash.ToLower()
 
@@ -156,18 +209,19 @@ jobs:
           $notesLines = @(
             "## VRCXD $tag (Windows 桌面伴侣安装版 / Companion for VRCX-Worker)",
             "",
-            "轻量级 Windows 系统托盘伴侣程序 VRCXD（零 CEF、零 Electron），支持简体中文 / English 自动跟随系统语言，后台静默运行与开机自启动。",
+            "轻量级 Windows 系统托盘伴侣程序 VRCXD（原 VRCX.Agent，零 CEF、零 Electron），支持简体中文 / English 自动跟随系统语言，后台静默运行与开机自启动，覆盖升级时完整保留原有配置与密钥。",
             "",
             "### 下载 / Downloads",
-            "- **${bt}VRCXD-$tag-Setup-win-x64.exe${bt}（推荐标准安装版 / Recommended Installer）**：双击安装，内置 .NET 10 运行时，无需管理员权限，默认勾选**开机自动后台启动**并驻留系统托盘，支持一键覆盖升级与系统应用列表卸载。",
+            "- **${bt}VRCXD-$tag-Setup-win-x64.exe${bt}（推荐标准安装版 / Recommended Installer）**：双击安装，内置 .NET 10 运行时，无需管理员权限，默认勾选**开机自动后台启动**并驻留系统托盘，支持从旧版 ${bt}VRCX.Agent${bt} 一键覆盖升级与干净卸载。",
             "- **${bt}VRCXD-$tag-win-x64-standalone.zip${bt}（免安装独立绿色版 / Standalone ZIP）**：内置 .NET 10 运行时，解压后直接双击 ${bt}VRCXD.exe${bt} 运行。",
             "- **${bt}VRCXD-$tag-win-x64-portable.zip${bt}（轻量版 / Lightweight ZIP）**：体积约 1.5 MB，需电脑已安装 [.NET 10 Windows Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。",
+            "- **${bt}VRCX.Agent-$tag-Setup-win-x64.exe${bt}（旧版自动更新过渡镜像）**：与 ${bt}VRCXD-$tag-Setup-win-x64.exe${bt} 字节完全一致，仅用于兼容旧版 ${bt}<= v1.14.8${bt} 在 GitHub API 限流降级通道下无感升级至 VRCXD。",
             "",
             "### 主要功能 / Key Features",
             "- 全界面简体中文 / English 自动适配（中文系统默认全中文界面与托盘菜单）",
             "- **内置在线自动更新与旧安装包自动清理**：检测到新版本自动下载、SHA-256 校验并静默覆盖重启升级，升级启动后自动清理残留安装包；手动检查更新在已是最新版本或异常时弹出明确提示框",
             "- 后台系统托盘运行与开机自启动（单击托盘图标打开设置界面，双击打开云端网页）",
-            "- 定时 HTTPS 同步（${bt}POST /api/agent/sync${bt}），设备名称与同步间隔（默认 60 秒）均由网页端统一控制",
+            "- 定时 HTTPS 同步（${bt}POST /api/agent/sync${bt}），设备名称与同步间隔（默认 60 秒）均由网页端统一控制；支持实时 WebSocket OSC 转发",
             "- 海外直连 / 中国大陆代理一键切换（支持系统代理、HTTP/HTTPS/SOCKS4/SOCKS5，以及**原生直连 ${bt}vmess://${bt} 节点链接，支持 TCP / TCP+HTTP 伪装 / TLS / WS / WSS**）",
             "- VRChat 本地日志增量采集、照片同步开关与可选 WebP 压缩（默认关闭）、Discord RPC 与允许列表远程指令",
             "",
@@ -178,6 +232,7 @@ jobs:
             "",
             "### SHA-256 Checksums",
             "- ${bt}VRCXD-$tag-Setup-win-x64.exe${bt}: ${bt}$shaSetup${bt}",
+            "- ${bt}VRCX.Agent-$tag-Setup-win-x64.exe${bt}: ${bt}$shaSetup${bt}",
             "- ${bt}VRCXD-$tag-win-x64-standalone.zip${bt}: ${bt}$shaStandalone${bt}",
             "- ${bt}VRCXD-$tag-win-x64-portable.zip${bt}: ${bt}$shaPortable${bt}"
           )
@@ -185,6 +240,7 @@ jobs:
 
           echo "stage=$stage" >> $env:GITHUB_OUTPUT
           echo "setup_exe=$setupExe" >> $env:GITHUB_OUTPUT
+          echo "legacy_setup_exe=$legacySetupExe" >> $env:GITHUB_OUTPUT
           echo "standalone_zip=$standaloneZip" >> $env:GITHUB_OUTPUT
           echo "portable_zip=$portableZip" >> $env:GITHUB_OUTPUT
 
@@ -197,18 +253,20 @@ jobs:
           $tag = "${{ steps.meta.outputs.tag }}"
           $stage = "${{ steps.publish.outputs.stage }}"
           $setupExe = "${{ steps.publish.outputs.setup_exe }}"
+          $legacySetupExe = "${{ steps.publish.outputs.legacy_setup_exe }}"
           $standaloneZip = "${{ steps.publish.outputs.standalone_zip }}"
           $portableZip = "${{ steps.publish.outputs.portable_zip }}"
           $notes = "$stage\notes.md"
 
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $setupExe $standaloneZip $portableZip --clobber
+            gh release upload $tag $setupExe $legacySetupExe $standaloneZip $portableZip --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
-            gh release edit $tag --title "VRCXD $tag (Windows x64)" --notes-file $notes
+            gh release edit $tag --latest --title "VRCXD $tag (Windows x64)" --notes-file $notes
             if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with exit code $LASTEXITCODE" }
           } else {
-            gh release create $tag $setupExe $standaloneZip $portableZip `
+            gh release create $tag $setupExe $legacySetupExe $standaloneZip $portableZip `
+              --latest `
               --title "VRCXD $tag (Windows x64)" `
               --notes-file $notes `
               --target "${{ github.sha }}"

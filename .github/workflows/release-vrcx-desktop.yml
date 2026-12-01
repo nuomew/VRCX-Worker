@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Desktop release tag (e.g. desktop-v1.0.0)'
+        description: 'Desktop release tag (e.g. desktop-v1.0.5)'
         required: true
-        default: 'desktop-v1.0.0'
+        default: 'desktop-v1.0.5'
   push:
     tags:
       - 'desktop-v*'
@@ -131,6 +131,10 @@ jobs:
               throw "choco upgrade innosetup failed with exit code $LASTEXITCODE"
             }
             $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $iscc) {
+              $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+              if ($cmd) { $iscc = $cmd.Source }
+            }
             if (-not $iscc -or -not (Test-Path $iscc)) {
               throw "Could not locate Inno Setup 6 ISCC.exe after upgrade"
             }
@@ -181,9 +185,17 @@ jobs:
             throw "Installer output not found: $setupExe"
           }
           $portableZip = Join-Path $stage "CloudVRCXD-$tag-win-x64-standalone.zip"
-          Compress-Archive -Path "$stage\bundle\*" -DestinationPath $portableZip -Force
-          if (-not (Test-Path $portableZip)) {
-            throw "Standalone ZIP output not found: $portableZip"
+          if (Test-Path $portableZip) { Remove-Item $portableZip -Force }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            "$stage\bundle",
+            $portableZip,
+            [System.IO.Compression.CompressionLevel]::Optimal,
+            $false,
+            [System.Text.Encoding]::UTF8
+          )
+          if (-not (Test-Path $portableZip) -or (Get-Item $portableZip).Length -lt 10485760) {
+            throw "Standalone ZIP output missing or truncated: $portableZip"
           }
 
           $shaSetup = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLower()

@@ -3,7 +3,7 @@
 ; with default-enabled background auto-start (HKCU Run) and clean upgrade/uninstall.
 
 #ifndef AppVersion
-  #define AppVersion "1.14.8"
+  #define AppVersion "1.14.9"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\build\VRCX-Agent\publish-selfcontained"
@@ -75,6 +75,8 @@ Type: files; Name: "{app}\VRCX.Agent.exe"
 Type: files; Name: "{app}\VRCD.exe"
 Type: files; Name: "{group}\VRCX.Agent.lnk"
 Type: files; Name: "{group}\VRCD.lnk"
+Type: files; Name: "{group}\卸载 VRCX 云端伴侣.lnk"
+Type: files; Name: "{group}\Uninstall VRCX Cloud Agent.lnk"
 Type: files; Name: "{group}\卸载 VRCX.Agent.lnk"
 Type: files; Name: "{group}\卸载 VRCD.lnk"
 Type: files; Name: "{group}\Uninstall VRCX.Agent.lnk"
@@ -101,17 +103,30 @@ Filename: "{app}\VRCXD.exe"; Parameters: "--autostart"; Flags: nowait skipifnots
 var
   WasAlreadyInstalled: Boolean;
   HadExistingAutoStart: Boolean;
+  PreviousInstallDir: String;
+  PreviousIconGroup: String;
 
 function InitializeSetup(): Boolean;
 var
+  UninstallSubKey: String;
   ExistingRunValue: String;
   LegacyVrcdRunValue: String;
   LegacyRunValue: String;
 begin
-  WasAlreadyInstalled := RegKeyExists(
-    HKEY_CURRENT_USER,
-    'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7F4D9C2E-6A38-4D91-9B14-6E2A11C9D8B0}_is1'
-  );
+  UninstallSubKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7F4D9C2E-6A38-4D91-9B14-6E2A11C9D8B0}_is1';
+  WasAlreadyInstalled := RegKeyExists(HKEY_CURRENT_USER, UninstallSubKey);
+  PreviousInstallDir := '';
+  PreviousIconGroup := '';
+  if WasAlreadyInstalled then
+  begin
+    if not RegQueryStringValue(HKEY_CURRENT_USER, UninstallSubKey, 'InstallLocation', PreviousInstallDir) or (Trim(PreviousInstallDir) = '') then
+    begin
+      RegQueryStringValue(HKEY_CURRENT_USER, UninstallSubKey, 'Inno Setup: App Path', PreviousInstallDir);
+    end;
+    RegQueryStringValue(HKEY_CURRENT_USER, UninstallSubKey, 'Inno Setup: Icon Group', PreviousIconGroup);
+    PreviousInstallDir := Trim(PreviousInstallDir);
+    PreviousIconGroup := Trim(PreviousIconGroup);
+  end;
   HadExistingAutoStart :=
     (RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCXD', ExistingRunValue) and (Trim(ExistingRunValue) <> '')) or
     (RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCD', LegacyVrcdRunValue) and (Trim(LegacyVrcdRunValue) <> '')) or
@@ -150,6 +165,65 @@ begin
   RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCD');
   RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VRCX.Agent');
   Result := '';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  OldDir: String;
+  NewDir: String;
+  OldGroupDir: String;
+  NewGroupDir: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    { Preserve tray-enabled auto-start on silent upgrades even if the initial install unchecked the autostart task. }
+    if WasAlreadyInstalled and WizardSilent() and HadExistingAutoStart then
+    begin
+      RegWriteStringValue(
+        HKEY_CURRENT_USER,
+        'Software\Microsoft\Windows\CurrentVersion\Run',
+        'VRCXD',
+        '"' + ExpandConstant('{app}\VRCXD.exe') + '" --autostart'
+      );
+    end;
+
+    { Clean legacy binaries from a previous install directory if the user changed target directory during upgrade (never touches %LocalAppData%\VRCX-Agent config). }
+    if PreviousInstallDir <> '' then
+    begin
+      OldDir := RemoveBackslashUnlessRoot(PreviousInstallDir);
+      NewDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+      if (OldDir <> '') and (CompareText(OldDir, NewDir) <> 0) and DirExists(OldDir) then
+      begin
+        DeleteFile(AddBackslash(OldDir) + 'VRCX.Agent.exe');
+        DeleteFile(AddBackslash(OldDir) + 'VRCD.exe');
+        DeleteFile(AddBackslash(OldDir) + 'VRCX.ico');
+        RemoveDir(OldDir);
+      end;
+    end;
+
+    { Clean legacy Start Menu shortcuts from a previous icon group if group name changed during upgrade. }
+    if PreviousIconGroup <> '' then
+    begin
+      OldGroupDir := RemoveBackslashUnlessRoot(AddBackslash(ExpandConstant('{autoprograms}')) + PreviousIconGroup);
+      NewGroupDir := '';
+      if not WizardNoIcons then
+      begin
+        NewGroupDir := RemoveBackslashUnlessRoot(ExpandConstant('{group}'));
+      end;
+      if (OldGroupDir <> '') and (CompareText(OldGroupDir, NewGroupDir) <> 0) and DirExists(OldGroupDir) then
+      begin
+        DeleteFile(AddBackslash(OldGroupDir) + 'VRCX.Agent.lnk');
+        DeleteFile(AddBackslash(OldGroupDir) + 'VRCD.lnk');
+        DeleteFile(AddBackslash(OldGroupDir) + '卸载 VRCX 云端伴侣.lnk');
+        DeleteFile(AddBackslash(OldGroupDir) + 'Uninstall VRCX Cloud Agent.lnk');
+        DeleteFile(AddBackslash(OldGroupDir) + '卸载 VRCX.Agent.lnk');
+        DeleteFile(AddBackslash(OldGroupDir) + '卸载 VRCD.lnk');
+        DeleteFile(AddBackslash(OldGroupDir) + 'Uninstall VRCX.Agent.lnk');
+        DeleteFile(AddBackslash(OldGroupDir) + 'Uninstall VRCD.lnk');
+        RemoveDir(OldGroupDir);
+      end;
+    end;
+  end;
 end;
 
 function InitializeUninstall(): Boolean;

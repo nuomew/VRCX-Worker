@@ -241,15 +241,20 @@ public sealed class AgentUpdater
         JToken? chosenAsset = null;
         if (root["assets"] is JArray assets)
         {
-            // Only accept the official Setup installer naming pattern; never fall back to arbitrary .exe assets.
+            // Prefer the canonical VRCXD Setup asset when legacy transition aliases are also published;
+            // never fall back to arbitrary .exe assets.
             foreach (JToken asset in assets)
             {
                 string name = asset["name"]?.Value<string>() ?? string.Empty;
                 if (name.EndsWith("-Setup-win-x64.exe", StringComparison.OrdinalIgnoreCase) &&
                     SafeAssetFileNameRegex.IsMatch(name))
                 {
-                    chosenAsset = asset;
-                    break;
+                    if (name.StartsWith("VRCXD-", StringComparison.OrdinalIgnoreCase))
+                    {
+                        chosenAsset = asset;
+                        break;
+                    }
+                    chosenAsset ??= asset;
                 }
             }
         }

@@ -963,7 +963,7 @@ public sealed partial class CloudWorkerClient : IDisposable
             {
                 ["probeOnly"] = true,
                 ["events"] = Array.Empty<object>(),
-                ["agentVersion"] = "1.0.0"
+                ["agentVersion"] = DualChannelSyncClient.PluginVersion
             };
             using var res = await SendCloudHttpAsync(
                 client,

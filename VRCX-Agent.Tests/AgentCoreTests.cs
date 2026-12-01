@@ -3714,7 +3714,7 @@ INSERT INTO {acctPrefix}_friend_log_history (created_at, type, user_id, display_
     public async Task VrcxdRename_ResolvesVersionFromRenamedAssembly_AndWebFallbackPrefersVrcxdAssetWithLegacyCompat()
     {
         // 1. Assembly version resolution must work under `VRCXD` assembly (and legacy `VRCX.Agent` / `VRCD`)
-        Assert.Equal("1.14.8", AgentMetadata.Version);
+        Assert.Equal("1.14.9", AgentMetadata.Version);
         Assert.Equal("1.16.1", AgentMetadata.ResolveVersionFromAssembly("VRCXD", "1.16.1+abcdef12"));
         Assert.Equal("1.15.9", AgentMetadata.ResolveVersionFromAssembly("VRCD", "1.15.9+deadbeef"));
         Assert.Equal("1.14.9", AgentMetadata.ResolveVersionFromAssembly("VRCX.Agent", "1.14.9+cafebabe"));
@@ -3797,6 +3797,32 @@ INSERT INTO {acctPrefix}_friend_log_history (created_at, type, user_id, display_
         AgentReleaseInfo relLegacy = await updaterLegacy.CheckForUpdateAsync("1.14.8", CancellationToken.None);
         Assert.Equal("VRCX.Agent-v1.14.9-Setup-win-x64.exe", relLegacy.SetupFileName);
         Assert.Equal(legacySha, relLegacy.ExpectedSha256);
+
+        // 5. GitHub API asset list containing both legacy `VRCX.Agent-*` (sorted first alphabetically) and `VRCXD-*` must prefer `VRCXD-*`
+        string dualApiJson = $@"{{
+            ""tag_name"": ""v1.15.3"",
+            ""html_url"": ""https://github.com/nuomew/VRCX-Worker/releases/tag/v1.15.3"",
+            ""body"": ""- `VRCXD-v1.15.3-Setup-win-x64.exe`: `{newSha}`\n- `VRCX.Agent-v1.15.3-Setup-win-x64.exe`: `{newSha}`"",
+            ""assets"": [
+                {{
+                    ""name"": ""VRCX.Agent-v1.15.3-Setup-win-x64.exe"",
+                    ""browser_download_url"": ""https://github.com/nuomew/VRCX-Worker/releases/download/v1.15.3/VRCX.Agent-v1.15.3-Setup-win-x64.exe"",
+                    ""size"": 65000000,
+                    ""digest"": ""sha256:{newSha}""
+                }},
+                {{
+                    ""name"": ""VRCXD-v1.15.3-Setup-win-x64.exe"",
+                    ""browser_download_url"": ""https://github.com/nuomew/VRCX-Worker/releases/download/v1.15.3/VRCXD-v1.15.3-Setup-win-x64.exe"",
+                    ""size"": 65000000,
+                    ""digest"": ""sha256:{newSha}""
+                }}
+            ]
+        }}";
+        AgentReleaseInfo? dualParsed = AgentUpdater.ParseReleaseApiJson(dualApiJson, "1.14.9");
+        Assert.NotNull(dualParsed);
+        Assert.Equal("VRCXD-v1.15.3-Setup-win-x64.exe", dualParsed!.SetupFileName);
+        Assert.EndsWith("/VRCXD-v1.15.3-Setup-win-x64.exe", dualParsed.SetupDownloadUrl, StringComparison.Ordinal);
+        Assert.Equal(newSha, dualParsed.ExpectedSha256);
     }
 
     private sealed class StubHttpHandler : HttpMessageHandler

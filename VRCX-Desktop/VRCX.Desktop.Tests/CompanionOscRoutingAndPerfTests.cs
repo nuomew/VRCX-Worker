@@ -969,4 +969,40 @@ public sealed class CompanionOscRoutingAndPerfTests : IDisposable
             }
         });
     }
+
+    [Fact]
+    public void ReleaseVersions_DesktopAndAgentInstallers_AreConsistentWithBomAndLegacyCleanup()
+    {
+        string repoRoot = ResolveRepoRoot();
+        string desktopVer = DualChannelSyncClient.PluginVersion;
+        Assert.False(string.IsNullOrWhiteSpace(desktopVer));
+
+        string desktopCsproj = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "VRCX.Desktop.csproj"));
+        string pluginCsproj = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.SyncPlugin", "VRCX.SyncPlugin.csproj"));
+        string mainVmCs = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "ViewModels", "MainViewModel.cs"));
+        string cloudClientCs = File.ReadAllText(Path.Combine(repoRoot, "VRCX-Desktop", "VRCX.Desktop", "Services", "CloudWorkerClient.cs"));
+
+        Assert.Contains($"<Version>{desktopVer}</Version>", desktopCsproj, StringComparison.Ordinal);
+        Assert.Contains($"<Version>{desktopVer}</Version>", pluginCsproj, StringComparison.Ordinal);
+        Assert.Contains($"\"云VRCXD v{desktopVer}\"", mainVmCs, StringComparison.Ordinal);
+        Assert.Contains("[\"agentVersion\"] = DualChannelSyncClient.PluginVersion", cloudClientCs, StringComparison.Ordinal);
+        Assert.DoesNotContain("[\"agentVersion\"] = \"1.0.0\"", cloudClientCs, StringComparison.Ordinal);
+
+        string desktopIssPath = Path.Combine(repoRoot, "VRCX-Desktop", "Installer", "VRCX-Desktop.iss");
+        byte[] desktopIssBytes = File.ReadAllBytes(desktopIssPath);
+        Assert.True(desktopIssBytes.Length >= 3 && desktopIssBytes[0] == 0xEF && desktopIssBytes[1] == 0xBB && desktopIssBytes[2] == 0xBF,
+            "VRCX-Desktop.iss must retain UTF-8 BOM");
+        string desktopIss = Encoding.UTF8.GetString(desktopIssBytes, 3, desktopIssBytes.Length - 3);
+        Assert.Contains($"#define AppVersion \"{desktopVer}\"", desktopIss, StringComparison.Ordinal);
+
+        string agentIssPath = Path.Combine(repoRoot, "VRCX-Agent", "Installer", "VRCX-Agent.iss");
+        byte[] agentIssBytes = File.ReadAllBytes(agentIssPath);
+        Assert.True(agentIssBytes.Length >= 3 && agentIssBytes[0] == 0xEF && agentIssBytes[1] == 0xBB && agentIssBytes[2] == 0xBF,
+            "VRCX-Agent.iss must retain UTF-8 BOM");
+        string agentIss = Encoding.UTF8.GetString(agentIssBytes, 3, agentIssBytes.Length - 3);
+        Assert.Contains($"#define AppVersion \"{AgentMetadata.FallbackVersion}\"", agentIss, StringComparison.Ordinal);
+        Assert.Contains("卸载 VRCX 云端伴侣.lnk", agentIss, StringComparison.Ordinal);
+        Assert.Contains("Uninstall VRCX Cloud Agent.lnk", agentIss, StringComparison.Ordinal);
+        Assert.Contains("procedure CurStepChanged(CurStep: TSetupStep);", agentIss, StringComparison.Ordinal);
+    }
 }
