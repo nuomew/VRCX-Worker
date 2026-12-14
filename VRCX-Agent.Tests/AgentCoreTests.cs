@@ -3714,7 +3714,7 @@ INSERT INTO {acctPrefix}_friend_log_history (created_at, type, user_id, display_
     public async Task VrcxdRename_ResolvesVersionFromRenamedAssembly_AndWebFallbackPrefersVrcxdAssetWithLegacyCompat()
     {
         // 1. Assembly version resolution must work under `VRCXD` assembly (and legacy `VRCX.Agent` / `VRCD`)
-        Assert.Equal("1.14.9", AgentMetadata.Version);
+        Assert.Equal("1.14.10", AgentMetadata.Version);
         Assert.Equal("1.16.1", AgentMetadata.ResolveVersionFromAssembly("VRCXD", "1.16.1+abcdef12"));
         Assert.Equal("1.15.9", AgentMetadata.ResolveVersionFromAssembly("VRCD", "1.15.9+deadbeef"));
         Assert.Equal("1.14.9", AgentMetadata.ResolveVersionFromAssembly("VRCX.Agent", "1.14.9+cafebabe"));

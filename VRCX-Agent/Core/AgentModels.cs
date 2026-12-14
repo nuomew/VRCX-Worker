@@ -12,7 +12,7 @@ namespace VRCX.Agent.Core;
 /// </summary>
 public static class AgentMetadata
 {
-    public const string FallbackVersion = "1.14.9";
+    public const string FallbackVersion = "1.14.10";
 
     public static string Version { get; } = ResolveAssemblyVersion();
 

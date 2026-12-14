@@ -56,6 +56,7 @@ public sealed class DualChannelCycleReport
 public sealed class SplitSyncCoordinator : IDisposable
 {
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
+    private static readonly Logger SyncLog = LogManager.GetLogger("VRCX.Sync");
     private const int MaxUploadBatchesPerCycle = 12;
     private const int MaxCommandPullLoopsPerCycle = 4;
     private const int MaxScreenshotUploadBytes = 25 * 1024 * 1024;
@@ -315,6 +316,7 @@ public sealed class SplitSyncCoordinator : IDisposable
     public async Task<DualChannelCycleReport> RunParallelSyncCycleAsync(CancellationToken ct)
     {
         await _cycleGate.WaitAsync(ct).ConfigureAwait(false);
+        long startedAt = Environment.TickCount64;
         try
         {
             ReloadConfig(force: false);
@@ -329,9 +331,11 @@ public sealed class SplitSyncCoordinator : IDisposable
             };
             if (!_config.IsConfigured || !_config.CanRunSyncKey)
             {
+                SyncLog.Info("Sync skipped. No active sync configuration.");
                 return report;
             }
 
+            SyncLog.Info("Sync started. RssOnly={RssOnly} queued={Queued}", yielding, _logCollector.OfflineQueueCount);
             _processMonitor.Refresh(_config.ToAgentConfig());
             LocalProcessMonitor.ProcessStateSnapshot procSnap = _processMonitor.SnapshotProcessState();
             report.VrcRunning = procSnap.IsVrcRunning;
@@ -343,7 +347,7 @@ public sealed class SplitSyncCoordinator : IDisposable
                 // Pull RSS manifest/chunks directly without hitting /api/agent/sync/pull so yielded device does not refresh last_seen_at.
                 await RunRssOnlyPullChannelAsync(_config, report, ct).ConfigureAwait(false);
                 SnapshotOscStatusIntoReport(report);
-                UpdateAndPersistStatus(report);
+                UpdateAndPersistStatus(report, startedAt);
                 return report;
             }
 
@@ -392,8 +396,13 @@ public sealed class SplitSyncCoordinator : IDisposable
             await Task.WhenAll(uploadTask, pullTask).ConfigureAwait(false);
 
             SnapshotOscStatusIntoReport(report);
-            UpdateAndPersistStatus(report);
+            UpdateAndPersistStatus(report, startedAt);
             return report;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            SyncLog.Error(ex, "Sync cycle interrupted.");
+            throw;
         }
         finally
         {
@@ -548,6 +557,12 @@ public sealed class SplitSyncCoordinator : IDisposable
                 {
                     _logCollector.AcknowledgeBatch(consumed, headSeq);
                 }
+                if (uploadRes.Accepted < consumed)
+                {
+                    SyncLog.Warn("Upload incomplete. Sent={Sent} accepted={Accepted}", consumed, uploadRes.Accepted);
+                }
+                SyncLog.Info("Upload finished. Sent={Sent} accepted={Accepted} inserted={Inserted} skipped={Skipped} queued={Queued}",
+                    consumed, uploadRes.Accepted, uploadRes.Ingest?.Inserted, uploadRes.Ingest?.Skipped, _logCollector.OfflineQueueCount);
 
                 batchesSent++;
                 report.UploadBatches += reqs;
@@ -982,8 +997,11 @@ public sealed class SplitSyncCoordinator : IDisposable
         }
     }
 
-    private void UpdateAndPersistStatus(DualChannelCycleReport report)
+    private void UpdateAndPersistStatus(DualChannelCycleReport report, long startedAt)
     {
+        SyncLog.Info("Cycle finished. ElapsedMs={ElapsedMs} uploadException={UploadException} pullFailed={PullFailed} pulls={Pulls} RSS={Rss} cached={Cached} commands={Commands} queued={Queued}",
+            Environment.TickCount64 - startedAt, report.UploadError != null, report.PullError != null,
+            report.PullRequests, report.RssRequests, report.RssCachedChunks, report.CommandsExecuted, _logCollector.OfflineQueueCount);
         string nowIso = DateTimeOffset.UtcNow.ToString("O");
         CloudOscRuntimeConfig rtCfg = _oscRealtimeClient.GetRuntimeConfigSnapshot();
         LocalProcessMonitor.ProcessStateSnapshot procSnap = _processMonitor.SnapshotProcessState();
@@ -1356,7 +1374,7 @@ public sealed class SplitSyncCoordinator : IDisposable
             Players = players
         };
 
-        var (uploaded, r2Stored, _, message) = await _syncClient
+        var (uploaded, r2Stored, _, _) = await _syncClient
             .UploadRawScreenshotAsync(_config, screenshotId, bytes, contentType, meta, ct)
             .ConfigureAwait(false);
 
@@ -1371,7 +1389,7 @@ public sealed class SplitSyncCoordinator : IDisposable
             return true;
         }
 
-        Log.Debug("Lightweight screenshot upload deferred/failed for {Path}: {Msg}", localPath, message);
+        SyncLog.Warn("Screenshot upload deferred or failed.");
         return false;
     }
 

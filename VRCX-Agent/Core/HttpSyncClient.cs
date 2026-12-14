@@ -17,6 +17,7 @@ namespace VRCX.Agent.Core;
 /// </summary>
 public sealed class HttpSyncClient
 {
+    private static readonly NLog.Logger SyncLog = NLog.LogManager.GetLogger("VRCX.Sync");
     public const int MaxSyncPayloadBytes = 200 * 1024;
     private static string AgentVersion => AgentMetadata.Version;
     private readonly Func<HttpClient> _httpProvider;
@@ -127,12 +128,14 @@ public sealed class HttpSyncClient
     {
         if (!TryNormalizeCloudUrl(cloudUrl, out string normalizedUrl))
         {
+            SyncLog.Warn("Connection test rejected. Invalid cloud address.");
             return (false, AgentStrings.InvalidCloudUrlMessage, null);
         }
 
         string trimmedSecret = (syncSecret ?? string.Empty).Trim();
         if (!HmacSigner.IsValidSyncSecret(trimmedSecret))
         {
+            SyncLog.Warn("Connection test rejected. Invalid sync configuration.");
             return (false, AgentStrings.InvalidSyncSecretMessage, null);
         }
 
@@ -141,6 +144,7 @@ public sealed class HttpSyncClient
             var (proxyOk, _, proxyErr) = ProxyHttpClientFactory.NormalizeAndValidateProxyUri(proxyAddress);
             if (!proxyOk)
             {
+                SyncLog.Warn("Connection test rejected. Invalid proxy configuration.");
                 return (false, proxyErr, null);
             }
         }
@@ -172,26 +176,21 @@ public sealed class HttpSyncClient
                 res = await probeClient.SyncOnceAsync(probeCfg, Array.Empty<GameLogEventItem>(), null, null, ct, probeOnly: true).ConfigureAwait(false);
             }
             int webInterval = SyncScheduleGate.ClampInterval(res.SyncIntervalSeconds);
+            SyncLog.Info("Connection test succeeded. IntervalSeconds={Seconds}", webInterval);
             return (true, AgentStrings.FormatTestConnected(res.DeviceName, webInterval), res);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
         {
+            SyncLog.Warn(ex, "Connection test timed out.");
             return (false, AgentStrings.ConnectionTestTimeoutMessage, null);
-        }
-        catch (TimeoutException)
-        {
-            return (false, AgentStrings.ConnectionTestTimeoutMessage, null);
-        }
-        catch (HttpRequestException ex)
-        {
-            return (false, ex.Message, null);
         }
         catch (Exception ex)
         {
+            SyncLog.Warn(ex, "Connection test failed.");
             return (false, ex.Message, null);
         }
     }

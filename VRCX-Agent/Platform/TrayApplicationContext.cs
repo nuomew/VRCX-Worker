@@ -24,6 +24,7 @@ namespace VRCX.Agent.Platform;
 public sealed class TrayApplicationContext : ApplicationContext
 {
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
+    private static readonly Logger SyncLog = LogManager.GetLogger("VRCX.Sync");
     private const int BatchUploadLimit = 50;
     private const int MaxScreenshotRetries = 3;
 
@@ -431,8 +432,10 @@ public sealed class TrayApplicationContext : ApplicationContext
         }
 
         Interlocked.Exchange(ref _rerunForcedSyncRequested, 0);
+        long startedAt = Environment.TickCount64;
         try
         {
+            SyncLog.Info("Sync started. Forced={Forced} queued={Queued}", force, _logCollector.OfflineQueueCount);
             // Always capture fresh VRChat/SteamVR process state before building the sync snapshot.
             _processMonitor.Refresh(cfg);
             if (force)
@@ -534,6 +537,8 @@ public sealed class TrayApplicationContext : ApplicationContext
                     {
                         _logCollector.AcknowledgeBatch(consumedCount, batchHeadSeq);
                     }
+                    SyncLog.Info("HTTP sync completed. Sent={Sent} inserted={Inserted} skipped={Skipped} queued={Queued}",
+                        consumedCount, response.Ingest?.Inserted, response.Ingest?.Skipped, _logCollector.OfflineQueueCount);
 
                     if (response.PendingCommands.Count > 0)
                     {
@@ -598,10 +603,12 @@ public sealed class TrayApplicationContext : ApplicationContext
                     await ExecuteClaimedCommandsAsync(cfg, commandsToExecute, ct).ConfigureAwait(false);
                 }
             }
+            SyncLog.Info("Cycle finished. ElapsedMs={ElapsedMs} queued={Queued} commands={Commands}",
+                Environment.TickCount64 - startedAt, _logCollector.OfflineQueueCount, commandsToExecute.Count);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            // Exiting cleanly
+            SyncLog.Info("Sync cancelled during shutdown.");
         }
         catch (Exception ex)
         {
@@ -611,12 +618,13 @@ public sealed class TrayApplicationContext : ApplicationContext
                 _consecutiveFailures = Math.Min(_consecutiveFailures + 1, 6);
                 _scheduleGate.ApplyFailureBackoff(_consecutiveFailures, DateTimeOffset.UtcNow);
                 _lastSyncError = ex.Message;
-                Log.Warn(ex, "Scheduled HTTP sync failed. Next retry at {NextAt}.", _scheduleGate.NextSyncAtUtc);
+                SyncLog.Warn(ex, "HTTP sync failed. Queued={Queued} nextRetry={NextAt}",
+                    _logCollector.OfflineQueueCount, _scheduleGate.NextSyncAtUtc);
                 UpdateTrayStatus();
             }
             else
             {
-                Log.Debug(ex, "Ignored sync failure from superseded configuration generation.");
+                SyncLog.Warn(ex, "Ignored sync failure from superseded configuration generation.");
             }
         }
         finally
@@ -1405,7 +1413,7 @@ public sealed class TrayApplicationContext : ApplicationContext
         }
         catch (Exception ex)
         {
-            Log.Debug(ex, "One-shot OSC chat HTTP fallback failed.");
+            SyncLog.Warn(ex, "One-shot OSC chat HTTP fallback failed.");
         }
         finally
         {

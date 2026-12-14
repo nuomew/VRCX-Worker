@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.14.9)'
+        description: 'Release tag (e.g. v1.14.10)'
         required: true
-        default: 'v1.14.9'
+        default: 'v1.14.10'
   push:
     tags:
       - 'v*'
@@ -35,7 +35,7 @@ jobs:
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
           $ver = $tag.TrimStart('v', 'V')
-          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = '1.14.9' }
+          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = '1.14.10' }
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
           echo "ver=$ver" >> $env:GITHUB_OUTPUT
 
@@ -208,6 +208,10 @@ jobs:
           $bt = [char]96
           $notesLines = @(
             "## VRCXD $tag (Windows 桌面伴侣安装版 / Companion for VRCX-Worker)",
+            "",
+            "### 更新日志",
+            "- 在安装目录的 logs/runtime 查看运行记录，在 logs/sync 查看同步批次和待传数量。失败记录单独存放在 logs/failures。",
+            "- 日志按本地日期分卷，单文件最多 50 MB。三类日志合计最多 500 MB，空间不足时自动清理最旧的日志。",
             "",
             "轻量级 Windows 系统托盘伴侣程序 VRCXD（原 VRCX.Agent，零 CEF、零 Electron），支持简体中文 / English 自动跟随系统语言，后台静默运行与开机自启动，覆盖升级时完整保留原有配置与密钥。",
             "",

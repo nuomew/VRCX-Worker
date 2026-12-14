@@ -1,3 +1,7 @@
+## 2026-12-14 - VRCXD 1.14.10 and Desktop 1.0.7 sync logs
+
+Both sync executables share `SyncLogTarget`. Use static templates with safe numeric fields. Keep request data, paths and exception text out of messages. Inspect sent and accepted counts for partial uploads. The cycle field `uploadException` only reports exceptions. A local mutex serializes rotation, eviction and writes across tray and one-shot processes. Only managed log names count toward the shared 500 MiB budget. Locked files still count. A read-only installation can prevent logging without interrupting sync.
+
 ## 2026-12-14 - GameLog delivery and visibility
 
 Keep owner joins and leaves unless an explicit filter excludes them. An unmatched WebSocket leave can follow a reconnect, so refresh the active log from stored rows. Agents dequeue on HTTP success. Reject oversized batches before ingest and propagate storage failures before saving the cursor. Page older and overlapping archive chunks separately using timestamp and ID. The MySQL test double requires scalar comparisons. See `3832fc2`.

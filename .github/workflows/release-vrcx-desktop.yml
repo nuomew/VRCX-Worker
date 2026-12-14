@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Desktop release tag (e.g. desktop-v1.0.6)'
+        description: 'Desktop release tag (e.g. desktop-v1.0.7)'
         required: true
-        default: 'desktop-v1.0.6'
+        default: 'desktop-v1.0.7'
   push:
     tags:
       - 'desktop-v*'
@@ -36,7 +36,7 @@ jobs:
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
           $ver = $tag -replace '^desktop-v?', ''
           $ver = $ver.TrimStart('v', 'V')
-          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = '1.0.0' }
+          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = '1.0.7' }
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
           echo "ver=$ver" >> $env:GITHUB_OUTPUT
 
@@ -204,6 +204,10 @@ jobs:
           $bt = [char]96
           $notesLines = @(
             "## 云VRCXD $tag (Windows 轻量桌面版 + 内置极低占用后台同步插件)",
+            "",
+            "### 更新日志",
+            "- 在安装目录的 logs/runtime 查看运行记录，在 logs/sync 查看同步批次和待传数量。失败记录单独存放在 logs/failures。",
+            "- 日志按本地日期分卷，单文件最多 50 MB。三类日志合计最多 500 MB，空间不足时自动清理最旧的日志。",
             "",
             "- 基于 100% 纯原生 .NET 10 + Avalonia Direct2D/Skia（零 WebView2、零浏览器内核），1:1 复刻 VRCX-Worker 全部三套主题壳体与 15 个功能页面，所有主数据存放在云端。",
             "- 通过云端连接地址 + 同步密钥（与 VRCXD 伴侣通用）直通全部功能，无需重复过网页门禁。",

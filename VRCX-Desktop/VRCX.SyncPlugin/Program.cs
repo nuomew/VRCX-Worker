@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using VRCX.Agent.Core;
 using VRCX.Desktop.Shared;
 
 namespace VRCX.SyncPlugin;
@@ -10,6 +11,19 @@ internal static class Program
 {
     [STAThread]
     private static int Main(string[] args)
+    {
+        SyncLogTarget.Start();
+        try
+        {
+            return Run(args);
+        }
+        finally
+        {
+            SyncLogTarget.Stop();
+        }
+    }
+
+    private static int Run(string[] args)
     {
         bool registerAutoStart = false;
         bool unregisterAutoStart = false;

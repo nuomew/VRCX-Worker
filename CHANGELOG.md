@@ -4,6 +4,11 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-14
 
+### Added - VRCXD 1.14.10 and Desktop 1.0.7 (unreleased)
+- The standalone client and built-in sync plugin now write startup, shutdown, sync counts, retries and failures to `logs/runtime`, `logs/sync` and `logs/failures` beside the executable. See `VRCX-Agent/Core/SyncLogTarget.cs`.
+- Rotate by local date and before a file exceeds 50 MiB. Remove the oldest managed logs first to keep all three folders within 500 MiB. Omit response bodies, exception text and string arguments.
+- Verified Release builds, six file logging cases and four concurrent plugin processes. Desktop passed 83 tests. The standalone suite passed 43 tests under invariant globalization. An existing English branding assertion fails on Chinese Windows.
+
 ### Fixed
 - GameLog now keeps owner joins and leaves in live tables, searches and sessions. Refresh the active view after an unmatched leave. Failed writes no longer acknowledge the batch or advance its cursor. Continue reading sparse and overlapping archives by timestamp and ID (web stores, cloud adapter and Worker routes, `3832fc2`).
 - Verified 51 web tests, 59 Worker tests, two simulated MySQL archive tests, Worker type checking and a production web build.
