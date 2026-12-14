@@ -1,3 +1,7 @@
+## 2026-12-14 - VRCXD v1.14.11 release
+
+GitHub Actions run `49284017611` published the standalone companion at `e5292e4`. The public installer returned HTTP 200 with 37,978,861 bytes and SHA-256 `5cf73f4202be9dde274cc60883ecbe98f9b6905203060494eba3ca784690932d`. The compatibility installer has the same digest. Verified the latest release points to `v1.14.11`. Desktop releases use an independent tag and must preserve the companion update channel.
+
 ## 2026-12-14 - GameLog upload receipts, separate retries and idle requests
 
 VRCXD 1.14.11 and Desktop 1.0.8 share `GameLogUpload`. Verify accepted and inserted plus skipped before dequeue. The combined sync route reports only ingest totals. Store unconfirmed events in `failed-uploads.jsonl` in the sync state directory, scoped to the destination, outside rotating logs. Try up to four previous events separately per cycle. Single requests above 32 KiB are retained with `Oversized` set and require manual recovery. Keep control requests available and withhold the cursor while pending. An unchanged idle desktop cycle needs only the control pull when the RSS cache is current. Distinguish 1102 from confirmed CPU exhaustion and generic 503 from database failures. Match the logged Ray ID with Worker metrics. Test session restart, account switching, blocked queue writes and a 33 KiB event followed by a valid 20 KiB event.
