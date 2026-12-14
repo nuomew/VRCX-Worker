@@ -345,18 +345,20 @@
     const isWeb = typeof WEB !== 'undefined' && WEB;
     let webPlayerListRefreshTimer = null;
 
+    function refreshVisibleRoom() {
+        if (document.visibilityState === 'visible') tryLoadPlayerList();
+    }
+
     function startWebPlayerListRefresh() {
         if (!isWeb) return;
         stopWebPlayerListRefresh();
-        webPlayerListRefreshTimer = setInterval(() => {
-            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-                tryLoadPlayerList();
-            }
-        }, 30_000);
+        document.addEventListener('visibilitychange', refreshVisibleRoom);
+        webPlayerListRefreshTimer = setInterval(refreshVisibleRoom, 30_000);
     }
 
     function stopWebPlayerListRefresh() {
         if (webPlayerListRefreshTimer !== null) {
+            document.removeEventListener('visibilitychange', refreshVisibleRoom);
             clearInterval(webPlayerListRefreshTimer);
             webPlayerListRefreshTimer = null;
         }

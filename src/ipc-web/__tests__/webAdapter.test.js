@@ -597,7 +597,7 @@ describe('WEB cloud adapter (stateless)', () => {
             ])
         );
         const rows = await db.getGamelogDatabase();
-        expect(fetchSpy.mock.calls[0][0]).toBe('/api/gamelog/current-instance');
+        expect(fetchSpy.mock.calls[0][0]).toBe('/api/gamelog/current-instance?live=1');
         expect(rows).toHaveLength(2);
         expect(rows[0].type).toBe('Location');
         expect(rows[1].userId).toBe('usr_alice');
@@ -656,6 +656,16 @@ describe('WEB cloud adapter (stateless)', () => {
                 }
             });
             expect(refreshSpy).toHaveBeenCalledTimes(2);
+            const previous = cloudState.deviceStates.pc_1.state;
+            const tick = (state, ms) => applyCloudPresenceUpdate({
+                deviceStates: { pc_1: { state, updatedAt: new Date(nowMs + ms).toISOString() } }
+            });
+            tick({ ...previous, currentPlayers: [...previous.currentPlayers].reverse() }, 1000);
+            expect(refreshSpy).toHaveBeenCalledTimes(2);
+            tick({ ...previous, playerCount: 1, currentPlayers: previous.currentPlayers.slice(0, 1) }, 2000);
+            expect(refreshSpy).toHaveBeenCalledTimes(3);
+            tick({ ...previous, playerCount: 1, currentPlayers: [{ ...previous.currentPlayers[0], joinedAt: new Date(nowMs).toISOString() }] }, 3000);
+            expect(refreshSpy).toHaveBeenCalledTimes(4);
         } finally {
             delete (/** @type {any} */ (globalThis).window);
         }
@@ -1481,6 +1491,15 @@ describe('WEB cloud adapter (stateless)', () => {
             await Promise.resolve();
             expect(dispatchedEvents).toHaveLength(1);
             expect(dispatchedEvents[0]).toEqual(['cloud', '2026-11-25T02:10:00Z', 'location', 'wrld_live:1', 'Live']);
+            mockWsInstance.onmessage({
+                data: JSON.stringify({
+                    type: 'gamelog.batch',
+                    payload: { events: ['OnPlayerJoined', 'OnPlayerLeft'].map((type) => ({
+                        type, created_at: '2026-11-25T02:00:00Z', location: 'wrld_old:2', userId: 'usr_old', displayName: 'Old'
+                    })) }
+                })
+            });
+            expect(dispatchedEvents.slice(1).map((event) => event[5])).toEqual(['wrld_old:2', 'wrld_old:2']);
             expect(fetchSpy.mock.calls.length).toBe(callsBeforeWs);
         } finally {
             disconnectCloudHubWs();

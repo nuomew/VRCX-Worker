@@ -587,9 +587,9 @@ export function createLogWatcherBridge() {
         if (ev.type === 'Location') {
             row = ['cloud', dt, 'location', ev.location || '', ev.worldName || ''];
         } else if (ev.type === 'OnPlayerJoined') {
-            row = ['cloud', dt, 'player-joined', ev.displayName || '', ev.userId || ''];
+            row = ['cloud', dt, 'player-joined', ev.displayName || '', ev.userId || '', ev.location || ''];
         } else if (ev.type === 'OnPlayerLeft') {
-            row = ['cloud', dt, 'player-left', ev.displayName || '', ev.userId || ''];
+            row = ['cloud', dt, 'player-left', ev.displayName || '', ev.userId || '', ev.location || ''];
         } else if (ev.type === 'VideoPlay') {
             row = ['cloud', dt, 'video-play', ev.videoUrl || '', ev.displayName || ''];
         } else if (ev.type === 'Event') {

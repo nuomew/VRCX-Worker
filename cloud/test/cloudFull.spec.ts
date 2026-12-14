@@ -1269,6 +1269,66 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
         };
         expect(catchupJson.data.slice(1).map((r) => r.userId)).toEqual(['usr_miku', 'usr_rin', 'usr_luka']);
 
+        // An older same-room join must not resurrect someone omitted by the next full roster.
+        const liveRoster = async () => {
+            const res = await exports.default.fetch('http://example.com/api/gamelog/current-instance?live=1');
+            expect(res.status).toBe(200);
+            return ((await res.json()) as { data: Array<{ type: string; userId?: string; rosterAt?: string }> }).data;
+        };
+        const shrink = async (currentPlayers: Array<{ displayName: string; userId: string; joinedAt: string }>) => {
+            const res = await exports.default.fetch('http://example.com/api/agent/sync', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${keyJson.data.syncKey}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    deviceId: keyJson.data.deviceId,
+                    deviceName: 'Test-PC-PlayerList',
+                    agentVersion: '1.14.2',
+                    state: { vrcRunning: true, currentLocation: v105Room, playerCount: currentPlayers.length, currentPlayers }
+                })
+            });
+            expect(res.status).toBe(200);
+        };
+        const joinedAt = new Date(now - 30_000).toISOString();
+        await exports.default.fetch('http://example.com/api/gamelog', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: [{
+                type: 'OnPlayerJoined', created_at: new Date(now - 8_000).toISOString(),
+                location: v105Room, userId: 'usr_rin', displayName: 'Rin'
+            }] })
+        });
+        await shrink([{ userId: 'usr_miku', displayName: 'Miku', joinedAt }]);
+        expect((await liveRoster()).slice(1).map((p) => p.userId)).toEqual(['usr_miku', 'usr_luka']);
+        const older = new Date(now - 60_000).toISOString();
+        const staleRoom = {
+            vrcRunning: true, currentLocation: v105Room, stateSyncedAt: older,
+            currentPlayers: [{ userId: 'usr_rin', displayName: 'Rin' }, { userId: 'usr_old', displayName: 'Old' }]
+        };
+        const heartbeat = new Date().toISOString();
+        await env.DB_CORE.batch([
+            env.DB_CORE.prepare(
+                "INSERT INTO cloud_devices (device_id, device_name, token_hash, hmac_secret_enc, created_at, last_seen_at) VALUES ('roster_secondary', 'Secondary', 'roster_fixture', '', ?, ?)"
+            ).bind(older, heartbeat),
+            env.DB_CORE.prepare(
+                "INSERT INTO cloud_device_states (device_id, state_json, updated_at) VALUES ('roster_secondary', ?, ?)"
+            ).bind(JSON.stringify(staleRoom), heartbeat)
+        ]);
+        await shrink([]);
+        const cleared = await liveRoster();
+        expect(Date.parse(cleared[0]?.rosterAt ?? '')).toBeGreaterThan(Date.parse(older));
+        expect(cleared.slice(1).map((p) => p.userId)).toEqual(['usr_luka']);
+        const expired = new Date(now - 86400000).toISOString();
+        await env.DB_CORE.batch([
+            env.DB_CORE.prepare("DELETE FROM cloud_device_states WHERE device_id = ?").bind(keyJson.data.deviceId),
+            env.DB_CORE.prepare("UPDATE cloud_device_states SET state_json = ? WHERE device_id = 'roster_secondary'")
+                .bind(JSON.stringify({ ...staleRoom, stateSyncedAt: expired }))
+        ]);
+        expect(await liveRoster()).toEqual([]);
+        await env.DB_CORE.batch([
+            env.DB_CORE.prepare("DELETE FROM cloud_device_states WHERE device_id = 'roster_secondary'"),
+            env.DB_CORE.prepare("DELETE FROM cloud_devices WHERE device_id = 'roster_secondary'")
+        ]);
+
         // 4. Multi-day (>42h) AFK room regression + empty snapshot fallback to Path B (must NOT truncate at 24h)
         const multiDayRoom = 'wrld_cccccccc-cccc-cccc-cccc-cccccccccccc:42424~region(jp)';
         const t42hAgo = new Date(now - 42.5 * 3600_000).toISOString();
@@ -1339,6 +1399,7 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
         expect(multiDayJson.data[0]?.type).toBe('Location');
         expect(multiDayJson.data[0]?.location).toBe(multiDayRoom);
         expect(multiDayJson.data.slice(1).map((r) => r.userId)).toEqual(['usr_self_afk', 'usr_buddy_afk']);
+        expect((await liveRoster()).map((r) => r.type)).toEqual(['Location']);
     });
 
     it('isolates VRChat API response cache and RSS snapshots in dedicated DB_CACHE and serves /api/rss/feed + /api/rss/sync', async () => {

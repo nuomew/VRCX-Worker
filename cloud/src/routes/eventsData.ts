@@ -819,6 +819,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
 
     // ===== GAMELOG =====
     if (url.pathname === '/api/gamelog/current-instance' && request.method === 'GET') {
+        const live = url.searchParams.get('live') === '1';
         const nowMs = Date.now();
         const nowIso = new Date(nowMs).toISOString();
         // Support multi-day AFK/sleep instances (up to 7 days) instead of truncating rooms & players at 24h.
@@ -873,7 +874,17 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         const pickBetterSnapshot = (
             prev: ActiveDeviceSnapshot | null,
             next: ActiveDeviceSnapshot
-        ): ActiveDeviceSnapshot => {
+        ): ActiveDeviceSnapshot | null => {
+            if (live) {
+                // OSC ticks and probes may keep a device online after its last room report.
+                const synced = Date.parse(next.updatedAt);
+                if (!Number.isFinite(synced) || synced > nowMs + 5000 || nowMs - synced > getAgentOnlineWindowMs(syncIntervalSeconds)) return prev;
+                if (!prev || synced !== Date.parse(prev.updatedAt)) {
+                    return !prev || synced > Date.parse(prev.updatedAt) ? next : prev;
+                }
+                // A submitted roster, even an empty one, supersedes an absent roster.
+                return next.currentPlayers !== null ? next : prev;
+            }
             if (!prev) return next;
             const prevHasLoc = Boolean(prev.location);
             const nextHasLoc = Boolean(next.location);
@@ -961,8 +972,9 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                                   }))
                                   .filter((p) => Boolean(p.displayName || p.userId))
                             : null;
+                        // The hub timestamps WS state itself. A client clock must not outrank fresher reports.
                         const updatedAt =
-                            (typeof st.stateSyncedAt === 'string' && st.stateSyncedAt) ||
+                            (!live && typeof st.stateSyncedAt === 'string' && st.stateSyncedAt) ||
                             (typeof entry.updatedAt === 'string' && entry.updatedAt ? entry.updatedAt : nowIso);
                         activeSnapshot = pickBetterSnapshot(activeSnapshot, {
                             location: loc,
@@ -977,6 +989,10 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
             }
         }
 
+        if (live && (!activeSnapshot || !activeSnapshot.location)) {
+            return Response.json({ ok: true, data: [] });
+        }
+
         // Fetch location and join_leave chunks independently so high-volume join/leave chunks never starve
         // the latest Location chunk, and query up to 7 days of join_leave chunks for multi-day AFK rooms.
         const [[latestLocRes, latestJlRes], latestLocChunks, recentJlChunks] = await Promise.all([
@@ -988,7 +1004,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                 limitChunks: 2
             }),
             readGameLogChunksAsDbRows(env.DB_GAMELOG, 'gamelog_archive_chunks', ['join_leave'], {
-                sinceIso: cutoffIso,
+                sinceIso: live && activeSnapshot?.currentPlayers ? activeSnapshot.updatedAt : cutoffIso,
                 limitChunks: 12
             })
         ]);
@@ -1010,10 +1026,10 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         const latestJlValid = Boolean(latestJlCreatedAt && latestJlCreatedAt >= cutoffIso);
         const latestJlTag = typeof latestJl?.location === 'string' ? latestJl.location.trim() : '';
 
-        // Path A: Online v1.10.5+ Agent provided a non-empty live currentPlayers snapshot for an active room.
+        // Path A: Live views honor a submitted roster even when everyone has left.
         // Also reconcile any newer DB_GAMELOG join/leave events for the same room ingested after snapshot updatedAt
         // so players who joined right after the last state upload appear immediately.
-        if (activeSnapshot?.location && activeSnapshot.currentPlayers && activeSnapshot.currentPlayers.length > 0) {
+        if (activeSnapshot?.location && activeSnapshot.currentPlayers && (live || activeSnapshot.currentPlayers.length > 0)) {
             const rawWorldId = activeSnapshot.location.split(':')[0] ?? '';
             const worldId = rawWorldId.startsWith('wrld_') ? rawWorldId : '';
             const earliestJoin = activeSnapshot.currentPlayers
@@ -1038,11 +1054,11 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
             }
 
             // Catch up any DB_GAMELOG join/leave events for this exact room around/after the snapshot timestamp.
-            // Use a 30s grace lookback so slight PC-vs-Worker clock skew never drops an immediately-preceding join;
+            // Only legacy replay uses a grace lookback. Older joins cannot override a full live roster.
             // OnPlayerLeft guards against removing a player whose snapshot joinedAt is strictly newer than the leave.
             const snapMs = Date.parse(activeSnapshot.updatedAt);
             const catchupSinceIso = Number.isFinite(snapMs)
-                ? new Date(Math.max(cutoffMs, snapMs - 30_000)).toISOString()
+                ? new Date(Math.max(cutoffMs, live ? snapMs : snapMs - 30_000)).toISOString()
                 : activeSnapshot.updatedAt;
             const newerHotJl = await env.DB_GAMELOG.prepare(
                 'SELECT * FROM gamelog_join_leave WHERE location = ? AND created_at > ? ORDER BY created_at ASC, id ASC LIMIT 200'
@@ -1071,6 +1087,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                 return cmp !== 0 ? cmp : Number(a.id ?? 0) - Number(b.id ?? 0);
             });
             for (const r of newerJlRows) {
+                if (live && !(Date.parse(String(r.created_at)) > snapMs)) continue;
                 const uid = String(r.user_id ?? '').trim();
                 const dname = String(r.display_name ?? '').trim();
                 const ts = String(r.created_at ?? '').trim() || locCreatedAt;
@@ -1112,6 +1129,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                     created_at: locCreatedAt,
                     type: 'Location',
                     location: activeSnapshot.location,
+                    ...(live ? { rosterAt: activeSnapshot.updatedAt } : {}),
                     worldId,
                     worldName:
                         activeSnapshot.worldName || (latestLocMatches ? String(latestLoc?.world_name ?? '') : ''),

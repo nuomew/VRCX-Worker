@@ -339,6 +339,11 @@ export function getAggregatedGameStartTimes(nowMs = Date.now()) {
 }
 
 let lastCloudInstanceSignature = '';
+let cloudInstanceRevision = 0;
+
+export function getCloudInstanceRevision() {
+    return cloudInstanceRevision;
+}
 
 /**
  * Computes a compact signature of online VRChat room & player snapshots so the Web PlayerList
@@ -356,12 +361,12 @@ function getActiveCloudInstanceSignature(nowMs = Date.now()) {
         if (st.vrcRunning !== true && st.isGameRunning !== true) continue;
         const playerSig = Array.isArray(st.currentPlayers)
             ? st.currentPlayers
-                  .map((p) => `${p?.userId || ''}:${p?.displayName || ''}`)
+                  .map((p) => `${p?.userId || ''}:${p?.displayName || ''}:${p?.joinedAt || ''}`)
                   .sort()
                   .join(',')
             : String(st.playerCount ?? '');
         parts.push(
-            `${deviceId}|${st.currentLocation || ''}|${st.currentWorldName || ''}|${playerSig}|${entry?.updatedAt || ''}`
+            `${deviceId}|${st.currentLocation || ''}|${st.currentWorldName || ''}|${playerSig}`
         );
     }
     return parts.sort().join(';');
@@ -382,11 +387,10 @@ export function syncGameRunningBridge(nowMs = Date.now()) {
     window.$bridge.updateIsGameRunning(vrcRunning, steamVrRunning);
 
     const nextSig = vrcRunning ? getActiveCloudInstanceSignature(nowMs) : '';
-    if (vrcRunning && nextSig && nextSig !== lastCloudInstanceSignature) {
+    if (nextSig !== lastCloudInstanceSignature) {
+        cloudInstanceRevision++;
         lastCloudInstanceSignature = nextSig;
-        window.$bridge.refreshCloudPlayerList?.();
-    } else if (!vrcRunning) {
-        lastCloudInstanceSignature = '';
+        if (vrcRunning && nextSig) window.$bridge.refreshCloudPlayerList?.();
     }
 }
 

@@ -19,6 +19,7 @@ import { runLastLocationResetFlow, runUpdateCurrentUserLocationFlow } from './lo
 import { getGroupName } from '../shared/utils';
 import { userRequest } from '../api';
 import { watchState } from '../services/watchState';
+import { getCloudInstanceRevision, getAuthSessionEpoch } from '../ipc-web/cloudState';
 import { toast } from 'vue-sonner';
 
 import { useAdvancedSettingsStore } from '../stores/settings/advanced';
@@ -42,6 +43,7 @@ import gameLogService from '../services/gameLog.js';
 import * as workerTimers from 'worker-timers';
 
 let inFlightPlayerListLoad = null;
+let liveEventRevision = 0;
 
 /**
  * Loads the player list from game log history and syncs it to
@@ -51,6 +53,7 @@ export async function tryLoadPlayerList() {
     if (inFlightPlayerListLoad) {
         return inFlightPlayerListLoad;
     }
+    let refreshAfterLoad = false;
     inFlightPlayerListLoad = (async () => {
         const gameStore = useGameStore();
         const locationStore = useLocationStore();
@@ -66,7 +69,22 @@ export async function tryLoadPlayerList() {
         console.log('Loading player list from game log...');
         let ctx;
         let i;
-        const data = gameStore.isGameRunning ? await database.getGamelogDatabase() : [];
+        const running = gameStore.isGameRunning;
+        const epoch = isWebMode && getAuthSessionEpoch();
+        const accountId = userStore.currentUser?.id;
+        const roomRevision = isWebMode && getCloudInstanceRevision();
+        const eventsAtStart = liveEventRevision;
+        const data = running ? await database.getGamelogDatabase() : [];
+        if (isWebMode) {
+            if (epoch !== getAuthSessionEpoch() || accountId !== userStore.currentUser?.id) return;
+            if (running !== gameStore.isGameRunning || roomRevision !== getCloudInstanceRevision()) {
+                // An agent changed rooms or membership while this request was in flight.
+                refreshAfterLoad = true;
+                return;
+            }
+            // A live join/leave already updated the displayed room while this older response was pending.
+            if (eventsAtStart !== liveEventRevision || !Array.isArray(data)) return;
+        }
         let lastLocationIndex = -1;
         if (Array.isArray(data) && data.length > 0) {
             for (i = data.length - 1; i > -1; i--) {
@@ -74,6 +92,7 @@ export async function tryLoadPlayerList() {
                 if (ctx.type === 'Location') {
                     locationStore.setLastLocation({
                         date: Date.parse(ctx.created_at),
+                        ...(isWebMode && ctx.rosterAt ? { rosterAt: Date.parse(ctx.rosterAt) } : {}),
                         location: ctx.location,
                         name: ctx.worldName,
                         playerList: new Map(),
@@ -84,8 +103,6 @@ export async function tryLoadPlayerList() {
                 }
             }
         }
-        const recentlyLeftUserIds = new Set();
-        const recentLeftCutoffMs = Date.now() - 120_000;
         if (lastLocationIndex >= 0) {
             for (i = lastLocationIndex + 1; i < data.length; i++) {
                 ctx = data[i];
@@ -101,9 +118,6 @@ export async function tryLoadPlayerList() {
                     const playerKey = ctx.userId || ctx.displayName;
                     if (!playerKey) {
                         continue;
-                    }
-                    if (ctx.userId) {
-                        recentlyLeftUserIds.delete(ctx.userId);
                     }
                     const userMap = {
                         displayName: ctx.displayName,
@@ -121,10 +135,6 @@ export async function tryLoadPlayerList() {
                     const deleted = playerKey ? locationStore.lastLocation.playerList.delete(playerKey) : false;
                     if (ctx.userId) {
                         locationStore.lastLocation.friendList.delete(ctx.userId);
-                        const leftMs = Date.parse(ctx.created_at);
-                        if (Number.isFinite(leftMs) && leftMs >= recentLeftCutoffMs) {
-                            recentlyLeftUserIds.add(ctx.userId);
-                        }
                     }
                     if (!deleted && ctx.displayName) {
                         for (const [k, v] of locationStore.lastLocation.playerList.entries()) {
@@ -136,7 +146,10 @@ export async function tryLoadPlayerList() {
                     }
                 }
             }
-        } else if (isWebMode && userStore.currentUser?.$locationTag) {
+        } else if (
+            isWebMode && !running && userStore.currentUser?.$locationTag &&
+            typeof userStore.currentUser.$webAfterExit !== 'boolean'
+        ) {
             const apiLoc = parseLocation(userStore.currentUser.$locationTag);
             if (apiLoc.isRealInstance) {
                 const selfLocAt = Number(userStore.currentUser.$location_at) || Date.now();
@@ -160,9 +173,8 @@ export async function tryLoadPlayerList() {
         }
 
         if (lastLocationIndex >= 0) {
-            // In Web mode, also reconcile online friends whose live VRChat location matches this exact instance
-            // so same-room friends are reflected in both the header count and PlayerList table even during sync lag.
-            if (isWebMode) {
+            // Only agentless play needs inferred membership. Friend location snapshots can lag behind leaves.
+            if (isWebMode && !running) {
                 const activeLoc = locationStore.lastLocation.location || '';
                 const parsedActive = parseLocation(activeLoc);
                 if (parsedActive.isRealInstance) {
@@ -173,8 +185,7 @@ export async function tryLoadPlayerList() {
                             !fRef.id ||
                             fRef.id === userStore.currentUser.id ||
                             friend.state !== 'online' ||
-                            fRef.location !== activeLoc ||
-                            recentlyLeftUserIds.has(fRef.id)
+                            fRef.location !== activeLoc
                         ) {
                             continue;
                         }
@@ -230,6 +241,7 @@ export async function tryLoadPlayerList() {
         }
     })().finally(() => {
         inFlightPlayerListLoad = null;
+        if (refreshAfterLoad) return tryLoadPlayerList();
     });
     return inFlightPlayerListLoad;
 }
@@ -292,9 +304,9 @@ export async function addGameLogEntry(gameLog, location) {
             }
             break;
         case 'location':
-            instanceStore.addInstanceJoinHistory(locationStore.lastLocation.location, gameLog.dt);
             const worldName = replaceBioSymbols(gameLog.worldName);
-            if (gameStore.isGameRunning) {
+            if (!gameLog.historyOnly) instanceStore.addInstanceJoinHistory(locationStore.lastLocation.location, gameLog.dt);
+            if (gameStore.isGameRunning && !gameLog.historyOnly) {
                 await runLastLocationResetFlow(gameLog.dt);
                 gameLogStore.clearNowPlaying();
                 gameLogStore.resetNowPlayingProducers();
@@ -313,7 +325,7 @@ export async function addGameLogEntry(gameLog, location) {
                 instanceStore.applyWorldDialogInstances();
                 instanceStore.applyGroupDialogInstances();
             }
-            instanceStore.addInstanceJoinHistory(gameLog.location, gameLog.dt);
+            if (!gameLog.historyOnly) instanceStore.addInstanceJoinHistory(gameLog.location, gameLog.dt);
             const L = parseLocation(gameLog.location);
             entry = createLocationEntry(gameLog.dt, gameLog.location, L.worldId, worldName);
             getGroupName(gameLog.location).then((groupName) => {
@@ -322,6 +334,11 @@ export async function addGameLogEntry(gameLog, location) {
             persistedEntryPromise = gameLogStore.addGamelogLocationToDatabase(entry);
             break;
         case 'player-joined':
+            if (gameLog.historyOnly) {
+                entry = createJoinLeaveEntry('OnPlayerJoined', gameLog.dt, gameLog.displayName, location, userId);
+                persistedEntryPromise = database.addGamelogJoinLeaveToDatabase(entry);
+                break;
+            }
             const joinTime = Date.parse(gameLog.dt);
             const playerKey = userId || gameLog.displayName;
             const userMap = {
@@ -362,6 +379,11 @@ export async function addGameLogEntry(gameLog, location) {
             persistedEntryPromise = database.addGamelogJoinLeaveToDatabase(entry);
             break;
         case 'player-left':
+            if (gameLog.historyOnly) {
+                entry = createJoinLeaveEntry('OnPlayerLeft', gameLog.dt, gameLog.displayName, location, userId);
+                persistedEntryPromise = database.addGamelogJoinLeaveToDatabase(entry);
+                break;
+            }
             let leftPlayerKey = userId || gameLog.displayName;
             let ref1 = leftPlayerKey ? locationStore.lastLocation.playerList.get(leftPlayerKey) : undefined;
             if (typeof ref1 === 'undefined' && gameLog.displayName) {
@@ -645,7 +667,30 @@ async function processGameLogEvent(json) {
     ) {
         console.log('gameLog:', gameLog);
     }
-    await addGameLogEntry(gameLog, locationStore.lastLocation.location);
+    const room = locationStore.lastLocation;
+    let location = room.location;
+    if (typeof WEB !== 'undefined' && WEB && rawLogs[0] === 'cloud') {
+        const membership = gameLog.type === 'player-joined' || gameLog.type === 'player-left';
+        if (membership && rawLogs[5]) location = rawLogs[5];
+        // Replayed batches still belong in GameLog, but cannot mutate a newer or different room.
+        if (membership || gameLog.type === 'location') {
+            const timestamp = Date.parse(gameLog.dt);
+            gameLog.historyOnly = !useGameStore().isGameRunning ||
+                !Number.isFinite(timestamp) ||
+                timestamp <= (room.rosterAt || 0) ||
+                timestamp < (room.date || 0) ||
+                (membership && location !== room.location);
+            if (!gameLog.historyOnly && membership) {
+                // Keep leave timestamps too, until a new full roster replaces this room.
+                const key = gameLog.userId || gameLog.displayName;
+                const latest = room.playerEventTimes ??= new Map();
+                if (timestamp < (latest.get(key) || 0)) gameLog.historyOnly = true;
+                else latest.set(key, timestamp);
+            }
+            if (!gameLog.historyOnly) liveEventRevision++;
+        }
+    }
+    await addGameLogEntry(gameLog, location);
 }
 
 /**
