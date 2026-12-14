@@ -1430,6 +1430,35 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
             expect(idle.slice(1).map((r) => r.userId)).toEqual(['usr_self_afk']);
             expect(idle[0]?.rosterAt).toBe(idleSince);
         }
+
+        // A location uploaded after the last blank state can bridge a delayed roster.
+        const beforeRoom = new Date(now - 43 * 3600_000).toISOString();
+        const readMissingRoom = async (stateSyncedAt: string, vrcStartedAt: string) => {
+            await env.DB_CORE.prepare('UPDATE cloud_device_states SET state_json = ? WHERE device_id = ?')
+                .bind(JSON.stringify({
+                    syncMode: 'http', vrcRunning: true, currentLocation: '', currentPlayers: null,
+                    stateSyncedAt, vrcStartedAt
+                }), keyJson.data.deviceId).run();
+            const res = await exports.default.fetch('http://example.com/api/gamelog/current-instance?live=1&lastRoom=1');
+            return ((await res.json()) as { data: Array<{ type: string; userId?: string }> }).data;
+        };
+        await idleSync(true, []);
+        expect((await readMissingRoom(beforeRoom, beforeRoom)).map((row) => row.type)).toEqual(['LastRoom']);
+        const recentSync = new Date(now - 90_000).toISOString();
+        const roomEntry = new Date(now - 60_000).toISOString();
+        await exports.default.fetch('http://example.com/api/gamelog', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: [
+                { type: 'Location', created_at: roomEntry, location: multiDayRoom, worldName: 'Rejoined' },
+                { type: 'OnPlayerJoined', created_at: joinedAt, location: multiDayRoom, displayName: 'SelfAFK', userId: 'usr_self_afk' }
+            ] })
+        });
+        const restored = await readMissingRoom(recentSync, idleSince);
+        expect(restored[0]?.type).toBe('Location');
+        expect(restored.slice(1).map((row) => row.userId)).toEqual(['usr_self_afk']);
+        expect((await readMissingRoom(joinedAt, idleSince)).map((row) => row.type)).toEqual(['LastRoom']);
+        expect((await readMissingRoom(recentSync, joinedAt)).map((row) => row.type)).toEqual(['LastRoom']);
     });
 
     it('isolates VRChat API response cache and RSS snapshots in dedicated DB_CACHE and serves /api/rss/feed + /api/rss/sync', async () => {

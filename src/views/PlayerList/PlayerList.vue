@@ -170,9 +170,6 @@
                 <PhotonEventTable @show-chatbox-blacklist="showChatboxBlacklistDialog" />
             </div>
 
-            <div v-if="waitingForRoster" role="status" class="mb-2 text-sm text-muted-foreground">
-                {{ t('view.player_list.waiting_for_roster') }}
-            </div>
             <div class="current-instance-table flex min-h-0 min-w-0 flex-1">
                 <DataTableLayout
                     class="[&_th]:px-2.5! [&_th]:py-0.75! [&_td]:px-2.5! [&_td]:py-0.75! [&_tr]:h-7!"
@@ -349,20 +346,17 @@
         })
     );
 
-    const waitingForRoster = computed(
-        () => showSelf.value && (!lastLocation.value.location || !lastLocation.value.playerList.size)
-    );
     const displayedPlayers = computed(() => {
         const rows = currentInstanceUsersData.value;
         if (!showSelf.value) return rows;
         const self = currentUser.value;
-        const confirmed = waitingForRoster.value ? [] : rows;
+        const confirmed = lastLocation.value.location && lastLocation.value.playerList.size ? rows : [];
         if (confirmed.some((row) => row.ref?.id ? row.ref.id === self.id : row.displayName === self.displayName)) {
             return confirmed;
         }
         // Keep the provisional row local to this view. It must never generate a join or leave.
-        const timer = waitingForRoster.value ? game.cloudVrcStartedAt : 0;
-        return [{ ref: self, displayName: self.displayName, timer }, ...confirmed];
+        const timer = game.cloudVrcStartedAt || 0;
+        return [{ ref: self, displayName: self.displayName, timer, gameUptime: true }, ...confirmed];
     });
 
     const { table: playerListTable } = useVrcxVueTable({

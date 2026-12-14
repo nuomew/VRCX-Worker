@@ -326,7 +326,7 @@
         },
         "player_list": {
             "last_room": "上次记录的房间",
-            "waiting_for_roster": "等待同步端上报房间名单，暂时仅显示本人。时长为游戏运行时间。",
+            "game_uptime": "本次游戏运行时长",
             "photon": {
                 "current": "目前",
                 "previous": "上一个",

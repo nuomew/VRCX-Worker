@@ -96,7 +96,9 @@ export const createColumns = ({
             size: 90,
             meta: { label: () => t('table.playerList.timer') },
             sortFn: (rowA, rowB) => (rowA.original?.timer ?? 0) - (rowB.original?.timer ?? 0),
-            cell: ({ row }) => <Timer epoch={row.original?.timer} />
+            cell: ({ row }) => row.original?.gameUptime && row.original.timer ? (
+                <span title={t('view.player_list.game_uptime')}><Timer epoch={row.original.timer} /></span>
+            ) : <Timer epoch={row.original?.timer} />
         },
         {
             id: 'displayName',

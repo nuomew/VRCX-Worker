@@ -99,6 +99,13 @@ describe('views/PlayerList/columns.jsx', () => {
         mocks.onUnblockChatbox.mockReset();
     });
 
+    test('labels game uptime only when a room join time is missing', () => {
+        const timer = createColumns({}).find((column) => column.id === 'timer');
+        const uptime = timer.cell({ row: makeRow({ timer: 123, gameUptime: true }) });
+        expect(uptime.props.title).toBe('Time since game start');
+        expect(timer.cell({ row: makeRow({ timer: 456 }) }).props.title).toBeUndefined();
+    });
+
     test('displayName sorting uses injected sortAlphabetically helper', () => {
         const cols = createColumns({
             randomUserColours: { value: false, __v_isRef: true },

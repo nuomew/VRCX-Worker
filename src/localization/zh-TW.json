@@ -313,7 +313,7 @@
         },
         "player_list": {
             "last_room": "上次記錄的房間",
-            "waiting_for_roster": "正在等待同步端回報房間名單，暫時僅顯示本人。時長為遊戲執行時間。",
+            "game_uptime": "本次遊戲執行時長",
             "photon": {
                 "current": "目前",
                 "previous": "上一個",

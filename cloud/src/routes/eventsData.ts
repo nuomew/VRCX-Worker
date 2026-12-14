@@ -870,6 +870,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
             worldName: string;
             updatedAt: string;
             confirmedAt?: string;
+            missingRoomSince?: number;
             currentPlayers: Array<{ displayName: string; userId: string; joinedAt?: string }> | null;
         }
         const pickBetterSnapshot = (
@@ -931,10 +932,15 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                 // Prefer stateSyncedAt (set only by real Agent state uploads) over updated_at (which OSC ticks touch).
                 const updatedAt =
                     (typeof st.stateSyncedAt === 'string' && st.stateSyncedAt) || rawRow.updated_at || nowIso;
+                // A log upload can precede the next control sync. Only bridge this gap for one
+                // unambiguous session, never across a later room exit or an explicit roster.
                 activeSnapshot = pickBetterSnapshot(activeSnapshot, {
                     location: loc,
                     worldName,
                     updatedAt,
+                    missingRoomSince: !loc && st.currentPlayers == null && st.syncMode === 'http' &&
+                        typeof st.vrcStartedAt === 'string' && typeof st.stateSyncedAt === 'string'
+                        ? Math.max(Date.parse(st.vrcStartedAt), Date.parse(st.stateSyncedAt)) : undefined,
                     confirmedAt: st.syncMode === 'http' && typeof st.stateConfirmedAt === 'string'
                         ? st.stateConfirmedAt : undefined,
                     currentPlayers: players
@@ -1028,7 +1034,14 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         const latestLocCreatedAt = typeof latestLoc?.created_at === 'string' ? latestLoc.created_at : '';
         const latestLocValid = Boolean(latestLocCreatedAt && latestLocCreatedAt >= cutoffIso);
         const latestLocTag = typeof latestLoc?.location === 'string' ? latestLoc.location.trim() : '';
-        if (lastRoomOnly) {
+        const latestRoomMs = Date.parse(latestLocCreatedAt);
+        const missingRoomSince = activeSnapshot?.missingRoomSince ?? Infinity;
+        // All devices seen within these five minutes belong to onlineSet, even at the shortest schedule.
+        const recoverRoom = lastRoomOnly && !hasWsAgentHint && onlineSet.size === 1 &&
+            missingRoomSince >= nowMs - 300_000 &&
+            latestLocValid && /^wrld_[\w-]+:\S+$/.test(latestLocTag) &&
+            latestRoomMs > missingRoomSince && latestRoomMs <= nowMs;
+        if (lastRoomOnly && !recoverRoom) {
             // Historical room context must never be replayed as a live Location or as membership.
             return Response.json({ ok: true, data: latestLocValid && latestLocTag ? [{
                 type: 'LastRoom',
@@ -1040,6 +1053,12 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         const latestJlCreatedAt = typeof latestJl?.created_at === 'string' ? latestJl.created_at : '';
         const latestJlValid = Boolean(latestJlCreatedAt && latestJlCreatedAt >= cutoffIso);
         const latestJlTag = typeof latestJl?.location === 'string' ? latestJl.location.trim() : '';
+        if (recoverRoom) {
+            const chunks = await readGameLogChunksAsDbRows(env.DB_GAMELOG, 'gamelog_archive_chunks', ['join_leave'], {
+                sinceIso: latestLocCreatedAt, limitChunks: 12
+            });
+            recentJlChunks.join_leave = chunks.join_leave;
+        }
 
         // Path A: Live views honor a submitted roster even when everyone has left.
         // Also reconcile any newer DB_GAMELOG join/leave events for the same room ingested after snapshot updatedAt
@@ -1170,7 +1189,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         }
 
         // Path B: Replay DB_GAMELOG join/leave events chronologically (also handles empty snapshots, offline/legacy agents, and multi-day rooms).
-        let resolvedLocation = activeSnapshot?.location || '';
+        let resolvedLocation = recoverRoom ? latestLocTag : activeSnapshot?.location || '';
         if (!resolvedLocation && latestJlValid && latestJlTag) {
             if (!latestLocValid || !latestLocTag || latestJlCreatedAt >= latestLocCreatedAt) {
                 resolvedLocation = latestJlTag;
@@ -1188,7 +1207,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         const latestLocExactMatch = latestLocValid && latestLocTag === resolvedLocation;
         const locTimeMs = latestLocExactMatch ? Date.parse(latestLocCreatedAt) : NaN;
         const querySinceIso = Number.isFinite(locTimeMs)
-            ? new Date(Math.max(locTimeMs - 2000, cutoffMs)).toISOString()
+            ? new Date(Math.max(recoverRoom ? locTimeMs : locTimeMs - 2000, cutoffMs)).toISOString()
             : cutoffIso;
 
         // Query newest 1000 join/leave events strictly for resolvedLocation (hot table + recent compact chunks)
@@ -1206,6 +1225,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                 (r) => String(r.location ?? '') === resolvedLocation && String(r.created_at ?? '') >= querySinceIso
             )
         ]) {
+            if (recoverRoom && String(row.created_at ?? '') > nowIso) continue;
             const k = `${String(row.created_at ?? '')}|${String(row.type ?? '')}|${String(row.display_name ?? '')}`;
             if (seenJlKeys.has(k)) continue;
             seenJlKeys.add(k);
@@ -1224,7 +1244,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
 
         // Legacy v1.10.4 compatibility: only fall back to empty-location join/leave rows when the latest
         // Location row itself had an empty tag or matched resolvedLocation and no tagged rows exist yet.
-        if (jlRows.length === 0 && latestLocValid && (!latestLocTag || latestLocTag === resolvedLocation)) {
+        if (!recoverRoom && jlRows.length === 0 && latestLocValid && (!latestLocTag || latestLocTag === resolvedLocation)) {
             const legacySinceMs = Date.parse(latestLocCreatedAt);
             const legacySinceIso = Number.isFinite(legacySinceMs)
                 ? new Date(Math.max(legacySinceMs - 2000, cutoffMs)).toISOString()

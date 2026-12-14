@@ -227,8 +227,8 @@ describe('PlayerList.vue', () => {
         mocks.currentUser.value.displayName = 'Self';
         const wrapper = mount(PlayerList);
         try {
-            expect(wrapper.get('[role="status"]').text()).toContain('waiting_for_roster');
-            expect(mocks.options.data).toMatchObject([{ displayName: 'Self', timer: mocks.game.cloudVrcStartedAt }]);
+            expect(wrapper.find('[role="status"]').exists()).toBe(false);
+            expect(mocks.options.data).toMatchObject([{ displayName: 'Self', timer: mocks.game.cloudVrcStartedAt, gameUptime: true }]);
             expect(mocks.lastLocation.value.playerList.size).toBe(0);
             const guest = { displayName: 'Guest', ref: { id: 'usr_guest' } };
             mocks.currentInstanceUsersData.value = [guest];
@@ -240,7 +240,7 @@ describe('PlayerList.vue', () => {
             expect(mocks.options.data).toMatchObject([{ displayName: 'Self', timer: 456 }]);
             mocks.currentInstanceUsersData.value = [{ displayName: 'Self', ref: { id: 'usr_me' }, timer: 123 }];
             await nextTick();
-            expect(wrapper.find('[role="status"]').exists()).toBe(false);
+            expect(mocks.options.data[0].gameUptime).toBeUndefined();
             expect(mocks.options.data).toMatchObject([{ displayName: 'Self', timer: 123 }]);
             mocks.currentInstanceUsersData.value = [];
             mocks.lastLocation.value.playerList.clear();
