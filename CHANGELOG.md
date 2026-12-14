@@ -4,6 +4,9 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Added - Web Time Gallery
+- Open Time Gallery from Tools / Images at `#/tools/time-gallery`. Recheck photo marks before saving favorites and tags to avoid overwriting privacy edits from another device. Verified 19 tests, lint, Worker type checking, production build and Chrome navigation at 1158 and 390 px (ad275c7).
+
 ### Added - Native Windows Time Gallery
 - Desktop Tools now opens a calendar, friend memories, visit replay, tagged albums and local PNG, PDF and HTML reports. The original gallery also rechecks private marks. Verified 92 desktop tests, native rendering with simulated data, and the self-contained Windows x64 ZIP (1a87163).
 
@@ -30,6 +33,11 @@ All notable changes to **VRCX-Worker** are documented in this file.
 ### Fixed
 - GameLog now keeps owner joins and leaves in live tables, searches and sessions. Refresh the active view after an unmatched leave. Failed writes no longer acknowledge the batch or advance its cursor. Continue reading sparse and overlapping archives by timestamp and ID (web stores, cloud adapter and Worker routes, `3832fc2`).
 - Verified 51 web tests, 59 Worker tests, two simulated MySQL archive tests, Worker type checking and a production web build.
+
+### Added
+- Time Gallery now distinguishes R2, B2, local and metadata-only rows. Count only stored bytes. Download B2 through the same-origin media proxy. Hide private and malformed marks in the older Gallery and paginate using the original cursor. See `src/views/Tools/TimeGallery.vue`, `timeGallery.js`, `timeGalleryExport.js` and `Gallery.vue`. 17 focused web tests passed. Worker web build and Wrangler dry run passed.
+- Added Time Gallery under Tools / Images in both web editions (`src/views/Tools/TimeGallery.vue`, `timeGallery.js`, `timeGalleryExport.js`). Browse daily visits, shared time, event replays and explicitly tagged photos. Export a report to PNG, print/PDF or offline HTML. Anonymous by default, with private notes and photos excluded. Only loaded history is counted.
+- Verified both frontends with 15 tests each, lint, production builds and isolated Chrome component checks at 1158 and 390 px. Covered account switches, private exports, archive pagination and midnight boundaries. Worker backend typecheck and Wrangler dry run passed. Uses existing Worker routes and bindings.
 
 ## 2026-12-01
 

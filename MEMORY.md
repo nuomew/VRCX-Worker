@@ -1,3 +1,7 @@
+## 2026-12-15 - Worker web Time Gallery (ad275c7)
+
+Verify the image group card and the tools/time-gallery route in the live plugin bundle after the Workers Builds check for vrcx. A desktop-only commit cannot ship the web UI. Re-read marks before replacing a photo entry and reject stale edits. The server does not enforce atomic compare-and-set. Chrome with simulated responses reproduced the conflict on desktop and mobile, then confirmed zero stale writes and preservation of privacy after reopening.
+
 ## 2026-12-15 - Native Windows Time Gallery (1a87163)
 
 Desktop Tools uses the native Avalonia TimeGalleryView with the existing per-account timeGallery keys. Split visits by local midnight, keep presence separate from photo tags, and widen stalled inclusive GameLog pages to 200 before flagging incomplete history. On reentry check the original gallery against fresh storage. Never replace the edit baseline on download. Verify cross-device changes and the session epoch before writing. Anonymous reports omit names, photos and notes. Use AccentFgBrush for selected buttons and their text. Verified 92 tests and native headless screenshots with simulated HTTP responses. Local self-contained ZIP SHA-256 34c2930327972e188f21982103acc5706bd8288f366c6ee1a8314de0b4b8310f. No release tag.
@@ -21,6 +25,18 @@ Both sync executables share `SyncLogTarget`. Use static templates with safe nume
 ## 2026-12-14 - GameLog delivery and visibility
 
 Keep owner joins and leaves unless an explicit filter excludes them. An unmatched WebSocket leave can follow a reconnect, so refresh the active log from stored rows. Agents dequeue on HTTP success. Reject oversized batches before ingest and propagate storage failures before saving the cursor. Page older and overlapping archive chunks separately using timestamp and ID. The MySQL test double requires scalar comparisons. See `3832fc2`.
+
+## 2026-12-14 - Time Gallery storage sources (local build)
+
+Continue using the native R2_MEDIA and Backblaze integration. The standalone disk selector does not apply to Workers. Verified a local web build and a Wrangler dry run without publishing.
+
+Time Gallery now distinguishes R2, B2, local and metadata-only rows. Count only stored bytes. Download B2 through the same-origin media proxy. Hide private and malformed marks in the older Gallery and paginate using the original cursor.
+
+## 2026-12-14 - Time gallery (implemented)
+
+Worker backend typecheck and Wrangler dry run passed. Uses existing Worker routes and bindings. Read mixed game logs in pages of 100 and consume deferred friend history. Split attendance at local midnight and use the event date for replay. Refresh visibility on load and export. Exclude photos private to another account. Never extend visits using screenshots.
+
+Add Time Gallery next to Gallery in Tools / Images on both web builds. Use the existing theme, two desktop columns and a mobile stack with five tabs: calendar, friends, replay, tagged photos and reports. In-room presence is not a photo tag. Omit private shots and notes from exports and hide identities by default.
 
 # Project Memory (MEMORY.md)
 
