@@ -1346,6 +1346,25 @@ describe('WEB cloud adapter (stateless)', () => {
         const friendHistAsc = await db.getFriendLogHistoryForUserId('usr_f', ['Friend', 'DisplayName']);
         expect(friendHistAsc.map((r) => r.rowId)).toEqual([1, 2]);
 
+        fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({
+            ok: true,
+            data: [],
+            truncated: true,
+            nextCursor: '2026-11-25T01:00:00Z',
+            nextInclusive: true,
+            nextSkipChunks: ['core_archive_chunks:A:5']
+        }))).mockResolvedValueOnce(mockOk([
+            { id: 3, created_at: '2026-11-24T01:00:00Z', type: 'Friend', user_id: 'usr_f' },
+            { id: 2, created_at: '2026-11-23T01:00:00Z', type: 'Unfriend', user_id: 'usr_f' },
+            { id: 1, created_at: '2026-11-22T01:00:00Z', type: 'Friend', user_id: 'usr_f' }
+        ]));
+        const friendship = await db.getFriendLogHistoryForUserId('usr_f', ['Friend', 'Unfriend']);
+        expect(friendship.at(-1)?.created_at).toBe('2026-11-24T01:00:00Z');
+        const params = new URL(fetchSpy.mock.calls.at(-1)[0], 'https://example.com').searchParams;
+        expect(params.get('userId')).toBe('usr_f');
+        expect(params.get('types')).toBe('Friend,Unfriend');
+        expect(params.get('beforeCreatedAt')).toBe('2026-11-25T01:00:00Z');
+
         // 4. P1-17 & P1-18: applyCloudRssSnapshot suppresses cloud feed re-write during friend snapshot batch & maintains unseenNotifications without reverting seen items
         const callsBeforeRss = fetchSpy.mock.calls.length;
         let feedLookupCalled = 0;
@@ -2283,6 +2302,7 @@ describe('WEB cloud adapter (stateless)', () => {
         fetchSpy.mockResolvedValueOnce(
             mockOk({
                 lastSeen: '2026-11-25T12:40:00Z',
+                lastLeaveAt: '2026-11-25T12:35:00Z',
                 secondLastSeen: '2026-11-25T11:40:00Z',
                 joinCount: 2,
                 timeSpent: 900,
@@ -2294,6 +2314,8 @@ describe('WEB cloud adapter (stateless)', () => {
         );
         const lastSeenInCurrent = await db.getLastSeen('usr_w8_prev', true);
         expect(lastSeenInCurrent.created_at).toBe('2026-11-25T11:40:00Z');
+        expect((await db.getUserStats('usr_w8_prev', true)).lastSeen).toBe('2026-11-25T12:35:00Z');
+        expect((await db.getUserStats('usr_w8_prev', false)).lastSeen).toBe('2026-11-25T12:35:00Z');
         const prevNamesMap = await db.getPreviousDisplayNamesByUserId('usr_w8_prev');
         expect(prevNamesMap instanceof Map).toBe(true);
         expect(prevNamesMap.get('OldNick')).toBe('2026-11-25T11:00:00Z');
@@ -3173,6 +3195,8 @@ describe('WEB cloud adapter (stateless)', () => {
                 syncedAt: '2026-11-26T09:05:00.000Z',
                 onlineFriendsTruncated: false,
                 onlineFriends: [
+                    { id: 'usr_second', platform: 'web' },
+                    { id: 'usr_second', platform: 'android' },
                     {
                         id: 'usr_arc',
                         displayName: 'arcxingye',
@@ -3180,7 +3204,8 @@ describe('WEB cloud adapter (stateless)', () => {
                         location: 'wrld_new:123',
                         $online_for: onlineAt,
                         $location_at: newerLocationAt
-                    }
+                    },
+                    { id: 'usr_arc', platform: 'web' }
                 ]
             },
             {
@@ -3194,6 +3219,8 @@ describe('WEB cloud adapter (stateless)', () => {
 
         expect(getCloudFriendPresenceTime('usr_arc')).toEqual({ onlineAt, locationAt: newerLocationAt });
         expect(getCloudFriendPresenceTime('usr_left')).toBeNull();
+        expect(appliedPayloads.filter((u) => u.id === 'usr_second').map((u) => u.state)).toEqual(['online']);
+        expect(appliedPayloads.filter((u) => u.id === 'usr_arc')).toHaveLength(1);
         expect(appliedPayloads.find((u) => u.id === 'usr_arc')).toMatchObject({
             state: 'online',
             $online_for: onlineAt,
@@ -3215,6 +3242,7 @@ describe('WEB cloud adapter (stateless)', () => {
             })
         );
         const stats = await db.getUserStats('usr_arc');
+        expect(stats.lastSeen).toBe('');
         expect(stats.lastPresenceType).toBe('Online');
         expect(stats.lastPresenceAt).toBe('2026-11-26T08:00:00.000Z');
 

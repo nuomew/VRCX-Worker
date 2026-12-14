@@ -1583,6 +1583,8 @@
                 "active": "Active",
                 "offline": "Offline",
                 "online": "Online",
+                "game_online": "In game",
+                "web_online": "Online on web",
                 "join_me": "Join Me",
                 "ask_me": "Ask Me",
                 "busy": "Do Not Disturb"

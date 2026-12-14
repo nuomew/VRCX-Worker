@@ -1,18 +1,22 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+    request: vi.fn(),
     userStore: {
         currentUser: {
             $online_for: 1000,
             currentAvatar: 'avtr_test'
         },
         markCurrentUserGameStarted: vi.fn(),
-        markCurrentUserGameStopped: vi.fn()
+        markCurrentUserGameStopped: vi.fn(),
+        setWebPresenceAfterExit: vi.fn()
     },
     gameStore: {
         isGameNoVR: false,
         setLastSession: vi.fn(),
-        setIsGameRunning: vi.fn(),
+        setIsGameRunning: vi.fn((v) => {
+            mocks.gameStore.isGameRunning = v;
+        }),
         isGameRunning: false,
         setIsSteamVRRunning: vi.fn(),
         isSteamVRRunning: false,
@@ -56,6 +60,9 @@ const mocks = vi.hoisted(() => ({
     addAvatarWearTime: vi.fn(),
     runLastLocationResetFlow: vi.fn()
 }));
+
+vi.mock('../../services/request', () => ({ request: mocks.request }));
+vi.mock('../../services/watchState', () => ({ watchState: { isLoggedIn: true } }));
 
 vi.mock('vue-sonner', () => ({
     toast: vi.fn()
@@ -164,6 +171,40 @@ describe('runGameRunningChangedFlow', () => {
         mocks.gameStore.steamVrStartedAt = 0;
         mocks.gameStore.cloudVrcStartedAt = 0;
         mocks.gameStore.cloudSteamVrStartedAt = 0;
+    });
+
+    test('invalidates stale game and web sessions once per exit and ignores late account responses', async () => {
+        vi.stubGlobal('WEB', true);
+        const { userStore, gameStore, advancedSettingsStore, request } = mocks;
+        const account = userStore.currentUser;
+        account.id = 'me';
+        advancedSettingsStore.gameLogDisabled = true;
+        gameStore.isGameRunning = true;
+        const report = userStore.setWebPresenceAfterExit;
+        try {
+            request.mockResolvedValueOnce({ id: 'me', presence: { platform: 'web' } });
+            await runUpdateIsGameRunningFlow(false, false);
+            await runUpdateIsGameRunningFlow(false, false);
+            expect(report.mock.calls).toEqual([[false], [true]]);
+            expect(request).toHaveBeenCalledTimes(1);
+            await runUpdateIsGameRunningFlow(true, false);
+            request.mockRejectedValueOnce(new Error('Unavailable'));
+            await runUpdateIsGameRunningFlow(false, false);
+            expect(report).toHaveBeenLastCalledWith(false);
+            await runUpdateIsGameRunningFlow(true, false);
+            let resolve;
+            request.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+            await runUpdateIsGameRunningFlow(false, false);
+            userStore.currentUser = { id: 'other' };
+            resolve({ id: 'me', platform: 'web' });
+            await Promise.resolve();
+            expect(report).toHaveBeenLastCalledWith(false);
+        } finally {
+            delete account.id;
+            userStore.currentUser = account;
+            advancedSettingsStore.gameLogDisabled = false;
+            vi.unstubAllGlobals();
+        }
     });
 
     test('persists and stores last game session when game stops', async () => {

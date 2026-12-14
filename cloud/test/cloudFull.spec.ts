@@ -883,9 +883,11 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
             if (url.includes('/api/1/auth/user/friends')) {
                 if (round === 1) {
                     return Response.json([
+                        { id: 'usr_friend_a', displayName: 'Alice', platform: 'web', location: 'offline' },
                         {
                             id: 'usr_friend_a',
                             displayName: 'Alice',
+                            platform: 'standalonewindows',
                             location: `${world1}:1001`,
                             status: 'active',
                             statusDescription: 'Chilling'
@@ -896,7 +898,8 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
                             location: `${world1}:1001`,
                             status: 'busy',
                             statusDescription: 'AFK'
-                        }
+                        },
+                        { id: 'usr_friend_c', displayName: 'Charlie', platform: 'web', location: 'offline' }
                     ]);
                 }
                 return Response.json([
@@ -4905,9 +4908,10 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
 
         const uStatsRes = await exports.default.fetch('http://example.com/api/gamelog/stats?kind=user&userId=usr_w8_renamed');
         const uStatsJson = (await uStatsRes.json()) as {
-            data: { lastSeen: string; secondLastSeen: string; previousDisplayNames: Array<[string, string]> };
+            data: { lastSeen: string; lastLeaveAt: string; secondLastSeen: string; previousDisplayNames: Array<[string, string]> };
         };
         expect(uStatsJson.data.lastSeen).toBe('2026-11-25T15:21:00.000Z');
+        expect(uStatsJson.data.lastLeaveAt).toBe('');
         expect(uStatsJson.data.secondLastSeen).toBe('2026-11-25T15:11:00.000Z');
         const prevNames = uStatsJson.data.previousDisplayNames.map(([n]) => n);
         expect(prevNames).toContain('OlderNickFromHistory');
@@ -4921,7 +4925,8 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
             body: JSON.stringify({
                 items: [
                     { type: 'OnPlayerJoined', created_at: '2026-11-25T15:26:00.000Z', location: w8Loc2, userId: 'usr_w8_single_meet', displayName: 'BeforeRename' },
-                    { type: 'OnPlayerLeft', created_at: '2026-11-25T15:27:00.000Z', location: w8Loc2, userId: 'usr_w8_single_meet', displayName: 'BeforeRename' }
+                    { type: 'OnPlayerLeft', created_at: '2026-11-25T15:27:00.000Z', location: w8Loc2, userId: 'usr_w8_single_meet', displayName: 'BeforeRename' },
+                    { type: 'OnPlayerJoined', created_at: '2026-11-25T15:27:30.000Z', location: w8Loc2, userId: 'usr_w8_single_meet', displayName: 'BeforeRename' }
                 ]
             })
         });
@@ -4942,11 +4947,31 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
         });
         const singleStatsJson = (await (
             await exports.default.fetch('http://example.com/api/gamelog/stats?kind=user&userId=usr_w8_single_meet')
-        ).json()) as { data: { secondLastSeen: string; previousDisplayNames: Array<[string, string]> } };
+        ).json()) as { data: { lastLeaveAt: string; secondLastSeen: string; previousDisplayNames: Array<[string, string]> } };
+        expect(singleStatsJson.data.lastLeaveAt).toBe('2026-11-25T15:27:00.000Z');
         expect(singleStatsJson.data.secondLastSeen).toBe('');
         const singlePrevNames = singleStatsJson.data.previousDisplayNames.map(([n]) => n);
         expect(singlePrevNames).toContain('BeforeRename');
         expect(singlePrevNames).not.toContain('BrandNewActiveName');
+
+        // Evict the meeting from the hot chunk window, leaving only a mixed join/leave rollup.
+        await env.DB_GAMELOG.batch(Array.from({ length: 12 }, (_, i) => {
+            const ts = `2026-11-25T16:${10 + i}:00.000Z`;
+            return env.DB_GAMELOG.prepare(
+                "INSERT INTO gamelog_archive_chunks (chunk_key, gamelog_kind, min_created_at, max_created_at, row_count, payload_json) VALUES (?, 'join_leave', ?, ?, 1, ?)"
+            ).bind(`w8_newer_${i}`, ts, ts, JSON.stringify([[ts, 'OnPlayerJoined', 'Guest', w8Loc2, 'usr_other', 0]]));
+        }));
+        const archivedStats = await exports.default.fetch('http://example.com/api/gamelog/stats?kind=user&userId=usr_w8_single_meet');
+        expect(((await archivedStats.json()) as { data: { lastLeaveAt: string } }).data.lastLeaveAt).toBe('2026-11-25T15:27:00.000Z');
+        await env.DB_GAMELOG.prepare("DELETE FROM gamelog_archive_chunks WHERE chunk_key LIKE 'w8_newer_%'").run();
+        // A lexically greater timestamp at UTC+8 is actually older than the archived UTC departure.
+        await env.DB_GAMELOG.prepare(
+            "INSERT INTO gamelog_archive_chunks (chunk_key, gamelog_kind, min_created_at, max_created_at, row_count, payload_json) VALUES ('w8_offset', 'join_leave', ?, ?, 1, ?)"
+        ).bind('2026-11-25T20:00:00+08:00', '2026-11-25T20:00:00+08:00',
+            JSON.stringify([['2026-11-25T20:00:00+08:00', 'OnPlayerLeft', 'BeforeRename', w8Loc2, 'usr_w8_single_meet', 0]])).run();
+        const mixedStats = await exports.default.fetch('http://example.com/api/gamelog/stats?kind=user&userId=usr_w8_single_meet');
+        expect(((await mixedStats.json()) as { data: { lastLeaveAt: string } }).data.lastLeaveAt).toBe('2026-11-25T15:27:00.000Z');
+        await env.DB_GAMELOG.prepare("DELETE FROM gamelog_archive_chunks WHERE chunk_key = 'w8_offset'").run();
 
         for (const [needle, field] of [
             ['W8VideoNeedle', 'videoPlayRows'],

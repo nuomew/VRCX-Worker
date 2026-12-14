@@ -924,6 +924,10 @@ export const useUserStore = defineStore('User', () => {
         currentUser.value.$previousAvatarSwapTime = ts;
     }
 
+    function setWebPresenceAfterExit(value) {
+        currentUser.value.$webAfterExit = value;
+    }
+
     function markCurrentUserGameStopped() {
         currentUser.value.$online_for = 0;
         currentUser.value.$offline_for = Date.now();
@@ -1107,6 +1111,7 @@ export const useUserStore = defineStore('User', () => {
         setCurrentUserCredits,
         markCurrentUserGameStarted,
         markCurrentUserGameStopped,
+        setWebPresenceAfterExit,
         checkNote,
         toggleSharedConnectionsOptOut,
         toggleDiscordFriendsOptOut,

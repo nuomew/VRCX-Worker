@@ -1,5 +1,5 @@
 <template>
-    <template v-if="isFriendOnline(userDialog.friend) || currentUser.id === userDialog.id">
+    <template v-if="presence ? presence === 'online' : isFriendOnline(userDialog.friend) || currentUser.id === userDialog.id">
         <div class="flex flex-col gap-2.5 mb-2.5">
             <div class="rounded-xl bg-(--profile-card) p-3">
                 <div class="flex items-center justify-between mb-2 pb-1 border-b border-muted-foreground/20">
@@ -246,28 +246,28 @@
                     <div class="flex flex-col gap-1.5">
                         <TooltipWrapper
                             side="right"
-                            :content="formatDateFilter(userOnlineForTimestamp(userDialog), 'long')"
-                            :disabled="!userOnlineForTimestamp(userDialog)">
+                            :content="formatDateFilter(presenceTime, 'long')"
+                            :disabled="!presenceTime">
                             <template #content>
-                                <span>{{ formatDateFilter(userOnlineForTimestamp(userDialog), 'long') }}</span>
+                                <span>{{ formatDateFilter(presenceTime, 'long') }}</span>
                             </template>
                             <div class="flex justify-between items-start gap-2 text-xs">
                                 <span class="text-muted-foreground shrink-0">
                                     {{
-                                        userDialog.ref.state === 'online' && userDialog.ref.$online_for
+                                        (presence ? presence !== 'offline' : userDialog.ref.state === 'online' && userDialog.ref.$online_for)
                                             ? t('dialog.user.info.online_for')
                                             : t('dialog.user.info.offline_for')
                                     }}
                                 </span>
                                 <span class="text-right text-muted-foreground">{{
-                                    timeAgo(userOnlineForTimestamp(userDialog))
+                                    timeAgo(presenceTime)
                                 }}</span>
                             </div>
                         </TooltipWrapper>
 
                         <template v-if="currentUser.id !== userDialog.id">
                             <TooltipWrapper
-                                side="right"
+                                :side="isWebMode ? 'top' : 'right'"
                                 :disabled="!userDialog.lastSeen"
                                 :content="formatDateFilter(userDialog.lastSeen, 'long')">
                                 <div class="flex justify-between items-start gap-2 text-xs">
@@ -279,13 +279,13 @@
                                     }}</span>
                                 </div>
                             </TooltipWrapper>
-                            <TooltipWrapper side="right" :disabled="userDialog.dateFriendedInfo.length === 0">
+                            <TooltipWrapper :side="isWebMode ? 'top' : 'right'" :disabled="!userDialog.dateFriended">
                                 <template #content>
-                                    <template v-if="userDialog.dateFriendedInfo.length === 1">
+                                    <template v-if="isWebMode || userDialog.dateFriendedInfo.length <= 1">
                                         {{ formatDateFilter(userDialog.dateFriended, 'long') }}
                                     </template>
                                     <template v-else>
-                                        <template v-for="ref in userDialog.dateFriendedInfo" :key="ref.type">
+                                        <template v-for="ref in userDialog.dateFriendedInfo" :key="ref.rowId ?? ref.created_at">
                                             <span>{{ ref.type }}: {{ formatDateFilter(ref.created_at, 'long') }}</span
                                             ><br />
                                         </template>
@@ -300,7 +300,7 @@
                                         }}
                                     </span>
                                     <span class="text-right text-muted-foreground">{{
-                                        timeAgo(userDialog.dateFriended)
+                                        friendshipAge
                                     }}</span>
                                 </div>
                             </TooltipWrapper>
@@ -462,7 +462,7 @@
     import { Copy, Info, Languages, Pencil, Trash2, User } from 'lucide-vue-next';
     import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
     import IconFrame from '@/components/IconFrame.vue';
-    import { ref, watch } from 'vue';
+    import { computed, ref, watch } from 'vue';
     import { Button } from '@/components/ui/button';
     import { Spinner } from '@/components/ui/spinner';
     import { storeToRefs } from 'pinia';
@@ -500,7 +500,7 @@
 
     import EditNoteAndMemoDialog from './EditNoteAndMemoDialog.vue';
 
-    const { t } = useI18n();
+    const { t, locale } = useI18n();
 
     const modalStore = useModalStore();
     const instanceStore = useInstanceStore();
@@ -513,7 +513,23 @@
     const { fullscreenImageDialog } = storeToRefs(useGalleryStore());
 
     const { lastLocation } = storeToRefs(useLocationStore());
-    const { userImage, userStatusClass } = useUserDisplay();
+    const { userImage, userStatusClass, userPresence } = useUserDisplay();
+    const isWebMode = typeof WEB !== 'undefined' && WEB;
+    const presence = computed(() => isWebMode && userPresence(userDialog.value.ref));
+    const presenceTime = computed(() => {
+        const dialog = userDialog.value;
+        if (!presence.value) return userOnlineForTimestamp(dialog);
+        if (presence.value === 'active') return dialog.ref.$active_for || null;
+        if (presence.value === 'online') return dialog.ref.$online_for || null;
+        return dialog.ref.$offline_for || null;
+    });
+    const friendshipAge = computed(() => {
+        const date = userDialog.value.dateFriended;
+        if (!isWebMode || !date || userDialog.value.unFriended) return timeAgo(date);
+        const days = Math.floor((Date.now() - Date.parse(date)) / 86400000);
+        if (!Number.isFinite(days) || days < 0) return '—';
+        return new Intl.RelativeTimeFormat(locale.value, { numeric: 'auto' }).format(-days, 'day');
+    });
 
     const bioCache = ref({
         userId: null,

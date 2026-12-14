@@ -541,12 +541,14 @@ export function showUserDialog(userId) {
                                 }
                             }
                         }
+                        if (D.id !== userId) return;
                         const displayNameMap = ref1.previousDisplayNames;
-                        const userNotifications = await database.getFriendLogHistoryForUserId(D.id, [
+                        const userNotifications = await database.getFriendLogHistoryForUserId(userId, [
                             'DisplayName',
                             'Friend',
                             'Unfriend'
                         ]);
+                        if (D.id !== userId) return;
                         const dateFriendedInfo = [];
                         for (const notification of userNotifications) {
                             if (notification.userId !== D.id) {
@@ -554,6 +556,11 @@ export function showUserDialog(userId) {
                             }
                             if (notification.type === 'DisplayName') {
                                 displayNameMap.set(notification.previousDisplayName, notification.created_at);
+                            }
+                            if (isWebModeDialog && notification.type === 'Unfriend' && (D.isFriend || D.ref.isFriend)) {
+                                // A previous friendship must never supply the start date for a new one.
+                                dateFriendedInfo.length = 0;
+                                continue;
                             }
                             if (
                                 notification.type === 'Friend' ||
@@ -845,6 +852,9 @@ export function applyCurrentUser(json) {
         isLoggedIn: watchState.isLoggedIn
     });
     if (watchState.isLoggedIn) {
+        if (typeof WEB !== 'undefined' && WEB && json.presence && typeof ref.$webAfterExit === 'boolean') {
+            userStore.setWebPresenceAfterExit(json.state !== 'offline' && json.presence.platform === 'web');
+        }
         for (const prop in json) {
             if (typeof json[prop] !== 'undefined') {
                 ref[prop] = json[prop];

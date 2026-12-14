@@ -1495,6 +1495,8 @@
                 "active": "活躍",
                 "offline": "離線",
                 "online": "上線",
+                "game_online": "遊戲在線",
+                "web_online": "網頁在線",
                 "join_me": "加入我",
                 "ask_me": "詢問我",
                 "busy": "請勿打擾"

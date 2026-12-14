@@ -53,21 +53,29 @@
                                                     >{{ currentUser.displayName }}</span
                                                 >
                                                 <Location
-                                                    v-if="isGameRunning && !gameLogDisabled"
+                                                    v-if="isGameRunning && !gameLogDisabled && (!myPresence || lastLocation.location)"
                                                     class="extra block truncate text-xs"
                                                     :location="lastLocation.location"
                                                     :traveling="lastLocationDestination"
                                                     :link="false" />
                                                 <Location
                                                     v-else-if="
-                                                        isRealInstance(currentUser.$locationTag) ||
-                                                        isRealInstance(currentUser.$travelingToLocation)
+                                                        (!myPresence || myPresence === 'online') &&
+                                                        (isRealInstance(currentUser.$locationTag) ||
+                                                            isRealInstance(currentUser.$travelingToLocation))
                                                     "
                                                     class="extra block truncate text-xs"
                                                     :location="currentUser.$locationTag"
                                                     :traveling="currentUser.$travelingToLocation"
                                                     :link="false" />
 
+                                                <span v-else-if="myPresence" class="extra block truncate text-xs">{{
+                                                    myPresence === 'online'
+                                                        ? t('dialog.user.status.game_online')
+                                                        : myPresence === 'active'
+                                                          ? t('dialog.user.status.web_online')
+                                                          : t('dialog.user.status.offline')
+                                                }}</span>
                                                 <span v-else class="extra block truncate text-xs">{{
                                                     currentUser.statusDescription
                                                 }}</span>
@@ -298,7 +306,8 @@
     const { isGameRunning } = storeToRefs(useGameStore());
     const { currentUser, editProfileDialog } = storeToRefs(userStore);
     const { checkCanInvite, checkCanInviteSelf } = useInviteChecks();
-    const { userImage, userStatusClass } = useUserDisplay();
+    const { userImage, userStatusClass, userPresence } = useUserDisplay();
+    const myPresence = computed(() => userPresence(currentUser.value));
     const { presets: statusPresets, getStatusClass: presetStatusClass } = useStatusPresets();
 
     const isFriendsGroupMe = ref(true);

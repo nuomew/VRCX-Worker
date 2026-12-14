@@ -1,5 +1,6 @@
-import { useUserStore } from '../stores';
+import { useGameStore, useUserStore } from '../stores';
 import {
+    resolveWebPresence,
     userImage as userImagePure,
     userImageFull as userImageFullPure,
     userStatusClass as userStatusClassPure
@@ -11,9 +12,14 @@ import {
  */
 export function useUserDisplay() {
     const userStore = useUserStore();
+    const gameStore = typeof WEB !== 'undefined' && WEB ? useGameStore() : null;
+
+    function userPresence(user) {
+        if (gameStore) return resolveWebPresence(user, userStore.currentUser, gameStore.isGameRunning);
+    }
 
     function userStatusClass(user, pendingOffline = false) {
-        return userStatusClassPure(user, pendingOffline, userStore.currentUser);
+        return userStatusClassPure(user, pendingOffline, userStore.currentUser, userPresence(user));
     }
 
     function userImage(user, isIcon = false, resolution = '128') {
@@ -24,5 +30,5 @@ export function useUserDisplay() {
         return userImageFullPure(user);
     }
 
-    return { userStatusClass, userImage, userImageFull };
+    return { userStatusClass, userPresence, userImage, userImageFull };
 }

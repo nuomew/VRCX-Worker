@@ -22,6 +22,7 @@ import { watchState } from '../services/watchState';
 import { tryLoadPlayerList } from './gameLogCoordinator';
 
 import configRepository from '../services/config';
+import { request } from '../services/request';
 
 import * as workerTimers from 'worker-timers';
 
@@ -125,6 +126,28 @@ export function runUpdateCloudGameStartTimesFlow(timing) {
     }
 }
 
+let presenceRevision = 0;
+
+/** Invalidate pre-exit profile data immediately. Only the latest account/session may restore web presence. */
+async function refreshPresenceAfterExit(isRunning) {
+    const revision = ++presenceRevision;
+    const store = useUserStore();
+    const account = store.currentUser;
+    if (!account?.id) return;
+    store.setWebPresenceAfterExit(isRunning ? null : false);
+    if (isRunning || !watchState.isLoggedIn) return;
+    const id = account.id;
+    try {
+        const fresh = await request('auth/user', { method: 'GET' });
+        if (revision !== presenceRevision || store.currentUser !== account || account.id !== id ||
+            fresh?.id !== id || !watchState.isLoggedIn) return;
+        const platform = fresh.presence?.platform || fresh.platform;
+        store.setWebPresenceAfterExit(fresh.state !== 'offline' && platform === 'web');
+    } catch {
+        // A failed probe is not evidence of an active web session.
+    }
+}
+
 /**
  * Orchestrates the game running state update from IPC.
  *
@@ -136,13 +159,16 @@ export async function runUpdateIsGameRunningFlow(isGameRunningArg, isSteamVRRunn
     const advancedSettingsStore = useAdvancedSettingsStore();
     const vrStore = useVrStore();
 
-    if (advancedSettingsStore.gameLogDisabled) {
-        return;
-    }
+    const web = typeof WEB !== 'undefined' && WEB;
+    if (advancedSettingsStore.gameLogDisabled && !web) return;
     if (isGameRunningArg !== gameStore.isGameRunning) {
         gameStore.setIsGameRunning(isGameRunningArg);
+        if (web) void refreshPresenceAfterExit(isGameRunningArg);
+        if (advancedSettingsStore.gameLogDisabled) return;
         await runGameRunningChangedFlow(isGameRunningArg);
         console.log(new Date(), 'isGameRunning', isGameRunningArg);
+    } else if (advancedSettingsStore.gameLogDisabled) {
+        return;
     } else if (isGameRunningArg && gameStore.cloudVrcStartedAt > 0) {
         // Re-apply real start time if applyCurrentUser replaced currentUser ($online_for: null) during login
         applyResolvedGameStartedAt(gameStore.cloudVrcStartedAt);

@@ -219,7 +219,7 @@ export function diffFriendSnapshot(
         const rawLoc = typeof friend.location === 'string' ? friend.location.trim() : '';
         const status = typeof friend.status === 'string' ? friend.status.trim() : '';
         const statusDescription = typeof friend.statusDescription === 'string' ? friend.statusDescription : '';
-        const isGameOnline = Boolean(rawLoc && rawLoc !== 'offline');
+        const isGameOnline = friend.platform !== 'web' && friend.platform !== 'offline' && Boolean(rawLoc && rawLoc !== 'offline');
         const isTraveling = rawLoc === 'traveling';
         const prev = prevMap[userId];
 
@@ -1600,9 +1600,12 @@ export async function runBackgroundFeedSync(
 
         // --- PHASE 1: Pure network fetches & read-only preparation (ZERO writes to DB_CORE / DB_FEED / DB_CACHE) ---
         let cookieDirty = false;
-        const onlineFriends: VrcFriendApiRecord[] = [];
-        const rawOnlineFriendRecords: Array<Record<string, unknown>> = [];
-        const seenIds = new Set<string>();
+        const byId = new Map<string, Record<string, unknown>>();
+        const presenceRank = (item: Record<string, unknown>) => {
+            if (item.platform === 'web') return 1;
+            if (item.platform === 'offline') return 0;
+            return item.platform || (item.location && item.location !== 'offline') ? 2 : 0;
+        };
         const allCacheWrites: PendingVrcCacheWrite[] = [];
         const friendsTtlMs = Math.max(60, webSyncIntervalSeconds) * 1000;
 
@@ -1666,10 +1669,9 @@ export async function runBackgroundFeedSync(
             const batch = res.data as Array<Record<string, unknown>>;
             for (const item of batch) {
                 const id = typeof item.id === 'string' ? item.id.trim() : '';
-                if (!id || seenIds.has(id)) continue;
-                seenIds.add(id);
-                onlineFriends.push(item as VrcFriendApiRecord);
-                rawOnlineFriendRecords.push(item);
+                if (!id) continue;
+                const prev = byId.get(id);
+                if (!prev || presenceRank(item) > presenceRank(prev)) byId.set(id, item);
             }
             if (batch.length < FRIEND_PAGE_SIZE) {
                 break;
@@ -1679,6 +1681,8 @@ export async function runBackgroundFeedSync(
             }
         }
 
+        const rawOnlineFriendRecords = [...byId.values()];
+        const onlineFriends: VrcFriendApiRecord[] = rawOnlineFriendRecords;
         // Resolve world names for online friends' current worlds (DB_CORE + DB_CACHE first, <=4 API fetches)
         const worldIdsToResolve: string[] = [];
         for (const f of onlineFriends) {

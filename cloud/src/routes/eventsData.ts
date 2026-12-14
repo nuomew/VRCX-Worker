@@ -2751,7 +2751,10 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                 db.batch([
                     db
                         .prepare(
-                            `SELECT COUNT(DISTINCT CASE WHEN location != '' THEN location END) AS joinCount, COALESCE(SUM(time), 0) AS totalTime FROM gamelog_join_leave WHERE ${jlWhere}`
+                            `SELECT COUNT(DISTINCT CASE WHEN location != '' THEN location END) AS joinCount,
+                                    COALESCE(SUM(time), 0) AS totalTime,
+                                    MAX(CASE WHEN type = 'OnPlayerLeft' THEN created_at END) AS lastLeaveAt
+                             FROM gamelog_join_leave WHERE ${jlWhere}`
                         )
                         .bind(...jlBinds),
                     db
@@ -2881,11 +2884,53 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                 }
             }
             const [agg, lastSeen, recent] = activeGamelogBatch;
-            const activeAggRow = (agg?.results?.[0] ?? {}) as { joinCount?: number; totalTime?: number };
-            const legacyAggRow = (legacyGamelogBatch?.[0]?.results?.[0] ?? {}) as {
-                joinCount?: number;
-                totalTime?: number;
+            type UserAggregate = { joinCount?: number; totalTime?: number; lastLeaveAt?: string | null };
+            const activeAggRow = (agg?.results?.[0] ?? {}) as UserAggregate;
+            const legacyAggRow = (legacyGamelogBatch?.[0]?.results?.[0] ?? {}) as UserAggregate;
+            // Generic last_seen rollups also include joins. Only actual departures qualify for the profile.
+            let lastLeaveAt = '';
+            let lastLeaveMs = 0;
+            const includeLeave = (stamp: unknown) => {
+                if (typeof stamp !== 'string') return;
+                const ms = Date.parse(stamp);
+                if (ms > lastLeaveMs) {
+                    lastLeaveMs = ms;
+                    lastLeaveAt = stamp;
+                }
             };
+            includeLeave(activeAggRow.lastLeaveAt);
+            includeLeave(legacyAggRow.lastLeaveAt);
+            const includeDepartures = (rows: unknown[]) => {
+                for (const row of rows) {
+                    if (row && typeof row === 'object' && 'type' in row && row.type === 'OnPlayerLeft' && 'created_at' in row) {
+                        includeLeave(row.created_at);
+                    }
+                }
+            };
+            includeDepartures(recent?.results ?? []);
+            includeDepartures(legacyGamelogBatch?.[2]?.results ?? []);
+            includeDepartures(activeChunkJlRows);
+            includeDepartures(legacyChunkJlRows);
+            // Use the two most recent encounters as archive pointers, never as departure times.
+            // Include the preceding chunk in case a rejoin started a new chunk.
+            for (const [db, table, rollups, hotRows] of [
+                [env.DB_GAMELOG, 'gamelog_archive_chunks', activeRollupRes.results, activeChunkJlRows],
+                [legacyDb, 'legacy_gamelog_chunks', legacyRollupRes.results, legacyChunkJlRows]
+            ] as const) {
+                if (!db) continue;
+                const times = new Set((rollups ?? []).flatMap((row) => [row.last_seen, row.second_last_seen]));
+                const candidates = [...times].filter((ts): ts is string =>
+                    Boolean(ts && Date.parse(ts) > lastLeaveMs && !hotRows.some((row) => row.created_at === ts))
+                );
+                for (const ts of candidates.sort((a, b) => Date.parse(b) - Date.parse(a)).slice(0, 2)) {
+                    if (Date.parse(ts) <= lastLeaveMs) break;
+                    const chunks = await readGameLogChunksAsDbRows(db, table, ['join_leave'], {
+                        untilIso: ts,
+                        limitChunks: 2
+                    });
+                    includeDepartures(chunks.join_leave.filter(matchChunkJlUser));
+                }
+            }
             const activeSeenRows = (lastSeen?.results ?? []) as Array<{
                 created_at?: string;
                 display_name?: string;
@@ -3213,6 +3258,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                     joinCount: combinedJoinCount,
                     timeSpent: totalTime,
                     lastSeen: resolvedLastSeen,
+                    lastLeaveAt,
                     secondLastSeen: resolvedSecondLastSeen,
                     lastDisplayName: resolvedLastDisplayName,
                     lastPresenceType: resolvedLatestPresence?.type ?? '',

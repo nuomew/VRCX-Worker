@@ -104,7 +104,20 @@ export function applyCloudRssSnapshot(data, storeOverrides = null) {
     const applyUserFn = storeOverrides?.applyUser ?? applyUser;
 
     const onlineFriends = Array.isArray(data.onlineFriends) ? data.onlineFriends : [];
-    const onlineIdSet = new Set();
+    // Only collapse simultaneous sessions within this snapshot, so the next one can downgrade.
+    const byId = new Map();
+    const rank = { offline: 0, active: 1, online: 2 };
+    for (const raw of onlineFriends) {
+        if (!raw || typeof raw !== 'object' || !raw.id) continue;
+        const state =
+            raw.platform === 'web'
+                ? 'active'
+                : raw.platform !== 'offline' && (raw.platform || (raw.location && raw.location !== 'offline'))
+                  ? 'online'
+                  : 'offline';
+        const prev = byId.get(raw.id);
+        if (!prev || rank[state] > rank[prev.state]) byId.set(raw.id, { raw, state });
+    }
 
     const runBatch =
         typeof friendStore.runInSortedFriendsBatch === 'function'
@@ -116,15 +129,7 @@ export function applyCloudRssSnapshot(data, storeOverrides = null) {
     setSuppressCloudFeedWrites(true);
     try {
         runBatch(() => {
-            for (const raw of onlineFriends) {
-                if (!raw || typeof raw !== 'object' || !raw.id) continue;
-                onlineIdSet.add(raw.id);
-                const state =
-                    raw.platform === 'web'
-                        ? 'active'
-                        : raw.platform && raw.platform !== 'offline'
-                          ? 'online'
-                          : 'offline';
+            for (const { raw, state } of byId.values()) {
                 if (state === 'online') {
                     const onlineAt = Number(raw.$online_for);
                     const locationAt = Number(raw.$location_at);
@@ -148,7 +153,7 @@ export function applyCloudRssSnapshot(data, storeOverrides = null) {
             if (!data.onlineFriendsTruncated) {
                 for (const [friendId, ctx] of friendStore.friends.entries()) {
                     if (friendId === userStore.currentUser?.id) continue;
-                    if (!onlineIdSet.has(friendId) && ctx.state !== 'offline') {
+                    if (!byId.has(friendId) && ctx.state !== 'offline') {
                         clearCloudFriendPresenceTime(friendId);
                         applyUserFn(
                             /** @type {any} */ ({

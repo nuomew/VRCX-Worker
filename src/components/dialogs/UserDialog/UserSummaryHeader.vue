@@ -124,18 +124,18 @@
             </div>
 
             <div
-                v-if="userDialog.ref.status || userDialog.ref.statusDescription"
+                v-if="userDialog.ref.status || userDialog.ref.statusDescription || userPresence(userDialog.ref)"
                 class="flex items-center gap-1.5 text-xs text-muted-foreground"
                 :class="{ 'cursor-pointer hover:text-foreground': userDialog.ref.id === currentUser.id }"
                 @click="userDialog.ref.id === currentUser.id ? showEditProfileDialog() : undefined">
-                <TooltipWrapper v-if="userDialog.ref.status" side="top">
+                <TooltipWrapper v-if="userDialog.ref.status || userPresence(userDialog.ref)" side="top">
                     <template #content>
                         <span>{{ getUserStateText(userDialog.ref) }}</span>
                     </template>
                     <i class="x-user-status mt-0.5 flex-none" :class="userStatusClass(userDialog.ref)"></i>
                 </TooltipWrapper>
                 <div class="min-w-0">
-                    <span v-if="!userDialog.ref.statusDescription" class="block wrap-anywhere">{{
+                    <span v-if="!userDialog.ref.statusDescription || userPresence(userDialog.ref)" class="block wrap-anywhere">{{
                         getUserStateText(userDialog.ref)
                     }}</span>
                     <span v-if="userDialog.ref.statusDescription" class="block wrap-anywhere">{{
@@ -577,7 +577,7 @@
     } = useUserStore();
 
     const { showFullscreenImageDialog } = useGalleryStore();
-    const { userStatusClass } = useUserDisplay();
+    const { userStatusClass, userPresence } = useUserDisplay();
     const { showEditProfileDialog } = useUserStore();
 
     const profileImageError = ref(false);

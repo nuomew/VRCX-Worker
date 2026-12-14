@@ -35,6 +35,7 @@ import {
     languageClass,
     parseUserUrl,
     removeEmojis,
+    resolveWebPresence,
     statusClass,
     userImage,
     userImageFull,
@@ -43,6 +44,32 @@ import {
 } from '../user';
 
 describe('User Utils', () => {
+    test('uses game telemetry before VRChat web presence and ignores background activity', () => {
+        const me = { id: 'me', status: 'active', state: 'active', last_platform: 'web', presence: {} };
+        expect(resolveWebPresence(me, me, false)).toBe('offline');
+        me.presence.platform = 'web';
+        expect(resolveWebPresence(me, me, true)).toBe('online');
+        expect(resolveWebPresence(me, me, false)).toBe('active');
+        me.$webAfterExit = false;
+        expect(resolveWebPresence(me, me, false)).toBe('offline');
+        me.presence.platform = 'standalonewindows';
+        me.state = 'online';
+        expect(resolveWebPresence(me, me, false)).toBe('offline');
+        me.$webAfterExit = true;
+        expect(resolveWebPresence(me, me, false)).toBe('active');
+        expect(resolveWebPresence(me, me, true)).toBe('online');
+        me.$webAfterExit = null;
+        me.state = 'offline';
+        expect(resolveWebPresence(me, me, false)).toBe('offline');
+        expect(resolveWebPresence(me, me, true)).toBe('online');
+        const friend = { id: 'friend', isFriend: true, state: 'active', status: 'active', platform: 'web' };
+        expect(resolveWebPresence(friend, me, true)).toBe('active');
+        expect(resolveWebPresence({ ...friend, state: 'offline' }, me, true)).toBe('offline');
+        expect(userStatusClass(me, false, me, 'offline')).toMatchObject({ offline: true });
+        expect(userStatusClass(me, false, me, 'active')).toMatchObject({ active: true });
+        expect(userStatusClass(me, false, me, 'online')).toMatchObject({ online: true });
+    });
+
     describe('removeEmojis', () => {
         test('removes emoji characters from text', () => {
             expect(removeEmojis('Hello 🌍 World')).toBe('Hello World');

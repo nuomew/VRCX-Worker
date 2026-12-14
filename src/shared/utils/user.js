@@ -180,13 +180,32 @@ function invertHexColor(colorValue) {
     return rgbToHex(invertedRgb);
 }
 
+/** Resolve live Web UI presence without treating login, preferences or heartbeats as a session. */
+function resolveWebPresence(user, currentUser, gameRunning) {
+    if (!user) return;
+    if (currentUser?.id && (user.id || user.userId) === currentUser.id) {
+        if (gameRunning) return 'online';
+        if (typeof currentUser.$webAfterExit === 'boolean') return currentUser.$webAfterExit ? 'active' : 'offline';
+        if (currentUser.state === 'offline') return 'offline';
+        const platform = currentUser.presence?.platform || currentUser.platform;
+        if (platform === 'web') return 'active';
+        if (currentUser.state === 'online' && platform && platform !== 'offline') return 'online';
+        return 'offline';
+    }
+    if (!user.isFriend) return;
+    if (user.state === 'offline' || user.platform === 'offline') return 'offline';
+    if (user.state === 'online') return 'online';
+    if (user.platform === 'web' || user.state === 'active') return 'active';
+}
+
 /**
  * @param {object} user
  * @param {boolean} pendingOffline
  * @param {object} currentUser - Current user object from useUserStore
+ * @param {string} [presence] - Resolved Web UI state
  * @returns
  */
-function userStatusClass(user, pendingOffline = false, currentUser) {
+function userStatusClass(user, pendingOffline = false, currentUser, presence) {
     const style = {
         'status-icon': true
     };
@@ -200,20 +219,23 @@ function userStatusClass(user, pendingOffline = false, currentUser) {
         id = user.userId;
     }
     if (id === currentUser?.id) {
+        if (presence === 'offline') return { ...style, offline: true };
+        if (presence === 'active') return { ...style, active: true };
         const platform = currentUser.presence?.platform;
         return {
             ...style,
-            ...statusClass(user.status),
-            mobile: platform && platform !== 'standalonewindows' && platform !== 'web'
+            ...(statusClass(user.status) ?? (presence === 'online' ? { online: true } : {})),
+            mobile: platform && platform !== 'standalonewindows' && platform !== 'web' && platform !== 'offline'
         };
     }
     if (!user.isFriend) {
         return null;
     }
-    if (pendingOffline) {
+    if (pendingOffline || presence === 'offline') {
         // Pending offline
         style.offline = true;
     } else if (
+        !presence &&
         user.status !== 'active' &&
         user.location === 'private' &&
         user.state === '' &&
@@ -236,7 +258,7 @@ function userStatusClass(user, pendingOffline = false, currentUser) {
             // Offline
             style.offline = true;
         }
-    } else if (user.state === 'active') {
+    } else if ((presence ?? user.state) === 'active') {
         // Active
         if (user.status === 'join me') {
             style['active-joinme'] = true;
@@ -247,7 +269,7 @@ function userStatusClass(user, pendingOffline = false, currentUser) {
         } else {
             style.active = true;
         }
-    } else if (user.location === 'offline') {
+    } else if (presence !== 'online' && user.location === 'offline') {
         // Offline
         style.offline = true;
     } else if (user.status === 'active') {
@@ -397,6 +419,7 @@ function findUserByDisplayName(cachedUsers, displayName, cachedUserIdsByDisplayN
 }
 
 export {
+    resolveWebPresence,
     userOnlineForTimestamp,
     languageClass,
     getNameColour,

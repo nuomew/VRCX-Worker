@@ -1393,6 +1393,7 @@ export function createCloudDatabase(dbVars) {
                     limit: String(limit),
                     includeDeferred: '1'
                 });
+                if (options?.userId) params.set('userId', options.userId);
                 if (dateFrom) {
                     params.set('dateFrom', dateFrom);
                 }
@@ -1518,25 +1519,10 @@ export function createCloudDatabase(dbVars) {
             }
         },
         async getFriendLogHistoryForUserId(userId, types) {
-            const rows = await cloudFetch(
-                `/api/friend-log/history?userId=${encodeURIComponent(userId)}&limit=200`
-            ).catch(() => []);
-            const mapped = rows.map((r) => ({
-                rowId: r.id,
-                created_at: r.created_at,
-                type: r.type,
-                userId: r.user_id,
-                displayName: r.display_name,
-                previousDisplayName: r.previous_display_name,
-                trustLevel: r.trust_level,
-                previousTrustLevel: r.previous_trust_level,
-                friendNumber: r.friend_number
-            }));
-            const filtered = Array.isArray(types) && types.length > 0
-                ? mapped.filter((r) => types.includes(r.type))
-                : mapped;
-            // Backend returns newest-first (DESC); desktop friendLogHistory.js contract expects ascending (ASC).
-            return filtered.reverse();
+            if (!userId) return [];
+            // Reuse the bounded archive cursor, including empty pages with deferred matches.
+            const rows = await this.getFriendLogHistory({ userId, types, limit: 200 });
+            return rows.filter((r) => r.userId === userId && (!types?.length || types.includes(r.type))).reverse();
         },
         async deleteFriendLogHistory(entry) {
             if (entry?.rowId) {
@@ -2036,7 +2022,7 @@ export function createCloudDatabase(dbVars) {
             }
             return data;
         },
-        async getUserStats(input, inCurrentWorld = false) {
+        async getUserStats(input) {
             const userId = typeof input === 'string' ? input : input?.id || input?.userId || '';
             const displayName = typeof input === 'object' && input ? input.displayName || '' : '';
             const s = await fetchUserStatsCached(userId, displayName);
@@ -2048,11 +2034,11 @@ export function createCloudDatabase(dbVars) {
                     }
                 }
             }
-            const lastSeen = inCurrentWorld ? s.secondLastSeen || s.lastSeen || '' : s.lastSeen || '';
             return {
                 joinCount: Number(s.joinCount) || 0,
                 timeSpent: Number(s.timeSpent) || 0,
-                lastSeen,
+                // A rejoin in the same room must not replace the last completed encounter.
+                lastSeen: s.lastLeaveAt || '',
                 lastPresenceType: s.lastPresenceType || '',
                 lastPresenceAt: s.lastPresenceAt || '',
                 userId,

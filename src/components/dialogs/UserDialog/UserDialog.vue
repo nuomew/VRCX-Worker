@@ -1,5 +1,6 @@
 <template>
-    <div class="user-dialog-scrollbars flex-1 min-h-0 min-w-0 flex flex-row">
+    <div class="user-dialog-scrollbars flex-1 min-h-0 min-w-0 flex flex-row"
+        :class="{ 'max-md:flex-col max-md:overflow-y-auto': isWebMode }">
         <DialogHeader class="sr-only">
             <DialogTitle>{{
                 userDialog.ref?.displayName || userDialog.id || t('dialog.user.info.header')
@@ -7,7 +8,7 @@
             <DialogDescription>{{ getUserStateText(userDialog.ref || {}) }}</DialogDescription>
         </DialogHeader>
 
-        <div class="flex-none w-77 overflow-y-auto">
+        <div class="flex-none w-77 overflow-y-auto" :class="{ 'max-md:w-full max-md:overflow-visible': isWebMode }">
             <UserSummaryHeader
                 :get-user-state-text="getUserStateText"
                 :copy-user-display-name="copyUserDisplayName"
@@ -16,7 +17,8 @@
                 :user-dialog-command="userDialogCommand" />
         </div>
 
-        <div class="flex-1 min-w-0 flex flex-col min-h-0 pl-2">
+        <div class="flex-1 min-w-0 flex flex-col min-h-0 pl-2"
+            :class="{ 'max-md:flex-none max-md:pl-0 max-md:pt-2': isWebMode }">
             <TabsUnderline
                 v-model="userDialog.activeTab"
                 :items="userDialogTabs"
@@ -101,6 +103,7 @@
     import { formatJsonVars } from '../../../shared/utils/base/ui';
     import { miscRequest } from '../../../api';
     import { useUserDialogCommands } from './useUserDialogCommands';
+    import { useUserDisplay } from '../../../composables/useUserDisplay';
     import { showAvatarDialog, showAvatarAuthorDialog } from '../../../coordinators/avatarCoordinator';
     import { showUserDialog, refreshUserDialogAvatars } from '../../../coordinators/userCoordinator';
     import { getFriendRequest, handleFriendDelete } from '../../../coordinators/friendRelationshipCoordinator';
@@ -162,6 +165,7 @@
     const instanceStore = useInstanceStore();
 
     const { userDialog, currentUser } = storeToRefs(useUserStore());
+    const { userPresence } = useUserDisplay();
     const userDialogTabColor = computed(() => {
         const color = userDialog.value.theme?.buttonColor;
         if (!color) {
@@ -254,14 +258,18 @@
      */
     function getUserStateText(user) {
         let state = '';
-        if (user.state === 'active') {
+        const presence = userPresence(user);
+        if (presence === 'offline') return t('dialog.user.status.offline');
+        if (presence) {
+            state = presence === 'online' ? t('dialog.user.status.game_online') : t('dialog.user.status.web_online');
+        } else if (user.state === 'active') {
             state = t('dialog.user.status.active');
         } else if (user.state === 'offline') {
             state = t('dialog.user.status.offline');
         } else {
             return getUserStatusText(user.status);
         }
-        if (user.status && user.status !== 'active') {
+        if (user.status && user.status !== 'active' && (!presence || user.status !== 'offline')) {
             state += ` (${getUserStatusText(user.status)})`;
         }
         return state;
