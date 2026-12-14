@@ -1,3 +1,7 @@
+## 2026-12-15 - Quiet room confirmations (3b1a720)
+
+Windows omits unchanged state on both empty control ticks and final combined log batches. For authenticated HTTP syncs, renew stateConfirmedAt separately from stateSyncedAt. Use the former only for freshness and the latter for device ordering and event replay. Probes and OSC traffic cannot confirm a roster. Pending self rows stay in PlayerList.vue and never enter room history. The 13-hour idle case passed. The added combined-batch case was type-checked only.
+
 ## 2026-12-15 - Live room membership (a6d2e91)
 
 The web player list requests current-instance?live=1. A full roster, including an empty array, supersedes earlier events. Only infer colocated friends during agentless fallback. Keep the original room on live join and leave messages. Test a stale friend location, a delayed HTTP response released after a live leave, and a replayed join after the leave. Preserve the default replay endpoint for older clients. The browser checks used simulated sessions, not an authenticated production room.

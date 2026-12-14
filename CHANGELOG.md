@@ -4,6 +4,10 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Fixed - Quiet rooms disappearing from the player list
+- Renew unchanged Windows rosters on regular syncs, including combined log batches, without changing the event cutoff. While waiting for a roster, show the signed-in profile with labeled game uptime only in the web view (3b1a720).
+- Verified the 13-hour idle regression, 44 frontend tests, simulated desktop and mobile layouts, type checks and SQL concurrency guards. The additional combined-batch integration case was type-checked only.
+
 ### Fixed - Live room player list
 - Use the freshest valid device roster for the web player list, including empty rooms. Keep cached friend locations and older game log batches from reintroducing departed players. Use the room join time for each timer and refresh when the tab becomes visible.
 - Verified 43 frontend tests, a Worker integration scenario, type checking, production build and Chrome with simulated HTTP and WebSocket updates at 1158 and 390 px. Delayed responses and reordered joins no longer undo a leave (a6d2e91).
