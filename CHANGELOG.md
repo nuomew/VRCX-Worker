@@ -4,6 +4,10 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Fixed - Live room player list
+- Use the freshest valid device roster for the web player list, including empty rooms. Keep cached friend locations and older game log batches from reintroducing departed players. Use the room join time for each timer and refresh when the tab becomes visible.
+- Verified 43 frontend tests, a Worker integration scenario, type checking, production build and Chrome with simulated HTTP and WebSocket updates at 1158 and 390 px. Delayed responses and reordered joins no longer undo a leave (a6d2e91).
+
 ### Fixed - Web profile dates and presence
 - Show the last recorded departure and the current friendship age in days. Use the same dates for the tooltips, including on narrow screens. Follow bounded friend history cursors after empty pages and discard results for a different profile.
 - Prefer a running game over a VRChat web session. Recheck web presence once on game exit and ignore device heartbeats. Resolve simultaneous friend sessions before applying snapshots. Verified 86 frontend tests, 3 Worker scenarios in isolated groups, Worker type checking, a production build and simulated Chrome profiles at 1158 and 390 px (0ce63ef).

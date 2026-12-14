@@ -1,3 +1,7 @@
+## 2026-12-15 - Live room membership (a6d2e91)
+
+The web player list requests current-instance?live=1. A full roster, including an empty array, supersedes earlier events. Only infer colocated friends during agentless fallback. Keep the original room on live join and leave messages. Test a stale friend location, a delayed HTTP response released after a live leave, and a replayed join after the leave. Preserve the default replay endpoint for older clients. The browser checks used simulated sessions, not an authenticated production room.
+
 ## 2026-12-15 - Web profile chronology and presence (0ce63ef)
 
 Use actual OnPlayerLeft events for profile lastSeen. Mixed rollup dates are only hints for bounded archive reads. Older unmatched departures can still fall outside the search window. Follow friend history cursors with the same user ID and types for up to five pages. Do not infer friendship dates from registration or first sync. On game exit invalidate old platform data and accept only confirmed web presence for the same account and session. Never classify Worker activity as presence. Check actual tooltip bounds as well as text at 390 and 1158 px. Browser checks used synthetic data. Production CPU was not measured.
