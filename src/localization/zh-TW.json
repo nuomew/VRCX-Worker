@@ -312,6 +312,7 @@
             }
         },
         "player_list": {
+            "waiting_for_roster": "正在等待同步端回報房間名單，暫時僅顯示本人。時長為遊戲執行時間。",
             "photon": {
                 "current": "目前",
                 "previous": "上一個",

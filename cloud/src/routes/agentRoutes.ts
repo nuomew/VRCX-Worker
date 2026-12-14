@@ -1061,8 +1061,8 @@ export async function handleAgentPublicRoutes(request: Request, env: Env, url: U
             const steamVrStartedAt = steamNow ? normalizeIso(body.state.steamVrStartedAt) || nowIso : '';
             const { vrcStartedAt: _dropVrc, steamVrStartedAt: _dropSteam, ...restState } = body.state;
             const persistedState: Record<string, unknown> = {
-                syncMode: 'split_http',
                 ...restState,
+                syncMode: 'split_http',
                 vrcRunning: vrcNow,
                 steamVrRunning: steamNow,
                 stateSyncedAt: nowIso,
@@ -1494,11 +1494,12 @@ export async function handleAgentPublicRoutes(request: Request, env: Env, url: U
 
             const { vrcStartedAt: _dropVrc, steamVrStartedAt: _dropSteam, ...restState } = body.state;
             persistedState = {
-                syncMode: 'http',
                 ...restState,
+                syncMode: 'http',
                 vrcRunning: vrcNow,
                 steamVrRunning: steamNow,
                 stateSyncedAt: nowIso,
+                stateConfirmedAt: nowIso,
                 ...(vrcStartedAt ? { vrcStartedAt } : {}),
                 ...(steamVrStartedAt ? { steamVrStartedAt } : {})
             };
@@ -1521,6 +1522,20 @@ export async function handleAgentPublicRoutes(request: Request, env: Env, url: U
                               updated_at = excluded.updated_at`
                       ).bind(auth.deviceId, JSON.stringify(persistedState), nowIso)
             );
+        }
+
+        if (body.state === undefined && Array.isArray(body.events) &&
+            prevState.syncMode === 'http' && prevState.vrcRunning === true && prevState.currentLocation &&
+            Array.isArray(prevState.currentPlayers) && normalizeIso(prevState.stateSyncedAt)) {
+            // Windows omits unchanged state on control ticks, including combined batches. Keep the event
+            // watermark, and renew at most once per two minutes within the >= 5 min online window.
+            const confirmed = normalizeIso(prevState.stateConfirmedAt) || normalizeIso(prevState.stateSyncedAt);
+            if (Date.parse(nowIso) - Date.parse(confirmed) >= 120_000) {
+                coreWrites.push(env.DB_CORE.prepare(
+                    `UPDATE cloud_device_states SET state_json = json_set(state_json, '$.stateConfirmedAt', ?)
+                     WHERE device_id = ? AND updated_at = ? AND json_extract(state_json, '$.stateSyncedAt') = ?`
+                ).bind(nowIso, auth.deviceId, prevUpdatedAt, prevState.stateSyncedAt));
+            }
         }
 
         if (body.cursor && typeof body.cursor === 'object' && !Array.isArray(body.cursor)) {

@@ -325,6 +325,7 @@
             }
         },
         "player_list": {
+            "waiting_for_roster": "等待同步端上报房间名单，暂时仅显示本人。时长为游戏运行时间。",
             "photon": {
                 "current": "目前",
                 "previous": "上一个",

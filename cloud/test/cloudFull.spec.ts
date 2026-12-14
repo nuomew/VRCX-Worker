@@ -1400,6 +1400,32 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
         expect(multiDayJson.data[0]?.location).toBe(multiDayRoom);
         expect(multiDayJson.data.slice(1).map((r) => r.userId)).toEqual(['usr_self_afk', 'usr_buddy_afk']);
         expect((await liveRoster()).map((r) => r.type)).toEqual(['Location']);
+
+        // A quiet Windows client reports an unchanged roster by omitting state on regular syncs.
+        const idleSince = new Date(now - 13 * 3600_000).toISOString();
+        const idleSync = async (probeOnly: boolean, events: Record<string, unknown>[]) => {
+            const res = await exports.default.fetch('http://example.com/api/agent/sync', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${keyJson.data.syncKey}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ agentVersion: '1.14.11', events, probeOnly })
+            });
+            expect(res.status).toBe(200);
+        };
+        const event = { type: 'PortalSpawn', created_at: joinedAt, location: multiDayRoom,
+            displayName: 'SelfAFK', worldName: 'Test Portal' };
+        for (const batch of [[], [event]]) {
+            await env.DB_CORE.prepare('UPDATE cloud_device_states SET state_json = ?, updated_at = ? WHERE device_id = ?')
+                .bind(JSON.stringify({
+                    syncMode: 'http', vrcRunning: true, currentLocation: multiDayRoom, stateSyncedAt: idleSince,
+                    currentPlayers: [{ userId: 'usr_self_afk', displayName: 'SelfAFK', joinedAt: t42hPlus10s }]
+                }), idleSince, keyJson.data.deviceId).run();
+            await idleSync(true, []);
+            expect(await liveRoster()).toEqual([]);
+            await idleSync(false, batch);
+            const idle = await liveRoster();
+            expect(idle.slice(1).map((r) => r.userId)).toEqual(['usr_self_afk']);
+            expect(idle[0]?.rosterAt).toBe(idleSince);
+        }
     });
 
     it('isolates VRChat API response cache and RSS snapshots in dedicated DB_CACHE and serves /api/rss/feed + /api/rss/sync', async () => {

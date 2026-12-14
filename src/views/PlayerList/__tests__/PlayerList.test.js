@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
-import { nextTick, ref } from 'vue';
+import { nextTick, reactive, ref } from 'vue';
 
 const mocks = vi.hoisted(() => ({
     randomUserColours: null,
@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
     currentInstanceWorld: null,
     currentInstanceUsersData: null,
     currentUser: null,
+    game: null,
+    options: null,
     saveChatboxUserBlacklist: vi.fn(),
     showUserDialog: vi.fn(),
     lookupUser: vi.fn(),
@@ -37,6 +39,7 @@ vi.mock('vue-i18n', () => ({
 }));
 
 vi.mock('../../../stores', () => ({
+    useGameStore: () => mocks.game,
     useAppearanceSettingsStore: () => ({
         randomUserColours: mocks.randomUserColours
     }),
@@ -90,7 +93,8 @@ vi.mock('../../../coordinators/userCoordinator', () => ({
 }));
 
 vi.mock('../../../lib/table/useVrcxVueTable', () => ({
-    useVrcxVueTable: () => ({
+    useVrcxVueTable: (options) => ({
+        options: (mocks.options = options),
         table: {
             setOptions: (...args) => mocks.tableSetOptions(...args),
             getColumn: (id) =>
@@ -160,10 +164,13 @@ vi.mock('lucide-vue-next', async (importOriginal) => {
     return stubs;
 });
 
+vi.mock('../../../coordinators/gameLogCoordinator', () => ({ tryLoadPlayerList: vi.fn() }));
+
 import PlayerList from '../PlayerList.vue';
 
 describe('PlayerList.vue', () => {
     beforeEach(() => {
+        mocks.game = reactive({ isGameRunning: false, cloudVrcStartedAt: 0 });
         mocks.randomUserColours = ref(false);
         mocks.photonLoggingEnabled = ref(false);
         mocks.chatboxUserBlacklist = ref(new Map([['usr_blocked', 'Blocked User']]));
@@ -205,6 +212,39 @@ describe('PlayerList.vue', () => {
         mocks.photonColumnToggleVisibility.mockReset();
 
         mocks.saveChatboxUserBlacklist.mockResolvedValue(undefined);
+    });
+
+    test('shows only a provisional local profile until a live roster replaces it, then clears on exit', async () => {
+        vi.stubGlobal('WEB', true);
+        mocks.game.isGameRunning = true;
+        mocks.game.cloudVrcStartedAt = Date.now() - 13 * 3600_000;
+        mocks.currentUser.value.displayName = 'Self';
+        const wrapper = mount(PlayerList);
+        try {
+            expect(wrapper.get('[role="status"]').text()).toContain('waiting_for_roster');
+            expect(mocks.options.data).toMatchObject([{ displayName: 'Self', timer: mocks.game.cloudVrcStartedAt }]);
+            expect(mocks.lastLocation.value.playerList.size).toBe(0);
+            const guest = { displayName: 'Guest', ref: { id: 'usr_guest' } };
+            mocks.currentInstanceUsersData.value = [guest];
+            expect(mocks.options.data.map((r) => r.displayName)).toEqual(['Self']);
+            mocks.lastLocation.value.location = 'wrld_test:1';
+            mocks.lastLocation.value.playerList.add('usr_guest');
+            expect(mocks.options.data.map((r) => r.displayName)).toEqual(['Self', 'Guest']);
+            mocks.currentInstanceUsersData.value = [{ displayName: 'Self', timer: 456 }];
+            expect(mocks.options.data).toMatchObject([{ displayName: 'Self', timer: 456 }]);
+            mocks.currentInstanceUsersData.value = [{ displayName: 'Self', ref: { id: 'usr_me' }, timer: 123 }];
+            await nextTick();
+            expect(wrapper.find('[role="status"]').exists()).toBe(false);
+            expect(mocks.options.data).toMatchObject([{ displayName: 'Self', timer: 123 }]);
+            mocks.currentInstanceUsersData.value = [];
+            mocks.lastLocation.value.playerList.clear();
+            expect(mocks.options.data).toMatchObject([{ displayName: 'Self', timer: mocks.game.cloudVrcStartedAt }]);
+            mocks.game.isGameRunning = false;
+            expect(mocks.options.data).toEqual([]);
+        } finally {
+            wrapper.unmount();
+            vi.unstubAllGlobals();
+        }
     });
 
     test('loads current instance user list on mount and wires table options', () => {

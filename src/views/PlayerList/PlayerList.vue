@@ -2,7 +2,7 @@
     <div class="x-container x-container--auto-height" ref="playerListRef">
         <div class="flex h-full min-h-0 flex-col overflow-y-auto overflow-x-hidden">
             <div
-                v-if="currentInstanceWorld.ref.id"
+                v-if="currentInstanceWorld.ref.id && (!isWeb || lastLocation.location)"
                 ref="playerListHeaderRef"
                 style="display: flex; min-height: 120px"
                 class="mb-7">
@@ -110,7 +110,7 @@
                             :currentuserid="currentUser.id"
                             class="w-fit" />
                         <span class="ml-1.5" v-if="lastLocation.playerList.size > 0">
-                            {{ lastLocation.playerList.size }}
+                            {{ isWeb ? displayedPlayers.length : lastLocation.playerList.size }}
                             <template v-if="lastLocation.friendList.size > 0"
                                 >({{ lastLocation.friendList.size }})</template
                             >
@@ -167,6 +167,9 @@
                 <PhotonEventTable @show-chatbox-blacklist="showChatboxBlacklistDialog" />
             </div>
 
+            <div v-if="waitingForRoster" role="status" class="mb-2 text-sm text-muted-foreground">
+                {{ t('view.player_list.waiting_for_roster') }}
+            </div>
             <div class="current-instance-table flex min-h-0 min-w-0 flex-1">
                 <DataTableLayout
                     class="[&_th]:px-2.5! [&_th]:py-0.75! [&_td]:px-2.5! [&_td]:py-0.75! [&_tr]:h-7!"
@@ -192,6 +195,7 @@
     import {
         useAppearanceSettingsStore,
         useGalleryStore,
+        useGameStore,
         useInstanceStore,
         useLocationStore,
         usePhotonStore,
@@ -303,10 +307,29 @@
         })
     );
 
+    const isWeb = typeof WEB !== 'undefined' && WEB;
+    const game = useGameStore();
+    const showSelf = computed(() => isWeb && game.isGameRunning && !!currentUser.value?.id);
+    const waitingForRoster = computed(
+        () => showSelf.value && (!lastLocation.value.location || !lastLocation.value.playerList.size)
+    );
+    const displayedPlayers = computed(() => {
+        const rows = currentInstanceUsersData.value;
+        if (!showSelf.value) return rows;
+        const self = currentUser.value;
+        const confirmed = waitingForRoster.value ? [] : rows;
+        if (confirmed.some((row) => row.ref?.id ? row.ref.id === self.id : row.displayName === self.displayName)) {
+            return confirmed;
+        }
+        // Keep the provisional row local to this view. It must never generate a join or leave.
+        const timer = waitingForRoster.value ? game.cloudVrcStartedAt : 0;
+        return [{ ref: self, displayName: self.displayName, timer }, ...confirmed];
+    });
+
     const { table: playerListTable } = useVrcxVueTable({
         persistKey: 'playerList',
         get data() {
-            return currentInstanceUsersData.value;
+            return displayedPlayers.value;
         },
         columns: playerListColumns,
         enablePagination: false,
@@ -342,7 +365,6 @@
         selectCurrentInstanceRow(row?.original ?? null);
     };
 
-    const isWeb = typeof WEB !== 'undefined' && WEB;
     let webPlayerListRefreshTimer = null;
 
     function refreshVisibleRoom() {

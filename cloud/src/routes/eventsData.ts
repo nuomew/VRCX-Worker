@@ -869,6 +869,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
             location: string;
             worldName: string;
             updatedAt: string;
+            confirmedAt?: string;
             currentPlayers: Array<{ displayName: string; userId: string; joinedAt?: string }> | null;
         }
         const pickBetterSnapshot = (
@@ -878,7 +879,9 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
             if (live) {
                 // OSC ticks and probes may keep a device online after its last room report.
                 const synced = Date.parse(next.updatedAt);
-                if (!Number.isFinite(synced) || synced > nowMs + 5000 || nowMs - synced > getAgentOnlineWindowMs(syncIntervalSeconds)) return prev;
+                const confirmed = Date.parse(next.confirmedAt || next.updatedAt);
+                if (!Number.isFinite(synced) || !Number.isFinite(confirmed) || confirmed < synced ||
+                    confirmed > nowMs + 5000 || nowMs - confirmed > getAgentOnlineWindowMs(syncIntervalSeconds)) return prev;
                 if (!prev || synced !== Date.parse(prev.updatedAt)) {
                     return !prev || synced > Date.parse(prev.updatedAt) ? next : prev;
                 }
@@ -932,6 +935,8 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                     location: loc,
                     worldName,
                     updatedAt,
+                    confirmedAt: st.syncMode === 'http' && typeof st.stateConfirmedAt === 'string'
+                        ? st.stateConfirmedAt : undefined,
                     currentPlayers: players
                 });
             } catch {
