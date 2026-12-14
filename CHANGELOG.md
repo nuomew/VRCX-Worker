@@ -4,6 +4,10 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Fixed - Windows live log collection (v1.14.12 and desktop-v1.0.9)
+- Read the active and rotating log sizes through shared handles. Windows directory entries could stay at zero while VRChat kept writing. Both the companion and desktop plugin use this fix. The live player page no longer shows a previous room (e444e22).
+- Reproduced zero parsed events instead of two with a flushed, open writer. Verified joins, leaves, rotation, cursor progress and no duplicate polling. Passed 7 agent, 2 desktop and 45 web unit tests, three Windows builds, lint, Worker type checks and web build. No local app or service was launched for this fix.
+
 ### Fixed - Device heartbeat and game log progress
 - Include sanitized game log cursor metadata in the authenticated device list without returning the file path or adding agent requests (71c3a2a). Verified type checks and an in-memory SQLite join across devices, missing cursors and unrelated streams.
 
