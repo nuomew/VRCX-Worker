@@ -1,3 +1,7 @@
+## 2026-12-15 - Room history without roster replay (ac5629d)
+
+When live location is unavailable, the web list requests lastRoom=1 on the same live read. LastRoom is display-only and dated. Do not set active presence or replay occupants from it. Prefer the live instance as soon as it arrives. The location history is deployment-wide. The account guard prevents stale UI reuse and does not establish ownership of a historical room.
+
 ## 2026-12-15 - Quiet room confirmations (3b1a720)
 
 Windows omits unchanged state on both empty control ticks and final combined log batches. For authenticated HTTP syncs, renew stateConfirmedAt separately from stateSyncedAt. Use the former only for freshness and the latter for device ordering and event replay. Probes and OSC traffic cannot confirm a roster. Pending self rows stay in PlayerList.vue and never enter room history. The 13-hour idle case passed. The added combined-batch case was type-checked only.

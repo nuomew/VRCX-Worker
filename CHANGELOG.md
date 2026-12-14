@@ -4,6 +4,10 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Fixed - Room details while waiting for live data
+- Restore the dated last recorded room card independently of membership and show live room names while details load. The opt-in LastRoom response skips join and leave history (ac5629d).
+- Verified 40 web unit tests, lint, Worker type checks and the production web build. The Worker integration assertion was type-checked only.
+
 ### Fixed - Quiet rooms disappearing from the player list
 - Renew unchanged Windows rosters on regular syncs, including combined log batches, without changing the event cutoff. While waiting for a roster, show the signed-in profile with labeled game uptime only in the web view (3b1a720).
 - Verified the 13-hour idle regression, 44 frontend tests, simulated desktop and mobile layouts, type checks and SQL concurrency guards. The additional combined-batch integration case was type-checked only.
