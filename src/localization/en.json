@@ -325,7 +325,6 @@
             }
         },
         "player_list": {
-            "last_room": "Last recorded room",
             "no_current_room": "Current room unavailable",
             "no_members": "No players reported for this room",
             "last_platform": "Last known platform",

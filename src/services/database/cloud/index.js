@@ -1720,7 +1720,7 @@ export function createCloudDatabase(dbVars) {
 
         // ===== gameLog =====
         async getGamelogDatabase() {
-            return cloudFetch('/api/gamelog/current-instance?live=1&lastRoom=1').catch(() => null);
+            return cloudFetch('/api/gamelog/current-instance?live=1').catch(() => null);
         },
         async lookupGameLogDatabase(filters, vipList, maxEntries = 100, options = {}) {
             const limit = Math.min(Math.max(Number(maxEntries) || 100, 1), 200);

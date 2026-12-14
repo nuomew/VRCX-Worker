@@ -312,7 +312,6 @@
             }
         },
         "player_list": {
-            "last_room": "上次記錄的房間",
             "no_current_room": "未取得目前房間",
             "no_members": "目前房間沒有玩家記錄",
             "last_platform": "上次使用的平台",

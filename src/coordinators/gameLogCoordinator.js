@@ -84,7 +84,6 @@ export async function tryLoadPlayerList() {
             }
             // A live join/leave already updated the displayed room while this older response was pending.
             if (eventsAtStart !== liveEventRevision || !Array.isArray(data)) return;
-            locationStore.setPreviousRoom(running && data[0]?.type === 'LastRoom' ? { ...data[0], accountId } : null);
         }
         let lastLocationIndex = -1;
         if (Array.isArray(data) && data.length > 0) {

@@ -1428,10 +1428,6 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
                 }), idleSince, keyJson.data.deviceId).run();
             await idleSync(true, []);
             expect(await liveRoster()).toEqual([]);
-            const history = await exports.default.fetch('http://example.com/api/gamelog/current-instance?live=1&lastRoom=1');
-            expect(await history.json()).toEqual({ ok: true, data: [{
-                type: 'LastRoom', location: multiDayRoom, created_at: t42hAgo, worldName: 'Sleep World 42h'
-            }] });
             await idleSync(false, batch);
             const idle = await liveRoster();
             expect(idle.slice(1).map((r) => r.userId)).toEqual(['usr_self_afk']);
@@ -1447,17 +1443,16 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
                     stateSyncedAt, vrcStartedAt
                 }), keyJson.data.deviceId).run();
             await idleSync(probeOnly, []);
-            const res = await exports.default.fetch('http://example.com/api/gamelog/current-instance?live=1&lastRoom=1');
-            return ((await res.json()) as { data: Array<{ type: string; userId?: string }> }).data;
+            return liveRoster();
         };
-        expect((await readMissingRoom(beforeRoom, beforeRoom, true)).map((row) => row.type)).toEqual(['LastRoom']);
+        expect(await readMissingRoom(beforeRoom, beforeRoom, true)).toEqual([]);
         const longRoom = await readMissingRoom(beforeRoom, beforeRoom);
         expect(longRoom[0]?.type).toBe('Location');
         expect(longRoom.slice(1).map((row) => row.userId)).toEqual(['usr_self_afk', 'usr_buddy_afk']);
         await env.DB_CORE.prepare(
             "INSERT INTO cloud_devices (device_id, device_name, token_hash, hmac_secret_enc, created_at, last_seen_at) VALUES ('roster_overlap', 'Secondary', 'overlap_fixture', '', ?, ?)"
         ).bind(beforeRoom, idleSince).run();
-        expect((await readMissingRoom(beforeRoom, beforeRoom)).map((row) => row.type)).toEqual(['LastRoom']);
+        expect(await readMissingRoom(beforeRoom, beforeRoom)).toEqual([]);
         const recentSync = new Date(now - 90_000).toISOString();
         const roomEntry = new Date(now - 60_000).toISOString();
         await exports.default.fetch('http://example.com/api/gamelog', {
@@ -1471,8 +1466,8 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
         const restored = await readMissingRoom(recentSync, idleSince);
         expect(restored[0]?.type).toBe('Location');
         expect(restored.slice(1).map((row) => row.userId)).toEqual(['usr_self_afk']);
-        expect((await readMissingRoom(joinedAt, idleSince)).map((row) => row.type)).toEqual(['LastRoom']);
-        expect((await readMissingRoom(recentSync, joinedAt)).map((row) => row.type)).toEqual(['LastRoom']);
+        expect(await readMissingRoom(joinedAt, idleSince)).toEqual([]);
+        expect(await readMissingRoom(recentSync, joinedAt)).toEqual([]);
     });
 
     it('isolates VRChat API response cache and RSS snapshots in dedicated DB_CACHE and serves /api/rss/feed + /api/rss/sync', async () => {

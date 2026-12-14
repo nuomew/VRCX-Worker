@@ -1,11 +1,8 @@
 <template>
     <div class="x-container x-container--auto-height" ref="playerListRef">
         <div class="flex h-full min-h-0 flex-col overflow-y-auto overflow-x-hidden">
-            <div v-if="historyRoom" class="mb-1 text-sm text-muted-foreground">
-                {{ t('view.player_list.last_room') }} · {{ formatDateFilter(historyRoom.created_at, 'long') }}
-            </div>
             <div
-                v-if="currentInstanceWorld.ref.id && (!isWeb || lastLocation.location || historyRoom)"
+                v-if="currentInstanceWorld.ref.id && (!isWeb || lastLocation.location)"
                 ref="playerListHeaderRef"
                 style="display: flex; min-height: 120px; overflow-x: auto"
                 class="mb-7">
@@ -112,7 +109,7 @@
                             :locationobject="currentInstanceLocation"
                             :currentuserid="currentUser.id"
                             class="w-fit" />
-                        <span class="ml-1.5" v-if="!historyRoom && lastLocation.playerList.size > 0">
+                        <span class="ml-1.5" v-if="lastLocation.playerList.size > 0">
                             {{ isWeb ? displayedPlayers.length : lastLocation.playerList.size }}
                             <template v-if="lastLocation.friendList.size > 0"
                                 >({{ lastLocation.friendList.size }})</template
@@ -205,8 +202,7 @@
         usePhotonStore,
         useUserStore
     } from '../../stores';
-    import { commaNumber, formatDateFilter, getAvailablePlatforms, parseLocation } from '../../shared/utils';
-    import { worldRequest } from '../../api';
+    import { commaNumber, formatDateFilter, parseLocation } from '../../shared/utils';
     import { Badge } from '../../components/ui/badge';
     import { DataTableLayout } from '../../components/ui/data-table';
     import { createColumns } from './columns.jsx';
@@ -227,7 +223,7 @@
     const { photonLoggingEnabled, chatboxUserBlacklist } = storeToRefs(photonStore);
     const { saveChatboxUserBlacklist } = photonStore;
 
-    const { lastLocation, previousRoom } = storeToRefs(useLocationStore());
+    const { lastLocation } = storeToRefs(useLocationStore());
     const {
         currentInstanceLocation: liveLocation,
         currentInstanceWorld: liveWorld,
@@ -236,38 +232,15 @@
     const { currentUser } = storeToRefs(useUserStore());
     const isWeb = typeof WEB !== 'undefined' && WEB;
     const game = useGameStore();
-    const historyRoom = computed(() =>
-        isWeb && game.isGameRunning && currentUser.value?.id && !lastLocation.value.location &&
-            previousRoom.value?.accountId === currentUser.value.id
-            ? previousRoom.value
-            : null
-    );
     const currentInstanceLocation = computed(() => {
-        if (historyRoom.value) return parseLocation(historyRoom.value.location);
         const tag = lastLocation.value.location;
         if (isWeb && tag?.startsWith('wrld_') && tag !== liveLocation.value.tag) return parseLocation(tag);
         return liveLocation.value;
     });
-    const previousWorld = ref(null);
-    watch(
-        () => historyRoom.value && currentInstanceLocation.value.worldId,
-        async (worldId, _, onCleanup) => {
-            previousWorld.value = null;
-            if (!worldId) return;
-            let cancelled = false;
-            onCleanup(() => { cancelled = true; });
-            const result = await worldRequest.getWorld({ worldId }).catch(() => null);
-            if (!cancelled) previousWorld.value = result?.ref;
-        },
-        { immediate: true }
-    );
     const currentInstanceWorld = computed(() => {
         const id = currentInstanceLocation.value.worldId;
-        if (!historyRoom.value && (!isWeb || !id || liveWorld.value.ref.id === id)) return liveWorld.value;
-        const world = historyRoom.value && previousWorld.value?.id === id
-            ? previousWorld.value
-            : { id, name: historyRoom.value?.worldName || lastLocation.value.name };
-        return { ref: world, fileAnalysis: {}, ...getAvailablePlatforms(world.unityPackages || []) };
+        if (!isWeb || !id || liveWorld.value.ref.id === id) return liveWorld.value;
+        return { ref: { id, name: lastLocation.value.name }, fileAnalysis: {} };
     });
 
     const worldImageError = ref(false);

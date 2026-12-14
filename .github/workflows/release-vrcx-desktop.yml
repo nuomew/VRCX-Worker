@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Desktop release tag (e.g. desktop-v1.0.8)'
+        description: 'Desktop release tag (e.g. desktop-v1.0.9)'
         required: true
-        default: 'desktop-v1.0.8'
+        default: 'desktop-v1.0.9'
   push:
     tags:
       - 'desktop-v*'
@@ -36,7 +36,7 @@ jobs:
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
           $ver = $tag -replace '^desktop-v?', ''
           $ver = $ver.TrimStart('v', 'V')
-          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = '1.0.8' }
+          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = '1.0.9' }
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
           echo "ver=$ver" >> $env:GITHUB_OUTPUT
 
@@ -206,6 +206,7 @@ jobs:
             "## 云VRCXD $tag (Windows 轻量桌面版 + 内置极低占用后台同步插件)",
             "",
             "### 更新日志",
+            "- 修复 Windows 在 VRChat 运行期间可能一直读到零字节的问题。游戏无需退出即可采集房间和玩家进出记录，日志轮换时继续读取旧文件尾部。",
             "- 游戏日志按请求大小和条数分批。资源超限或请求过大时自动缩小批次，未确认的事件下轮单独补发，重启后继续。",
             "- 空闲时减少重复请求。失败日志增加错误原因、请求大小、耗时、重试次数及可用的 Cloudflare 请求编号。",
             "- 在安装目录的 logs/runtime 查看运行记录，在 logs/sync 查看同步批次和待传数量。失败记录单独存放在 logs/failures。",

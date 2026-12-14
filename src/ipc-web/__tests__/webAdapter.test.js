@@ -597,7 +597,7 @@ describe('WEB cloud adapter (stateless)', () => {
             ])
         );
         const rows = await db.getGamelogDatabase();
-        expect(fetchSpy.mock.calls[0][0]).toBe('/api/gamelog/current-instance?live=1&lastRoom=1');
+        expect(fetchSpy.mock.calls[0][0]).toBe('/api/gamelog/current-instance?live=1');
         expect(rows).toHaveLength(2);
         expect(rows[0].type).toBe('Location');
         expect(rows[1].userId).toBe('usr_alice');

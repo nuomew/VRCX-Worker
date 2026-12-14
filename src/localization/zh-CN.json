@@ -325,7 +325,6 @@
             }
         },
         "player_list": {
-            "last_room": "上次记录的房间",
             "no_current_room": "未获取到当前房间",
             "no_members": "当前房间没有玩家记录",
             "last_platform": "上次使用的平台",

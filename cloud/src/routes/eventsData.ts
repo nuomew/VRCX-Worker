@@ -1000,8 +1000,10 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
             }
         }
 
-        const lastRoomOnly = live && !activeSnapshot?.location;
-        if (lastRoomOnly && url.searchParams.get('lastRoom') !== '1') {
+        const missingRoom = live && !activeSnapshot?.location;
+        const missingRoomSince = activeSnapshot?.missingRoomSince ?? Infinity;
+        if (missingRoom && (!Number.isFinite(missingRoomSince) || hasWsAgentHint || onlineSet.size !== 1 ||
+            Object.entries(deviceLastSeen).some(([id, seen]) => !onlineSet.has(id) && seen >= missingRoomSince))) {
             return Response.json({ ok: true, data: [] });
         }
 
@@ -1010,12 +1012,12 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         const [[latestLocRes, latestJlRes], latestLocChunks, recentJlChunks] = await Promise.all([
             env.DB_GAMELOG.batch([
                 env.DB_GAMELOG.prepare('SELECT * FROM gamelog_location ORDER BY created_at DESC LIMIT 1'),
-                ...(lastRoomOnly ? [] : [env.DB_GAMELOG.prepare('SELECT * FROM gamelog_join_leave ORDER BY created_at DESC LIMIT 1')])
+                ...(missingRoom ? [] : [env.DB_GAMELOG.prepare('SELECT * FROM gamelog_join_leave ORDER BY created_at DESC LIMIT 1')])
             ]),
             readGameLogChunksAsDbRows(env.DB_GAMELOG, 'gamelog_archive_chunks', ['location'], {
                 limitChunks: 2
             }),
-            lastRoomOnly ? { join_leave: [] } : readGameLogChunksAsDbRows(env.DB_GAMELOG, 'gamelog_archive_chunks', ['join_leave'], {
+            missingRoom ? { join_leave: [] } : readGameLogChunksAsDbRows(env.DB_GAMELOG, 'gamelog_archive_chunks', ['join_leave'], {
                 sinceIso: live && activeSnapshot?.currentPlayers ? activeSnapshot.updatedAt : cutoffIso,
                 limitChunks: 12
             })
@@ -1034,23 +1036,12 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         const latestLocCreatedAt = typeof latestLoc?.created_at === 'string' ? latestLoc.created_at : '';
         const latestLocTag = typeof latestLoc?.location === 'string' ? latestLoc.location.trim() : '';
         const latestRoomMs = Date.parse(latestLocCreatedAt);
-        const missingRoomSince = activeSnapshot?.missingRoomSince ?? Infinity;
-        // Heartbeats determine liveness. The session boundary, not the heartbeat window,
-        // limits room age. Reject overlapping writers even after the other device goes offline.
-        const recoverRoom = lastRoomOnly && !hasWsAgentHint && onlineSet.size === 1 &&
+        // Heartbeats determine liveness. A historical room never substitutes for the current one.
+        const recoverRoom = missingRoom &&
             /^wrld_[\w-]+:\S+$/.test(latestLocTag) &&
-            latestRoomMs > missingRoomSince && latestRoomMs <= nowMs &&
-            !Object.entries(deviceLastSeen).some(([id, seen]) => !onlineSet.has(id) && seen >= missingRoomSince);
+            latestRoomMs > missingRoomSince && latestRoomMs <= nowMs;
         const latestLocValid = recoverRoom || Boolean(latestLocCreatedAt && latestLocCreatedAt >= cutoffIso);
-        if (lastRoomOnly && !recoverRoom) {
-            // Historical room context must never be replayed as a live Location or as membership.
-            return Response.json({ ok: true, data: latestLocValid && latestLocTag ? [{
-                type: 'LastRoom',
-                created_at: latestLocCreatedAt,
-                location: latestLocTag,
-                worldName: String(latestLoc?.world_name ?? '')
-            }] : [] });
-        }
+        if (missingRoom && !recoverRoom) return Response.json({ ok: true, data: [] });
         const latestJlCreatedAt = typeof latestJl?.created_at === 'string' ? latestJl.created_at : '';
         const latestJlValid = Boolean(latestJlCreatedAt && latestJlCreatedAt >= cutoffIso);
         const latestJlTag = typeof latestJl?.location === 'string' ? latestJl.location.trim() : '';

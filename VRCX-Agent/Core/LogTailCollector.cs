@@ -598,7 +598,7 @@ public sealed class LogTailCollector
                     f => string.Equals(f.Name, _cursor.FileName, StringComparison.OrdinalIgnoreCase));
                 if (prevInfo != null)
                 {
-                    totalParsed += DrainRotatedActiveFileLocked(prevInfo.FullName, prevInfo.Length, capturedScreenshots, out bool prevUpdated, out bool prevMutated);
+                    totalParsed += DrainRotatedActiveFileLocked(prevInfo.FullName, capturedScreenshots, out bool prevUpdated, out bool prevMutated);
                     cursorDirty |= prevUpdated;
                     worldStateMutated |= prevMutated;
                 }
@@ -609,7 +609,7 @@ public sealed class LogTailCollector
 
             // 1. Tail the active/latest output_log_*.txt FIRST so real-time room joins and player joins/leaves
             //    enter the high-priority live queue immediately without ever waiting behind historical backfill.
-            totalParsed += ReadLatestLogFile(latestFile, latestInfo.Length, capturedScreenshots, out bool latestCursorUpdated, out bool latestMutated);
+            totalParsed += ReadLatestLogFile(latestFile, capturedScreenshots, out bool latestCursorUpdated, out bool latestMutated);
             cursorDirty |= latestCursorUpdated;
             worldStateMutated |= latestMutated;
 
@@ -923,9 +923,24 @@ public sealed class LogTailCollector
         }
     }
 
+    private static long GetLiveLogLength(string path)
+    {
+        // Windows directory listings can report zero until the writer closes. Never use
+        // that cached length for EOF or truncation decisions on a still-open session.
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return stream.Length;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn(ex, "Cannot inspect active VRChat log {File}; preserving cursor", Path.GetFileName(path));
+            return -1;
+        }
+    }
+
     private int DrainRotatedActiveFileLocked(
         string prevFile,
-        long knownFileLen,
         List<GameLogEventItem> screenshots,
         out bool cursorUpdated,
         out bool stateMutated)
@@ -933,12 +948,8 @@ public sealed class LogTailCollector
         cursorUpdated = false;
         stateMutated = false;
         string fileName = Path.GetFileName(prevFile);
-        long fileLen = knownFileLen;
-        if (fileLen < 0)
-        {
-            try { fileLen = new FileInfo(prevFile).Length; }
-            catch { return 0; }
-        }
+        long fileLen = GetLiveLogLength(prevFile);
+        if (fileLen < 0) return 0;
 
         long persistedOffset = _cursor.FileOffsets.TryGetValue(fileName, out long mapped)
             ? (fileLen < mapped ? 0 : mapped)
@@ -1185,7 +1196,6 @@ public sealed class LogTailCollector
 
     private int ReadLatestLogFile(
         string latestFile,
-        long knownFileLen,
         List<GameLogEventItem> screenshots,
         out bool cursorUpdated,
         out bool stateMutated)
@@ -1193,12 +1203,8 @@ public sealed class LogTailCollector
         cursorUpdated = false;
         stateMutated = false;
         string fileName = Path.GetFileName(latestFile);
-        long fileLen = knownFileLen;
-        if (fileLen < 0)
-        {
-            try { fileLen = new FileInfo(latestFile).Length; }
-            catch { return 0; }
-        }
+        long fileLen = GetLiveLogLength(latestFile);
+        if (fileLen < 0) return 0;
 
         long persistedOffset;
         bool fileTruncated = false;

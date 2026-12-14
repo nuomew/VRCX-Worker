@@ -1233,6 +1233,68 @@ public sealed class AgentCoreTests
     }
 
     [Fact]
+    public void LogTailCollector_FollowsOpenWriterFromZeroThroughJoinAndLeave()
+    {
+        string root = Directory.CreateTempSubdirectory("vrcx-active-log-").FullName;
+        try
+        {
+            var collector = new LogTailCollector(root);
+            string log = Path.Combine(root, "output_log_2026-12-14_14-41-50.txt");
+            using var writer = new FileStream(log, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite);
+            Assert.Equal(0, collector.PollLogDirectory(root));
+            Assert.Equal(0, collector.SnapshotCursor().ByteOffset);
+            const string room = "wrld_11111111-1111-1111-1111-111111111111:1111";
+            writer.Write(Encoding.UTF8.GetBytes(
+                $"2026.12.14 14:42:00 Log        -  [Behaviour] Joining {room}\r\n" +
+                "2026.12.14 14:42:01 Log        -  [Behaviour] Entering Room: Quiet Room\r\n" +
+                "2026.12.14 14:42:02 Log        -  [Behaviour] OnPlayerJoined Self (usr_11111111-1111-1111-1111-111111111111)\r\n"));
+            writer.Flush();
+            Assert.Equal(2, collector.PollLogDirectory(root));
+            Assert.Equal(writer.Position, collector.SnapshotCursor().ByteOffset);
+            Assert.Equal(room, collector.SnapshotLiveRoomState().CurrentLocation);
+            Assert.Equal(1, collector.SnapshotLiveRoomState().CurrentPlayerCount);
+            writer.Write(Encoding.UTF8.GetBytes(
+                "2026.12.15 04:42:02 Log        -  [Behaviour] OnPlayerLeft Self (usr_11111111-1111-1111-1111-111111111111)\r\n"));
+            writer.Flush();
+            Assert.Equal(1, collector.PollLogDirectory(root));
+            Assert.Equal(0, collector.SnapshotLiveRoomState().CurrentPlayerCount);
+            Assert.Equal(writer.Position, collector.SnapshotCursor().ByteOffset);
+            Assert.Equal(0, collector.PollLogDirectory(root));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public void LogTailCollector_DrainsOpenWriterBeforeSwitchingToNewSession()
+    {
+        string root = Directory.CreateTempSubdirectory("vrcx-rotate-log-").FullName;
+        try
+        {
+            var collector = new LogTailCollector(root);
+            string log = Path.Combine(root, "output_log_2026-12-14_14-41-50.txt");
+            using var writer = new FileStream(log, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite);
+            collector.PollLogDirectory(root);
+            writer.Write(Encoding.UTF8.GetBytes(
+                "2026.12.14 14:43:00 Log        -  [Behaviour] OnPlayerLeft Prior (usr_11111111-1111-1111-1111-111111111111)\r\n"));
+            writer.Flush();
+            string next = Path.Combine(root, "output_log_2026-12-14_14-44-00.txt");
+            File.WriteAllText(next,
+                "2026.12.14 14:45:00 Log        -  [Behaviour] OnPlayerJoined New (usr_22222222-2222-2222-2222-222222222222)\r\n");
+            Assert.Equal(2, collector.PollLogDirectory(root));
+            Assert.Equal(writer.Position, collector.SnapshotCursor().FileOffsets[Path.GetFileName(log)]);
+            Assert.Equal("New", Assert.Single(collector.SnapshotLiveRoomState().PlayerDetails).DisplayName);
+            Assert.Equal(0, collector.PollLogDirectory(root));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
     public void LogTailCollector_BackfillsHistoricalOutputLogsOnceWithoutPollutingLiveParser()
     {
         string tempRoot = Path.Combine(Path.GetTempPath(), "vrcx-hist-logs-" + Guid.NewGuid().ToString("N"));
@@ -3826,7 +3888,7 @@ INSERT INTO {acctPrefix}_friend_log_history (created_at, type, user_id, display_
     public async Task VrcxdRename_ResolvesVersionFromRenamedAssembly_AndWebFallbackPrefersVrcxdAssetWithLegacyCompat()
     {
         // 1. Assembly version resolution must work under `VRCXD` assembly (and legacy `VRCX.Agent` / `VRCD`)
-        Assert.Equal("1.14.11", AgentMetadata.Version);
+        Assert.Equal("1.14.12", AgentMetadata.Version);
         Assert.Equal("1.16.1", AgentMetadata.ResolveVersionFromAssembly("VRCXD", "1.16.1+abcdef12"));
         Assert.Equal("1.15.9", AgentMetadata.ResolveVersionFromAssembly("VRCD", "1.15.9+deadbeef"));
         Assert.Equal("1.14.9", AgentMetadata.ResolveVersionFromAssembly("VRCX.Agent", "1.14.9+cafebabe"));
