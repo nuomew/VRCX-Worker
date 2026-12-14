@@ -1,3 +1,7 @@
+## 2026-12-15 - Require real membership (2888721)
+
+Supersedes the provisional profile behavior below. A running process, a local profile and a historical room never establish player membership. Show an unavailable room explicitly. Require exact IDs for identified rows. Only unlinked rows can use display names. Distinguish current and last known platforms, and never infer master status from the number of players.
+
 ## 2026-12-15 - Long sessions and membership (c9db0f8, face567)
 
 An active process can report a blank location, null roster and zero count. A visible local profile does not prove solo occupancy. Keep the waiting banner off. A regular sync can confirm unchanged state. Bound log recovery by the running session and latest blank report, not room age. Require an exact instance, a single live HTTP writer and no other recorded writer since that boundary. Probe-only activity cannot confirm state. Existing limits of 1000 events and 12 archive chunks still apply.

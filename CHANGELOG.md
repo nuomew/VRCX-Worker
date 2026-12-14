@@ -4,6 +4,10 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Fixed - Confirmed player rows and platform badges
+- Remove the provisional account row and uptime fallback. Distinguish an unavailable room from an empty roster. Filter cached profiles by actual membership, mark confirmed self rows and distinguish active from last known platform (2888721).
+- Verified 12 frontend unit tests, lint and the web build. This change does not establish why an active device reported no room.
+
 ### Fixed - Long sessions with delayed room reports
 - Keep log-based recovery available for the running game while authenticated syncs confirm its state. Reject other devices active since the session boundary, including those already offline. The heartbeat window no longer limits room age (c9db0f8).
 - Worker type checks passed. Added integration assertions for a 42-hour room, probe-only activity and an overlapping writer. The local Worker runtime was not started.
