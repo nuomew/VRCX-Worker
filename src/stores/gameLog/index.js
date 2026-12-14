@@ -797,9 +797,7 @@ export const useGameLogStore = defineStore('GameLog', () => {
         if (
             entry.type === 'LocationDestination' ||
             entry.type === 'AvatarChange' ||
-            entry.type === 'ChatBoxMessage' ||
-            (entry.userId === userStore.currentUser.id &&
-                (entry.type === 'OnPlayerJoined' || entry.type === 'OnPlayerLeft'))
+            entry.type === 'ChatBoxMessage'
         ) {
             return;
         }

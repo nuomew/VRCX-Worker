@@ -11092,7 +11092,7 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
             const oscFrame = await oscFramePromise;
             expect(oscFrame).toContain('send_osc_chatbox');
 
-            // 4. Incidental feed / gamelog / activity / agent sync degrade cleanly (no 500s, no false DEVICE_REVOKED)
+            // 4. Background state tolerates read-only storage. Failed log writes must not be acknowledged.
             const feedRes = await callWorker('/api/feed', {
                 method: 'POST',
                 headers,
@@ -11110,7 +11110,7 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
                     items: [{ type: 'Event', created_at: '2026-11-28T01:00:01.000Z', data: 'Test' }]
                 })
             });
-            expect(glRes.status).toBe(200);
+            expect(glRes.status).toBe(507);
             expect(glRes.headers.get('X-VRCX-Storage-Degraded')).toBe('storage_full');
 
             const actRes = await callWorker('/api/activity/sessions', {
@@ -11129,7 +11129,7 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
                 method: 'POST',
                 headers: syncHeaders,
                 body: JSON.stringify({
-                    events: [{ type: 'Event', created_at: '2026-11-28T01:00:02.000Z', data: 'Agent' }],
+                    events: [],
                     state: { vrcRunning: true }
                 })
             });

@@ -1886,7 +1886,7 @@ describe('WEB cloud adapter (stateless)', () => {
         expect(JSON.parse(fetchSpy.mock.calls.at(-1)[1].body).patch.storage_retry_key).toBe('v1');
     });
 
-    it('covers Wave 7 fixes: persisted Activity V2 syncState via scheduleStoragePatch, serialized FIFO WS rowIds, composite delete, in-buffer notification mutation, self-filtered GameLog search, and DeleteCache variant', async () => {
+    it('covers Wave 7 fixes: persisted Activity V2 syncState via scheduleStoragePatch, serialized FIFO WS rowIds, composite delete, in-buffer notification mutation, GameLog search, and DeleteCache variant', async () => {
         const db = createCloudDatabase({ userId: 'usr_me', userPrefix: 'usr_me', maxTableSize: 500 });
 
         // 1. Frontend P1-3 + P1-2: Activity V2 syncState persists via scheduleStoragePatch (coalesced with other vrcx_storage writes) and hydrates across reloads
@@ -2060,26 +2060,26 @@ describe('WEB cloud adapter (stateless)', () => {
         expect(v2PostBody.entries[0].seen).toBe(true);
         expect(v2PostBody.entries[0].expiresAt).toBeTruthy();
 
-        // 4. Frontend P2-2: searchGameLogDatabase passes excludeUserId and filters self join/leave rows, while direct getGameLogByLocation keeps self rows
+        // Owner events must survive both player and location searches.
         fetchSpy.mockResolvedValueOnce(
             mockOk({
                 locationRows: [],
                 joinLeaveRows: [
                     { id: 10, created_at: '2026-11-25T10:10:00Z', type: 'OnPlayerJoined', display_name: 'Me', user_id: 'usr_me', location: 'wrld_x:1', time: 0 },
-                    { id: 11, created_at: '2026-11-25T10:11:00Z', type: 'OnPlayerJoined', display_name: 'Alice', user_id: 'usr_alice', location: 'wrld_x:1', time: 0 }
+                    { id: 11, created_at: '2026-11-25T10:11:00Z', type: 'OnPlayerLeft', display_name: 'Me', user_id: 'usr_me', location: 'wrld_x:1', time: 0 }
                 ]
             })
         );
-        const searched = await db.searchGameLogDatabase('Alice');
-        expect(fetchSpy.mock.calls.at(-1)[0]).toContain('excludeUserId=usr_me');
-        expect(searched.map((r) => r.userId)).toEqual(['usr_alice']);
+        const searched = await db.searchGameLogDatabase('usr_me');
+        expect(fetchSpy.mock.calls.at(-1)[0]).not.toContain('excludeUserId=');
+        expect(searched.map((r) => r.type)).toEqual(['OnPlayerLeft', 'OnPlayerJoined']);
 
         fetchSpy.mockResolvedValueOnce(
             mockOk([
                 { rowId: 10, created_at: '2026-11-25T10:10:00Z', type: 'OnPlayerJoined', displayName: 'Me', userId: 'usr_me', location: 'wrld_x:1' }
             ])
         );
-        const directByLoc = await db.getGameLogByLocation('wrld_x:1');
+        const directByLoc = await db.searchGameLogDatabase('wrld_x:1');
         expect(fetchSpy.mock.calls.at(-1)[0]).not.toContain('excludeUserId=');
         expect(directByLoc).toHaveLength(1);
 
@@ -2416,6 +2416,7 @@ describe('WEB cloud adapter (stateless)', () => {
         const merged = await db.getSessionsEventsForSegments(tags, '2026-11-25T09:00:00.000Z', '2026-11-25T11:00:00.000Z');
         const batchCalls = fetchSpy.mock.calls.slice(startCalls);
         expect(batchCalls).toHaveLength(3);
+        for (const [, init] of batchCalls) expect(JSON.parse(init.body)).not.toHaveProperty('selfUserId');
         expect(JSON.parse(batchCalls[0][1].body).locations).toHaveLength(75);
         expect(JSON.parse(batchCalls[1][1].body).locations).toHaveLength(75);
         expect(JSON.parse(batchCalls[2][1].body).locations).toHaveLength(10);

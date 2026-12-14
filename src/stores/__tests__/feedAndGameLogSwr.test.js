@@ -70,6 +70,14 @@ vi.mock('../friend', () => ({
     })
 }));
 
+vi.mock('../location', () => ({ useLocationStore: () => ({ lastLocation: { playerList: new Map() } }) }));
+vi.mock('../instance', () => ({ useInstanceStore: () => ({}) }));
+vi.mock('../gallery', () => ({ useGalleryStore: () => ({}) }));
+vi.mock('../game', () => ({ useGameStore: () => ({}) }));
+vi.mock('../photon', () => ({ usePhotonStore: () => ({}) }));
+vi.mock('../sharedFeed', () => ({ useSharedFeedStore: () => ({}) }));
+vi.mock('../settings/general', () => ({ useGeneralSettingsStore: () => ({}) }));
+
 vi.mock('../notification', () => ({
     useNotificationStore: () => ({
         queueGameLogNoty: vi.fn()
@@ -315,6 +323,39 @@ describe('Feed & GameLog SWR hydration guards (auth, loggedOut, and date-navigat
         await gameLogStore2.gameLogTableLookup();
         await new Promise((r) => setTimeout(r, 15));
         expect(mockStore.has('table_page:gamelog')).toBe(false);
+    });
+
+    it('recovers an already persisted leave after reconnect without a live roster entry', async () => {
+        const { addGameLogEntry } = await vi.importActual('../../coordinators/gameLogCoordinator');
+        fgMocks.route.value = { name: 'game-log', params: {} };
+        const store = useGameLogStore();
+        await nextTick();
+        await store.gameLogTableLookup();
+        expect(store.gameLogTableData).toHaveLength(0);
+        const leave = {
+            rowId: 123, type: 'OnPlayerLeft', created_at: '2026-12-12T16:54:00.000Z',
+            displayName: 'Owner', userId: 'usr_owner', location: 'wrld_old:1'
+        };
+        fgMocks.database.lookupGameLogDatabase.mockResolvedValueOnce([leave]);
+        await addGameLogEntry({ type: 'player-left', dt: leave.created_at, userId: leave.userId, displayName: leave.displayName }, 'wrld_new:2');
+        await vi.waitFor(() => expect(store.gameLogTableData).toMatchObject([leave]));
+    });
+
+    it('keeps live owner joins and leaves alongside other players and respects table filters', async () => {
+        const store = useGameLogStore();
+        await store.gameLogTableLookup();
+        const owner = { displayName: 'Owner', userId: 'usr_owner', location: 'wrld_room:1' };
+        store.addGameLog({ ...owner, type: 'OnPlayerJoined', created_at: '2026-12-12T16:52:00.000Z' });
+        store.addGameLog({ userId: 'usr_other', displayName: 'Other', type: 'OnPlayerJoined', created_at: '2026-12-12T16:53:00.000Z' });
+        store.addGameLog({ ...owner, type: 'OnPlayerLeft', created_at: '2026-12-12T16:54:00.000Z' });
+        expect(store.gameLogTableData.map((r) => [r.userId, r.type])).toEqual([
+            ['usr_owner', 'OnPlayerLeft'],
+            ['usr_other', 'OnPlayerJoined'],
+            ['usr_owner', 'OnPlayerJoined']
+        ]);
+        store.gameLogTable.vip = true;
+        store.addGameLog({ ...owner, type: 'OnPlayerJoined', created_at: '2026-12-12T16:55:00.000Z' });
+        expect(store.gameLogTableData).toHaveLength(3);
     });
 
     it('refreshActiveGameLogView handles silent no-flicker updates, midnight day/month rollover, older-date/search/paging/sessions-history guards, and concurrent reentrancy', async () => {

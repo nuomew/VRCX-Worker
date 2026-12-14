@@ -255,6 +255,67 @@ describe('Desktop Cloud Auth, <10ms RSS JS Chunks & Split Parallel Sync', () => 
         expect(sawPresence).toBe(true);
     });
 
+    it('keeps failed GameLog uploads retryable without advancing the cursor or duplicating a retry', async () => {
+        const headers = { 'X-Sync-Key': syncKey, 'Content-Type': 'application/json' };
+        const owner = { displayName: 'Owner', userId: 'usr_retry', location: 'wrld_retry:1' };
+        const events = [
+            { ...owner, type: 'OnPlayerJoined', created_at: '2026-12-12T16:52:00.000Z' },
+            { ...owner, type: 'OnPlayerLeft', created_at: '2026-12-12T16:54:00.000Z' }
+        ];
+        const cursor = { fileName: 'retry.log', byteOffset: 123 };
+        const post = (path: string, body: object, target = baseEnv) =>
+            worker.fetch(new Request('https://vrcx.example.com' + path, {
+                method: 'POST', headers, body: JSON.stringify(body)
+            }), target);
+        const full = new Proxy(baseEnv.DB_GAMELOG, {
+            get(target, prop) {
+                if (prop === 'prepare') return (sql: string) => {
+                    if (/^\s*(INSERT|UPDATE).*gamelog_archive_chunks/i.test(sql)) throw new Error('SQLITE_FULL');
+                    return target.prepare(sql);
+                };
+                const value = Reflect.get(target, prop, target);
+                return typeof value === 'function' ? value.bind(target) : value;
+            }
+        });
+        const blocked = { ...baseEnv, DB_GAMELOG: full };
+        for (const path of ['/api/agent/sync', '/api/agent/sync/upload', '/api/agent/ingest/gamelog', '/api/gamelog']) {
+            const field = path === '/api/gamelog' ? 'items' : 'events';
+            const oversized = await post(path, { [field]: Array(101).fill(events[0]), cursor });
+            expect(oversized.status, path).toBe(413);
+            const response = await post(path, { [field]: events, cursor }, blocked);
+            expect.soft(response.status, path).toBe(507);
+            expect.soft(response.headers.get('X-VRCX-Storage-Degraded'), path).toBe('storage_full');
+        }
+        expect.soft(await baseEnv.DB_CORE.prepare(
+            "SELECT byte_offset FROM cloud_sync_cursors WHERE device_id = ? AND file_name = 'retry.log'"
+        ).bind(deviceId).first()).toBeNull();
+        for (const inserted of [2, 0]) {
+            const response = await post('/api/agent/sync/upload', { events, cursor });
+            expect(await response.json()).toMatchObject({ ok: true, data: { accepted: 2, ingest: { inserted } } });
+        }
+        const history = await post('/api/gamelog/query', { dateFrom: '2026-12-12T16:00:00.000Z', dateTo: '2026-12-13T15:59:59.999Z' });
+        expect(await history.json()).toMatchObject({ data: [events[1], events[0]] });
+    });
+
+    it('reads sparse GameLog chunks through the requested date and cursor', async () => {
+        for (let i = 0; i < 5; i++) {
+            const dt = `2026-12-09T00:0${i}:00.000Z`;
+            const rows = [[dt, 'OnPlayerJoined', 'Player' + i, 'wrld_sparse:1', 'usr_' + i, 0]];
+            if (i >= 3) rows.push(['2026-12-10T00:00:00.000Z', 'OnPlayerLeft', 'Player' + i, 'wrld_sparse:1', 'usr_' + i, 0]);
+            await baseEnv.DB_GAMELOG.prepare(
+                `INSERT INTO gamelog_archive_chunks (chunk_key, gamelog_kind, min_created_at, max_created_at, row_count, payload_json)
+                 VALUES (?, 'join_leave', ?, ?, ?, ?)`
+            ).bind(`sparse_${i}`, dt, rows[rows.length - 1]![0], rows.length, JSON.stringify(rows)).run();
+        }
+        const res = await worker.fetch(new Request('https://vrcx.example.com/api/gamelog/query', {
+            method: 'POST',
+            headers: { 'X-Sync-Key': syncKey, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ dateFrom: '2026-12-09T00:00:00.000Z', dateTo: '2026-12-09T23:59:59.999Z', limit: 21 })
+        }), baseEnv);
+        const { data } = await res.json() as { data: { displayName: string }[] };
+        expect(data.map(r => r.displayName)).toEqual(['Player4', 'Player3', 'Player2', 'Player1', 'Player0']);
+    });
+
     it('executes split write-upload and read-pull channels in parallel with strict <10ms batch guardrails', async () => {
         // Queue 7 pending commands to verify pull caps to 5 per request and signals hasMoreCommands
         const nowIso = new Date().toISOString();

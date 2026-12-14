@@ -617,20 +617,13 @@ export async function handleAgentPublicRoutes(request: Request, env: Env, url: U
             );
         }
 
-        const events = Array.isArray(body.events) ? body.events.slice(0, 100) : [];
-        let ingestDegraded: StorageDegradedReason | null = null;
-        let result: { inserted: number; skipped: number; rowIds: number[] } = {
-            inserted: 0,
-            skipped: events.length,
-            rowIds: []
-        };
-        try {
-            result = await ingestGameLogItems(env, events);
-        } catch (err) {
-            const r = classifyStorageWriteDegradation(err);
-            if (!r) throw err;
-            ingestDegraded = mergeStorageDegradedReason(ingestDegraded, r);
+        const events = Array.isArray(body.events) ? body.events : [];
+        if (events.length > 100) {
+            return Response.json({ ok: false, error: { code: 'PAYLOAD_TOO_LARGE', message: 'Maximum 100 events' } }, { status: 413 });
         }
+        // HTTP success dequeues the entire batch. Let the Worker reject failed writes before cursor updates.
+        const result = await ingestGameLogItems(env, events);
+        let ingestDegraded: StorageDegradedReason | null = null;
         const nowIso = new Date().toISOString();
 
         const updates: D1PreparedStatement[] = [
@@ -1027,15 +1020,8 @@ export async function handleAgentPublicRoutes(request: Request, env: Env, url: U
         let syncDegraded: StorageDegradedReason | null = null;
         let ingest = { inserted: 0, skipped: 0 };
         if (rawEvents.length > 0) {
-            try {
-                const res = await ingestGameLogItems(env, rawEvents);
-                ingest = { inserted: res.inserted, skipped: res.skipped };
-            } catch (err) {
-                const r = classifyStorageWriteDegradation(err);
-                if (!r) throw err;
-                syncDegraded = mergeStorageDegradedReason(syncDegraded, r);
-                ingest = { inserted: 0, skipped: rawEvents.length };
-            }
+            const res = await ingestGameLogItems(env, rawEvents);
+            ingest = { inserted: res.inserted, skipped: res.skipped };
         }
 
         const nowIso = new Date().toISOString();
@@ -1390,21 +1376,16 @@ export async function handleAgentPublicRoutes(request: Request, env: Env, url: U
         }
 
         const isProbeOnly = body.probeOnly === true;
-        const events = !isProbeOnly && Array.isArray(body.events) ? body.events.slice(0, 100) : [];
-        let syncDegraded: StorageDegradedReason | null = null;
-        let ingestRaw: Awaited<ReturnType<typeof ingestGameLogItems>> | null = null;
-        if (events.length > 0) {
-            try {
-                ingestRaw = await ingestGameLogItems(env, events);
-            } catch (err) {
-                const r = classifyStorageWriteDegradation(err);
-                if (!r) throw err;
-                syncDegraded = mergeStorageDegradedReason(syncDegraded, r);
-            }
+        const events = !isProbeOnly && Array.isArray(body.events) ? body.events : [];
+        if (events.length > 100) {
+            return Response.json({ ok: false, error: { code: 'PAYLOAD_TOO_LARGE', message: 'Maximum 100 events' } }, { status: 413 });
         }
-        const ingest = ingestRaw
-            ? { inserted: ingestRaw.inserted, skipped: ingestRaw.skipped }
-            : { inserted: 0, skipped: events.length };
+        let syncDegraded: StorageDegradedReason | null = null;
+        let ingest = { inserted: 0, skipped: 0 };
+        if (events.length > 0) {
+            const res = await ingestGameLogItems(env, events);
+            ingest = { inserted: res.inserted, skipped: res.skipped };
+        }
         const nowIso = new Date().toISOString();
         // Always prefer the authoritative Web-configured deviceName bound to the Sync Key.
         const rawDeviceName = typeof body.deviceName === 'string' ? body.deviceName : '';

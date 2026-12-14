@@ -1768,16 +1768,12 @@ export function createCloudDatabase(dbVars) {
             const q = String(search || '').trim();
             if (!q) return this.lookupGameLogDatabase(filters, vipList, maxEntries);
             if (q.startsWith('wrld_') || q.startsWith('grp_')) {
-                return this.getGameLogByLocation(q, filters, vipList, { excludeSelf: true });
+                return this.getGameLogByLocation(q, filters, vipList);
             }
-            const selfUserId = String(dbVars?.userId || '').trim();
             const searchParams = new URLSearchParams({
                 q,
                 limit: String(Math.min(maxEntries || 50, 100))
             });
-            if (selfUserId) {
-                searchParams.set('excludeUserId', selfUserId);
-            }
             const data = await cloudFetch(`/api/gamelog/search?${searchParams.toString()}`).catch(() => null);
             if (!data) return [];
             const merged = [
@@ -1840,13 +1836,6 @@ export function createCloudDatabase(dbVars) {
             merged.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
             const vipSet = Array.isArray(vipList) && vipList.length > 0 ? new Set(vipList) : null;
             return merged.filter((r) => {
-                if (
-                    selfUserId &&
-                    (r.type === 'OnPlayerJoined' || r.type === 'OnPlayerLeft') &&
-                    r.userId === selfUserId
-                ) {
-                    return false;
-                }
                 if (Array.isArray(filters) && filters.length > 0 && !filters.includes(r.type)) {
                     return false;
                 }
@@ -1856,23 +1845,12 @@ export function createCloudDatabase(dbVars) {
                 return true;
             });
         },
-        async getGameLogByLocation(instanceId, filters, vipList, options = {}) {
-            const selfUserId = options?.excludeSelf ? String(dbVars?.userId || '').trim() : '';
+        async getGameLogByLocation(instanceId, filters, vipList) {
             const params = new URLSearchParams({ location: String(instanceId || '') });
-            if (selfUserId) {
-                params.set('excludeUserId', selfUserId);
-            }
             const rows = await cloudFetch(`/api/gamelog/by-location?${params.toString()}`).catch(() => []);
             const list = Array.isArray(rows) ? rows : [];
             const vipSet = Array.isArray(vipList) && vipList.length > 0 ? new Set(vipList) : null;
             return list.filter((r) => {
-                if (
-                    selfUserId &&
-                    (r.type === 'OnPlayerJoined' || r.type === 'OnPlayerLeft') &&
-                    r.userId === selfUserId
-                ) {
-                    return false;
-                }
                 if (Array.isArray(filters) && filters.length > 0 && !filters.includes(r.type)) {
                     return false;
                 }
@@ -2421,8 +2399,7 @@ export function createCloudDatabase(dbVars) {
                     json: {
                         locations: chunk,
                         afterDate: String(afterDate || ''),
-                        beforeDate: String(beforeDate || ''),
-                        selfUserId: String(dbVars.userId || '')
+                        beforeDate: String(beforeDate || '')
                     }
                 }).catch(() => []);
                 if (Array.isArray(rows) && rows.length > 0) {

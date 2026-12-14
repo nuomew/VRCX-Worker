@@ -374,6 +374,10 @@ export async function addGameLogEntry(gameLog, location) {
                 }
             }
             if (typeof ref1 === 'undefined') {
+                // After reconnect the server may have the leave even though the live roster missed the join.
+                if (typeof WEB !== 'undefined' && WEB) {
+                    void gameLogStore.refreshActiveGameLogView({ forceDateRefresh: true });
+                }
                 break;
             }
             const time = dayjs(gameLog.dt).valueOf() - ref1.joinTime;

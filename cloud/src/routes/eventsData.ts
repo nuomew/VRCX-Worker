@@ -111,11 +111,16 @@ async function fetchBoundedArchiveChunks(
     dateFrom: string,
     upperBound: UpperCreatedAtBound | null,
     perKindLimit: number,
-    straddleLimit = 1
+    straddleLimit = 1,
+    after?: Map<string, ArchiveChunkRow>
 ): Promise<ArchiveChunkRow[]> {
     if (kinds.length === 0) return [];
     const stmts: D1PreparedStatement[] = [];
     for (const kind of kinds) {
+        const older = after?.get(kind);
+        const crossing = after?.get(kind + ':crossing');
+        const olderSeek = older ? ' AND (max_created_at < ? OR (max_created_at = ? AND id < ?))' : '';
+        const olderParams = older ? [older.max_created_at, older.max_created_at, older.id] : [];
         if (!upperBound) {
             const conds = [`${kindColumn} = ?`];
             const binds: unknown[] = [kind];
@@ -128,11 +133,11 @@ async function fetchBoundedArchiveChunks(
                     .prepare(
                         `SELECT id, ${kindColumn} AS chunk_kind, min_created_at, max_created_at, payload_json
                          FROM ${archiveTable}
-                         WHERE ${conds.join(' AND ')}
+                         WHERE ${conds.join(' AND ')}${olderSeek}
                          ORDER BY max_created_at DESC, id DESC
                          LIMIT ?`
                     )
-                    .bind(...binds, perKindLimit)
+                    .bind(...binds, ...olderParams, perKindLimit)
             );
             continue;
         }
@@ -144,23 +149,28 @@ async function fetchBoundedArchiveChunks(
             olderConds.push('max_created_at >= ?');
             olderBinds.push(dateFrom);
         }
-        stmts.push(
+        if (!after || older) stmts.push(
             db
                 .prepare(
                     `SELECT id, ${kindColumn} AS chunk_kind, min_created_at, max_created_at, payload_json
                      FROM ${archiveTable}
-                     WHERE ${olderConds.join(' AND ')}
+                     WHERE ${olderConds.join(' AND ')}${olderSeek}
                      ORDER BY max_created_at DESC, id DESC
                      LIMIT ?`
                 )
-                .bind(...olderBinds, perKindLimit)
+                .bind(...olderBinds, ...olderParams, perKindLimit)
         );
 
         // 2) Chunks straddling the cursor boundary (min_created_at <= upperBound AND max_created_at > upperBound).
         // Order by `max_created_at ASC` so the chunk closest to `upperBound` is always selected first and a wide-span
         // chunk ending much later can never shadow older historical days.
+        if (after && !crossing) continue;
         const straddleConds = [`${kindColumn} = ?`, 'min_created_at <= ?', 'max_created_at > ?'];
         const straddleBinds: unknown[] = [kind, upperBound.value, upperBound.value];
+        if (crossing) {
+            straddleConds.push('(max_created_at > ? OR (max_created_at = ? AND id > ?))');
+            straddleBinds.push(crossing.max_created_at, crossing.max_created_at, crossing.id);
+        }
         if (dateFrom) {
             straddleConds.push('max_created_at >= ?');
             straddleBinds.push(dateFrom);
@@ -1285,10 +1295,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         const wantEvent = (!hasTypeFilter || typeSet.has('Event')) && !hasVip;
         const wantExternal = !hasTypeFilter || typeSet.has('External');
 
-        const activeTables = [wantLocation, wantJl, wantPortal, wantVideo, wantEvent, wantExternal].filter(
-            Boolean
-        ).length;
-        const perTable = activeTables <= 1 ? limit : Math.max(20, Math.min(limit, 100));
+        const perTable = limit;
 
         const appendDateConds = (conds: string[], binds: unknown[]) => {
             if (cleanDateFrom) {
@@ -1447,40 +1454,52 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                           : upperBound || limit <= 50
                             ? 2
                             : 3;
-                    const chunks = await fetchBoundedArchiveChunks(
-                        db,
-                        archiveTable,
-                        'gamelog_kind',
-                        chunkKinds,
-                        cleanDateFrom,
-                        upperBound,
-                        perKindLimit,
-                        cleanDateFrom && limit > 50 ? 2 : 1
-                    );
+                    const straddleLimit = cleanDateFrom && limit > 50 ? 2 : 1;
                     const vipSet = hasVip ? new Set(cleanVips) : null;
                     const seenLocal = new Set<string>(normalized.map(gamelogDedupKey));
-                    for (const c of chunks) {
-                        if (hasEnoughStrictlyNewerRows(normalized, c.max_created_at, limit)) {
-                            break;
+                    // A full chunk window can contain fewer matches than one UI page. Only continue
+                    // kinds whose older or cursor-straddling chunks can still affect the result.
+                    let pending = chunkKinds;
+                    let after: Map<string, ArchiveChunkRow> | undefined;
+                    while (pending.length) {
+                        const chunks = await fetchBoundedArchiveChunks(
+                            db, archiveTable, 'gamelog_kind', pending, cleanDateFrom, upperBound,
+                            perKindLimit, straddleLimit, after
+                        );
+                        for (const c of chunks) {
+                            if (hasEnoughStrictlyNewerRows(normalized, c.max_created_at, limit)) break;
+                            for (const entry of decodeGameLogChunkRows(c.id, c.chunk_kind, c.payload_json, { negateRowIds })) {
+                                if (hasTypeFilter && !typeSet.has(String(entry.type ?? ''))) continue;
+                                if (vipSet && !vipSet.has(String(entry.userId ?? ''))) continue;
+                                if (!matchesCreatedAtBounds(String(entry.created_at ?? ''), cleanDateFrom, upperBound)) continue;
+                                const dk = gamelogDedupKey(entry);
+                                if (seenLocal.has(dk)) continue;
+                                seenLocal.add(dk);
+                                normalized.push(entry);
+                            }
                         }
-                        const unpacked = decodeGameLogChunkRows(c.id, c.chunk_kind, c.payload_json, {
-                            negateRowIds
+                        normalized.sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
+                        if (normalized.length > limit) normalized.length = limit;
+                        const next = new Map<string, ArchiveChunkRow>();
+                        pending = pending.filter((kind) => {
+                            const rows = chunks.filter((c) => c.chunk_kind === kind);
+                            const older = rows.filter((c) => !upperBound || c.max_created_at <= upperBound.value);
+                            const last = older[older.length - 1];
+                            if (last && older.length === perKindLimit && !hasEnoughStrictlyNewerRows(normalized, last.max_created_at, limit)) {
+                                next.set(kind, last);
+                            }
+                            // Crossing chunks are fetched ASC but the merged batch is sorted DESC.
+                            if (rows.length - older.length === straddleLimit) next.set(kind + ':crossing', rows[0]!);
+                            return next.has(kind) || next.has(kind + ':crossing');
                         });
-                        for (const entry of unpacked) {
-                            const entryType = String(entry.type ?? '');
-                            if (hasTypeFilter && !typeSet.has(entryType)) continue;
-                            if (vipSet && !vipSet.has(String(entry.userId ?? ''))) continue;
-                            const createdAt = String(entry.created_at ?? '');
-                            if (!matchesCreatedAtBounds(createdAt, cleanDateFrom, upperBound)) continue;
-                            const dk = gamelogDedupKey(entry);
-                            if (seenLocal.has(dk)) continue;
-                            seenLocal.add(dk);
-                            normalized.push(entry);
+                        for (const [key, cursor] of next) {
+                            if (after?.get(key)?.id === cursor.id) throw new Error('GameLog archive cursor stalled');
                         }
+                        after = next;
                     }
-                    normalized.sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
-                } catch {
-                    // Graceful fallback if archive chunk table has not been initialized yet
+                } catch (err) {
+                    // An unavailable archive must not replace a complete cached page with hot rows alone.
+                    if (!/no such table|doesn't exist|ER_NO_SUCH_TABLE/i.test(String(err))) throw err;
                 }
             }
         }
@@ -1623,21 +1642,11 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                 : isPlainObject(rawBody.item)
                   ? [rawBody.item as unknown as GameLogIngestItem]
                   : [];
-            const boundedItems = items.slice(0, 100);
-            try {
-                const res = await ingestGameLogItems(env, boundedItems);
-                return Response.json({ ok: true, data: res });
-            } catch (err) {
-                const degraded = classifyStorageWriteDegradation(err);
-                if (!degraded) throw err;
-                return withStorageDegradedHeader(
-                    Response.json({
-                        ok: true,
-                        data: { inserted: 0, skipped: boundedItems.length, rowIds: [], degraded }
-                    }),
-                    degraded
-                );
+            if (items.length > 100) {
+                return Response.json({ ok: false, error: { code: 'PAYLOAD_TOO_LARGE', message: 'Maximum 100 events' } }, { status: 413 });
             }
+            const res = await ingestGameLogItems(env, items);
+            return Response.json({ ok: true, data: res });
         }
 
         if (request.method === 'PATCH') {
