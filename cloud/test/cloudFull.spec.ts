@@ -477,6 +477,13 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
         // Web-configured Sync Key deviceName stays authoritative even if an older client sends another name.
         expect(syncJson.data.deviceName).toBe('Office-Win11');
         expect(syncJson.data.ingest.inserted).toBe(1);
+        const devices = await exports.default.fetch('http://example.com/api/agent/devices');
+        const listed = (await devices.json()) as { data: Array<{ device_id: string }> };
+        const pc = listed.data.find((item) => item.device_id === deviceId);
+        expect(pc).toMatchObject({ gameLogCursor: {
+            byteOffset: 2048, fileTime: null, lastEventAt: '2026-11-24T01:00:00.000Z'
+        } });
+        expect(JSON.stringify(pc)).not.toContain('output_log_http.txt');
         expect(syncJson.data.pendingCommands).toHaveLength(1);
         expect(syncJson.data.pendingCommands[0]!.cmdId).toBe(queueJson.data.cmdId);
 

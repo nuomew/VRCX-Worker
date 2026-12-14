@@ -1802,9 +1802,28 @@ export async function handleAgentWebRoutes(request: Request, env: Env, url: URL)
     if (url.pathname === '/api/agent/devices') {
         if (request.method === 'GET') {
             const res = await env.DB_CORE.prepare(
-                'SELECT device_id, device_name, agent_version, capabilities_json, last_seen_at, created_at FROM cloud_devices ORDER BY created_at DESC LIMIT 20'
-            ).all();
-            return Response.json({ ok: true, data: res.results ?? [] });
+                `SELECT d.device_id, d.device_name, d.agent_version, d.capabilities_json, d.last_seen_at, d.created_at,
+                        c.file_name, c.byte_offset, c.last_event_dt, c.updated_at AS cursor_updated_at
+                 FROM cloud_devices d LEFT JOIN cloud_sync_cursors c
+                   ON c.device_id = d.device_id AND c.stream_name = 'gamelog'
+                 ORDER BY d.created_at DESC LIMIT 20`
+            ).all<Record<string, unknown>>();
+            const data = (res.results ?? []).map(({ file_name, byte_offset, last_event_dt, cursor_updated_at, ...device }) => {
+                // A successful heartbeat does not imply the agent read a current VRChat log.
+                // Never send a client-provided path or arbitrary cursor text to the web UI.
+                const fileTime = /^output_log_(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d)\.txt$/i.exec(String(file_name))?.[1];
+                const eventMs = Date.parse(String(last_event_dt ?? ''));
+                return {
+                    ...device,
+                    gameLogCursor: cursor_updated_at ? {
+                        updatedAt: cursor_updated_at,
+                        fileTime: fileTime ?? null,
+                        byteOffset: Number(byte_offset),
+                        lastEventAt: Number.isFinite(eventMs) ? new Date(eventMs).toISOString() : null
+                    } : null
+                };
+            });
+            return Response.json({ ok: true, data }, { headers: { 'Cache-Control': 'no-store' } });
         }
         if (request.method === 'DELETE') {
             const deviceId = url.searchParams.get('deviceId') ?? '';
