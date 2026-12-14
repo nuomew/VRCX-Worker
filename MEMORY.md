@@ -1,3 +1,7 @@
+## 2026-12-15 - Distinguish a running game from confirmed membership (face567)
+
+An active process can report a blank location, null roster and zero count. A visible local profile does not prove solo occupancy. Keep the waiting banner off. When a newer log arrives before the next control snapshot, recover only with a fresh single HTTP device, a five-minute bound, exact instance and a location after both game start and the blank report. Never replay a previous session from an expired state or probe.
+
 ## 2026-12-15 - Room history without roster replay (ac5629d)
 
 When live location is unavailable, the web list requests lastRoom=1 on the same live read. LastRoom is display-only and dated. Do not set active presence or replay occupants from it. Prefer the live instance as soon as it arrives. The location history is deployment-wide. The account guard prevents stale UI reuse and does not establish ownership of a historical room.

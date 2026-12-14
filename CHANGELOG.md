@@ -4,6 +4,10 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Fixed - Idle player list and recent room transitions
+- Remove the persistent waiting banner and identify game uptime on hover. Recover logged players only for a newer, same-session room after a fresh blank report from a single HTTP device (face567).
+- Verified 11 player list unit tests, static checks, Worker types and production build. The added Worker scenarios were type-checked only. An active game with no location or roster cannot establish who else is present.
+
 ### Fixed - Room details while waiting for live data
 - Restore the dated last recorded room card independently of membership and show live room names while details load. The opt-in LastRoom response skips join and leave history (ac5629d).
 - Verified 40 web unit tests, lint, Worker type checks and the production web build. The Worker integration assertion was type-checked only.
