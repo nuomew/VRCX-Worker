@@ -4,6 +4,10 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Fixed - Friends Locations online list (ad8a676)
+- Show every in-game friend on Online, including grouped friends. Preserve separate group filters and sidebar sections. A player shared by multiple groups or a same-instance row appears once on Online.
+- Reproduced the empty list with a single grouped player. Passed 29 focused tests, lint and the production web build.
+
 ### Fixed - Windows live log collection (v1.14.12 and desktop-v1.0.9)
 - Read the active and rotating log sizes through shared handles. Windows directory entries could stay at zero while VRChat kept writing. Both the companion and desktop plugin use this fix. The live player page no longer shows a previous room (e444e22).
 - Reproduced zero parsed events instead of two with a flushed, open writer. Verified joins, leaves, rotation, cursor progress and no duplicate polling. Passed 7 agent, 2 desktop and 45 web unit tests, three Windows builds, lint, Worker type checks and web build. No local app or service was launched for this fix.

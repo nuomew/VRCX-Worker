@@ -1,3 +1,7 @@
+## 2026-12-15 - Friends Locations online membership (ad8a676)
+
+The sidebar's onlineFriends excludes VIPs. Use allOnlineFriends for the full in-game list, independent of selected groups. Keep web-only friends in Active. Verify the single grouped player case, overlapping groups and the transition from game to web.
+
 ## 2026-12-15 - Windows log writer still open (e444e22)
 
 Two successive control syncs reported the active filename but zero bytes and a prior session's event. Reproduced with an empty file held open, then appended and flushed a location and join without disposing the writer. Directory enumeration still reported zero and skipped the read. Use shared handle length for the active and rotating files. Test with the writer open through both polls. Release both clients because the desktop plugin links the same collector. The live view must never display a historical room card. This supersedes the LastRoom behavior below.
