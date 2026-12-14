@@ -858,7 +858,7 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
                 // Keep default
             }
         }
-        const { httpAgentsOnline } = resolveRecentHttpAgents(
+        const { httpAgentsOnline, deviceLastSeen } = resolveRecentHttpAgents(
             (devicesRes?.results ?? []) as Array<{ device_id: string; last_seen_at?: string | null }>,
             nowMs,
             getAgentOnlineWindowMs(syncIntervalSeconds)
@@ -1032,15 +1032,16 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         const latestJl = jlLatestCandidates[0] ?? null;
 
         const latestLocCreatedAt = typeof latestLoc?.created_at === 'string' ? latestLoc.created_at : '';
-        const latestLocValid = Boolean(latestLocCreatedAt && latestLocCreatedAt >= cutoffIso);
         const latestLocTag = typeof latestLoc?.location === 'string' ? latestLoc.location.trim() : '';
         const latestRoomMs = Date.parse(latestLocCreatedAt);
         const missingRoomSince = activeSnapshot?.missingRoomSince ?? Infinity;
-        // All devices seen within these five minutes belong to onlineSet, even at the shortest schedule.
+        // Heartbeats determine liveness. The session boundary, not the heartbeat window,
+        // limits room age. Reject overlapping writers even after the other device goes offline.
         const recoverRoom = lastRoomOnly && !hasWsAgentHint && onlineSet.size === 1 &&
-            missingRoomSince >= nowMs - 300_000 &&
-            latestLocValid && /^wrld_[\w-]+:\S+$/.test(latestLocTag) &&
-            latestRoomMs > missingRoomSince && latestRoomMs <= nowMs;
+            /^wrld_[\w-]+:\S+$/.test(latestLocTag) &&
+            latestRoomMs > missingRoomSince && latestRoomMs <= nowMs &&
+            !Object.entries(deviceLastSeen).some(([id, seen]) => !onlineSet.has(id) && seen >= missingRoomSince);
+        const latestLocValid = recoverRoom || Boolean(latestLocCreatedAt && latestLocCreatedAt >= cutoffIso);
         if (lastRoomOnly && !recoverRoom) {
             // Historical room context must never be replayed as a live Location or as membership.
             return Response.json({ ok: true, data: latestLocValid && latestLocTag ? [{
@@ -1206,8 +1207,8 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         // (prevents an unrelated empty-location row from an older room from polluting or truncating this room).
         const latestLocExactMatch = latestLocValid && latestLocTag === resolvedLocation;
         const locTimeMs = latestLocExactMatch ? Date.parse(latestLocCreatedAt) : NaN;
-        const querySinceIso = Number.isFinite(locTimeMs)
-            ? new Date(Math.max(recoverRoom ? locTimeMs : locTimeMs - 2000, cutoffMs)).toISOString()
+        const querySinceIso = recoverRoom ? latestLocCreatedAt : Number.isFinite(locTimeMs)
+            ? new Date(Math.max(locTimeMs - 2000, cutoffMs)).toISOString()
             : cutoffIso;
 
         // Query newest 1000 join/leave events strictly for resolvedLocation (hot table + recent compact chunks)

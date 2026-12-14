@@ -1525,8 +1525,9 @@ export async function handleAgentPublicRoutes(request: Request, env: Env, url: U
         }
 
         if (body.state === undefined && Array.isArray(body.events) &&
-            prevState.syncMode === 'http' && prevState.vrcRunning === true && prevState.currentLocation &&
-            Array.isArray(prevState.currentPlayers) && normalizeIso(prevState.stateSyncedAt)) {
+            prevState.syncMode === 'http' && prevState.vrcRunning === true && normalizeIso(prevState.stateSyncedAt) &&
+            ((prevState.currentLocation && Array.isArray(prevState.currentPlayers)) ||
+                (!prevState.currentLocation && prevState.currentPlayers == null && normalizeIso(prevState.vrcStartedAt)))) {
             // Windows omits unchanged state on control ticks, including combined batches. Keep the event
             // watermark, and renew at most once per two minutes within the >= 5 min online window.
             const confirmed = normalizeIso(prevState.stateConfirmedAt) || normalizeIso(prevState.stateSyncedAt);

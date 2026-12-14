@@ -1433,16 +1433,23 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
 
         // A location uploaded after the last blank state can bridge a delayed roster.
         const beforeRoom = new Date(now - 43 * 3600_000).toISOString();
-        const readMissingRoom = async (stateSyncedAt: string, vrcStartedAt: string) => {
+        const readMissingRoom = async (stateSyncedAt: string, vrcStartedAt: string, probeOnly = false) => {
             await env.DB_CORE.prepare('UPDATE cloud_device_states SET state_json = ? WHERE device_id = ?')
                 .bind(JSON.stringify({
                     syncMode: 'http', vrcRunning: true, currentLocation: '', currentPlayers: null,
                     stateSyncedAt, vrcStartedAt
                 }), keyJson.data.deviceId).run();
+            await idleSync(probeOnly, []);
             const res = await exports.default.fetch('http://example.com/api/gamelog/current-instance?live=1&lastRoom=1');
             return ((await res.json()) as { data: Array<{ type: string; userId?: string }> }).data;
         };
-        await idleSync(true, []);
+        expect((await readMissingRoom(beforeRoom, beforeRoom, true)).map((row) => row.type)).toEqual(['LastRoom']);
+        const longRoom = await readMissingRoom(beforeRoom, beforeRoom);
+        expect(longRoom[0]?.type).toBe('Location');
+        expect(longRoom.slice(1).map((row) => row.userId)).toEqual(['usr_self_afk', 'usr_buddy_afk']);
+        await env.DB_CORE.prepare(
+            "INSERT INTO cloud_devices (device_id, device_name, token_hash, hmac_secret_enc, created_at, last_seen_at) VALUES ('roster_overlap', 'Secondary', 'overlap_fixture', '', ?, ?)"
+        ).bind(beforeRoom, idleSince).run();
         expect((await readMissingRoom(beforeRoom, beforeRoom)).map((row) => row.type)).toEqual(['LastRoom']);
         const recentSync = new Date(now - 90_000).toISOString();
         const roomEntry = new Date(now - 60_000).toISOString();
