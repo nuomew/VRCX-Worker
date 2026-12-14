@@ -4,6 +4,9 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Changed - Friends Locations
+- Shortened the Simplified Chinese Favorites and Web tabs to “分组” and “网页”. Filtering is unchanged.
+
 ### Fixed - Friends Locations online list (ad8a676)
 - Show every in-game friend on Online, including grouped friends. Preserve separate group filters and sidebar sections. A player shared by multiple groups or a same-instance row appears once on Online.
 - Reproduced the empty list with a single grouped player. Passed 29 focused tests, lint and the production web build.

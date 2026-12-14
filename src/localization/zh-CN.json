@@ -290,9 +290,9 @@
         },
         "friends_locations": {
             "online": "在线",
-            "favorite": "具有分组的好友",
+            "favorite": "分组",
             "same_instance": "同一房间",
-            "active": "活跃中（仅登录网页端）",
+            "active": "网页",
             "offline": "离线",
             "search_placeholder": "搜索好友",
             "spacing": "卡片间距",
