@@ -126,7 +126,7 @@ vi.mock('@/components/ui/data-table', () => ({
     DataTableLayout: {
         props: ['onRowClick'],
         template:
-            '<div>' +
+            '<div><slot name="empty" />' +
             '<button data-testid="row-click-with-id" @click="onRowClick?.({ original: { ref: { id: \'usr_1\', displayName: \'Alice\' } } })">row-id</button>' +
             '<button data-testid="row-click-without-id" @click="onRowClick?.({ original: { ref: { displayName: \'Bob\' } } })">row-no-id</button>' +
             '</div>'
@@ -181,7 +181,7 @@ describe('PlayerList.vue', () => {
         mocks.photonLoggingEnabled = ref(false);
         mocks.chatboxUserBlacklist = ref(new Map([['usr_blocked', 'Blocked User']]));
         mocks.lastLocation = ref({
-            playerList: new Set(),
+            playerList: new Map(),
             friendList: new Set(),
             date: null
         });
@@ -220,7 +220,7 @@ describe('PlayerList.vue', () => {
         mocks.saveChatboxUserBlacklist.mockResolvedValue(undefined);
     });
 
-    test('shows only a provisional local profile until a live roster replaces it, then clears on exit', async () => {
+    test('requires room membership even for the signed-in user and drops stale profile rows on leave', async () => {
         vi.stubGlobal('WEB', true);
         mocks.game.isGameRunning = true;
         mocks.game.cloudVrcStartedAt = Date.now() - 13 * 3600_000;
@@ -228,24 +228,27 @@ describe('PlayerList.vue', () => {
         const wrapper = mount(PlayerList);
         try {
             expect(wrapper.find('[role="status"]').exists()).toBe(false);
-            expect(mocks.options.data).toMatchObject([{ displayName: 'Self', timer: mocks.game.cloudVrcStartedAt, gameUptime: true }]);
-            expect(mocks.lastLocation.value.playerList.size).toBe(0);
+            expect(wrapper.text()).toContain('view.player_list.no_current_room');
+            expect(mocks.options.data).toEqual([]);
             const guest = { displayName: 'Guest', ref: { id: 'usr_guest' } };
-            mocks.currentInstanceUsersData.value = [guest];
-            expect(mocks.options.data.map((r) => r.displayName)).toEqual(['Self']);
+            const self = { displayName: 'Self', ref: { id: 'usr_me' }, timer: 123 };
+            mocks.currentInstanceUsersData.value = [self, guest];
+            expect(mocks.options.data).toEqual([]);
             mocks.lastLocation.value.location = 'wrld_test:1';
-            mocks.lastLocation.value.playerList.add('usr_guest');
-            expect(mocks.options.data.map((r) => r.displayName)).toEqual(['Self', 'Guest']);
-            mocks.currentInstanceUsersData.value = [{ displayName: 'Self', timer: 456 }];
-            expect(mocks.options.data).toMatchObject([{ displayName: 'Self', timer: 456 }]);
-            mocks.currentInstanceUsersData.value = [{ displayName: 'Self', ref: { id: 'usr_me' }, timer: 123 }];
             await nextTick();
-            expect(mocks.options.data[0].gameUptime).toBeUndefined();
-            expect(mocks.options.data).toMatchObject([{ displayName: 'Self', timer: 123 }]);
-            mocks.currentInstanceUsersData.value = [];
+            expect(wrapper.text()).toContain('view.player_list.no_members');
+            mocks.lastLocation.value.playerList.set('usr_guest', { displayName: 'Guest' });
+            expect(mocks.options.data).toEqual([guest]);
+            mocks.lastLocation.value.playerList.set('usr_me', { displayName: 'Self' });
+            expect(mocks.options.data).toEqual([self, guest]);
+            mocks.lastLocation.value.playerList.delete('usr_guest');
+            expect(mocks.options.data).toEqual([self]);
             mocks.lastLocation.value.playerList.clear();
-            expect(mocks.options.data).toMatchObject([{ displayName: 'Self', timer: mocks.game.cloudVrcStartedAt }]);
-            mocks.game.isGameRunning = false;
+            mocks.lastLocation.value.playerList.set('Guest', { displayName: 'Guest' });
+            expect(mocks.options.data).toEqual([]);
+            mocks.currentInstanceUsersData.value = [{ displayName: 'Guest', ref: { displayName: 'Guest' } }];
+            expect(mocks.options.data).toHaveLength(1);
+            mocks.lastLocation.value.playerList.clear();
             expect(mocks.options.data).toEqual([]);
         } finally {
             wrapper.unmount();
@@ -271,7 +274,7 @@ describe('PlayerList.vue', () => {
             expect(wrapper.text()).toContain('2026-12-11T18:46:56Z');
             expect(wrapper.text()).toContain('Prior room');
             expect(wrapper.text()).toContain('1234');
-            expect(mocks.options.data.map((row) => row.displayName)).toEqual(['Self']);
+            expect(mocks.options.data).toEqual([]);
             mocks.currentUser.value.id = 'usr_another';
             await nextTick();
             expect(wrapper.text()).not.toContain('Prior room');

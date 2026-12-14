@@ -326,7 +326,9 @@
         },
         "player_list": {
             "last_room": "Last recorded room",
-            "game_uptime": "Time since game start",
+            "no_current_room": "Current room unavailable",
+            "no_members": "No players reported for this room",
+            "last_platform": "Last known platform",
             "photon": {
                 "current": "Current",
                 "previous": "Previous",

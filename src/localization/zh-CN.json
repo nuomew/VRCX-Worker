@@ -326,7 +326,9 @@
         },
         "player_list": {
             "last_room": "上次记录的房间",
-            "game_uptime": "本次游戏运行时长",
+            "no_current_room": "未获取到当前房间",
+            "no_members": "当前房间没有玩家记录",
+            "last_platform": "上次使用的平台",
             "photon": {
                 "current": "目前",
                 "previous": "上一个",

@@ -35,7 +35,8 @@ vi.mock('lucide-vue-next', () => ({
     Monitor: 'Monitor',
     Smartphone: 'Smartphone',
     Apple: 'Apple',
-    IdCard: 'IdCard'
+    IdCard: 'IdCard',
+    User: 'User'
 }));
 
 import { createColumns } from '../columns.jsx';
@@ -99,11 +100,33 @@ describe('views/PlayerList/columns.jsx', () => {
         mocks.onUnblockChatbox.mockReset();
     });
 
-    test('labels game uptime only when a room join time is missing', () => {
-        const timer = createColumns({}).find((column) => column.id === 'timer');
-        const uptime = timer.cell({ row: makeRow({ timer: 123, gameUptime: true }) });
-        expect(uptime.props.title).toBe('Time since game start');
-        expect(timer.cell({ row: makeRow({ timer: 456 }) }).props.title).toBeUndefined();
+    test('distinguishes an actual self row from master and friend badges', () => {
+        const icons = createColumns({ currentUserId: 'usr_1' }).find((c) => c.id === 'icon');
+        const self = icons.cell({ row: makeRow() });
+        expect(findNode(self, (n) => n?.type === 'User')).toBeTruthy();
+        expect(findNode(self, (n) => n === '👑')).toBeNull();
+        const friend = icons.cell({ row: makeRow({ ref: { id: 'usr_other' }, isFriend: true }) });
+        expect(findNode(friend, (n) => n?.type === 'User')).toBeNull();
+        expect(findNode(friend, (n) => n === '💚')).toBeTruthy();
+        const timeout = icons.cell({ row: makeRow({ ref: { id: 'usr_other' }, timeoutTime: 12 }) });
+        expect(findNode(timeout, (n) => n === '—')).toBeNull();
+    });
+
+    test('prefers the active platform and distinguishes the last known platform from missing data', () => {
+        const platform = createColumns({}).find((c) => c.id === 'platform');
+        const cell = (ref) => platform.cell({ row: makeRow({ ref }) });
+        const active = cell({ presence: { platform: 'android' }, last_platform: 'standalonewindows' });
+        expect(findNode(active, (n) => n?.type === 'Smartphone')).toBeTruthy();
+        expect(active.props.title).toBeUndefined();
+        const desktop = platform.cell({ row: makeRow({
+            ref: { platform: 'standalonewindows', last_platform: 'android' }, inVRMode: false
+        }) });
+        expect(findNode(desktop, (n) => n === 'D')).toBeTruthy();
+        expect(findNode(desktop, (n) => n === 'M')).toBeNull();
+        const last = cell({ platform: 'offline', last_platform: 'standalonewindows' });
+        expect(findNode(last, (n) => n?.type === 'Monitor')).toBeTruthy();
+        expect(last.props.title).toBe('Last known platform');
+        expect(findNode(cell({}), (n) => n === '—')).toBeTruthy();
     });
 
     test('displayName sorting uses injected sortAlphabetically helper', () => {

@@ -5,6 +5,7 @@ import { Apple, ArrowUpDown, IdCard, User, Monitor, Smartphone } from 'lucide-vu
 
 import { getFaviconUrl, languageClass, openExternalLink, statusClass } from '../../shared/utils';
 import { i18n } from '../../plugins/i18n';
+import { computeUserPlatform } from '../../shared/utils/userTransforms';
 
 const { t } = i18n.global;
 
@@ -47,6 +48,7 @@ const getInstanceIconWeight = (item) => {
 const sortInstanceIcon = (a, b) => getInstanceIconWeight(b) - getInstanceIconWeight(a);
 
 export const createColumns = ({
+    currentUserId,
     randomUserColours,
     chatboxUserBlacklist,
     onBlockChatbox,
@@ -96,9 +98,7 @@ export const createColumns = ({
             size: 90,
             meta: { label: () => t('table.playerList.timer') },
             sortFn: (rowA, rowB) => (rowA.original?.timer ?? 0) - (rowB.original?.timer ?? 0),
-            cell: ({ row }) => row.original?.gameUptime && row.original.timer ? (
-                <span title={t('view.player_list.game_uptime')}><Timer epoch={row.original.timer} /></span>
-            ) : <Timer epoch={row.original?.timer} />
+            cell: ({ row }) => <Timer epoch={row.original?.timer} />
         },
         {
             id: 'displayName',
@@ -223,8 +223,15 @@ export const createColumns = ({
             },
             cell: ({ row }) => {
                 const r = row.original;
+                const self = currentUserId && r?.ref?.id === currentUserId;
                 return (
                     <div class="flex items-center justify-center gap-1">
+                        {self ? (
+                            <TooltipWrapper side="left" content={t('side_panel.me')}>
+                                <User class="h-4 w-4" />
+                            </TooltipWrapper>
+                        ) : null}
+                        {!self && !r?.timeoutTime && !getInstanceIconWeight(r) ? <span class="text-muted-foreground">—</span> : null}
                         {r?.isMaster ? (
                             <TooltipWrapper side="left" content="Instance Master">
                                 <span>👑</span>
@@ -282,7 +289,9 @@ export const createColumns = ({
             meta: { label: () => t('table.playerList.platform') },
             cell: ({ row }) => {
                 const userRef = row.original?.ref;
-                const platform = userRef?.$platform;
+                const active = computeUserPlatform(userRef?.platform, '') || computeUserPlatform(userRef?.presence?.platform, '');
+                const platform = active || computeUserPlatform(userRef?.$platform, '') || computeUserPlatform(userRef?.last_platform, '');
+                const historical = !active && platform && platform === userRef?.last_platform;
                 const inVRMode = row.original?.inVRMode;
 
                 const platformIcon =
@@ -301,13 +310,13 @@ export const createColumns = ({
                         ? null
                         : inVRMode
                           ? 'VR'
-                          : userRef?.last_platform === 'android' || userRef?.last_platform === 'ios'
+                          : platform === 'android' || platform === 'ios'
                             ? 'M'
-                            : 'D';
+                            : platform === 'standalonewindows' ? 'D' : null;
 
                 return (
-                    <div class="flex items-center gap-1">
-                        {platformIcon}
+                    <div class="flex items-center gap-1" title={historical ? t('view.player_list.last_platform') : undefined}>
+                        {platformIcon || (!mode ? <span class="text-muted-foreground">—</span> : null)}
                         {mode ? <span>{mode}</span> : null}
                     </div>
                 );

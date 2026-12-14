@@ -177,7 +177,11 @@
                     auto-height
                     :loading="false"
                     :show-pagination="false"
-                    :on-row-click="handlePlayerListRowClick" />
+                    :on-row-click="handlePlayerListRowClick">
+                    <template v-if="isWeb && game.isGameRunning" #empty>
+                        {{ t(lastLocation.location ? 'view.player_list.no_members' : 'view.player_list.no_current_room') }}
+                    </template>
+                </DataTableLayout>
             </div>
         </div>
         <ChatboxBlacklistDialog
@@ -232,9 +236,9 @@
     const { currentUser } = storeToRefs(useUserStore());
     const isWeb = typeof WEB !== 'undefined' && WEB;
     const game = useGameStore();
-    const showSelf = computed(() => isWeb && game.isGameRunning && !!currentUser.value?.id);
     const historyRoom = computed(() =>
-        showSelf.value && !lastLocation.value.location && previousRoom.value?.accountId === currentUser.value.id
+        isWeb && game.isGameRunning && currentUser.value?.id && !lastLocation.value.location &&
+            previousRoom.value?.accountId === currentUser.value.id
             ? previousRoom.value
             : null
     );
@@ -337,6 +341,7 @@
 
     const playerListColumns = computed(() =>
         createColumns({
+            currentUserId: currentUser.value?.id,
             randomUserColours,
             chatboxUserBlacklist,
             onBlockChatbox: addChatboxUserBlacklist,
@@ -347,16 +352,15 @@
     );
 
     const displayedPlayers = computed(() => {
-        const rows = currentInstanceUsersData.value;
-        if (!showSelf.value) return rows;
-        const self = currentUser.value;
-        const confirmed = lastLocation.value.location && lastLocation.value.playerList.size ? rows : [];
-        if (confirmed.some((row) => row.ref?.id ? row.ref.id === self.id : row.displayName === self.displayName)) {
-            return confirmed;
-        }
-        // Keep the provisional row local to this view. It must never generate a join or leave.
-        const timer = game.cloudVrcStartedAt || 0;
-        return [{ ref: self, displayName: self.displayName, timer, gameUptime: true }, ...confirmed];
+        if (!isWeb) return currentInstanceUsersData.value;
+        const { location, playerList } = lastLocation.value;
+        if (!location || !playerList.size) return [];
+        // The profile cache may finish updating after a room change. Never infer membership from it.
+        const names = new Set();
+        for (const player of playerList.values()) names.add(player.displayName);
+        return currentInstanceUsersData.value.filter(({ ref, displayName }) =>
+            ref?.id ? playerList.has(ref.id) : names.has(displayName)
+        );
     });
 
     const { table: playerListTable } = useVrcxVueTable({
