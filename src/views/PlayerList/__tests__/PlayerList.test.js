@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
     photonLoggingEnabled: null,
     chatboxUserBlacklist: null,
     lastLocation: null,
+    previousRoom: null,
     currentInstanceLocation: null,
     currentInstanceWorld: null,
     currentInstanceUsersData: null,
@@ -62,6 +63,7 @@ vi.mock('../../../stores', () => ({
         showWorldDialog: (...args) => mocks.showWorldDialog(...args)
     }),
     useLocationStore: () => ({
+        previousRoom: mocks.previousRoom,
         lastLocation: mocks.lastLocation
     }),
     useInstanceStore: () => ({
@@ -112,7 +114,10 @@ vi.mock('../columns.jsx', () => ({
     createColumns: () => [{ id: 'photonId' }]
 }));
 
-vi.mock('../../../shared/utils', () => ({
+vi.mock('../../../api', () => ({ worldRequest: { getWorld: vi.fn().mockResolvedValue(null) } }));
+vi.mock('../../../shared/utils', async () => ({
+    ...await import('../../../shared/utils/locationParser'),
+    ...await import('../../../shared/utils/platformUtils'),
     commaNumber: (value) => String(value ?? ''),
     formatDateFilter: (value) => String(value ?? '')
 }));
@@ -170,6 +175,7 @@ import PlayerList from '../PlayerList.vue';
 
 describe('PlayerList.vue', () => {
     beforeEach(() => {
+        mocks.previousRoom = ref(null);
         mocks.game = reactive({ isGameRunning: false, cloudVrcStartedAt: 0 });
         mocks.randomUserColours = ref(false);
         mocks.photonLoggingEnabled = ref(false);
@@ -241,6 +247,44 @@ describe('PlayerList.vue', () => {
             expect(mocks.options.data).toMatchObject([{ displayName: 'Self', timer: mocks.game.cloudVrcStartedAt }]);
             mocks.game.isGameRunning = false;
             expect(mocks.options.data).toEqual([]);
+        } finally {
+            wrapper.unmount();
+            vi.unstubAllGlobals();
+        }
+    });
+
+    test('shows dated room context only for this account and switches to the live room without replaying occupants', async () => {
+        vi.stubGlobal('WEB', true);
+        mocks.game.isGameRunning = true;
+        mocks.currentUser.value.displayName = 'Self';
+        mocks.previousRoom.value = {
+            accountId: 'usr_me', created_at: '2026-12-11T18:46:56Z',
+            location: 'wrld_11111111-1111-4111-8111-111111111111:1234', worldName: 'Prior room'
+        };
+        const wrapper = mount(PlayerList, { global: { stubs: {
+            TooltipWrapper: { template: '<div><slot /></div>' },
+            LocationWorld: { props: ['locationobject'], template: '<div>{{ locationobject.instanceName }}</div>' }
+        } } });
+        try {
+            await nextTick();
+            expect(wrapper.text()).toContain('view.player_list.last_room');
+            expect(wrapper.text()).toContain('2026-12-11T18:46:56Z');
+            expect(wrapper.text()).toContain('Prior room');
+            expect(wrapper.text()).toContain('1234');
+            expect(mocks.options.data.map((row) => row.displayName)).toEqual(['Self']);
+            mocks.currentUser.value.id = 'usr_another';
+            await nextTick();
+            expect(wrapper.text()).not.toContain('Prior room');
+            mocks.currentUser.value.id = 'usr_me';
+            mocks.lastLocation.value.location = 'wrld_live:5678';
+            mocks.lastLocation.value.name = 'Arriving';
+            await nextTick();
+            expect(wrapper.text()).toContain('Arriving');
+            expect(wrapper.text()).toContain('5678');
+            mocks.currentInstanceWorld.value.ref = { id: 'wrld_live', name: 'New room' };
+            await nextTick();
+            expect(wrapper.text()).toContain('New room');
+            expect(wrapper.text()).not.toContain('view.player_list.last_room');
         } finally {
             wrapper.unmount();
             vi.unstubAllGlobals();

@@ -1421,6 +1421,10 @@ describe('VRCX Cloud Full Backend E2E (Core, Events, Agent Pairing/HMAC, Residen
                 }), idleSince, keyJson.data.deviceId).run();
             await idleSync(true, []);
             expect(await liveRoster()).toEqual([]);
+            const history = await exports.default.fetch('http://example.com/api/gamelog/current-instance?live=1&lastRoom=1');
+            expect(await history.json()).toEqual({ ok: true, data: [{
+                type: 'LastRoom', location: multiDayRoom, created_at: t42hAgo, worldName: 'Sleep World 42h'
+            }] });
             await idleSync(false, batch);
             const idle = await liveRoster();
             expect(idle.slice(1).map((r) => r.userId)).toEqual(['usr_self_afk']);

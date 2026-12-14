@@ -9,8 +9,14 @@ export const useLocationStore = defineStore('Location', () => {
         playerList: new Map(),
         friendList: new Map()
     });
+    // Display-only history. Never assign this to the active location or presence.
+    const previousRoom = ref(null);
     const lastLocationDestination = ref('');
     const lastLocationDestinationTime = ref(0);
+
+    function setPreviousRoom(room) {
+        previousRoom.value = room;
+    }
 
     /**
      * @param {{
@@ -48,6 +54,8 @@ export const useLocationStore = defineStore('Location', () => {
 
     return {
         lastLocation,
+        previousRoom,
+        setPreviousRoom,
         lastLocationDestination,
         lastLocationDestinationTime,
         setLastLocation,

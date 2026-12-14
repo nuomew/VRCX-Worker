@@ -325,6 +325,7 @@
             }
         },
         "player_list": {
+            "last_room": "Last recorded room",
             "waiting_for_roster": "Waiting for the room roster. Only your profile is shown, with time since game start.",
             "photon": {
                 "current": "Current",

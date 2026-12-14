@@ -1,13 +1,16 @@
 <template>
     <div class="x-container x-container--auto-height" ref="playerListRef">
         <div class="flex h-full min-h-0 flex-col overflow-y-auto overflow-x-hidden">
+            <div v-if="historyRoom" class="mb-1 text-sm text-muted-foreground">
+                {{ t('view.player_list.last_room') }} · {{ formatDateFilter(historyRoom.created_at, 'long') }}
+            </div>
             <div
-                v-if="currentInstanceWorld.ref.id && (!isWeb || lastLocation.location)"
+                v-if="currentInstanceWorld.ref.id && (!isWeb || lastLocation.location || historyRoom)"
                 ref="playerListHeaderRef"
-                style="display: flex; min-height: 120px"
+                style="display: flex; min-height: 120px; overflow-x: auto"
                 class="mb-7">
                 <img
-                    v-if="!worldImageError"
+                    v-if="!worldImageError && currentInstanceWorld.ref.thumbnailImageUrl"
                     :src="currentInstanceWorld.ref.thumbnailImageUrl"
                     class="cursor-pointer"
                     style="flex: none; width: 160px; height: 120px; border-radius: var(--radius-md)"
@@ -109,7 +112,7 @@
                             :locationobject="currentInstanceLocation"
                             :currentuserid="currentUser.id"
                             class="w-fit" />
-                        <span class="ml-1.5" v-if="lastLocation.playerList.size > 0">
+                        <span class="ml-1.5" v-if="!historyRoom && lastLocation.playerList.size > 0">
                             {{ isWeb ? displayedPlayers.length : lastLocation.playerList.size }}
                             <template v-if="lastLocation.friendList.size > 0"
                                 >({{ lastLocation.friendList.size }})</template
@@ -124,7 +127,7 @@
                             v-text="currentInstanceWorld.ref.description"></span>
                     </div>
                 </div>
-                <div class="ml-5" style="display: flex; flex-direction: column">
+                <div v-if="currentInstanceWorld.ref.capacity != null" class="ml-5" style="display: flex; flex-direction: column">
                     <div class="box-border flex items-center p-1.5 text-[13px] cursor-default">
                         <div class="flex-1 overflow-hidden">
                             <span class="block truncate font-medium leading-[18px]">{{
@@ -201,7 +204,8 @@
         usePhotonStore,
         useUserStore
     } from '../../stores';
-    import { commaNumber, formatDateFilter } from '../../shared/utils';
+    import { commaNumber, formatDateFilter, getAvailablePlatforms, parseLocation } from '../../shared/utils';
+    import { worldRequest } from '../../api';
     import { Badge } from '../../components/ui/badge';
     import { DataTableLayout } from '../../components/ui/data-table';
     import { createColumns } from './columns.jsx';
@@ -222,8 +226,48 @@
     const { photonLoggingEnabled, chatboxUserBlacklist } = storeToRefs(photonStore);
     const { saveChatboxUserBlacklist } = photonStore;
 
-    const { lastLocation } = storeToRefs(useLocationStore());
-    const { currentInstanceLocation, currentInstanceWorld, currentInstanceUsersData } = storeToRefs(useInstanceStore());
+    const { lastLocation, previousRoom } = storeToRefs(useLocationStore());
+    const {
+        currentInstanceLocation: liveLocation,
+        currentInstanceWorld: liveWorld,
+        currentInstanceUsersData
+    } = storeToRefs(useInstanceStore());
+    const { currentUser } = storeToRefs(useUserStore());
+    const isWeb = typeof WEB !== 'undefined' && WEB;
+    const game = useGameStore();
+    const showSelf = computed(() => isWeb && game.isGameRunning && !!currentUser.value?.id);
+    const historyRoom = computed(() =>
+        showSelf.value && !lastLocation.value.location && previousRoom.value?.accountId === currentUser.value.id
+            ? previousRoom.value
+            : null
+    );
+    const currentInstanceLocation = computed(() => {
+        if (historyRoom.value) return parseLocation(historyRoom.value.location);
+        const tag = lastLocation.value.location;
+        if (isWeb && tag?.startsWith('wrld_') && tag !== liveLocation.value.tag) return parseLocation(tag);
+        return liveLocation.value;
+    });
+    const previousWorld = ref(null);
+    watch(
+        () => historyRoom.value && currentInstanceLocation.value.worldId,
+        async (worldId, _, onCleanup) => {
+            previousWorld.value = null;
+            if (!worldId) return;
+            let cancelled = false;
+            onCleanup(() => { cancelled = true; });
+            const result = await worldRequest.getWorld({ worldId }).catch(() => null);
+            if (!cancelled) previousWorld.value = result?.ref;
+        },
+        { immediate: true }
+    );
+    const currentInstanceWorld = computed(() => {
+        const id = currentInstanceLocation.value.worldId;
+        if (!historyRoom.value && (!isWeb || !id || liveWorld.value.ref.id === id)) return liveWorld.value;
+        const world = historyRoom.value && previousWorld.value?.id === id
+            ? previousWorld.value
+            : { id, name: historyRoom.value?.worldName || lastLocation.value.name };
+        return { ref: world, fileAnalysis: {}, ...getAvailablePlatforms(world.unityPackages || []) };
+    });
 
     const worldImageError = ref(false);
 
@@ -235,8 +279,6 @@
     );
     const { getCurrentInstanceUserList } = useInstanceStore();
     const { showFullscreenImageDialog } = useGalleryStore();
-    const { currentUser } = storeToRefs(useUserStore());
-
     const playerListRef = ref(null);
     const playerListHeaderRef = ref(null);
     const playerListPhotonRef = ref(null);
@@ -307,9 +349,6 @@
         })
     );
 
-    const isWeb = typeof WEB !== 'undefined' && WEB;
-    const game = useGameStore();
-    const showSelf = computed(() => isWeb && game.isGameRunning && !!currentUser.value?.id);
     const waitingForRoster = computed(
         () => showSelf.value && (!lastLocation.value.location || !lastLocation.value.playerList.size)
     );

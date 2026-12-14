@@ -994,7 +994,8 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
             }
         }
 
-        if (live && (!activeSnapshot || !activeSnapshot.location)) {
+        const lastRoomOnly = live && !activeSnapshot?.location;
+        if (lastRoomOnly && url.searchParams.get('lastRoom') !== '1') {
             return Response.json({ ok: true, data: [] });
         }
 
@@ -1003,12 +1004,12 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         const [[latestLocRes, latestJlRes], latestLocChunks, recentJlChunks] = await Promise.all([
             env.DB_GAMELOG.batch([
                 env.DB_GAMELOG.prepare('SELECT * FROM gamelog_location ORDER BY created_at DESC LIMIT 1'),
-                env.DB_GAMELOG.prepare('SELECT * FROM gamelog_join_leave ORDER BY created_at DESC LIMIT 1')
+                ...(lastRoomOnly ? [] : [env.DB_GAMELOG.prepare('SELECT * FROM gamelog_join_leave ORDER BY created_at DESC LIMIT 1')])
             ]),
             readGameLogChunksAsDbRows(env.DB_GAMELOG, 'gamelog_archive_chunks', ['location'], {
                 limitChunks: 2
             }),
-            readGameLogChunksAsDbRows(env.DB_GAMELOG, 'gamelog_archive_chunks', ['join_leave'], {
+            lastRoomOnly ? { join_leave: [] } : readGameLogChunksAsDbRows(env.DB_GAMELOG, 'gamelog_archive_chunks', ['join_leave'], {
                 sinceIso: live && activeSnapshot?.currentPlayers ? activeSnapshot.updatedAt : cutoffIso,
                 limitChunks: 12
             })
@@ -1027,6 +1028,15 @@ export async function handleEventsDataRoutes(request: Request, env: Env, url: UR
         const latestLocCreatedAt = typeof latestLoc?.created_at === 'string' ? latestLoc.created_at : '';
         const latestLocValid = Boolean(latestLocCreatedAt && latestLocCreatedAt >= cutoffIso);
         const latestLocTag = typeof latestLoc?.location === 'string' ? latestLoc.location.trim() : '';
+        if (lastRoomOnly) {
+            // Historical room context must never be replayed as a live Location or as membership.
+            return Response.json({ ok: true, data: latestLocValid && latestLocTag ? [{
+                type: 'LastRoom',
+                created_at: latestLocCreatedAt,
+                location: latestLocTag,
+                worldName: String(latestLoc?.world_name ?? '')
+            }] : [] });
+        }
         const latestJlCreatedAt = typeof latestJl?.created_at === 'string' ? latestJl.created_at : '';
         const latestJlValid = Boolean(latestJlCreatedAt && latestJlCreatedAt >= cutoffIso);
         const latestJlTag = typeof latestJl?.location === 'string' ? latestJl.location.trim() : '';
