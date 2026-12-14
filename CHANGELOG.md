@@ -4,6 +4,9 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Fixed - Device heartbeat and game log progress
+- Include sanitized game log cursor metadata in the authenticated device list without returning the file path or adding agent requests (71c3a2a). Verified type checks and an in-memory SQLite join across devices, missing cursors and unrelated streams.
+
 ### Fixed - Confirmed player rows and platform badges
 - Remove the provisional account row and uptime fallback. Distinguish an unavailable room from an empty roster. Filter cached profiles by actual membership, mark confirmed self rows and distinguish active from last known platform (2888721).
 - Verified 12 frontend unit tests, lint and the web build. This change does not establish why an active device reported no room.

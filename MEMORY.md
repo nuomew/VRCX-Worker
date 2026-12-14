@@ -1,3 +1,7 @@
+## 2026-12-15 - Game log cursor evidence (71c3a2a)
+
+Compare gameLogCursor.fileTime and byteOffset across normal syncs. updatedAt only reflects receipt of a cursor. lastEventAt can outlive the file it came from. Keep filenames, raw log text and credentials out of device responses.
+
 ## 2026-12-15 - Require real membership (2888721)
 
 Supersedes the provisional profile behavior below. A running process, a local profile and a historical room never establish player membership. Show an unavailable room explicitly. Require exact IDs for identified rows. Only unlinked rows can use display names. Distinguish current and last known platforms, and never infer master status from the number of players.
