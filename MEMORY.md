@@ -1,6 +1,6 @@
-## 2026-12-15 - Distinguish a running game from confirmed membership (face567)
+## 2026-12-15 - Long sessions and membership (c9db0f8, face567)
 
-An active process can report a blank location, null roster and zero count. A visible local profile does not prove solo occupancy. Keep the waiting banner off. When a newer log arrives before the next control snapshot, recover only with a fresh single HTTP device, a five-minute bound, exact instance and a location after both game start and the blank report. Never replay a previous session from an expired state or probe.
+An active process can report a blank location, null roster and zero count. A visible local profile does not prove solo occupancy. Keep the waiting banner off. A regular sync can confirm unchanged state. Bound log recovery by the running session and latest blank report, not room age. Require an exact instance, a single live HTTP writer and no other recorded writer since that boundary. Probe-only activity cannot confirm state. Existing limits of 1000 events and 12 archive chunks still apply.
 
 ## 2026-12-15 - Room history without roster replay (ac5629d)
 

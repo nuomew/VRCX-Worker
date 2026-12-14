@@ -4,6 +4,10 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Fixed - Long sessions with delayed room reports
+- Keep log-based recovery available for the running game while authenticated syncs confirm its state. Reject other devices active since the session boundary, including those already offline. The heartbeat window no longer limits room age (c9db0f8).
+- Worker type checks passed. Added integration assertions for a 42-hour room, probe-only activity and an overlapping writer. The local Worker runtime was not started.
+
 ### Fixed - Idle player list and recent room transitions
 - Remove the persistent waiting banner and identify game uptime on hover. Recover logged players only for a newer, same-session room after a fresh blank report from a single HTTP device (face567).
 - Verified 11 player list unit tests, static checks, Worker types and production build. The added Worker scenarios were type-checked only. An active game with no location or roster cannot establish who else is present.
