@@ -234,9 +234,11 @@ export const useFriendStore = defineStore('Friend', () => {
         sortedFriends.value = next;
     }
 
+    const allOnlineFriends = computed(() => sortedFriends.value.filter((f) => f.state === 'online'));
+
     const allFavoriteOnlineFriends = computed(() => {
         const favoriteIds = allFavoriteFriendIds.value;
-        const result = sortedFriends.value.filter((f) => f.state === 'online' && favoriteIds.has(f.id));
+        const result = allOnlineFriends.value.filter((f) => favoriteIds.has(f.id));
         trackDerivedDebug('allFavoriteOnlineFriends', result.length);
         return result;
     });
@@ -463,13 +465,13 @@ export const useFriendStore = defineStore('Friend', () => {
     );
 
     const vipFriends = computed(() => {
-        const result = sortedFriends.value.filter((f) => f.state === 'online' && f.isVIP);
+        const result = allOnlineFriends.value.filter((f) => f.isVIP);
         trackDerivedDebug('vipFriends', result.length);
         return result;
     });
 
     const onlineFriends = computed(() => {
-        const result = sortedFriends.value.filter((f) => f.state === 'online' && !f.isVIP);
+        const result = allOnlineFriends.value.filter((f) => !f.isVIP);
         trackDerivedDebug('onlineFriends', result.length);
         return result;
     });
@@ -1813,6 +1815,7 @@ export const useFriendStore = defineStore('Friend', () => {
         friends,
 
         vipFriends,
+        allOnlineFriends,
         onlineFriends,
         activeFriends,
         offlineFriends,

@@ -4,7 +4,7 @@ import { nextTick } from 'vue';
 
 const mocks = vi.hoisted(() => ({
     makeRef: (value) => ({ value, __v_isRef: true }),
-    onlineFriends: null,
+    allOnlineFriends: null,
     allFavoriteOnlineFriends: null,
     allFavoriteFriendIds: null,
     activeFriends: null,
@@ -13,7 +13,6 @@ const mocks = vi.hoisted(() => ({
     isSidebarDivideByFriendGroup: null,
     sidebarFavoriteGroups: null,
     sidebarFavoriteGroupOrder: null,
-    sidebarSortMethods: null,
     favoriteFriendGroups: null,
     groupedByGroupKeyFavoriteFriends: null,
     localFriendFavorites: null,
@@ -25,7 +24,7 @@ const mocks = vi.hoisted(() => ({
     virtualMeasure: vi.fn()
 }));
 
-mocks.onlineFriends = mocks.makeRef([]);
+mocks.allOnlineFriends = mocks.makeRef([]);
 mocks.allFavoriteOnlineFriends = mocks.makeRef([]);
 mocks.allFavoriteFriendIds = mocks.makeRef(new Set());
 mocks.activeFriends = mocks.makeRef([]);
@@ -34,7 +33,6 @@ mocks.friendsInSameInstance = mocks.makeRef([]);
 mocks.isSidebarDivideByFriendGroup = mocks.makeRef(false);
 mocks.sidebarFavoriteGroups = mocks.makeRef([]);
 mocks.sidebarFavoriteGroupOrder = mocks.makeRef([]);
-mocks.sidebarSortMethods = mocks.makeRef('status');
 mocks.favoriteFriendGroups = mocks.makeRef([]);
 mocks.groupedByGroupKeyFavoriteFriends = mocks.makeRef({});
 mocks.localFriendFavorites = mocks.makeRef({});
@@ -56,7 +54,7 @@ vi.mock('vue-i18n', () => ({
 
 vi.mock('../../../stores', () => ({
     useFriendStore: () => ({
-        onlineFriends: mocks.onlineFriends,
+        allOnlineFriends: mocks.allOnlineFriends,
         allFavoriteOnlineFriends: mocks.allFavoriteOnlineFriends,
         allFavoriteFriendIds: mocks.allFavoriteFriendIds,
         activeFriends: mocks.activeFriends,
@@ -66,8 +64,7 @@ vi.mock('../../../stores', () => ({
     useAppearanceSettingsStore: () => ({
         isSidebarDivideByFriendGroup: mocks.isSidebarDivideByFriendGroup,
         sidebarFavoriteGroups: mocks.sidebarFavoriteGroups,
-        sidebarFavoriteGroupOrder: mocks.sidebarFavoriteGroupOrder,
-        sidebarSortMethods: mocks.sidebarSortMethods
+        sidebarFavoriteGroupOrder: mocks.sidebarFavoriteGroupOrder
     }),
     useFavoriteStore: () => ({
         favoriteFriendGroups: mocks.favoriteFriendGroups,
@@ -99,8 +96,7 @@ vi.mock('../../../shared/utils', () => ({
             clearTimeout(timer);
             timer = setTimeout(() => fn(...args), delay);
         };
-    },
-    getFriendsSortFunction: () => (a, b) => String(a?.displayName ?? '').localeCompare(String(b?.displayName ?? ''))
+    }
 }));
 
 vi.mock('@tanstack/vue-virtual', () => ({
@@ -138,6 +134,7 @@ vi.mock('@/components/ui/tabs', () => ({
         template:
             '<div data-testid="tabs">' +
             '<button data-testid="segment-online" @click="$emit(\'update:modelValue\', \'online\')">online</button>' +
+            '<button data-testid="segment-favorite" @click="$emit(\'update:modelValue\', \'favorite\')">favorite</button>' +
             '<button data-testid="segment-offline" @click="$emit(\'update:modelValue\', \'offline\')">offline</button>' +
             '<slot />' +
             '</div>'
@@ -225,7 +222,7 @@ async function flushSettings() {
 
 describe('FriendsLocations.vue', () => {
     beforeEach(() => {
-        mocks.onlineFriends.value = [];
+        mocks.allOnlineFriends.value = [];
         mocks.allFavoriteOnlineFriends.value = [];
         mocks.allFavoriteFriendIds.value = new Set();
         mocks.activeFriends.value = [];
@@ -234,7 +231,6 @@ describe('FriendsLocations.vue', () => {
         mocks.isSidebarDivideByFriendGroup.value = false;
         mocks.sidebarFavoriteGroups.value = [];
         mocks.sidebarFavoriteGroupOrder.value = [];
-        mocks.sidebarSortMethods.value = 'status';
         mocks.favoriteFriendGroups.value = [];
         mocks.groupedByGroupKeyFavoriteFriends.value = {};
         mocks.localFriendFavorites.value = {};
@@ -254,7 +250,7 @@ describe('FriendsLocations.vue', () => {
     });
 
     test('renders online friend cards after initial settings load', async () => {
-        mocks.onlineFriends.value = [makeFriend('usr_1', 'Alice'), makeFriend('usr_2', 'Bob')];
+        mocks.allOnlineFriends.value = [makeFriend('usr_1', 'Alice'), makeFriend('usr_2', 'Bob')];
         const wrapper = mount(FriendsLocations);
         await flushSettings();
 
@@ -262,8 +258,44 @@ describe('FriendsLocations.vue', () => {
         expect(cards.map((node) => node.text())).toEqual(['Alice', 'Bob']);
     });
 
+    test('shows a lone grouped player on Online as well as Favorites', async () => {
+        const friend = makeFriend('usr_1', 'Alice');
+        mocks.allOnlineFriends.value = [friend];
+        mocks.allFavoriteOnlineFriends.value = [friend];
+        mocks.allFavoriteFriendIds.value = new Set([friend.id]);
+        mocks.activeFriends.value = [makeFriend('usr_2', 'Web')];
+        const wrapper = mount(FriendsLocations);
+        await flushSettings();
+
+        const names = () => wrapper.findAll('[data-testid="friend-card"]').map((node) => node.text());
+        expect(names()).toEqual(['Alice']);
+        await wrapper.get('[data-testid="segment-favorite"]').trigger('click');
+        await flushSettings();
+        expect(names()).toEqual(['Alice']);
+    });
+
+    test('keeps Online inclusive with selected groups and a separate same-instance tab', async () => {
+        const friend = makeFriend('usr_1', 'Alice');
+        const other = makeFriend('usr_2', 'Bob');
+        mocks.configGetBool.mockImplementation(async (key) => key === 'VRCX_FriendLocationShowSameInstance');
+        mocks.allOnlineFriends.value = [friend, other];
+        mocks.friendsInSameInstance.value = [[friend, other]];
+        mocks.allFavoriteOnlineFriends.value = [friend];
+        mocks.sidebarFavoriteGroups.value = ['group1', 'local:team'];
+        mocks.groupedByGroupKeyFavoriteFriends.value = { group1: [friend] };
+        mocks.localFriendFavorites.value = { team: [friend.id] };
+        const wrapper = mount(FriendsLocations);
+        await flushSettings();
+
+        const names = () => wrapper.findAll('[data-testid="friend-card"]').map((node) => node.text());
+        expect(names()).toEqual(['Alice', 'Bob']);
+        await wrapper.get('[data-testid="segment-favorite"]').trigger('click');
+        await flushSettings();
+        expect(names()).toEqual(['Alice']);
+    });
+
     test('filters cards by search text in DOM', async () => {
-        mocks.onlineFriends.value = [makeFriend('usr_1', 'Alice'), makeFriend('usr_2', 'Bob')];
+        mocks.allOnlineFriends.value = [makeFriend('usr_1', 'Alice'), makeFriend('usr_2', 'Bob')];
         const wrapper = mount(FriendsLocations);
         await flushSettings();
 
@@ -275,7 +307,7 @@ describe('FriendsLocations.vue', () => {
     });
 
     test('switches to offline segment and renders offline cards', async () => {
-        mocks.onlineFriends.value = [makeFriend('usr_1', 'Alice')];
+        mocks.allOnlineFriends.value = [makeFriend('usr_1', 'Alice')];
         mocks.offlineFriends.value = [makeFriend('usr_3', 'Carol')];
         const wrapper = mount(FriendsLocations);
         await flushSettings();
@@ -332,7 +364,7 @@ describe('FriendsLocations.vue', () => {
         const f6 = makeFriend('usr_6', 'Momo', 'private');
 
         mocks.friendsInSameInstance.value = [[f1, f2]];
-        mocks.onlineFriends.value = [f1, f2, f3, f4, f5, f6];
+        mocks.allOnlineFriends.value = [f1, f2, f3, f4, f5, f6];
 
         const wrapper = mount(FriendsLocations);
         await flushSettings();
@@ -356,7 +388,7 @@ describe('FriendsLocations.vue', () => {
     });
 
     test('keeps 4 columns across desktop container widths without horizontal overflow', async () => {
-        mocks.onlineFriends.value = Array.from({ length: 5 }, (_, i) => makeFriend(`usr_${i + 1}`, `Friend${i + 1}`));
+        mocks.allOnlineFriends.value = Array.from({ length: 5 }, (_, i) => makeFriend(`usr_${i + 1}`, `Friend${i + 1}`));
         const wrapper = mount(FriendsLocations);
         await flushSettings();
 

@@ -168,7 +168,7 @@
     import { Slider } from '../../components/ui/slider';
     import { Switch } from '../../components/ui/switch';
     import { getFriendsLocations } from '../../shared/utils/location.js';
-    import { debounce, getFriendsSortFunction } from '../../shared/utils';
+    import { debounce } from '../../shared/utils';
 
     import FriendLocationCard from './components/FriendsLocationsCard.vue';
     import configRepository from '../../services/config.js';
@@ -177,7 +177,7 @@
 
     const friendStore = useFriendStore();
     const {
-        onlineFriends,
+        allOnlineFriends,
         allFavoriteOnlineFriends,
         allFavoriteFriendIds,
         activeFriends,
@@ -186,7 +186,7 @@
     } = storeToRefs(friendStore);
 
     const appearanceSettingsStore = useAppearanceSettingsStore();
-    const { isSidebarDivideByFriendGroup, sidebarFavoriteGroups, sidebarFavoriteGroupOrder, sidebarSortMethods } =
+    const { isSidebarDivideByFriendGroup, sidebarFavoriteGroups, sidebarFavoriteGroupOrder } =
         storeToRefs(appearanceSettingsStore);
 
     const favoriteStore = useFavoriteStore();
@@ -403,20 +403,6 @@
         return allFavoriteOnlineFriends.value.filter((friend) => displayedVipIds.value.has(friend.id));
     });
 
-    const onlineFriendsByGroupStatus = computed(() => {
-        const selectedGroups = sidebarFavoriteGroups.value;
-        if (selectedGroups.length === 0) {
-            return onlineFriends.value.filter((f) => !allFavoriteFriendIds.value.has(f.id));
-        }
-        const selectedIds = displayedVipIds.value;
-        const nonFavOnline = onlineFriends.value.filter((f) => !selectedIds.has(f.id));
-        const existingIds = new Set(nonFavOnline.map((f) => f.id));
-        const unselectedGroupFriends = allFavoriteOnlineFriends.value.filter(
-            (f) => !selectedIds.has(f.id) && !existingIds.has(f.id)
-        );
-        return [...nonFavOnline, ...unselectedGroupFriends].sort(getFriendsSortFunction(sidebarSortMethods.value));
-    });
-
     const vipFriendsDivideByGroup = computed(() => {
         const remoteFriendsByGroup = groupedByGroupKeyFavoriteFriends.value;
         const selectedGroups = sidebarFavoriteGroups.value;
@@ -461,8 +447,7 @@
 
     const searchableEntries = computed(() =>
         uniqueEntries([
-            ...toEntries(allFavoriteOnlineFriends.value),
-            ...toEntries(onlineFriends.value),
+            ...toEntries(allOnlineFriends.value),
             ...toEntries(activeFriends.value),
             ...toEntries(offlineFriends.value)
         ])
@@ -502,7 +487,7 @@
                             .filter((id) => typeof id === 'string' || typeof id === 'number')
                     );
 
-                    const remainingOnline = toEntries(onlineFriendsByGroupStatus.value)
+                    const remainingOnline = toEntries(allOnlineFriends.value)
                         .filter((entry) => {
                             if (!entry?.id) {
                                 return true;
@@ -517,7 +502,7 @@
                     return [...sameEntries, ...remainingOnline];
                 }
 
-                return toEntries(onlineFriendsByGroupStatus.value);
+                return toEntries(allOnlineFriends.value);
             }
             case 'favorite':
                 return toEntries(visibleFavoriteOnlineFriends.value);

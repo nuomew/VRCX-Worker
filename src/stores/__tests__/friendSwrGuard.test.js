@@ -45,7 +45,7 @@ vi.mock('../../services/config', () => ({ default: flMocks.configRepository }));
 vi.mock('../../services/watchState', () => ({ watchState: flMocks.watchState }));
 vi.mock('../../services/appConfig', () => ({ AppDebug: { debugFriendSync: false } }));
 vi.mock('../settings/appearance', () => ({
-    useAppearanceSettingsStore: () => ({ hideUnfriends: false, tablePageSize: 20 })
+    useAppearanceSettingsStore: () => ({ hideUnfriends: false, tablePageSize: 20, sidebarSortMethods: [] })
 }));
 vi.mock('../settings/general', () => ({ useGeneralSettingsStore: () => ({}) }));
 vi.mock('../favorite', () => ({ useFavoriteStore: () => ({}) }));
@@ -155,6 +155,22 @@ describe('FriendLog SWR & empty calendar / route leave reset isolation', () => {
         activePinia?._e?.stop();
         vi.unstubAllGlobals();
         resetWebSwrCacheHandleForTest();
+    });
+
+    it('includes grouped players in the full online list while keeping sidebar sections separate', () => {
+        const store = useFriendStore();
+        store.localFavoriteFriends.add('usr_grouped');
+        store.addFriend('usr_grouped', 'online');
+        store.addFriend('usr_regular', 'online');
+        store.addFriend('usr_offline', 'offline');
+
+        expect(store.allOnlineFriends.map((f) => f.id).sort()).toEqual(['usr_grouped', 'usr_regular']);
+        expect(store.vipFriends.map((f) => f.id)).toEqual(['usr_grouped']);
+        expect(store.onlineFriends.map((f) => f.id)).toEqual(['usr_regular']);
+
+        store.friends.get('usr_grouped').state = 'active';
+        expect(store.allOnlineFriends.map((f) => f.id)).toEqual(['usr_regular']);
+        expect(store.activeFriends.map((f) => f.id)).toEqual(['usr_grouped']);
     });
 
     it('clears stale friendlog SWR when calendar has zero available dates and resets dateNav on leaving route', async () => {
