@@ -1,3 +1,7 @@
+## 2026-12-15 - Native Windows Time Gallery (1a87163)
+
+Desktop Tools uses the native Avalonia TimeGalleryView with the existing per-account timeGallery keys. Split visits by local midnight, keep presence separate from photo tags, and widen stalled inclusive GameLog pages to 200 before flagging incomplete history. On reentry check the original gallery against fresh storage. Never replace the edit baseline on download. Verify cross-device changes and the session epoch before writing. Anonymous reports omit names, photos and notes. Use AccentFgBrush for selected buttons and their text. Verified 92 tests and native headless screenshots with simulated HTTP responses. Local self-contained ZIP SHA-256 34c2930327972e188f21982103acc5706bd8288f366c6ee1a8314de0b4b8310f. No release tag.
+
 ## 2026-12-15 - Desktop 1.0.8 public release
 
 The authorized `desktop-v1.0.8` tag points to `e5292e4`. GitHub Actions run `49336056753` published the Windows x64 installer (64,156,340 bytes) and standalone ZIP (87,240,349 bytes). Both downloads matched the official SHA-256 digests. The 307 ZIP entries include the desktop app, VRCX.SyncPlugin.exe and VRCX.ico. Verified no WebView2, web folder or debug symbols. The latest release still points to `v1.14.11`.

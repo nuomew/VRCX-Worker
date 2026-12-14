@@ -4,6 +4,9 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Added - Native Windows Time Gallery
+- Desktop Tools now opens a calendar, friend memories, visit replay, tagged albums and local PNG, PDF and HTML reports. The original gallery also rechecks private marks. Verified 92 desktop tests, native rendering with simulated data, and the self-contained Windows x64 ZIP (1a87163).
+
 ### Released - Desktop 1.0.8 for Windows x64
 - [Desktop 1.0.8 and the built-in sync plugin](https://github.com/nuomew/VRCX-Worker/releases/tag/desktop-v1.0.8) from `e5292e4` include separate GameLog retries, fewer idle requests and rotating diagnostic logs. [Windows tests and packaging](https://github.com/nuomew/VRCX-Worker/actions/runs/49336056753) passed.
 - Verified SHA-256 for both public downloads and confirmed the standalone ZIP includes the desktop app, plugin and icon. The companion update channel remains on `v1.14.11`.
