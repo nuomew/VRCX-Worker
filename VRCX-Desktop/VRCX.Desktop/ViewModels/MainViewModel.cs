@@ -264,7 +264,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static string ResolveAssemblyVersion()
     {
         var ver = typeof(MainViewModel).Assembly.GetName().Version;
-        return ver != null ? $"云VRCXD v{ver.Major}.{ver.Minor}.{ver.Build}" : "云VRCXD v1.0.7";
+        return ver != null ? $"云VRCXD v{ver.Major}.{ver.Minor}.{ver.Build}" : "云VRCXD v1.0.8";
     }
 
     public static string FormatFriendlyError(Exception ex)

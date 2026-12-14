@@ -1,3 +1,7 @@
+## 2026-12-14 - GameLog upload receipts, separate retries and idle requests
+
+VRCXD 1.14.11 and Desktop 1.0.8 share `GameLogUpload`. Verify accepted and inserted plus skipped before dequeue. The combined sync route reports only ingest totals. Store unconfirmed events in `failed-uploads.jsonl` in the sync state directory, scoped to the destination, outside rotating logs. Try up to four previous events separately per cycle. Single requests above 32 KiB are retained with `Oversized` set and require manual recovery. Keep control requests available and withhold the cursor while pending. An unchanged idle desktop cycle needs only the control pull when the RSS cache is current. Distinguish 1102 from confirmed CPU exhaustion and generic 503 from database failures. Match the logged Ray ID with Worker metrics. Test session restart, account switching, blocked queue writes and a 33 KiB event followed by a valid 20 KiB event.
+
 ## 2026-12-14 - VRCXD 1.14.10 and Desktop 1.0.7 sync logs
 
 Both sync executables share `SyncLogTarget`. Use static templates with safe numeric fields. Keep request data, paths and exception text out of messages. Inspect sent and accepted counts for partial uploads. The cycle field `uploadException` only reports exceptions. A local mutex serializes rotation, eviction and writes across tray and one-shot processes. Only managed log names count toward the shared 500 MiB budget. Locked files still count. A read-only installation can prevent logging without interrupting sync.

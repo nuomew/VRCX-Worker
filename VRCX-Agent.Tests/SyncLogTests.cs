@@ -42,6 +42,42 @@ public sealed class SyncLogTests : IDisposable
         Assert.Single(failure.Split('\n', StringSplitOptions.RemoveEmptyEntries));
     }
 
+    [Theory]
+    [InlineData(503, "upstream unavailable", "ServiceUnavailable")]
+    [InlineData(503, "Error 1102", "WorkerResourceLimit1102")]
+    [InlineData(503, "STORAGE_READ_ONLY", "StorageReadOnly")]
+    [InlineData(503, "STORAGE_UNAVAILABLE", "StorageUnavailable")]
+    [InlineData(503, "request 1102 unavailable", "ServiceUnavailable")]
+    [InlineData(503, "exceededCpu", "WorkerCpuLimit")]
+    [InlineData(429, "slow down", "RateLimited")]
+    [InlineData(403, "forbidden", "PermissionDenied")]
+    public void FailureReasonAndRayAreLoggedWithoutRemoteText(int status, string body, string reason)
+    {
+        using var response = new HttpResponseMessage((HttpStatusCode)status);
+        response.Headers.Add("CF-Ray", "0123456789abcdef-NRT");
+        var log = _factory.GetLogger("VRCX.Sync");
+        log.Warn(new SyncRequestException(response, body + " private details"), "Upload failed. Bytes={Bytes}", 235);
+        var line = File.ReadAllText(Assert.Single(Directory.GetFiles(Path.Combine(_root, "failures"))));
+        Assert.Contains($"HTTP={status}", line);
+        Assert.Contains($"reason={reason} cfRay=0123456789abcdef-NRT", line);
+        Assert.Contains("Bytes=235", line);
+        Assert.DoesNotContain("private", line);
+    }
+
+    [Fact]
+    public void CommandFailureLogsOnlyAllowedActionAndLocalReason()
+    {
+        var log = _factory.GetLogger("VRCX.Sync");
+        var result = new CommandExecutionResult { Message = "Could not locate VRChat.exe private path" };
+        log.Warn(result.FailureSummary("launch_vrc"));
+        result.Message = "private reply";
+        log.Warn(result.FailureSummary("private action"));
+        string failures = File.ReadAllText(Assert.Single(Directory.GetFiles(Path.Combine(_root, "failures"))));
+        Assert.Contains("Action=launch_vrc reason=ExecutableMissing", failures);
+        Assert.Contains("Action=unknown reason=ActionRejected", failures);
+        Assert.DoesNotContain("private", failures);
+    }
+
     [Fact]
     public void RollsBeforeAFullUtf8RecordAndStartsANewDay()
     {

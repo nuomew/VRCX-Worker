@@ -55,6 +55,7 @@
     <Compile Include="..\..\VRCX-Agent\Core\AgentStrings.cs" Link="AgentCore\AgentStrings.cs" />
     <Compile Include="..\..\VRCX-Agent\Core\CommandValidator.cs" Link="AgentCore\CommandValidator.cs" />
     <Compile Include="..\..\VRCX-Agent\Core\HmacSigner.cs" Link="AgentCore\HmacSigner.cs" />
+    <Compile Include="..\..\VRCX-Agent\Core\GameLogUpload.cs" Link="AgentCore\GameLogUpload.cs" />
     <Compile Include="..\..\VRCX-Agent\Core\LogTailCollector.cs" Link="AgentCore\LogTailCollector.cs" />
     <Compile Include="..\..\VRCX-Agent\Core\OscChatBridge.cs" Link="AgentCore\OscChatBridge.cs" />
     <Compile Include="..\..\VRCX-Agent\Core\OscChatRealtimeClient.cs" Link="AgentCore\OscChatRealtimeClient.cs" />

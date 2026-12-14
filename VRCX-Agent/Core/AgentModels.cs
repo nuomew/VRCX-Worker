@@ -12,7 +12,7 @@ namespace VRCX.Agent.Core;
 /// </summary>
 public static class AgentMetadata
 {
-    public const string FallbackVersion = "1.14.10";
+    public const string FallbackVersion = "1.14.11";
 
     public static string Version { get; } = ResolveAssemblyVersion();
 
@@ -446,6 +446,24 @@ public sealed class PendingScreenshotTask
 
 public sealed class CommandExecutionResult
 {
+    // Only allow local action names and fixed categories through the log template boundary.
+    internal string FailureSummary(string action)
+    {
+        string safeAction = CommandValidator.AllowedActions.Contains(action) ? action : "unknown";
+        string reason = Message switch
+        {
+            "Process.Start returned null" => "ProcessStartFailed",
+            "VR overlay unreachable" => "OverlayUnavailable",
+            "VRChat was not running" => "ProcessNotRunning",
+            "OSC chat sync is disabled in Cloud Chat Translator settings" => "OscDisabled",
+            _ when Message?.StartsWith("Could not locate VRChat.exe", StringComparison.Ordinal) == true => "ExecutableMissing",
+            _ when Message?.StartsWith("Invalid vrchat://launch", StringComparison.Ordinal) == true => "InvalidLaunchUrl",
+            _ when safeAction == "unknown" => "ActionRejected",
+            _ => "CommandExecutionFailed"
+        };
+        return $"Remote command failed. Action={safeAction} reason={reason}";
+    }
+
     [JsonProperty("cmdId")]
     public string CmdId { get; set; } = string.Empty;
 

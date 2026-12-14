@@ -90,6 +90,25 @@ public sealed class HttpSyncClient
         };
     }
 
+    internal Task<GameLogUpload.Result> UploadGameLogsAsync(
+        LogTailCollector queue, AgentConfig config, CancellationToken ct, LiveAgentState? state = null) =>
+        GameLogUpload.DrainAsync(queue, config, AgentVersion, _httpProvider, ct, state, standalone: true);
+
+    internal async Task<(AgentSyncResponse Control, Exception? UploadFailure)> SyncCycleAsync(
+        LogTailCollector queue, AgentConfig config, LiveAgentState? state, CancellationToken ct)
+    {
+        var upload = await UploadGameLogsAsync(queue, config, ct, state).ConfigureAwait(false);
+        if (upload.Combined != null) return (upload.Combined, null);
+
+        // Keep control and claimed commands available even when an isolated event was rejected.
+        var cursor = queue.SnapshotCursor();
+        int pending = queue.PendingCount(GameLogUpload.Destination(config));
+        if (state != null) state.OfflineQueueCount = pending;
+        var control = await SyncOnceAsync(config, Array.Empty<GameLogEventItem>(),
+            pending == 0 && upload.Failure == null ? cursor : null, state, ct).ConfigureAwait(false);
+        return (control, upload.Failure);
+    }
+
     public HttpSyncClient(HttpClient httpClient)
     {
         _httpProvider = () => httpClient;
@@ -251,8 +270,7 @@ public sealed class HttpSyncClient
         string raw = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!res.IsSuccessStatusCode)
         {
-            string errDetail = ExtractErrorMessage(raw, $"HTTP {(int)res.StatusCode}");
-            throw new HttpRequestException(AgentStrings.FormatSyncRejected((int)res.StatusCode, errDetail), null, res.StatusCode);
+            throw new SyncRequestException(res, raw);
         }
 
         JObject root = JObject.Parse(raw);

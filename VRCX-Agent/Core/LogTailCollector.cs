@@ -39,6 +39,9 @@ public sealed class LogTailCollector
     private readonly string _cursorPath;
     private readonly string _queuePath;
     private readonly string _backfillQueuePath;
+    private readonly string _retryPath;
+    internal sealed record FailedUpload(string Destination, GameLogEventItem Event, int Attempts, bool Oversized = false);
+    private readonly List<FailedUpload> _retries = new();
     private readonly VrcLogParser _parser;
     private readonly object _pollLock = new();
 
@@ -198,7 +201,7 @@ public sealed class LogTailCollector
         {
             lock (_queue)
             {
-                return _queue.Count + _backfillQueue.Count;
+                return _queue.Count + _backfillQueue.Count + _retries.Count;
             }
         }
     }
@@ -210,6 +213,7 @@ public sealed class LogTailCollector
         _cursorPath = Path.Combine(_stateDir, "cursor.json");
         _queuePath = Path.Combine(_stateDir, "offline-queue.jsonl");
         _backfillQueuePath = Path.Combine(_stateDir, "backfill-queue.jsonl");
+        _retryPath = Path.Combine(_stateDir, "failed-uploads.jsonl");
         _parser = parser ?? new VrcLogParser();
 
         LoadPersistedState();
@@ -1510,11 +1514,63 @@ public sealed class LogTailCollector
             Log.Warn(ex, "Failed to read log cursor state; starting fresh.");
         }
 
+        LoadPersistedQueueFile(_retryPath, _retries, "retry queue");
         LoadPersistedQueueFile(_queuePath, _queue, "offline queue");
         LoadPersistedQueueFile(_backfillQueuePath, _backfillQueue, "backfill queue");
     }
 
-    private static void LoadPersistedQueueFile(string path, List<GameLogEventItem> target, string label)
+    internal int PendingCount(string destination, bool runnableOnly = false)
+    {
+        lock (_queue)
+        {
+            return _queue.Count + _backfillQueue.Count +
+                _retries.Count(r => r.Destination == destination && (!runnableOnly || !r.Oversized));
+        }
+    }
+
+    // Snapshot once per cycle so a new failure cannot be retried in the same cycle.
+    internal FailedUpload[] PendingRetries(string destination, int limit)
+    {
+        lock (_queue)
+        {
+            return _retries.Where(r => r.Destination == destination && !r.Oversized && r.Event != null).Take(limit).ToArray();
+        }
+    }
+
+    internal void DeferUpload(string destination, List<GameLogEventItem> batch, long receipt, bool oversized = false)
+    {
+        lock (_queue)
+        {
+            // Persist before acknowledging. A crash between files can cause a duplicate, never a lost event.
+            int start = _retries.Count;
+            foreach (var item in batch) _retries.Add(new FailedUpload(destination, item, 1, oversized));
+            if (!PersistQueueFileLocked(_retryPath, _retries, "retry queue"))
+            {
+                _retries.RemoveRange(start, batch.Count);
+                throw new IOException("Failed to save upload retries. Original queue retained.");
+            }
+            AcknowledgeBatch(batch.Count, receipt);
+        }
+    }
+
+    internal void FinishRetry(FailedUpload retry, bool accepted, bool oversized = false)
+    {
+        lock (_queue)
+        {
+            int index = _retries.FindIndex(item => ReferenceEquals(item, retry));
+            if (index < 0) return;
+            _retries.RemoveAt(index);
+            if (!accepted) _retries.Add(retry with { Attempts = retry.Attempts + 1, Oversized = oversized });
+            if (!PersistQueueFileLocked(_retryPath, _retries, "retry queue"))
+            {
+                if (!accepted) _retries.RemoveAt(_retries.Count - 1);
+                _retries.Insert(index, retry);
+                throw new IOException("Failed to update upload retries.");
+            }
+        }
+    }
+
+    private static void LoadPersistedQueueFile<T>(string path, List<T> target, string label)
     {
         try
         {
@@ -1526,7 +1582,7 @@ public sealed class LogTailCollector
                     if (string.IsNullOrWhiteSpace(line)) continue;
                     try
                     {
-                        var item = JsonConvert.DeserializeObject<GameLogEventItem>(line);
+                        var item = JsonConvert.DeserializeObject<T>(line);
                         if (item != null)
                         {
                             target.Add(item);
@@ -1574,7 +1630,7 @@ public sealed class LogTailCollector
         PersistQueueFileLocked(_backfillQueuePath, _backfillQueue, "backfill queue");
     }
 
-    private static void PersistQueueFileLocked(string targetPath, List<GameLogEventItem> items, string label)
+    private static bool PersistQueueFileLocked<T>(string targetPath, List<T> items, string label)
     {
         string tmp = $"{targetPath}.{Guid.NewGuid():N}.tmp";
         try
@@ -1587,11 +1643,13 @@ public sealed class LogTailCollector
                 }
             }
             File.Move(tmp, targetPath, overwrite: true);
+            return true;
         }
         catch (Exception ex)
         {
-            Log.Debug(ex, "Failed to persist {Label}.", label);
+            Log.Warn(ex, "Failed to persist event queue. Entries={Count}", items.Count);
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* ignore */ }
+            return false;
         }
     }
 }

@@ -57,41 +57,93 @@ public sealed class DualChannelSyncTests : IDisposable
                $"(globalThis.__VRCX_RSS_CALLBACK__||function(k,d){{globalThis.__VRCX_RSS_STORE__=globalThis.__VRCX_RSS_STORE__||{{}};globalThis.__VRCX_RSS_STORE__[k]=d;}})({JsonConvert.SerializeObject(slot)},{JsonConvert.SerializeObject(payload)});\n";
     }
 
-    [Fact]
-    public void SliceEventsForSub10msBudget_EnforcesEventCountAndByteCap()
+    [Theory]
+    [InlineData(200)]
+    [InlineData(413)]
+    [InlineData(503)]
+    public async Task FailedUploadSurvivesRestartAndRetriesSeparately(int status)
     {
-        var events = Enumerable.Range(0, 50).Select(i => new GameLogEventItem
+        var store = new DesktopConfigStore(Path.Combine(_tempDir, "retry"));
+        store.SaveConfig(new DesktopConfig
         {
-            Type = "Event",
-            CreatedAt = $"2026-11-29T03:00:{i % 60:D2}.000Z",
-            Data = new string('x', 800) + $"_{i}"
-        }).ToList();
-
-        var (batch, consumed) = DualChannelSyncClient.SliceEventsForSub10msBudget(events);
-        Assert.InRange(consumed, 1, DualChannelSyncClient.MaxUploadEventsPerRequest);
-        Assert.Equal(consumed, batch.Count);
-
-        int serializedBytes = Encoding.UTF8.GetByteCount(JsonConvert.SerializeObject(batch));
-        Assert.True(serializedBytes <= DualChannelSyncClient.MaxUploadPayloadBytes + 512);
+            CloudUrl = "https://vrcx.example.com",
+            SyncSecret = "vrcx_sync_" + new string('a', 32),
+            VrChatLogDirectory = _tempDir
+        });
+        bool failing = true;
+        var sent = new List<JObject>();
+        using var http = new HttpClient(new StubHttpMessageHandler(async (req, ct) =>
+        {
+            if (req.RequestUri!.AbsolutePath != "/api/agent/sync/upload")
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            var body = JObject.Parse(await req.Content!.ReadAsStringAsync(ct));
+            sent.Add(body);
+            int count = ((JArray)body["events"]!).Count;
+            if (failing && count > 0 && status != 200)
+                return new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent("Error 1102") };
+            int accepted = failing ? 0 : count;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonConvert.SerializeObject(
+                new { ok = true, data = new { accepted, ingest = new { inserted = accepted, skipped = 0 } } })) };
+        }));
+        SplitSyncCoordinator Open() => new(store, DesktopSyncModes.OnOpen, new DualChannelSyncClient(http),
+            standaloneAgentDetector: () => false, standaloneAgentCursorPath: string.Empty);
+        using (var first = Open())
+        {
+            first.LogCollector.EnqueueEvent(new GameLogEventItem { Type = "Event", Data = "failed" });
+            Assert.NotNull((await first.RunParallelSyncCycleAsync(CancellationToken.None)).UploadError);
+            Assert.Equal(1, first.LogCollector.OfflineQueueCount);
+        }
+        failing = false;
+        var original = store.LoadConfig();
+        var alternate = original.Clone();
+        alternate.CloudUrl = "https://other.example.org";
+        store.SaveConfig(alternate);
+        using (var other = Open())
+        {
+            sent.Clear();
+            await other.RunParallelSyncCycleAsync(CancellationToken.None);
+            Assert.Empty((JArray)Assert.Single(sent)["events"]!);
+            sent.Clear();
+            await other.RunParallelSyncCycleAsync(CancellationToken.None);
+            Assert.Empty(sent);
+        }
+        store.SaveConfig(original);
+        sent.Clear();
+        using var next = Open();
+        next.LogCollector.EnqueueEvent(new GameLogEventItem { Type = "Event", Data = "fresh" });
+        var report = await next.RunParallelSyncCycleAsync(CancellationToken.None);
+        Assert.Null(report.UploadError);
+        Assert.Equal(2, report.UploadedEvents);
+        Assert.Equal(0, next.LogCollector.OfflineQueueCount);
+        Assert.Equal("failed", sent[0]["events"]!.Single()["data"]!.Value<string>());
+        Assert.Null(sent[0]["cursor"]);
+        Assert.Null(sent[0]["state"]);
+        Assert.Equal("fresh", sent[1]["events"]!.Single()["data"]!.Value<string>());
     }
 
-    [Fact]
-    public async Task UploadBatchWithSplitFallback_SplitsRecursivelyOn413WithoutDroppingEvents()
+    [Theory]
+    [InlineData(413)]
+    [InlineData(503)]
+    public async Task GameLogUpload_HalvesRejectedBatchesAndConfirmsEachPrefix(int status)
     {
         var seenBatchSizes = new List<int>();
+        var confirmed = new List<string>();
         var handler = new StubHttpMessageHandler(async (req, ct) =>
         {
             string body = await req.Content!.ReadAsStringAsync(ct);
             JObject obj = JObject.Parse(body);
             int count = (obj["events"] as JArray)?.Count ?? 0;
             seenBatchSizes.Add(count);
-            if (count > 5)
+            Assert.InRange(Encoding.UTF8.GetByteCount(body), 1, GameLogUpload.MaxBytes);
+            Assert.InRange(count, 1, GameLogUpload.MaxEvents);
+            if (count > 2)
             {
-                return new HttpResponseMessage(HttpStatusCode.RequestEntityTooLarge)
+                return new HttpResponseMessage((HttpStatusCode)status)
                 {
-                    Content = new StringContent("{\"ok\":false,\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\"}}", Encoding.UTF8, "application/json")
+                    Content = new StringContent(status == 413 ? "Payload too large" : "Error 1102")
                 };
             }
+            confirmed.AddRange(obj["events"]!.Select(item => item["data"]!.Value<string>()!));
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(JsonConvert.SerializeObject(new
@@ -120,14 +172,18 @@ public sealed class DualChannelSyncTests : IDisposable
         {
             Type = "Event",
             CreatedAt = $"2026-11-29T03:10:{i:D2}.000Z",
-            Data = $"ev_{i}"
+            Data = new string((char)(0x4e00 + i), 850)
         }).ToList();
 
-        var (res, reqs) = await client.UploadBatchWithSplitFallbackAsync(cfg, batch, null, null, 0, CancellationToken.None);
-        Assert.Equal(12, res.Accepted);
-        Assert.Equal(12, res.Ingest.Inserted);
-        Assert.True(reqs >= 3);
-        Assert.Contains(12, seenBatchSizes);
+        var queue = new LogTailCollector(_tempDir);
+        foreach (var item in batch) queue.EnqueueEvent(item);
+        var result = await client.UploadGameLogsAsync(queue, cfg, CancellationToken.None);
+        Assert.Null(result.Failure);
+        Assert.Equal(12, result.Accepted);
+        Assert.Equal(seenBatchSizes.Count, result.Requests);
+        Assert.Equal(new[] { 4, 2, 2, 2, 2, 2, 2 }, seenBatchSizes);
+        Assert.Equal(batch.Select(item => item.Data), confirmed);
+        Assert.Equal(0, new LogTailCollector(_tempDir).OfflineQueueCount);
     }
 
     [Fact]
@@ -563,11 +619,14 @@ public sealed class DualChannelSyncTests : IDisposable
         Assert.False(string.IsNullOrWhiteSpace(st1.LastGameLogUploadAt));
         string watermarkAfterRealUpload = st1.LastGameLogUploadAt;
 
-        // Cycle 2: 0-event heartbeat -> LastUploadAt updates, but LastGameLogUploadAt & TotalUploadedEvents MUST NOT advance!
+        Assert.Equal(1, r1.UploadBatches);
+        // Cycle 2 only checks control when state and RSS are unchanged.
         await Task.Delay(20);
         DualChannelCycleReport r2 = await coordinator.RunParallelSyncCycleAsync(CancellationToken.None);
         Assert.Equal(0, r2.UploadedEvents);
-        Assert.Equal(1, r2.UploadBatches);
+        Assert.Equal(0, r2.UploadBatches);
+        Assert.Equal(1, r2.PullRequests);
+        Assert.Equal(0, r2.RssRequests);
         SyncPluginRuntimeStatus st2 = store.LoadPluginStatus();
         Assert.Equal(1, st2.TotalUploadedEvents);
         Assert.Equal(watermarkAfterRealUpload, st2.LastGameLogUploadAt);

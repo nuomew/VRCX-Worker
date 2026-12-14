@@ -84,6 +84,118 @@ public sealed class AgentCoreTests
     }
 
     [Fact]
+    public async Task GameLogCombinedSyncFallsBackAndPersistsOnlyUnconfirmedEvents()
+    {
+        var dir = Directory.CreateTempSubdirectory("agent-retry-");
+        try
+        {
+            var config = new AgentConfig { CloudUrl = "https://sync.example.org" };
+            var queue = new LogTailCollector(dir.FullName);
+            queue.EnqueueEvent(new GameLogEventItem { Type = "Event", Data = "a" });
+            queue.EnqueueEvent(new GameLogEventItem { Type = "Event", Data = "b" });
+            var sent = new List<(string Path, JObject Body)>();
+            using var http = new HttpClient(new StubHttpHandler(async req =>
+            {
+                var body = JObject.Parse(await req.Content!.ReadAsStringAsync());
+                sent.Add((req.RequestUri!.AbsolutePath, body));
+                if (sent.Count == 1) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                    { Content = new StringContent("exceededCpu") };
+                if (sent.Count == 3) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                    { Content = new StringContent("unavailable") };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonConvert.SerializeObject(
+                    new { ok = true, data = new { accepted = 1, ingest = new { inserted = 0, skipped = 1 } } })) };
+            }));
+            var client = new HttpSyncClient(http);
+            var result = await client.UploadGameLogsAsync(queue, config, CancellationToken.None, new LiveAgentState());
+            Assert.Equal("ServiceUnavailable", Assert.IsType<SyncRequestException>(result.Failure).Reason);
+            Assert.Equal(1, result.Accepted);
+            Assert.Equal(new[] { "/api/agent/sync", "/api/agent/sync/upload", "/api/agent/sync/upload" }, sent.Select(r => r.Path));
+            Assert.NotNull(sent[0].Body["state"]);
+            Assert.Null(sent[1].Body["state"]);
+            var restored = new LogTailCollector(dir.FullName);
+            Assert.Equal(1, restored.OfflineQueueCount);
+            var other = new AgentConfig { CloudUrl = "https://other.example.org" };
+            Assert.Equal(0, restored.PendingCount(GameLogUpload.Destination(other)));
+            Assert.Equal(0, (await client.UploadGameLogsAsync(restored, other, CancellationToken.None)).Requests);
+            restored.EnqueueEvent(new GameLogEventItem { Type = "Event", Data = "c" });
+            var next = await client.UploadGameLogsAsync(restored, config, CancellationToken.None, new LiveAgentState());
+            Assert.Null(next.Failure);
+            Assert.NotNull(next.Combined);
+            Assert.Equal(2, next.Requests);
+            Assert.Equal("/api/agent/sync/upload", sent[3].Path);
+            Assert.Equal("b", sent[3].Body["events"]!.Single()["data"]!.Value<string>());
+            Assert.Equal("/api/agent/sync", sent[4].Path);
+            Assert.Equal("c", sent[4].Body["events"]!.Single()["data"]!.Value<string>());
+            Assert.Equal(0, new LogTailCollector(dir.FullName).OfflineQueueCount);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public async Task GameLogSingleEventBudgetPreservesControlAndDoesNotLoopOnOversize()
+    {
+        var dir = Directory.CreateTempSubdirectory("agent-large-");
+        try
+        {
+            var queue = new LogTailCollector(dir.FullName);
+            var cfg = new AgentConfig { CloudUrl = "https://sync.example.org" };
+            string large = new string('a', 20 * 1024);
+            string tooLarge = new string('b', 33 * 1024);
+            queue.EnqueueEvent(new GameLogEventItem { Type = "Event", Data = tooLarge });
+            queue.EnqueueEvent(new GameLogEventItem { Type = "Event", Data = large });
+            var paths = new List<string>();
+            using var http = new HttpClient(new StubHttpHandler(async req =>
+            {
+                string path = req.RequestUri!.AbsolutePath;
+                paths.Add(path);
+                var body = JObject.Parse(await req.Content!.ReadAsStringAsync());
+                Assert.Null(body["cursor"]);
+                if (path == "/api/agent/sync/upload")
+                {
+                    Assert.Equal(large, body["events"]!.Single()["data"]!.Value<string>());
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                        JsonConvert.SerializeObject(new { ok = true, data = new { accepted = 1, ingest = new { inserted = 1, skipped = 0 } } })) };
+                }
+                Assert.Empty((JArray)body["events"]!);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonConvert.SerializeObject(
+                    new { ok = true, data = new { pendingCommands = new[] { new { cmdId = "cmd_sync", action = "sync_now" } } } })) };
+            }));
+            var client = new HttpSyncClient(http);
+            var cycle = await client.SyncCycleAsync(queue, cfg, new LiveAgentState(), CancellationToken.None);
+            Assert.IsType<InvalidDataException>(cycle.UploadFailure);
+            Assert.Equal("cmd_sync", Assert.Single(cycle.Control.PendingCommands).CmdId);
+            Assert.Equal(new[] { "/api/agent/sync/upload", "/api/agent/sync" }, paths);
+            Assert.Contains(tooLarge, File.ReadAllText(Path.Combine(dir.FullName, "failed-uploads.jsonl")));
+            var restored = new LogTailCollector(dir.FullName);
+            Assert.Equal(1, restored.OfflineQueueCount);
+            Assert.Equal(0, restored.PendingCount(GameLogUpload.Destination(cfg), runnableOnly: true));
+            await client.SyncCycleAsync(restored, cfg, null, CancellationToken.None);
+            Assert.Equal(3, paths.Count);
+            Assert.Equal("/api/agent/sync", paths.Last());
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public async Task GameLogRetryWriteFailureKeepsOriginalQueueAcrossRestart()
+    {
+        var dir = Directory.CreateTempSubdirectory("agent-blocked-");
+        try
+        {
+            var queue = new LogTailCollector(dir.FullName);
+            queue.EnqueueEvent(new GameLogEventItem { Type = "Event", Data = "keep" });
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "failed-uploads.jsonl"));
+            using var http = new HttpClient(new StubHttpHandler(req =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests))));
+            var config = new AgentConfig { CloudUrl = "https://sync.example.org" };
+            await Assert.ThrowsAsync<IOException>(() =>
+                new HttpSyncClient(http).UploadGameLogsAsync(queue, config, CancellationToken.None));
+            Assert.Equal("keep", Assert.Single(new LogTailCollector(dir.FullName).PeekBatch(5)).Data);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
     public async Task PeriodicHttpSync_TailsCursorUploadsWithBearerSecretPullsCommandsAndReportsResult()
     {
         string tempRoot = Path.Combine(Path.GetTempPath(), "vrcx-agent-test-" + Guid.NewGuid().ToString("N"));
@@ -3714,7 +3826,7 @@ INSERT INTO {acctPrefix}_friend_log_history (created_at, type, user_id, display_
     public async Task VrcxdRename_ResolvesVersionFromRenamedAssembly_AndWebFallbackPrefersVrcxdAssetWithLegacyCompat()
     {
         // 1. Assembly version resolution must work under `VRCXD` assembly (and legacy `VRCX.Agent` / `VRCD`)
-        Assert.Equal("1.14.10", AgentMetadata.Version);
+        Assert.Equal("1.14.11", AgentMetadata.Version);
         Assert.Equal("1.16.1", AgentMetadata.ResolveVersionFromAssembly("VRCXD", "1.16.1+abcdef12"));
         Assert.Equal("1.15.9", AgentMetadata.ResolveVersionFromAssembly("VRCD", "1.15.9+deadbeef"));
         Assert.Equal("1.14.9", AgentMetadata.ResolveVersionFromAssembly("VRCX.Agent", "1.14.9+cafebabe"));

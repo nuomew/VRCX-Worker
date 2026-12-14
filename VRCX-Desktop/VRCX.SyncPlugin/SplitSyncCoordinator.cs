@@ -44,7 +44,7 @@ public sealed class DualChannelCycleReport
 
 /// <summary>
 /// Built-in companion sync + real-time OSC coordinator for `VRCX.SyncPlugin`:
-/// - Channel A (Upload): slices local VRChat GameLog queue into <=20-event / <=24 KiB chunks (<10ms/req)
+/// - Channel A merges state into the final bounded GameLog batch when it fits.
 ///   and reports full companion telemetry (`vrcRunning`, `steamVrRunning`, `cacheSizeBytes`, `osc*`, `machineName`).
 /// - Channel B (Pull + RSS): drains remote commands (`launch_vrc`, `quit_vrc`, `clear_cache`, `send_vr_notify`,
 ///   `send_osc_chatbox`, `send_osc_typing`, `sync_now`) and pulls bounded RSS `.js` chunks into <see cref="RssJsLocalCache"/>.
@@ -57,7 +57,6 @@ public sealed class SplitSyncCoordinator : IDisposable
 {
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
     private static readonly Logger SyncLog = LogManager.GetLogger("VRCX.Sync");
-    private const int MaxUploadBatchesPerCycle = 12;
     private const int MaxCommandPullLoopsPerCycle = 4;
     private const int MaxScreenshotUploadBytes = 25 * 1024 * 1024;
     private const int MaxUploadedLedgerEntries = 4000;
@@ -93,6 +92,7 @@ public sealed class SplitSyncCoordinator : IDisposable
     private HashSet<string> _uploadedScreenshotIds = new(StringComparer.OrdinalIgnoreCase);
     private List<string> _uploadedScreenshotOrder = new();
     private volatile bool _yieldingToStandaloneAgent;
+    private string? _sentState;
     private volatile bool _realtimeStarted;
     private volatile bool _disposed;
     private Task? _oscRealtimeTask;
@@ -284,6 +284,7 @@ public sealed class SplitSyncCoordinator : IDisposable
             !string.Equals(next.DeviceId, _config.DeviceId, StringComparison.Ordinal) ||
             !string.Equals(next.DeviceName, _config.DeviceName, StringComparison.Ordinal);
 
+        if (authOrOriginChanged) _sentState = null;
         _config = next;
         string fp = BuildProxyFingerprint(next);
         bool proxyChanged = false;
@@ -343,6 +344,7 @@ public sealed class SplitSyncCoordinator : IDisposable
 
             if (yielding)
             {
+                _sentState = null;
                 // Standalone VRCXD companion owns GameLog uploads, remote commands & OSC on this PC.
                 // Pull RSS manifest/chunks directly without hitting /api/agent/sync/pull so yielded device does not refresh last_seen_at.
                 await RunRssOnlyPullChannelAsync(_config, report, ct).ConfigureAwait(false);
@@ -382,7 +384,7 @@ public sealed class SplitSyncCoordinator : IDisposable
                 CurrentPlayers = procSnap.IsVrcRunning ? room.PlayerDetails : new List<AgentPlayerSnapshot>(),
                 AgentVersion = DualChannelSyncClient.PluginVersion,
                 MachineName = Environment.MachineName,
-                OfflineQueueCount = _logCollector.OfflineQueueCount,
+                OfflineQueueCount = _logCollector.PendingCount(GameLogUpload.Destination(_config.ToAgentConfig())),
                 OscChatSyncEnabled = oscCfg.Enabled,
                 OscSendPort = oscCfg.SendPort,
                 OscListenEnabled = oscCfg.Enabled && oscCfg.ListenEnabled && _oscBridge.IsListening,
@@ -522,73 +524,37 @@ public sealed class SplitSyncCoordinator : IDisposable
     {
         try
         {
-            int batchesSent = 0;
-            bool stateSent = false;
+            // A control pull already refreshes last_seen_at. Skip unchanged empty writes.
+            string destination = GameLogUpload.Destination(cfg.ToAgentConfig());
+            if (_logCollector.PendingCount(destination, runnableOnly: true) == 0 &&
+                _sentState == JsonConvert.SerializeObject(liveState)) return;
+            var upload = await _syncClient.UploadGameLogsAsync(_logCollector, cfg, ct, liveState).ConfigureAwait(false);
+            report.UploadBatches = upload.Requests;
+            report.UploadedEvents = upload.Accepted;
+            report.UploadError = upload.Failure?.Message;
+            if (upload.Failure != null && upload.Failure is not InvalidDataException) return;
 
-            int stateReserveBytes = Math.Min(16 * 1024, Encoding.UTF8.GetByteCount(JsonConvert.SerializeObject(liveState)));
-            int eventBudgetBytes = Math.Max(4 * 1024, DualChannelSyncClient.MaxUploadPayloadBytes - stateReserveBytes);
-
-            while (batchesSent < MaxUploadBatchesPerCycle)
+            if (upload.Combined != null)
             {
-                ct.ThrowIfCancellationRequested();
-                var (peeked, headSeq) = _logCollector.PeekBatchWithSeq(DualChannelSyncClient.MaxUploadEventsPerRequest);
-                var (batchEvents, consumed) = DualChannelSyncClient.SliceEventsForSub10msBudget(
-                    peeked,
-                    DualChannelSyncClient.MaxUploadEventsPerRequest,
-                    eventBudgetBytes);
-
-                bool isLastPlannedBatch = consumed == 0 ||
-                    _logCollector.OfflineQueueCount <= consumed ||
-                    batchesSent + 1 >= MaxUploadBatchesPerCycle;
-
-                if (consumed == 0 && stateSent)
-                {
-                    break;
-                }
-
-                LogCursorState? cursor = isLastPlannedBatch ? _logCollector.SnapshotCursor() : null;
-                LiveAgentState? statePayload = isLastPlannedBatch ? liveState : null;
-
-                var (uploadRes, reqs) = await _syncClient
-                    .UploadBatchWithSplitFallbackAsync(cfg, batchEvents, cursor, statePayload, batchesSent, ct)
-                    .ConfigureAwait(false);
-
-                if (consumed > 0)
-                {
-                    _logCollector.AcknowledgeBatch(consumed, headSeq);
-                }
-                if (uploadRes.Accepted < consumed)
-                {
-                    SyncLog.Warn("Upload incomplete. Sent={Sent} accepted={Accepted}", consumed, uploadRes.Accepted);
-                }
-                SyncLog.Info("Upload finished. Sent={Sent} accepted={Accepted} inserted={Inserted} skipped={Skipped} queued={Queued}",
-                    consumed, uploadRes.Accepted, uploadRes.Ingest?.Inserted, uploadRes.Ingest?.Skipped, _logCollector.OfflineQueueCount);
-
-                batchesSent++;
-                report.UploadBatches += reqs;
-                report.UploadedEvents += uploadRes.Accepted;
-                if (isLastPlannedBatch)
-                {
-                    stateSent = true;
-                }
-                if (!string.IsNullOrWhiteSpace(uploadRes.DeviceId))
-                {
-                    report.DeviceId = uploadRes.DeviceId;
-                }
-                if (!string.IsNullOrWhiteSpace(uploadRes.DeviceName))
-                {
-                    report.DeviceName = uploadRes.DeviceName;
-                }
-                if (consumed == 0 || _logCollector.OfflineQueueCount == 0)
-                {
-                    break;
-                }
+                if (!string.IsNullOrWhiteSpace(upload.Combined.DeviceId)) report.DeviceId = upload.Combined.DeviceId;
+                if (!string.IsNullOrWhiteSpace(upload.Combined.DeviceName)) report.DeviceName = upload.Combined.DeviceName;
             }
+            else
+            {
+                LogCursorState cursor = _logCollector.SnapshotCursor();
+                liveState.OfflineQueueCount = _logCollector.PendingCount(destination);
+                var heartbeat = await _syncClient.SendHeartbeatAsync(cfg,
+                    liveState.OfflineQueueCount == 0 ? cursor : null, liveState, upload.Requests, ct).ConfigureAwait(false);
+                report.UploadBatches++;
+                if (!string.IsNullOrWhiteSpace(heartbeat.DeviceId)) report.DeviceId = heartbeat.DeviceId;
+                if (!string.IsNullOrWhiteSpace(heartbeat.DeviceName)) report.DeviceName = heartbeat.DeviceName;
+            }
+            _sentState = JsonConvert.SerializeObject(liveState);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             report.UploadError = ex.Message;
-            Log.Warn(ex, "Upload channel failed.");
+            Log.Warn(ex, "Upload or state heartbeat failed.");
         }
     }
 
@@ -635,17 +601,20 @@ public sealed class SplitSyncCoordinator : IDisposable
             }
 
             // Pull cloud data as bounded RSS .js files (single-shot when small, multi-chunk when large).
-            RssPullSummary rssRes = await _syncClient
-                .PullRssJsToCacheAsync(cfg, _rssCache, cloudRssSyncedAt, ct)
-                .ConfigureAwait(false);
-            report.RssRequests += rssRes.RequestsIssued;
-            report.RssCachedChunks = rssRes.CachedChunkCount;
-            report.RssSyncedAt = rssRes.SyncedAt;
+            if (!string.IsNullOrWhiteSpace(cloudRssSyncedAt))
+            {
+                RssPullSummary rssRes = await _syncClient.PullRssJsToCacheAsync(cfg, _rssCache, cloudRssSyncedAt, ct)
+                    .ConfigureAwait(false);
+                report.RssRequests += rssRes.RequestsIssued;
+                report.RssCachedChunks = rssRes.CachedChunkCount;
+                report.RssSyncedAt = rssRes.SyncedAt;
+            }
 
             foreach (PendingRemoteCommand cmd in commands)
             {
                 ct.ThrowIfCancellationRequested();
                 CommandExecutionResult execResult = await ExecuteAllowedCommandAsync(cmd, ct).ConfigureAwait(false);
+                if (execResult.Status == "failed") Log.Warn(execResult.FailureSummary(cmd.Action));
                 report.CommandsExecuted++;
                 if (cmd.Action is "send_osc_chatbox" or "send_osc_typing")
                 {
@@ -664,7 +633,7 @@ public sealed class SplitSyncCoordinator : IDisposable
             // Companion HTTP OSC fallback when isolated `/ws/chat-agent` WebSocket is offline.
             bool shouldRunOscHttpFallback = cfg.CanRunSyncKey &&
                 !_oscRealtimeClient.IsConnected &&
-                (chatSessionActive || _oscBridge.PendingCount > 0 || _realtimeStarted);
+                (chatSessionActive || _oscBridge.PendingCount > 0);
             if (shouldRunOscHttpFallback)
             {
                 await RunOscHttpFallbackBestEffortAsync(cfg, vrcRunning, report, ct).ConfigureAwait(false);
@@ -718,6 +687,7 @@ public sealed class SplitSyncCoordinator : IDisposable
                     continue;
                 }
                 CommandExecutionResult res = await ExecuteAllowedCommandAsync(cmd, ct).ConfigureAwait(false);
+                if (res.Status == "failed") Log.Warn(res.FailureSummary(cmd.Action));
                 report.CommandsExecuted++;
                 report.OscCommandsExecuted++;
                 try
@@ -741,6 +711,7 @@ public sealed class SplitSyncCoordinator : IDisposable
         var (valid, validationErr) = CommandValidator.ValidateRemoteCommand(cmd.Action, cmd.Params);
         if (!valid)
         {
+            Log.Warn("Remote command rejected by action or parameter validation.");
             return new CommandExecutionResult
             {
                 CmdId = cmd.CmdId,
@@ -805,6 +776,7 @@ public sealed class SplitSyncCoordinator : IDisposable
         }
         catch (Exception ex)
         {
+            Log.Warn(ex, "Remote command execution failed.");
             return new CommandExecutionResult
             {
                 CmdId = cmd.CmdId,
@@ -1094,9 +1066,9 @@ public sealed class SplitSyncCoordinator : IDisposable
                     _lastConfigMtimeUtc = _configStore.GetConfigLastWriteTimeUtc();
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Ignore concurrent save
+                Log.Warn(ex, "Failed to save cloud schedule or device settings.");
             }
             if (deviceIdUpdated)
             {
@@ -1127,9 +1099,9 @@ public sealed class SplitSyncCoordinator : IDisposable
             }
             PersistStatusSnapshot();
         }
-        catch
+        catch (Exception ex)
         {
-            // Non-fatal background status persist
+            Log.Warn(ex, "Failed to persist background OSC status.");
         }
     }
 
@@ -1389,7 +1361,7 @@ public sealed class SplitSyncCoordinator : IDisposable
             return true;
         }
 
-        SyncLog.Warn("Screenshot upload deferred or failed.");
+        SyncLog.Warn("Screenshot upload not stored. Uploaded={Uploaded} r2Stored={Stored}", uploaded, r2Stored);
         return false;
     }
 

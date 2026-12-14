@@ -63,6 +63,34 @@ internal sealed class SyncLogTarget : Target
         });
         string error = entry.Exception == null ? "" : $" error={entry.Exception.GetType().Name}";
         if (entry.Exception is HttpRequestException { StatusCode: { } status }) error += $" HTTP={(int)status}";
+        if (entry.Exception is { } ex)
+        {
+            var cause = ex.GetBaseException();
+            error += $" cause={cause.GetType().Name} hresult=0x{cause.HResult:X8}";
+            if (ex is SyncRequestException request) error += $" reason={request.Reason} cfRay={request.Ray}";
+            else if (ex is HttpRequestException http)
+                error += $" reason={http.StatusCode?.ToString() ?? http.HttpRequestError.ToString()}";
+            else if (ex is TimeoutException || cause is TimeoutException) error += " reason=Timeout";
+            else if (ex is OperationCanceledException) error += " reason=CancelledOrTimedOut";
+            else if (ex is InvalidDataException) error += " reason=InvalidData";
+            else if (ex is Newtonsoft.Json.JsonException) error += " reason=MalformedJson";
+            else if (ex is UnauthorizedAccessException) error += " reason=AccessDenied";
+            else if (ex is IOException io)
+            {
+                int code = io.HResult & 0xffff;
+                string reason = code switch
+                {
+                    2 or 3 => "PathNotFound",
+                    32 or 33 => "FileLocked",
+                    39 or 112 => "DiskFull",
+                    206 => "PathTooLong",
+                    _ => "IOFailure"
+                };
+                error += $" reason={reason} ioCode={code}";
+            }
+            if (cause is System.Net.Sockets.SocketException socket) error += $" socket={socket.SocketErrorCode}";
+            if (cause.TargetSite is { } site) error += $" method={site.DeclaringType?.Name}.{site.Name}";
+        }
         string folder = entry.Level >= LogLevel.Warn || entry.Exception != null
             ? "failures"
             : entry.LoggerName == "VRCX.Sync" ? "sync" : "runtime";

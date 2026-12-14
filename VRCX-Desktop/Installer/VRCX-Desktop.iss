@@ -1,6 +1,6 @@
 ﻿; 云VRCXD + Built-in Lightweight Background Sync Plugin Installer (Inno Setup 6)
 #ifndef AppVersion
-  #define AppVersion "1.0.7"
+  #define AppVersion "1.0.8"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\build\VRCX-Desktop"

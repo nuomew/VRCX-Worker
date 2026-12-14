@@ -98,18 +98,16 @@ public sealed class RssPullSummary
 }
 
 /// <summary>
-/// Strictly sub-10ms CPU dual-channel HTTP client:
-/// - Write channel (`POST /api/agent/sync/upload`): slices GameLog batches to <=20 events & <=24 KiB,
-///   halving automatically on HTTP 413 so zero events are lost.
+/// GameLog writes use byte-bounded requests and share the final batch with state when possible.
 /// - Read channel (`GET /api/agent/sync/pull` + `GET /api/desktop/rss/manifest.js` + bounded `chunk/*.js`):
 ///   runs concurrently alongside writes, pulling either 1 inline `.js` file (small data) or multiple bounded
 ///   `.js` chunk files (large data) into <see cref="RssJsLocalCache"/>.
 /// </summary>
 public sealed class DualChannelSyncClient
 {
-    public const int MaxUploadEventsPerRequest = 20;
-    public const int MaxUploadPayloadBytes = 24 * 1024; // Keeps Worker JSON parse + D1 batch comfortably <10ms CPU
-    public const string PluginVersion = "1.0.7";
+    public const int MaxUploadEventsPerRequest = GameLogUpload.MaxEvents;
+    public const int MaxUploadPayloadBytes = GameLogUpload.MaxBytes;
+    public const string PluginVersion = "1.0.8";
 
     private readonly Func<HttpClient> _httpProvider;
     private readonly bool _usesInjectedClient;
@@ -136,64 +134,11 @@ public sealed class DualChannelSyncClient
     }
 
     /// <summary>
-    /// Selects a strict prefix of <paramref name="candidates"/> fitting both event-count and UTF-8 byte caps
-    /// so every single `POST /api/agent/sync/upload` call remains well under Cloudflare Workers Free 10ms CPU.
+    /// Upload events through the same receipt and retry protocol as the standalone client.
     /// </summary>
-    public static (List<GameLogEventItem> Events, int ConsumedCount) SliceEventsForSub10msBudget(
-        IReadOnlyList<GameLogEventItem> candidates,
-        int maxEvents = MaxUploadEventsPerRequest,
-        int maxBytes = MaxUploadPayloadBytes)
-    {
-        var selected = new List<GameLogEventItem>();
-        if (candidates.Count == 0)
-        {
-            return (selected, 0);
-        }
-        int eventCap = Math.Clamp(maxEvents, 1, MaxUploadEventsPerRequest);
-        int byteCap = Math.Max(4096, maxBytes);
-        int usedBytes = 0;
-
-        for (int i = 0; i < candidates.Count && selected.Count < eventCap; i++)
-        {
-            GameLogEventItem item = candidates[i];
-            int itemBytes = Encoding.UTF8.GetByteCount(JsonConvert.SerializeObject(item)) + 1;
-            if (selected.Count > 0 && usedBytes + itemBytes > byteCap)
-            {
-                break;
-            }
-            if (itemBytes > byteCap)
-            {
-                selected.Add(TruncateOversizedEvent(item));
-                return (selected, 1);
-            }
-            selected.Add(item);
-            usedBytes += itemBytes;
-        }
-        return (selected, selected.Count);
-    }
-
-    public static GameLogEventItem TruncateOversizedEvent(GameLogEventItem source, int maxDataChars = 2048)
-    {
-        static string? Clamp(string? val, int max) =>
-            string.IsNullOrEmpty(val) || val.Length <= max ? val : val.Substring(0, max);
-
-        return new GameLogEventItem
-        {
-            Type = source.Type,
-            CreatedAt = source.CreatedAt,
-            Location = Clamp(source.Location, 512),
-            WorldId = Clamp(source.WorldId, 128),
-            WorldName = Clamp(source.WorldName, 512),
-            GroupName = Clamp(source.GroupName, 256),
-            DisplayName = Clamp(source.DisplayName, 256),
-            UserId = Clamp(source.UserId, 128),
-            Time = source.Time,
-            VideoUrl = Clamp(source.VideoUrl, Math.Min(1024, maxDataChars)),
-            VideoName = Clamp(source.VideoName, 256),
-            VideoId = Clamp(source.VideoId, 128),
-            Data = Clamp(source.Data, maxDataChars)
-        };
-    }
+    internal Task<GameLogUpload.Result> UploadGameLogsAsync(
+        LogTailCollector queue, DesktopConfig config, CancellationToken ct, LiveAgentState? state = null) =>
+        GameLogUpload.DrainAsync(queue, config.ToAgentConfig(), PluginVersion, _httpProvider, ct, state, standalone: false);
 
     /// <summary>
     /// Validates Cloud URL + Sync Key via the lightweight `GET /api/agent/sync/pull?claimCommands=0` endpoint.
@@ -239,79 +184,25 @@ public sealed class DualChannelSyncClient
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
+            NLog.LogManager.GetLogger("VRCX.Sync").Warn(ex, "Desktop connection test failed.");
             return (false, ex.Message, null);
         }
     }
 
     /// <summary>
-    /// Write channel: uploads a single sub-10ms batch to `POST /api/agent/sync/upload`.
-    /// On HTTP 413 with multiple events, splits the batch recursively in half until accepted.
+    /// Send state independently so a failed event never advances the upload cursor.
     /// </summary>
-    public async Task<(SplitUploadResponse Response, int RequestsIssued)> UploadBatchWithSplitFallbackAsync(
-        DesktopConfig config,
-        IReadOnlyList<GameLogEventItem> events,
-        LogCursorState? cursor,
-        LiveAgentState? state,
-        int batchIndex,
-        CancellationToken ct)
+    internal async Task<SplitUploadResponse> SendHeartbeatAsync(
+        DesktopConfig config, LogCursorState? cursor, LiveAgentState state, int batchIndex, CancellationToken ct)
     {
         if (!TryNormalizeCloudUrl(config.CloudUrl, out string baseUrl))
-        {
             throw new InvalidOperationException("Cloud URL is not configured.");
-        }
-
         string endpoint = baseUrl + "/api/agent/sync/upload";
-        try
-        {
-            SplitUploadResponse single = await SendUploadOnceAsync(endpoint, config, events, cursor, state, batchIndex, ct).ConfigureAwait(false);
-            return (single, 1);
-        }
-        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.RequestEntityTooLarge && events.Count == 1)
-        {
-            // Single oversized event: retry once with truncated fields (dropping large liveState) to prevent permanent head-of-line queue wedge.
-            GameLogEventItem compact = CloneTrimmedEvent(events[0], maxDataChars: 256);
-            try
-            {
-                SplitUploadResponse res = await SendUploadOnceAsync(endpoint, config, new[] { compact }, cursor, state: null, batchIndex, ct).ConfigureAwait(false);
-                return (res, 2);
-            }
-            catch (HttpRequestException ex2) when (ex2.StatusCode == HttpStatusCode.RequestEntityTooLarge)
-            {
-                return (new SplitUploadResponse { Accepted = 0 }, 2);
-            }
-        }
-        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.RequestEntityTooLarge && events.Count > 1)
-        {
-            int mid = events.Count / 2;
-            var left = new List<GameLogEventItem>(mid);
-            var right = new List<GameLogEventItem>(events.Count - mid);
-            for (int i = 0; i < mid; i++) left.Add(events[i]);
-            for (int i = mid; i < events.Count; i++) right.Add(events[i]);
-
-            var (resLeft, reqsLeft) = await UploadBatchWithSplitFallbackAsync(config, left, null, null, batchIndex, ct).ConfigureAwait(false);
-            var (resRight, reqsRight) = await UploadBatchWithSplitFallbackAsync(config, right, cursor, state, batchIndex + 1, ct).ConfigureAwait(false);
-
-            resRight.Accepted += resLeft.Accepted;
-            resRight.Ingest.Inserted += resLeft.Ingest.Inserted;
-            resRight.Ingest.Skipped += resLeft.Ingest.Skipped;
-            return (resRight, reqsLeft + reqsRight);
-        }
-    }
-
-    private async Task<SplitUploadResponse> SendUploadOnceAsync(
-        string endpoint,
-        DesktopConfig config,
-        IReadOnlyList<GameLogEventItem> events,
-        LogCursorState? cursor,
-        LiveAgentState? state,
-        int batchIndex,
-        CancellationToken ct)
-    {
         var payload = new Dictionary<string, object?>
         {
             ["agentVersion"] = PluginVersion,
             ["batchIndex"] = batchIndex,
-            ["events"] = events
+            ["events"] = Array.Empty<GameLogEventItem>()
         };
         if (!string.IsNullOrWhiteSpace(config.DeviceName))
         {
@@ -342,7 +233,7 @@ public sealed class DualChannelSyncClient
         string text = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!res.IsSuccessStatusCode)
         {
-            throw new HttpRequestException($"Split upload failed ({(int)res.StatusCode}): {ExtractErrorMessage(text, res.StatusCode)}", null, res.StatusCode);
+            throw new SyncRequestException(res, text);
         }
         return ParseEnvelopeData<SplitUploadResponse>(text, "/api/agent/sync/upload");
     }
@@ -368,7 +259,7 @@ public sealed class DualChannelSyncClient
         string text = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!res.IsSuccessStatusCode)
         {
-            throw new HttpRequestException($"Split pull failed ({(int)res.StatusCode}): {ExtractErrorMessage(text, res.StatusCode)}", null, res.StatusCode);
+            throw new SyncRequestException(res, text);
         }
         return ParseEnvelopeData<SplitPullResponse>(text, "/api/agent/sync/pull");
     }
@@ -556,7 +447,7 @@ public sealed class DualChannelSyncClient
         string text = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!res.IsSuccessStatusCode)
         {
-            throw new HttpRequestException($"OSC chat sync failed ({(int)res.StatusCode}): {ExtractErrorMessage(text, res.StatusCode)}", null, res.StatusCode);
+            throw new SyncRequestException(res, text);
         }
         return ParseEnvelopeData<AgentChatSyncResponse>(text, "/api/agent/chat/sync");
     }
@@ -594,6 +485,8 @@ public sealed class DualChannelSyncClient
             int statusCode = (int)res.StatusCode;
             bool permanent = statusCode >= 400 && statusCode < 500
                 && statusCode != 401 && statusCode != 403 && statusCode != 408 && statusCode != 429;
+            NLog.LogManager.GetLogger("VRCX.Sync").Warn(new SyncRequestException(res, text),
+                "Screenshot upload rejected. Bytes={Bytes} permanent={Permanent}", payloadBytes.Length, permanent);
             return (false, false, permanent, ExtractErrorMessage(text, res.StatusCode));
         }
 
@@ -661,7 +554,7 @@ public sealed class DualChannelSyncClient
         string text = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!res.IsSuccessStatusCode)
         {
-            throw new HttpRequestException($"RSS JS pull failed ({(int)res.StatusCode}): {ExtractErrorMessage(text, res.StatusCode)}", null, res.StatusCode);
+            throw new SyncRequestException(res, text);
         }
         return text;
     }
@@ -689,32 +582,6 @@ public sealed class DualChannelSyncClient
         }
         JToken? dataToken = root["data"];
         return dataToken != null ? dataToken.ToObject<T>() ?? new T() : new T();
-    }
-
-    private static GameLogEventItem CloneTrimmedEvent(GameLogEventItem src, int maxDataChars)
-    {
-        static string? Truncate(string? value, int limit)
-        {
-            if (string.IsNullOrEmpty(value) || value.Length <= limit) return value;
-            return value.Substring(0, limit);
-        }
-
-        return new GameLogEventItem
-        {
-            Type = src.Type,
-            CreatedAt = src.CreatedAt,
-            Location = Truncate(src.Location, 256),
-            WorldId = Truncate(src.WorldId, 128),
-            WorldName = Truncate(src.WorldName, 192),
-            GroupName = Truncate(src.GroupName, 192),
-            DisplayName = Truncate(src.DisplayName, 128),
-            UserId = Truncate(src.UserId, 128),
-            Time = src.Time,
-            VideoUrl = Truncate(src.VideoUrl, 256),
-            VideoName = Truncate(src.VideoName, 192),
-            VideoId = Truncate(src.VideoId, 128),
-            Data = Truncate(src.Data, maxDataChars)
-        };
     }
 
     private static string ExtractErrorMessage(string body, HttpStatusCode status)

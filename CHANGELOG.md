@@ -4,6 +4,12 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-14
 
+### Fixed - VRCXD 1.14.11 and Desktop 1.0.8 (unreleased)
+- Both clients validate GameLog receipts before removing events. Persist failed events for separate requests on later cycles, including after a restart. See `VRCX-Agent/Core/GameLogUpload.cs` and `LogTailCollector.cs`.
+- Send up to eight events or 16 KiB per normal request. Halve batches on resource limits or HTTP 413. Keep single events above the upload route's 32 KiB ceiling locally without blocking control messages. Skip unchanged desktop uploads and combine state with the last batch when it fits.
+- Failure logs distinguish storage, authentication, throttling, transport and Worker resource errors. Include safe HTTP diagnostics, retry counts and validated Cloudflare Ray IDs. Request duration cannot establish Worker CPU time.
+- Release builds passed. Desktop passed 86 tests and the standalone client passed 24 targeted tests and 55 tests under invariant globalization. The existing English branding assertion still fails on Chinese Windows.
+
 ### Added - VRCXD 1.14.10 and Desktop 1.0.7 (unreleased)
 - The standalone client and built-in sync plugin now write startup, shutdown, sync counts, retries and failures to `logs/runtime`, `logs/sync` and `logs/failures` beside the executable. See `VRCX-Agent/Core/SyncLogTarget.cs`.
 - Rotate by local date and before a file exceeds 50 MiB. Remove the oldest managed logs first to keep all three folders within 500 MiB. Omit response bodies, exception text and string arguments.

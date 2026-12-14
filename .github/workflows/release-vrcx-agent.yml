@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.14.10)'
+        description: 'Release tag (e.g. v1.14.11)'
         required: true
-        default: 'v1.14.10'
+        default: 'v1.14.11'
   push:
     tags:
       - 'v*'
@@ -35,7 +35,7 @@ jobs:
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
           $ver = $tag.TrimStart('v', 'V')
-          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = '1.14.10' }
+          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = '1.14.11' }
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
           echo "ver=$ver" >> $env:GITHUB_OUTPUT
 
@@ -210,6 +210,8 @@ jobs:
             "## VRCXD $tag (Windows 桌面伴侣安装版 / Companion for VRCX-Worker)",
             "",
             "### 更新日志",
+            "- 游戏日志按请求大小和条数分批。资源超限或请求过大时自动缩小批次，未确认的事件下轮单独补发，重启后继续。",
+            "- 空闲时减少重复请求。失败日志增加错误原因、请求大小、耗时、重试次数及可用的 Cloudflare 请求编号。",
             "- 在安装目录的 logs/runtime 查看运行记录，在 logs/sync 查看同步批次和待传数量。失败记录单独存放在 logs/failures。",
             "- 日志按本地日期分卷，单文件最多 50 MB。三类日志合计最多 500 MB，空间不足时自动清理最旧的日志。",
             "",

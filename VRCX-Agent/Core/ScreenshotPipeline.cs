@@ -676,7 +676,7 @@ public sealed class ScreenshotPipeline
             {
                 int statusCode = (int)res.StatusCode;
                 string err = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                Log.Warn("Screenshot upload failed ({Status}): {Error}", statusCode, err);
+                Log.Warn(new SyncRequestException(res, err), "Screenshot upload failed.");
                 // Non-retryable client rejections (400/413/415/422 etc.); keep 401/403/408/429 transient so auth/rate-limit recoveries work.
                 bool isPermanentClientError = statusCode >= 400 && statusCode < 500
                     && statusCode != 401 && statusCode != 403 && statusCode != 408 && statusCode != 429;

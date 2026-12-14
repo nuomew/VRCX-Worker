@@ -25,7 +25,6 @@ public sealed class TrayApplicationContext : ApplicationContext
 {
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
     private static readonly Logger SyncLog = LogManager.GetLogger("VRCX.Sync");
-    private const int BatchUploadLimit = 50;
     private const int MaxScreenshotRetries = 3;
 
     private readonly AgentConfigStore _configStore;
@@ -447,117 +446,15 @@ public sealed class TrayApplicationContext : ApplicationContext
             }
 
             var commandsToExecute = new List<PendingRemoteCommand>();
-            AgentSyncResponse? lastResponse = null;
-
             try
             {
-                // Drain up to 5 batches within this scheduled sync window so buffered offline events catch up cleanly.
-                for (int round = 0; round < 5 && !ct.IsCancellationRequested; round++)
-                {
-                    (List<GameLogEventItem> rawBatch, long batchHeadSeq) = _logCollector.PeekBatchWithSeq(BatchUploadLimit);
-                    LogCursorState cursor = _logCollector.SnapshotCursor();
-                    LiveAgentState? stateToSend = BuildStateIfChangedOrForced(
-                        force || rawBatch.Count > 0 || round == 0,
-                        out string? pendingStateSignature);
-
-                    int stateBytes = stateToSend != null
-                        ? System.Text.Encoding.UTF8.GetByteCount(Newtonsoft.Json.JsonConvert.SerializeObject(stateToSend)) + 2048
-                        : 2048;
-                    int budgetBytes = Math.Max(4096, HttpSyncClient.MaxSyncPayloadBytes - stateBytes);
-                    AgentSyncResponse? response = null;
-                    int consumedCount = 0;
-                    bool triedSingleTruncated = false;
-
-                    while (true)
-                    {
-                        List<GameLogEventItem> batch;
-                        if (triedSingleTruncated && rawBatch.Count > 0)
-                        {
-                            batch = new List<GameLogEventItem> { HttpSyncClient.TruncateOversizedEvent(rawBatch[0], maxDataChars: 512) };
-                            consumedCount = 1;
-                        }
-                        else
-                        {
-                            (batch, consumedCount) = HttpSyncClient.FitEventsToPayloadBudget(rawBatch, budgetBytes);
-                        }
-
-                        try
-                        {
-                            response = await _syncClient.SyncOnceAsync(
-                                cfg,
-                                batch,
-                                cursor,
-                                stateToSend,
-                                ct).ConfigureAwait(false);
-                            break;
-                        }
-                        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.RequestEntityTooLarge)
-                        {
-                            if (batch.Count > 1 && budgetBytes > 4096)
-                            {
-                                budgetBytes = Math.Max(4096, budgetBytes / 2);
-                                Log.Warn("Sync batch rejected with HTTP 413; shrinking payload budget to {Budget} bytes and retrying.", budgetBytes);
-                                continue;
-                            }
-                            if (batch.Count == 1 && !triedSingleTruncated)
-                            {
-                                triedSingleTruncated = true;
-                                Log.Warn("Single sync event rejected with HTTP 413; retrying with aggressively truncated payload.");
-                                continue;
-                            }
-                            if (batch.Count == 1 && rawBatch.Count > 0)
-                            {
-                                // Poison-pill single event still rejected with 413 after truncation: drop it to unblock queue.
-                                Log.Error("Dropping unrecoverable HTTP 413 poison-pill GameLog event ({Type}) to unblock offline queue.", rawBatch[0].Type);
-                                _logCollector.AcknowledgeBatch(1, batchHeadSeq);
-                                response = null;
-                                consumedCount = 0;
-                                break;
-                            }
-                            throw;
-                        }
-                    }
-
-                    if (response == null)
-                    {
-                        if (_logCollector.OfflineQueueCount == 0)
-                        {
-                            break;
-                        }
-                        continue;
-                    }
-
-                    lastResponse = response;
-                    if (pendingStateSignature != null)
-                    {
-                        _lastSentStateSignature = pendingStateSignature;
-                    }
-
-                    if (consumedCount > 0)
-                    {
-                        _logCollector.AcknowledgeBatch(consumedCount, batchHeadSeq);
-                    }
-                    SyncLog.Info("HTTP sync completed. Sent={Sent} inserted={Inserted} skipped={Skipped} queued={Queued}",
-                        consumedCount, response.Ingest?.Inserted, response.Ingest?.Skipped, _logCollector.OfflineQueueCount);
-
-                    if (response.PendingCommands.Count > 0)
-                    {
-                        commandsToExecute.AddRange(response.PendingCommands);
-                    }
-
-                    _consecutiveFailures = 0;
-                    _lastSyncError = string.Empty;
-                    RecordLastSyncSuccess(DateTimeOffset.UtcNow);
-
-                    if (_logCollector.OfflineQueueCount == 0 || rawBatch.Count < BatchUploadLimit)
-                    {
-                        break;
-                    }
-                }
+                LiveAgentState? state = BuildStateIfChangedOrForced(cfg, out string? pendingStateSignature);
+                var (lastResponse, uploadFailure) = await _syncClient.SyncCycleAsync(_logCollector, cfg, state, ct).ConfigureAwait(false);
+                if (pendingStateSignature != null) _lastSentStateSignature = pendingStateSignature;
+                commandsToExecute.AddRange(lastResponse.PendingCommands);
 
                 // Apply the authoritative Web-configured sync interval and device name onto the latest live config
                 // so concurrent user edits in SyncSettingsForm or tray toggles are never overwritten.
-                if (lastResponse != null)
                 {
                     int webInterval = _scheduleGate.ApplyServerSchedule(lastResponse, DateTimeOffset.UtcNow);
                     string webDeviceName = (lastResponse.DeviceName ?? string.Empty).Trim();
@@ -591,6 +488,10 @@ public sealed class TrayApplicationContext : ApplicationContext
 
                 // Upload any locally queued screenshots strictly inside this scheduled sync window.
                 await FlushQueuedScreenshotsAsync(ct).ConfigureAwait(false);
+                if (uploadFailure != null) throw uploadFailure;
+                _consecutiveFailures = 0;
+                _lastSyncError = string.Empty;
+                RecordLastSyncSuccess(DateTimeOffset.UtcNow);
 
                 UpdateTrayStatus();
                 TrimWorkingSetIfEligible();
@@ -787,6 +688,7 @@ public sealed class TrayApplicationContext : ApplicationContext
                     cmd.Params ?? new Dictionary<string, object?>(),
                     ct).ConfigureAwait(false);
 
+                if (result.Status == "failed") Log.Warn(result.FailureSummary(cmd.Action));
                 await _syncClient.ReportCommandResultAsync(cfg, result, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -934,7 +836,7 @@ public sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
-    private LiveAgentState? BuildStateIfChangedOrForced(bool allowHeartbeat, out string? pendingSignature)
+    private LiveAgentState? BuildStateIfChangedOrForced(AgentConfig config, out string? pendingSignature)
     {
         LocalProcessMonitor.ProcessStateSnapshot proc = _processMonitor.SnapshotProcessState();
         LogTailCollector.LiveRoomSnapshot room = _logCollector.SnapshotLiveRoomState();
@@ -957,7 +859,7 @@ public sealed class TrayApplicationContext : ApplicationContext
             CurrentWorldName = room.CurrentWorldName,
             PlayerCount = room.CurrentPlayerCount,
             CurrentPlayers = currentPlayers,
-            OfflineQueueCount = _logCollector.OfflineQueueCount,
+            OfflineQueueCount = _logCollector.PendingCount(GameLogUpload.Destination(config)),
             OscChatSyncEnabled = oscRuntime.Enabled,
             OscSendPort = oscRuntime.SendPort,
             OscListenEnabled = oscRuntime.ListenEnabled && _oscChatBridge.IsListening,
@@ -978,7 +880,7 @@ public sealed class TrayApplicationContext : ApplicationContext
         }
         // Skip unchanged state on idle heartbeats to avoid waking AgentHubDO unnecessarily on Cloudflare Free tier.
         pendingSignature = null;
-        return allowHeartbeat && GetLastSyncSuccessUtc() == DateTimeOffset.MinValue ? state : null;
+        return GetLastSyncSuccessUtc() == DateTimeOffset.MinValue ? state : null;
     }
 
     private void OnScreenshotCaptured(GameLogEventItem ev)
@@ -1510,6 +1412,7 @@ public sealed class TrayApplicationContext : ApplicationContext
         }
         catch (Exception ex)
         {
+            Log.Warn(ex, "Failed to apply proxy configuration.");
             _proxyModeItem.Checked = !enableProxy;
             ShowNoticeMessage(ex.Message, MessageBoxIcon.Warning);
             return;
