@@ -2,6 +2,12 @@
 
 All notable changes to **VRCX-Worker** are documented in this file.
 
+## 2026-12-14
+
+### Fixed
+- GameLog now keeps owner joins and leaves in live tables, searches and sessions. Refresh the active view after an unmatched leave. Failed writes no longer acknowledge the batch or advance its cursor. Continue reading sparse and overlapping archives by timestamp and ID (web stores, cloud adapter and Worker routes, `3832fc2`).
+- Verified 51 web tests, 59 Worker tests, two simulated MySQL archive tests, Worker type checking and a production web build.
+
 ## 2026-12-01
 
 - **Released** — **Official Desktop GitHub Release: `云VRCXD desktop-v1.0.6` (`VRCX-Desktop/`, `.github/workflows/release-vrcx-desktop.yml`, commit `14e86ec`; Standalone Companion `VRCXD` Unchanged at `v1.14.9`)**:

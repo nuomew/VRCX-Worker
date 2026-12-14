@@ -1,3 +1,7 @@
+## 2026-12-14 - GameLog delivery and visibility
+
+Keep owner joins and leaves unless an explicit filter excludes them. An unmatched WebSocket leave can follow a reconnect, so refresh the active log from stored rows. Agents dequeue on HTTP success. Reject oversized batches before ingest and propagate storage failures before saving the cursor. Page older and overlapping archive chunks separately using timestamp and ID. The MySQL test double requires scalar comparisons. See `3832fc2`.
+
 # Project Memory (MEMORY.md)
 
 ## Architecture Decisions
