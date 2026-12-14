@@ -1,3 +1,7 @@
+## 2026-12-15 - Desktop 1.0.8 public release
+
+The authorized `desktop-v1.0.8` tag points to `e5292e4`. GitHub Actions run `49336056753` published the Windows x64 installer (64,156,340 bytes) and standalone ZIP (87,240,349 bytes). Both downloads matched the official SHA-256 digests. The 307 ZIP entries include the desktop app, VRCX.SyncPlugin.exe and VRCX.ico. Verified no WebView2, web folder or debug symbols. The latest release still points to `v1.14.11`.
+
 ## 2026-12-14 - VRCXD v1.14.11 release
 
 GitHub Actions run `49284017611` published the standalone companion at `e5292e4`. The public installer returned HTTP 200 with 37,978,861 bytes and SHA-256 `5cf73f4202be9dde274cc60883ecbe98f9b6905203060494eba3ca784690932d`. The compatibility installer has the same digest. Verified the latest release points to `v1.14.11`. Desktop releases use an independent tag and must preserve the companion update channel.

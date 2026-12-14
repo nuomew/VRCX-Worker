@@ -2,12 +2,18 @@
 
 All notable changes to **VRCX-Worker** are documented in this file.
 
+## 2026-12-15
+
+### Released - Desktop 1.0.8 for Windows x64
+- [Desktop 1.0.8 and the built-in sync plugin](https://github.com/nuomew/VRCX-Worker/releases/tag/desktop-v1.0.8) from `e5292e4` include separate GameLog retries, fewer idle requests and rotating diagnostic logs. [Windows tests and packaging](https://github.com/nuomew/VRCX-Worker/actions/runs/49336056753) passed.
+- Verified SHA-256 for both public downloads and confirmed the standalone ZIP includes the desktop app, plugin and icon. The companion update channel remains on `v1.14.11`.
+
 ## 2026-12-14
 
 ### Released - VRCXD 1.14.11 for Windows x64
 - [GitHub Release](https://github.com/nuomew/VRCX-Worker/releases/tag/v1.14.11) from `e5292e4` includes file logging and GameLog recovery. [Windows build and tests](https://github.com/nuomew/VRCX-Worker/actions/runs/49284017611) passed. Verified all four asset digests against the release notes and independently hashed the downloaded installer.
 
-### Fixed - VRCXD 1.14.11 and Desktop 1.0.8 (desktop unreleased)
+### Fixed - VRCXD 1.14.11 and Desktop 1.0.8
 - Both clients validate GameLog receipts before removing events. Persist failed events for separate requests on later cycles, including after a restart. See `VRCX-Agent/Core/GameLogUpload.cs` and `LogTailCollector.cs`.
 - Send up to eight events or 16 KiB per normal request. Halve batches on resource limits or HTTP 413. Keep single events above the upload route's 32 KiB ceiling locally without blocking control messages. Skip unchanged desktop uploads and combine state with the last batch when it fits.
 - Failure logs distinguish storage, authentication, throttling, transport and Worker resource errors. Include safe HTTP diagnostics, retry counts and validated Cloudflare Ray IDs. Request duration cannot establish Worker CPU time.
