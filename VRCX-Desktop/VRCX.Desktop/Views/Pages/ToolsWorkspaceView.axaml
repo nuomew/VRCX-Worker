@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:conv="using:VRCX.Desktop.Views.Converters"
+             xmlns:pages="using:VRCX.Desktop.Views.Pages"
              x:Class="VRCX.Desktop.Views.Pages.ToolsWorkspaceView">
   <DockPanel>
     <!-- Top Header: Exact Web Tools.vue Header OR Sub-Tool Back Bar; When in Chat Translator, 1:1 Single-Row Header Matching ChatTranslator.vue -->
@@ -97,7 +98,7 @@
       <ScrollViewer IsVisible="{Binding IsToolsHubTab}" VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="12" Margin="0,0,14,16">
 
-          <!-- Category 1: 相册 (1 tool) -->
+          <!-- Category 1: 相册 -->
           <Expander Classes="clean-group" IsExpanded="True">
             <Expander.Header>
               <TextBlock Text="相册" FontSize="13.5" FontWeight="SemiBold" />
@@ -111,6 +112,17 @@
                   <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
                     <TextBlock Text="图片&amp;库存管理" FontSize="13" FontWeight="SemiBold" />
                     <TextBlock Text="管理图片和库存" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Column="1" Classes="tool-card" Margin="6,0,0,0" Command="{Binding OpenToolByKeyCommand}" CommandParameter="time-gallery">
+                <Grid ColumnDefinitions="40,*">
+                  <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource ControlBgBrush}">
+                    <PathIcon Width="17" Height="17" Foreground="{DynamicResource AccentBrush}" Data="M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20M12 4a8 8 0 1 0 0 16 8 8 0 1 0 0-16M11 6h2v6l4 2-1 2-5-3Z" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="时光馆" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="回忆日历、聚会回放与智能相册" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
                   </StackPanel>
                 </Grid>
               </Button>
@@ -337,6 +349,8 @@
           </Expander>
         </StackPanel>
       </ScrollViewer>
+
+      <pages:TimeGalleryView IsVisible="{Binding ActiveToolsTab, Converter={x:Static conv:StringEqualsConverter.Instance}, ConverterParameter=time-gallery}" />
 
       <!-- VIEW 1: GALLERY & INVENTORY (1:1 Web Gallery.vue 7 Underline Tabs + In-View Refresh) -->
       <DockPanel IsVisible="{Binding IsToolsGalleryTab}">

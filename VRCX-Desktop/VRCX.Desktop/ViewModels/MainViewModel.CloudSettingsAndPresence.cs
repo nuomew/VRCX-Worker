@@ -26,7 +26,12 @@ public sealed partial class MainViewModel
     public DesktopSwrCacheService SwrCache => _swrCache;
 
     public long CurrentSwrSessionEpoch => Interlocked.Read(ref _swrSessionEpoch);
-    public long BumpSwrSessionEpoch() => Interlocked.Increment(ref _swrSessionEpoch);
+    public long BumpSwrSessionEpoch()
+    {
+        long epoch = Interlocked.Increment(ref _swrSessionEpoch);
+        OnPropertyChanged(nameof(CurrentSwrSessionEpoch));
+        return epoch;
+    }
 
     public bool IsSwrContextValid(string capturedScope, long capturedSessionEpoch)
     {

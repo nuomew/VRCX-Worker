@@ -50,6 +50,7 @@ public sealed partial class MainViewModel
     public string ActiveToolsSubHeader => ActiveToolsTab switch
     {
         "gallery" => "图片&库存管理",
+        "time-gallery" => "时光馆",
         "screenshot_meta" => "截图管理",
         "avatar_search" => "模型查询",
         "group_calendar" => "活动日历",

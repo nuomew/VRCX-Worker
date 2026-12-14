@@ -2087,7 +2087,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     {
                         await EnsureChatTranslatorLoadedAsync();
                     }
-                    else
+                    else if (IsToolsGalleryTab)
                     {
                         await LoadGalleryAsync();
                     }
@@ -3591,6 +3591,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         catch (Exception ex) { return ex; }
     }
 
+    private long _galleryRequest;
+
+    public void ClearCloudGallery()
+    {
+        _galleryRequest++;
+        CloudScreenshots.Clear();
+        GalleryDateGroups.Clear();
+    }
+
     [RelayCommand]
     public async Task LoadGalleryAsync()
     {
@@ -3599,10 +3608,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             if (IsGalleryCloudSubTab)
             {
+                long epoch = CurrentSwrSessionEpoch;
+                ClearCloudGallery();
+                long request = _galleryRequest;
                 var rows = await _cloud.FetchCloudScreenshotsAsync(_config, 60, _lifeCts.Token);
-                CloudScreenshots.Clear();
+                if (epoch != CurrentSwrSessionEpoch || request != _galleryRequest || rows.Count == 0) return;
+                var marks = await _cloud.GalleryMarksAsync(_config, "", _lifeCts.Token);
+                if (epoch != CurrentSwrSessionEpoch || request != _galleryRequest || !IsToolsGalleryTab || !IsGalleryCloudSubTab) return;
                 foreach (var s in rows)
                 {
+                    if (!marks.Visible(s.Id)) continue;
                     CloudScreenshots.Add(s);
                     if (!string.IsNullOrWhiteSpace(s.ImageUrl))
                     {

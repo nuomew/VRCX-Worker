@@ -2737,7 +2737,8 @@ public sealed partial class MainViewModel
         ActiveGallerySubTab = string.IsNullOrWhiteSpace(tab) ? "cloud" : tab;
         if (IsGalleryCloudSubTab)
         {
-            if (CloudScreenshots.Count == 0 && _config.IsConfigured) await LoadGalleryAsync();
+            if (_config.IsConfigured) await LoadGalleryAsync();
+            else ClearCloudGallery();
         }
         else
         {

@@ -1232,7 +1232,8 @@ public sealed partial class CloudWorkerClient : IDisposable
         HttpMethod method,
         string pathAndQuery,
         object? jsonBody = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool rawEnvelope = false)
     {
         if (!cfg.IsConfigured || !HmacSigner.TryNormalizeCloudUrl(cfg.CloudUrl, out string baseUrl))
         {
@@ -1281,7 +1282,7 @@ public sealed partial class CloudWorkerClient : IDisposable
                 SessionCookieUpdated?.Invoke(baseUrl, mergedCookies);
             }
         }
-        return root?["data"];
+        return rawEnvelope ? root : root?["data"];
     }
 
     private async Task<(int Status, string Data, string Route)> ExecuteViaCloudRelayAsync(
@@ -5481,7 +5482,8 @@ public sealed partial class CloudWorkerClient : IDisposable
         string absoluteUrl,
         object? jsonBody,
         bool includeSyncKey,
-        CancellationToken ct)
+        CancellationToken ct,
+        HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
     {
         string targetUrl = absoluteUrl;
         HttpMethod currentMethod = method;
@@ -5490,7 +5492,7 @@ public sealed partial class CloudWorkerClient : IDisposable
         for (int hop = 0; hop < 3; hop++)
         {
             using var req = BuildAuthenticatedCloudRequest(cfg, currentMethod, targetUrl, currentBody, includeSyncKey);
-            HttpResponseMessage res = await client.SendAsync(req, ct).ConfigureAwait(false);
+            HttpResponseMessage res = await client.SendAsync(req, completion, ct).ConfigureAwait(false);
             if ((int)res.StatusCode is 301 or 302 or 303 or 307 or 308 &&
                 res.Headers.Location is Uri redirectUri)
             {
@@ -5529,7 +5531,7 @@ public sealed partial class CloudWorkerClient : IDisposable
             return res;
         }
         using var finalReq = BuildAuthenticatedCloudRequest(cfg, currentMethod, targetUrl, currentBody, includeSyncKey);
-        HttpResponseMessage finalRes = await client.SendAsync(finalReq, ct).ConfigureAwait(false);
+        HttpResponseMessage finalRes = await client.SendAsync(finalReq, completion, ct).ConfigureAwait(false);
         AppendCarriedSetCookies(finalRes, carriedSetCookies);
         return finalRes;
     }

@@ -3703,7 +3703,7 @@ public sealed class Batch1DialogsTests : IDisposable
     }
 
     [Fact]
-    public void WebParity_TenDefectFixes_GameLogDefault_Tools16_EditorialDimmer_AndXamlGuards()
+    public void WebParity_TenDefectFixes_GameLogDefault_Tools17_EditorialDimmer_AndXamlGuards()
     {
         // 1. GameLogViewMode defaults to "table" (1:1 Web src/stores/gameLog/index.js:279) and round-trips cleanly
         var defaultCfg = new DesktopConfig();
@@ -3734,13 +3734,15 @@ public sealed class Batch1DialogsTests : IDisposable
         string repoDesktopDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "VRCX.Desktop"));
         Assert.True(Directory.Exists(repoDesktopDir), $"Expected VRCX.Desktop directory at {repoDesktopDir}");
 
-        // 3a. ToolsWorkspaceView.axaml: exact 7 Web categories & 16 Web tools (zero hidden local / invented cards)
+        // 3a. Seven categories and seventeen tools, including the native time gallery.
         string toolsXaml = File.ReadAllText(Path.Combine(repoDesktopDir, "Views", "Pages", "ToolsWorkspaceView.axaml"));
         int hubEndIdx = toolsXaml.IndexOf("VIEW 1: GALLERY", StringComparison.Ordinal);
         Assert.True(hubEndIdx > 0);
         string toolsHubXaml = toolsXaml[..hubEndIdx];
         Assert.Equal(7, System.Text.RegularExpressions.Regex.Matches(toolsHubXaml, @"<Expander Classes=""clean-group""").Count);
-        Assert.Equal(16, System.Text.RegularExpressions.Regex.Matches(toolsHubXaml, @"Classes=""tool-card""").Count);
+        Assert.Equal(17, System.Text.RegularExpressions.Regex.Matches(toolsHubXaml, @"Classes=""tool-card""").Count);
+        Assert.Contains("CommandParameter=\"time-gallery\"",toolsHubXaml);
+        Assert.Contains("<pages:TimeGalleryView ",toolsXaml);
         foreach (string forbiddenKey in new[]
         {
             "screenshot_meta", "vrchat_photos", "steam_screenshots", "vrcx_data",

@@ -19,6 +19,9 @@
     <Compile Include="..\VRCX.SyncPlugin\LightweightPngMetadataWriter.cs" Link="SyncPlugin\LightweightPngMetadataWriter.cs" />
     <Compile Include="..\VRCX.SyncPlugin\SplitSyncCoordinator.cs" Link="SyncPlugin\SplitSyncCoordinator.cs" />
     <Compile Include="..\VRCX.Desktop\Models\CloudModels.cs" Link="Desktop\CloudModels.cs" />
+    <Compile Include="..\VRCX.Desktop\Models\TimeGallery.cs" Link="Desktop\TimeGallery.cs" />
+    <Compile Include="..\VRCX.Desktop\Models\GalleryReport.cs" Link="Desktop\GalleryReport.cs" />
+    <Compile Include="..\VRCX.Desktop\Services\CloudWorkerClient.TimeGallery.cs" Link="Desktop\CloudWorkerClient.TimeGallery.cs" />
     <Compile Include="..\VRCX.Desktop\Models\UserDetailModels.cs" Link="Desktop\UserDetailModels.cs" />
     <Compile Include="..\VRCX.Desktop\Models\Batch1DialogModels.cs" Link="Desktop\Batch1DialogModels.cs" />
     <Compile Include="..\VRCX.Desktop\Views\Icons\NavIcons.cs" Link="Desktop\NavIcons.cs" />
