@@ -134,7 +134,7 @@
                                 variant="outline"
                                 size="sm"
                                 :disabled="cloudScreenshotsLoading"
-                                @click="loadCloudScreenshots">
+                                @click="loadCloudScreenshots()">
                                 <RefreshCw />
                                 {{ t('cloud_hub.gallery.refresh') }}
                             </Button>
@@ -193,7 +193,7 @@
                         <pre class="overflow-x-auto rounded bg-muted/60 p-2 font-mono text-[11px] text-foreground">"r2_buckets": [{ "binding": "R2_MEDIA", "bucket_name": "vrcx-media" }]</pre>
                     </div>
                     <div
-                        v-if="cloudScreenshots.length === 0"
+                        v-if="cloudScreenshots.length === 0 && !cloudScreenshotsHasMore"
                         class="rounded-lg border border-dashed border-border p-8 text-center text-xs text-muted-foreground">
                         {{ t('cloud_hub.gallery.empty') }}
                     </div>
@@ -275,7 +275,7 @@
                                 variant="outline"
                                 size="sm"
                                 :disabled="cloudScreenshotsLoading"
-                                @click="loadMoreCloudScreenshots">
+                                @click="loadCloudScreenshots(true)">
                                 {{ t('cloud_hub.gallery.load_more') }}
                             </Button>
                         </div>
@@ -805,6 +805,7 @@
     import ImageCropDialog from '../../components/dialogs/ImageCropDialog.vue';
     import { database } from '../../services/database';
     import { cloudState } from '../../ipc-web/cloudState';
+    import { albumMarks } from './timeGallery';
     import { groupCloudScreenshotsByDate } from '../../ipc-web/cloudGalleryUtils';
 
     const { t, locale } = useI18n();
@@ -858,63 +859,47 @@
     const cloudScreenshotsHasMore = ref(false);
     const copiedR2Var = ref(false);
     let cloudGalleryReqSeq = 0;
+    let lastCloudRow = null;
 
     const groupedCloudScreenshots = computed(() =>
         groupCloudScreenshotsByDate(cloudScreenshots.value, locale.value, t('cloud_hub.gallery.unknown_date'))
     );
 
-    async function loadCloudScreenshots() {
-        if (!isWeb) {
-            return;
-        }
+    async function loadCloudScreenshots(append = false) {
+        if (!isWeb || (append && (cloudScreenshotsLoading.value || !lastCloudRow?.taken_at))) return;
         const reqSeq = ++cloudGalleryReqSeq;
-        cloudScreenshotsLoading.value = true;
-        try {
-            const { cloudFetch } = await import('../../ipc-web/apiClient');
-            const rows = await cloudFetch(`/api/screenshots?limit=${CLOUD_GALLERY_PAGE_SIZE}`).catch(() => []);
-            if (reqSeq !== cloudGalleryReqSeq) return;
-            cloudScreenshots.value = Array.isArray(rows) ? rows : [];
-            cloudScreenshotsHasMore.value = cloudScreenshots.value.length >= CLOUD_GALLERY_PAGE_SIZE;
-        } finally {
-            if (reqSeq === cloudGalleryReqSeq) {
-                cloudScreenshotsLoading.value = false;
-            }
-        }
-    }
-
-    async function loadMoreCloudScreenshots() {
-        if (!isWeb || cloudScreenshotsLoading.value || cloudScreenshots.value.length === 0) {
-            return;
-        }
-        const last = cloudScreenshots.value[cloudScreenshots.value.length - 1];
-        if (!last?.taken_at) {
+        const query = new URLSearchParams({ limit: String(CLOUD_GALLERY_PAGE_SIZE) });
+        if (append) {
+            query.set('before', String(lastCloudRow.taken_at));
+            query.set('beforeId', String(lastCloudRow.id));
+        } else {
+            cloudScreenshots.value = [];
             cloudScreenshotsHasMore.value = false;
-            return;
         }
-        const reqSeq = ++cloudGalleryReqSeq;
         cloudScreenshotsLoading.value = true;
         try {
             const { cloudFetch } = await import('../../ipc-web/apiClient');
-            const query = new URLSearchParams({
-                limit: String(CLOUD_GALLERY_PAGE_SIZE),
-                before: String(last.taken_at),
-                beforeId: String(last.id || '')
-            });
-            const rows = await cloudFetch(`/api/screenshots?${query.toString()}`).catch(() => []);
+            const [rows, fresh] = await Promise.all([
+                cloudFetch(`/api/screenshots?${query}`),
+                cloudFetch('/api/bootstrap?part=storage', { cache: 'no-store' })
+            ]);
             if (reqSeq !== cloudGalleryReqSeq) return;
-            const nextList = Array.isArray(rows) ? rows : [];
-            const seen = new Set(cloudScreenshots.value.map((s) => s.id));
-            for (const item of nextList) {
-                if (item?.id && !seen.has(item.id)) {
-                    seen.add(item.id);
-                    cloudScreenshots.value.push(item);
-                }
+            const { hiddenIds } = albumMarks(fresh?.storage);
+            // Use the unfiltered cursor so a whole page of private photos cannot end pagination.
+            lastCloudRow = rows.at(-1);
+            cloudScreenshotsHasMore.value = rows.length >= CLOUD_GALLERY_PAGE_SIZE && !!lastCloudRow?.taken_at;
+            const visible = new Map();
+            for (const row of [...cloudScreenshots.value, ...rows]) {
+                if (row?.id && !hiddenIds.has(row.id)) visible.set(row.id, row);
             }
-            cloudScreenshotsHasMore.value = nextList.length >= CLOUD_GALLERY_PAGE_SIZE;
+            cloudScreenshots.value = [...visible.values()];
+        } catch {
+            if (reqSeq !== cloudGalleryReqSeq) return;
+            cloudScreenshots.value = [];
+            cloudScreenshotsHasMore.value = false;
+            toast.error(t('cloud_hub.gallery.load_error'));
         } finally {
-            if (reqSeq === cloudGalleryReqSeq) {
-                cloudScreenshotsLoading.value = false;
-            }
+            if (reqSeq === cloudGalleryReqSeq) cloudScreenshotsLoading.value = false;
         }
     }
 
@@ -945,9 +930,15 @@
         return list;
     });
 
-    watch(activeTab, (tab) => {
-        if (isWeb && tab === 'cloud-gallery' && cloudScreenshots.value.length === 0 && !cloudScreenshotsLoading.value) {
+    watch([activeTab, () => currentUser.value?.id], ([tab]) => {
+        if (!isWeb) return;
+        if (tab === 'cloud-gallery') {
             loadCloudScreenshots();
+        } else {
+            ++cloudGalleryReqSeq;
+            cloudScreenshots.value = [];
+            cloudScreenshotsHasMore.value = false;
+            cloudScreenshotsLoading.value = false;
         }
     });
 

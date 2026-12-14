@@ -737,6 +737,8 @@
                 "screenshot": "截圖管理",
                 "screenshot_description": "管理截圖並檢視中繼資料",
                 "gallery": "圖片管理器",
+                "time_gallery": "時光館",
+                "time_gallery_description": "用日曆回顧聚會、好友、照片和年度報告",
                 "gallery_description": "管理圖片和庫存"
             },
             "shortcuts": {

@@ -132,6 +132,12 @@ const routes = [
                 meta: { navKeys: ['tool-gallery', 'tools'] }
             },
             {
+                path: 'tools/time-gallery',
+                name: 'time-gallery',
+                component: () => import('../views/Tools/TimeGallery.vue'),
+                meta: { navKeys: ['tool-time-gallery', 'tools'] }
+            },
+            {
                 path: 'tools/avatar-search',
                 name: 'avatar-search',
                 component: AvatarSearch,

@@ -770,6 +770,8 @@
                 "screenshot": "Screenshot Manager",
                 "screenshot_description": "View and manage screenshot metadata",
                 "gallery": "Inventory",
+                "time_gallery": "Time Gallery",
+                "time_gallery_description": "Revisit sessions, friends, photos and annual reports",
                 "gallery_description": "Manage images and inventory"
             },
             "shortcuts": {
@@ -4034,6 +4036,7 @@
             "tab_title": "Cloud Gallery",
             "r2_status": "R2 Storage: {status}",
             "r2_enabled": "Enabled (Private Bucket)",
+            "load_error": "Could not read the album or photo permissions. Refresh to retry.",
             "r2_disabled": "Not bound yet (Metadata-only mode)",
             "refresh": "Refresh",
             "empty": "No cloud screenshots synced yet. Enable \"Sync VRChat Screenshots\" in VRCXD or the built-in sync plugin to automatically sync existing local VRChat photos and future captures.",

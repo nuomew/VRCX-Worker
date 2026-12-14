@@ -31,6 +31,16 @@ const toolDefinitions = [
         action: { type: 'route', routeName: 'gallery' }
     },
     {
+        key: 'time-gallery',
+        category: 'image',
+        iconKey: 'clock',
+        navIcon: 'ri-time-line',
+        titleKey: 'view.tools.pictures.time_gallery',
+        descriptionKey: 'view.tools.pictures.time_gallery_description',
+        navEligible: true,
+        action: { type: 'route', routeName: 'time-gallery' }
+    },
+    {
         key: 'avatar-search',
         category: 'avatar',
         iconKey: 'user-search',

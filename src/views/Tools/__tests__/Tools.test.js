@@ -115,6 +115,14 @@ describe('Tools.vue', () => {
         expect(push).toHaveBeenCalledWith({ name: 'gallery' });
     });
 
+    test('opens the time gallery route from the image group', async () => {
+        const wrapper = mount(Tools);
+        await flushPromises();
+        const item = findToolItemByTitle(wrapper, 'view.tools.pictures.time_gallery');
+        await item.trigger('click');
+        expect(push).toHaveBeenCalledWith({ name: 'time-gallery' });
+    });
+
     test('toggle category persists collapsed state', async () => {
         const wrapper = mount(Tools);
         await flushPromises();

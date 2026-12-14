@@ -770,6 +770,8 @@
                 "screenshot": "截图管理",
                 "screenshot_description": "管理截图或查看截图元数据",
                 "gallery": "图片&库存管理",
+                "time_gallery": "时光馆",
+                "time_gallery_description": "用日历回看聚会、好友、照片和年度报告",
                 "gallery_description": "管理图片和库存"
             },
             "shortcuts": {
@@ -4032,6 +4034,7 @@
             "tab_title": "云相册",
             "r2_status": "R2 对象存储：{status}",
             "r2_enabled": "已启用（私有存储桶）",
+            "load_error": "读取相册或照片权限失败，请刷新重试。",
             "r2_disabled": "未绑定（当前仅同步截图元数据）",
             "refresh": "刷新",
             "empty": "暂无云端同步照片。请在 VRCXD 或云VRCXD 内置同步插件中开启「同步 VRChat 照片」开关，开启后将自动扫描同步本地历史照片及后续新拍截图。",
