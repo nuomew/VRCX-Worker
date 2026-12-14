@@ -4,6 +4,10 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Fixed - Web profile dates and presence
+- Show the last recorded departure and the current friendship age in days. Use the same dates for the tooltips, including on narrow screens. Follow bounded friend history cursors after empty pages and discard results for a different profile.
+- Prefer a running game over a VRChat web session. Recheck web presence once on game exit and ignore device heartbeats. Resolve simultaneous friend sessions before applying snapshots. Verified 86 frontend tests, 3 Worker scenarios in isolated groups, Worker type checking, a production build and simulated Chrome profiles at 1158 and 390 px (0ce63ef).
+
 ### Added - Web Time Gallery
 - Open Time Gallery from Tools / Images at `#/tools/time-gallery`. Recheck photo marks before saving favorites and tags to avoid overwriting privacy edits from another device. Verified 19 tests, lint, Worker type checking, production build and Chrome navigation at 1158 and 390 px (ad275c7).
 

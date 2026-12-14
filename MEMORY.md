@@ -1,3 +1,7 @@
+## 2026-12-15 - Web profile chronology and presence (0ce63ef)
+
+Use actual OnPlayerLeft events for profile lastSeen. Mixed rollup dates are only hints for bounded archive reads. Older unmatched departures can still fall outside the search window. Follow friend history cursors with the same user ID and types for up to five pages. Do not infer friendship dates from registration or first sync. On game exit invalidate old platform data and accept only confirmed web presence for the same account and session. Never classify Worker activity as presence. Check actual tooltip bounds as well as text at 390 and 1158 px. Browser checks used synthetic data. Production CPU was not measured.
+
 ## 2026-12-15 - Worker web Time Gallery (ad275c7)
 
 Verify the image group card and the tools/time-gallery route in the live plugin bundle after the Workers Builds check for vrcx. A desktop-only commit cannot ship the web UI. Re-read marks before replacing a photo entry and reject stale edits. The server does not enforce atomic compare-and-set. Chrome with simulated responses reproduced the conflict on desktop and mobile, then confirmed zero stale writes and preservation of privacy after reopening.
