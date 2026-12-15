@@ -1,3 +1,7 @@
+## 2026-12-15 - Web startup replay (534c182)
+
+Friend entries can precede their profile references. Keep card decorations optional until the profile arrives. Use the memo coordinator on bootstrap replay. Both replay and snapshot login should restore cached notes without VRChat pagination. Keep normal login and subsequent note change checks intact.
+
 ## 2026-12-15 - Session-bound web startup (2e31700)
 
 Cron populates a display-only viewer on the existing friend ownership row. Match the vault session, viewer and successful RSS generation before serving /api/rss/startup. Never write the projected user back on logout. Require viewer checks before and after manual sync. The online revision and membership change time have different meanings. Reconcile complete membership even when truncated presence data requires preserving existing online states. Never infer an empty account from a missing friend baseline.

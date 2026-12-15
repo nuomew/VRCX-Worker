@@ -4,6 +4,10 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Fixed - Web startup replay (534c182)
+- Render Friends Locations cards while profile data arrives. Restore memos through the memo coordinator and reuse stored notes on snapshot login and bootstrap replay.
+- Verified 13 focused tests, lint and the web build. Regression tests reproduced the profile error and duplicate note requests before the fix.
+
 ### Changed - Cloud-backed web startup (2e31700)
 - Reuse the scheduled sync's session-bound viewer, friend records and complete online snapshot on web startup. Skip the login probe and online/offline friend pagination on a valid hit. Keep normal login for a missing or incomplete baseline.
 - Check account ownership on passive and manual refresh, skip identical online lists and reconcile membership across missed ticks. Restore stored V2 unread flags, cache cosmetics and own avatar pages, and fetch purchase history on demand.
