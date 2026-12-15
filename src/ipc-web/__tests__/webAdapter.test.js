@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as searchIndex from '../../coordinators/searchIndexCoordinator';
+import { userImage } from '../../shared/utils/user';
 import {
     bootstrapCache,
     clearCloudFriendPresenceTime,
@@ -99,6 +100,51 @@ describe('WEB cloud adapter (stateless)', () => {
         disconnectCloudHubWs();
         vi.useRealTimers();
         vi.restoreAllMocks();
+    });
+
+    it('restores offline sidebar images and refreshes existing entries without making presence or profile requests', () => {
+        resetCloudRssSyncState();
+        watchState.isLoggedIn = true;
+        const viewer = { id: 'usr_self' };
+        const friends = new Map();
+        const stores = {
+            userStore: { currentUser: viewer }, feedStore: {}, notificationStore: {},
+            friendStore: {
+                friends, state: { friendNumber: 0 }, friendLog: new Map(),
+                addFriend(id, state) { friends.set(id, { state }); }
+            },
+            applyUser(row) {
+                const ctx = friends.get(row.id);
+                ctx.ref = { ...ctx.ref, ...row };
+                if (row.state) ctx.state = row.state;
+            }
+        };
+        const roster = Array.from({ length: 15 }, (_, i) => ({
+            user_id: 'usr_' + i, display_name: 'Friend ' + i,
+            avatar_url: 'https://api.vrchat.cloud/api/1/image/file_abcdef/' + (i + 1) + '/256'
+        }));
+        try {
+            applyCloudRssSnapshot({ status: 'ready', changed: true, viewer, friends: roster }, stores);
+            expect([...friends.values()].filter((ctx) => userImage(ctx.ref, true))).toHaveLength(15);
+            const ctx = friends.get('usr_0');
+            roster[0].avatar_url = 'https://api.vrchat.cloud/api/1/image/file_abcdef/21/256';
+            applyCloudRssSnapshot({ changed: true, roster }, stores);
+            expect(userImage(ctx.ref, true)).toContain('/21/128');
+            expect(ctx.ref.state).toBe('offline');
+            const live = { id: 'usr_0', platform: 'standalonewindows', currentAvatarImageUrl: roster[1].avatar_url };
+            applyCloudRssSnapshot({ changed: true, roster, onlineFriends: [live] }, stores);
+            applyCloudRssSnapshot({ changed: true, roster, onlineFriendsTruncated: true }, stores);
+            expect(userImage(ctx.ref, true)).toContain('/2/128');
+            expect(ctx.state).toBe('online');
+            ctx.ref.currentAvatarImageUrl = '';
+            applyCloudRssSnapshot({ changed: true, roster, onlineFriends: [] }, stores);
+            expect(ctx.state).toBe('offline');
+            expect(userImage(ctx.ref, true)).toContain('/21/128');
+            expect(fetchSpy).not.toHaveBeenCalled();
+        } finally {
+            resetCloudRssSyncState();
+            watchState.isLoggedIn = false;
+        }
     });
 
     it('hydrates cloud friends before polling only newer generations for that viewer', async () => {

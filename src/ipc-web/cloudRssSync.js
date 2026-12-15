@@ -137,12 +137,14 @@ export function applyCloudRssSnapshot(data, storeOverrides = null) {
         runBatch(() => {
             if (data.onlineUnchanged) return;
             const roster = startup ? data.friends : data.roster;
+            const avatars = new Map();
             if (Array.isArray(roster)) {
                 const viewer = userStore.currentUser;
                 cloudState.startupViewerId = viewer.id;
                 const members = new Set(byId.keys());
                 for (const row of roster) {
                     members.add(row.user_id);
+                    if (row.avatar_url) avatars.set(row.user_id, row.avatar_url);
                     const friendNumber = Number(row.friend_number) || 0;
                     friendStore.state.friendNumber = Math.max(friendStore.state.friendNumber, friendNumber);
                     friendStore.friendLog.set(row.user_id, {
@@ -164,13 +166,18 @@ export function applyCloudRssSnapshot(data, storeOverrides = null) {
                 viewer.friends = [...members];
                 for (const id of members) {
                     const state = byId.get(id)?.state ?? 'offline';
-                    if (friendStore.friends.has(id)) continue;
-                    friendStore.addFriend(id, state);
-                    if (!byId.has(id)) {
+                    const existing = friendStore.friends.get(id);
+                    if (!existing) friendStore.addFriend(id, state);
+                    if (byId.has(id) || (existing && existing.state !== 'offline')) continue;
+                    const avatar = avatars.get(id);
+                    if (!existing?.ref) {
                         applyUserFn({
                             id, displayName: friendStore.friendLog.get(id)?.displayName || '',
+                            ...(avatar ? { currentAvatarImageUrl: avatar } : {}),
                             isFriend: true, state: 'offline', location: 'offline'
                         });
+                    } else if (avatar && existing.ref.currentAvatarImageUrl !== avatar) {
+                        applyUserFn({ id, currentAvatarImageUrl: avatar });
                     }
                 }
             }
@@ -211,9 +218,11 @@ export function applyCloudRssSnapshot(data, storeOverrides = null) {
                     if (friendId === userStore.currentUser?.id) continue;
                     if (!byId.has(friendId) && ctx.state !== 'offline') {
                         clearCloudFriendPresenceTime(friendId);
+                        const avatar = avatars.get(friendId);
                         applyUserFn(
                             /** @type {any} */ ({
                                 id: friendId,
+                                ...(avatar ? { currentAvatarImageUrl: avatar } : {}),
                                 state: 'offline',
                                 platform: '',
                                 location: 'offline',

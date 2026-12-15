@@ -1,7 +1,7 @@
 import { webcrypto } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { encryptAesGcm, sha256Hex } from '../../../cloud/src/crypto/vault';
-import { getWebStartup, getRssAggregatedFeed } from '../../../cloud/src/sync/backgroundFeedSync';
+import { getWebStartup, getRssAggregatedFeed, prepareFriendLogChanges } from '../../../cloud/src/sync/backgroundFeedSync';
 
 // The direct D1 fixture never opens a Worker-only external MySQL socket.
 vi.mock('../../../cloud/src/db/externalMysql', () => ({}));
@@ -29,7 +29,7 @@ async function prepareSnapshot() {
         prepare(sql) {
             return {
                 sql,
-                bind() { return this; },
+                bind(...values) { this.values = values; return this; },
                 async all() { return { results: [] }; },
                 async first() {
                     return sql.includes('cloud_rss_snapshot') ? { payload_json: JSON.stringify(rss) } : null;
@@ -54,6 +54,78 @@ async function prepareSnapshot() {
     };
     return { env: { COOKIE_MASTER_KEY: key, DB_CORE: db, DB_FEED: db, DB_GAMELOG: db }, rss, meta, owner, friends };
 }
+
+it('backfills one offline page per tick, keeps images through backoff and stops on the final page', async () => {
+    const { env, owner } = await prepareSnapshot();
+    const rows = Array.from({ length: 101 }, (_, i) => ({ user_id: 'usr_' + i }));
+    const tick = async (minutes) => {
+        const ms = Date.now() + minutes * 60_000;
+        const at = new Date(ms).toISOString();
+        const changes = await prepareFriendLogChanges(env, [], {}, at, ms, at, false, rows, owner, owner.sessionHash);
+        const write = changes.dbStmts.find((stmt) => stmt.values[0] === 'friend_log_owner');
+        if (write) Object.assign(owner, JSON.parse(write.values[1]));
+        expect(changes.historyTuples).toEqual([]);
+        return changes.offlineAvatarsChanged;
+    };
+    const first = rows.slice(0, 100).map(({ user_id }, i) => ({
+        id: user_id, currentAvatarImageUrl: 'https://api.vrchat.cloud/api/1/image/file_abc/' + i + '/256'
+    }));
+    first[0].userIcon = 'https://api.vrchat.cloud/api/1/file/file_def/4/file?ignored=1';
+    fetch.mockResolvedValueOnce(new Response(JSON.stringify(first)));
+    expect(await tick(0)).toBe(true);
+    expect(owner.avatarFiles.usr_0).toBe('file_def/4');
+    expect(owner.avatarOffset).toBe(100);
+    fetch.mockResolvedValueOnce(new Response('', { status: 429 }));
+    expect(await tick(1)).toBe(false);
+    expect(owner.avatarFiles.usr_99).toBe('file_abc/99');
+    await tick(2);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fetch.mockResolvedValueOnce(new Response(JSON.stringify([
+        { id: 'usr_100', userIcon: 'https://other.invalid/file/file_123/3', currentAvatarImageUrl: first[2].currentAvatarImageUrl },
+        { id: 'usr_removed', currentAvatarImageUrl: first[0].currentAvatarImageUrl }
+    ])));
+    expect(await tick(12)).toBe(true);
+    expect(fetch.mock.calls.map(([url]) => new URL(url).search)).toEqual([
+        '?offline=true&n=100&offset=0', '?offline=true&n=100&offset=100', '?offline=true&n=100&offset=100'
+    ]);
+    expect(owner.avatarFiles.usr_100).toBe('file_abc/2');
+    expect(owner.avatarFiles.usr_removed).toBeUndefined();
+    expect(await tick(13)).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it('keeps online images for the next offline startup and discards them on account switch', async () => {
+    const { env, owner, friends, rss } = await prepareSnapshot();
+    const ms = Date.now();
+    const at = new Date(ms).toISOString();
+    const online = [{ id: 'usr_friend', displayName: 'Friend', currentAvatarImageUrl: 'https://api.vrchat.cloud/api/1/image/file_abc/1/256' }];
+    const result = await prepareFriendLogChanges(env, online, {}, at, ms, at, false, friends, owner, owner.sessionHash);
+    expect(result.offlineAvatarsChanged).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+    Object.assign(owner, JSON.parse(result.dbStmts.find((s) => s.values[0] === 'friend_log_owner').values[1]));
+    rss.onlineFriends = [];
+    expect((await getWebStartup(env)).friends[0].avatar_url).toContain('file_abc/1/');
+    fetch.mockResolvedValueOnce(new Response(JSON.stringify({ id: 'usr_other', friends: [] })));
+    const switched = await prepareFriendLogChanges(env, [], {}, at, ms, at, true, friends, owner, 'new');
+    expect(JSON.parse(switched.dbStmts[1].values[1])).toEqual({ userId: 'usr_other' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('includes only current friend images in startup and catch-up without contacting VRChat', async () => {
+    const { env, owner, friends, meta, rss } = await prepareSnapshot();
+    friends.push({ user_id: 'usr_off', display_name: 'Offline', friend_number: 2 });
+    owner.avatarFiles = { usr_off: 'file_abcdef/3', usr_removed: 'file_aaaa/4' };
+    const startup = await getWebStartup(env);
+    expect(startup.friends[1].avatar_url).toBe('https://api.vrchat.cloud/api/1/image/file_abcdef/3/256');
+    expect(JSON.stringify(startup)).not.toContain('file_aaaa');
+    owner.avatarFiles.usr_off = 'file_abcdef/7';
+    meta.lastRosterChangeAt = rss.syncedAt = meta.lastSuccessAt = new Date().toISOString();
+    const delta = await getRssAggregatedFeed(env, {
+        viewerId: owner.userId, since: startup.syncedAt, onlineRevision: startup.onlineRevision
+    });
+    expect(delta.roster[1].avatar_url).toContain('/7/256');
+    expect(fetch).not.toHaveBeenCalled();
+});
 
 it('distinguishes an uninitialized roster from a verified empty account and catches up after a skipped change', async () => {
     const { env, rss, meta, owner, friends } = await prepareSnapshot();

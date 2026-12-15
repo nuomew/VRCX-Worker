@@ -52,6 +52,9 @@ interface FriendLogOwner {
     sessionHash?: string;
     viewer?: Record<string, unknown>;
     confirmedEmpty?: boolean;
+    avatarFiles?: Record<string, string>;
+    avatarOffset?: number;
+    avatarRetryAt?: number;
 }
 
 // Keep login material, private account fields and raw auth responses out of the UI snapshot.
@@ -91,6 +94,7 @@ export const BG_FEED_SYNC_CONFIG_KEY = 'cloud:bgFeedSyncEnabled';
 // Strict Cloudflare Workers Free-tier subrequest guardrails (max 50 external fetch/invocation; keep <= 16 here).
 const MAX_FRIEND_PAGES = 5;
 const FRIEND_PAGE_SIZE = 100;
+const MAX_OFFLINE_OFFSET = 7500;
 const MAX_TRUNCATED_SNAPSHOT_MISSES = 6; // Evict unseen friends after 6 consecutive truncated polls (~30 min) to avoid zombie bloat
 const MAX_WORLD_LOOKUPS_PER_TICK = 4;
 const MAX_BIO_PROFILES_PER_TICK = 5;
@@ -158,7 +162,7 @@ export interface PollerMeta {
     lastRosterChangeAt?: string;
 }
 
-export interface VrcFriendApiRecord {
+export interface VrcFriendApiRecord extends Record<string, unknown> {
     id?: string;
     displayName?: string;
     location?: string;
@@ -619,10 +623,17 @@ async function readPollerState(env: Env, includeFriends = false): Promise<{
         updated_at?: string;
     } | null;
     const { jar, updatedAt: cookieUpdatedAt } = await decryptCookieJarVaultRow(env, vaultRow);
+    const friends = (friendsRes?.results ?? []) as FriendLogCurrentRow[];
+    for (const row of friends) {
+        const file = owner.avatarFiles?.[row.user_id];
+        if (file && /^file_[a-f0-9-]{1,64}\/\d{1,12}$/.test(file)) {
+            row.avatar_url = `${VRC_API_BASE}/image/${file}/256`;
+        }
+    }
     return {
         meta,
         owner,
-        friends: (friendsRes?.results ?? []) as FriendLogCurrentRow[],
+        friends,
         snapshot,
         agentSyncIntervalSeconds,
         webSyncIntervalSeconds,
@@ -909,7 +920,8 @@ async function pollRotatingFriendBios(
     jar: Record<string, string>,
     nowIso: string,
     nowMs: number,
-    webSyncIntervalSeconds: number
+    webSyncIntervalSeconds: number,
+    maxProfiles: number
 ): Promise<{
     bioFeeds: Array<Record<string, unknown>>;
     bioChecked: number;
@@ -981,7 +993,7 @@ async function pollRotatingFriendBios(
         }))
         .filter((c) => !c.existing || nowMs - c.updatedAtMs >= BIO_RECHECK_COOLDOWN_MS)
         .sort((a, b) => (a.updatedAtMs !== b.updatedAtMs ? a.updatedAtMs - b.updatedAtMs : a.tieRank - b.tieRank))
-        .slice(0, MAX_BIO_PROFILES_PER_TICK);
+        .slice(0, maxProfiles);
 
     let bioChecked = 0;
     let cookieChanged = false;
@@ -1180,16 +1192,29 @@ function computeTrustLevelFromTags(tags: unknown): string {
 
 interface FriendLogCurrentRow {
     user_id: string;
+    avatar_url?: string;
     display_name: string;
     trust_level: string;
     friend_number: number;
+}
+
+// Persist only a versioned VRChat image reference, never a signed URL or a raw friend profile.
+function friendAvatarFile(friend: Record<string, unknown>): string {
+    for (const key of ['iconUrl', 'userIcon', 'profilePicOverrideThumbnail', 'profilePicOverride',
+        'thumbnailUrl', 'currentAvatarThumbnailImageUrl', 'currentAvatarImageUrl']) {
+        const url = friend[key];
+        if (typeof url !== 'string') continue;
+        const match = /^https:\/\/api\.vrchat\.(?:cloud|com)\/api\/1\/(?:image|file)\/(file_[a-f0-9-]{1,64}\/\d{1,12})(?:\/(?:file|\d+))?\/?(?:[?#].*)?$/.exec(url);
+        if (match?.[1]) return match[1];
+    }
+    return '';
 }
 
 /**
  * Prepares DisplayName, TrustLevel, Friend, and Unfriend diff statements against DB_CORE.friend_log_current
  * without writing to D1 until the single post-fetch session consistency verification succeeds.
  */
-async function prepareFriendLogChanges(
+export async function prepareFriendLogChanges(
     env: Env,
     onlineFriends: VrcFriendApiRecord[],
     jar: Record<string, string>,
@@ -1206,6 +1231,7 @@ async function prepareFriendLogChanges(
     dbStmts: D1PreparedStatement[];
     cookieChanged: boolean;
     nextFriendMembershipCheckAt?: string;
+    offlineAvatarsChanged?: boolean;
 }> {
     const savedOwnerUserId = String(owner.userId ?? '').trim();
     const emptyBaseline = rows.length === 0 && !(owner.confirmedEmpty && owner.sessionHash === sessionHash);
@@ -1451,18 +1477,68 @@ async function prepareFriendLogChanges(
     }
 
     const dbStmts: D1PreparedStatement[] = [];
-    if (viewer && resolvedOwnerUserId) {
-        dbStmts.push(
-            env.DB_CORE.prepare(
-                `INSERT INTO cloud_bg_sync_state (state_key, payload_json, updated_at)
-                 VALUES (?, ?, ?)
-                 ON CONFLICT(state_key) DO UPDATE SET
-                    payload_json = excluded.payload_json,
-                    updated_at = excluded.updated_at`
-            ).bind(STATE_KEY_FRIEND_LOG_OWNER, JSON.stringify({
-                userId: resolvedOwnerUserId, sessionHash, viewer, confirmedEmpty
-            }), nowIso)
-        );
+    const previous = owner.sessionHash === sessionHash && owner.userId === resolvedOwnerUserId ? owner : undefined;
+    const currentViewer = viewer ?? previous?.viewer;
+    let offlineAvatarsChanged = false;
+    if (currentViewer && currentViewer.id === resolvedOwnerUserId && resolvedOwnerUserId) {
+        const avatarFiles = { ...previous?.avatarFiles };
+        let onlineAvatarsChanged = false;
+        for (const uid of currentDeletes) delete avatarFiles[uid];
+        const onlineIds = new Set<string>();
+        const remember = (friend: Record<string, unknown>) => {
+            const id = friend.id;
+            if (typeof id !== 'string' || !currentMap.has(id)) return false;
+            const file = friendAvatarFile(friend);
+            if (!file || avatarFiles[id] === file) return false;
+            avatarFiles[id] = file;
+            return true;
+        };
+        for (const friend of onlineFriends) {
+            if (!friend.id || !currentMap.has(friend.id)) continue;
+            onlineIds.add(friend.id);
+            if (remember(friend)) onlineAvatarsChanged = true;
+        }
+
+        // One offline page per tick, only on initial fill, membership checks or a pending continuation.
+        const offlineCount = currentMap.size - onlineIds.size;
+        let avatarOffset = previous?.avatarOffset ?? 0;
+        let avatarRetryAt = previous?.avatarRetryAt ?? 0;
+        const fetchPage = offlineCount > 0 && nowMs >= avatarRetryAt &&
+            (!previous?.avatarFiles || viewer || avatarOffset > 0 || avatarRetryAt > 0);
+        if (fetchPage) {
+            if (avatarOffset >= offlineCount || avatarOffset > MAX_OFFLINE_OFFSET) avatarOffset = 0;
+            try {
+                const res = await fetchVrcJson(`auth/user/friends?offline=true&n=${FRIEND_PAGE_SIZE}&offset=${avatarOffset}`, jar);
+                if (res.cookieChanged) cookieChanged = true;
+                if (res.status !== 200 || !Array.isArray(res.data)) throw new Error('Offline friend page unavailable');
+                for (const friend of res.data) {
+                    if (friend && !onlineIds.has(friend.id) && remember(friend)) offlineAvatarsChanged = true;
+                }
+                avatarOffset += res.data.length;
+                if (res.data.length < FRIEND_PAGE_SIZE || avatarOffset >= offlineCount || avatarOffset > MAX_OFFLINE_OFFSET) {
+                    avatarOffset = 0;
+                }
+                avatarRetryAt = 0;
+            } catch {
+                // A missing page must not erase known avatars or block the presence commit.
+                avatarRetryAt = nowMs + RATE_LIMIT_BACKOFF_MS;
+            }
+        }
+        if (viewer || fetchPage || onlineAvatarsChanged || currentDeletes.length) {
+            dbStmts.push(
+                env.DB_CORE.prepare(
+                    `INSERT INTO cloud_bg_sync_state (state_key, payload_json, updated_at)
+                     VALUES (?, ?, ?)
+                     ON CONFLICT(state_key) DO UPDATE SET
+                        payload_json = excluded.payload_json,
+                        updated_at = excluded.updated_at`
+                ).bind(STATE_KEY_FRIEND_LOG_OWNER, JSON.stringify({
+                    userId: resolvedOwnerUserId, sessionHash, viewer: currentViewer,
+                    confirmedEmpty: viewer ? confirmedEmpty : previous?.confirmedEmpty,
+                    avatarFiles, avatarOffset, avatarRetryAt
+                }), nowIso)
+            );
+        }
     }
     const historyTuples: unknown[][] = historyWrites.map((h) => [
         nowIso,
@@ -1489,6 +1565,7 @@ async function prepareFriendLogChanges(
         inserted: historyWrites.length,
         historyTuples,
         dbStmts,
+        offlineAvatarsChanged,
         cookieChanged,
         ...(nextFriendMembershipCheckAt ? { nextFriendMembershipCheckAt } : {})
     };
@@ -1672,7 +1749,9 @@ export async function runBackgroundFeedSync(
         const friendsTtlMs = Math.max(60, webSyncIntervalSeconds) * 1000;
 
         let onlineListTruncated = false;
+        let onlinePages = 0;
         for (let page = 0; page < MAX_FRIEND_PAGES; page++) {
+            onlinePages++;
             const offset = page * FRIEND_PAGE_SIZE;
             const pathWithQuery = `auth/user/friends?offline=false&n=${FRIEND_PAGE_SIZE}&offset=${offset}`;
             const res = await fetchVrcJson(pathWithQuery, jar);
@@ -1774,7 +1853,9 @@ export async function runBackgroundFeedSync(
         );
 
         // Rotate bio checks across online friends (<=5 per tick, >=10m per friend)
-        const bioRes = await pollRotatingFriendBios(env, onlineFriends, jar, nowIso, nowMs, webSyncIntervalSeconds);
+        // Reserve four world queries, two notifications, membership and one offline avatar page.
+        const maxProfiles = Math.min(MAX_BIO_PROFILES_PER_TICK, 16 - 8 - onlinePages);
+        const bioRes = await pollRotatingFriendBios(env, onlineFriends, jar, nowIso, nowMs, webSyncIntervalSeconds, maxProfiles);
         if (bioRes.cookieChanged) cookieDirty = true;
         if (bioRes.cacheWrites.length > 0) allCacheWrites.push(...bioRes.cacheWrites);
         if (bioRes.bioFeeds.length > 0) {
@@ -1925,7 +2006,7 @@ export async function runBackgroundFeedSync(
             lastNotificationsInserted: notificationsInserted,
             lastBioChecked: bioRes.bioChecked,
             lastFriendLogInserted: friendLogPrep.inserted,
-            ...(friendLogPrep.inserted ? { lastRosterChangeAt: nowIso } : {}),
+            ...(friendLogPrep.inserted || friendLogPrep.offlineAvatarsChanged ? { lastRosterChangeAt: nowIso } : {}),
             ...(friendLogPrep.nextFriendMembershipCheckAt
                 ? { lastFriendMembershipCheckAt: friendLogPrep.nextFriendMembershipCheckAt }
                 : {})
