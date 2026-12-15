@@ -1,3 +1,7 @@
+## 2026-12-15 - Session-bound web startup (2e31700)
+
+Cron populates a display-only viewer on the existing friend ownership row. Match the vault session, viewer and successful RSS generation before serving /api/rss/startup. Never write the projected user back on logout. Require viewer checks before and after manual sync. The online revision and membership change time have different meanings. Reconcile complete membership even when truncated presence data requires preserving existing online states. Never infer an empty account from a missing friend baseline.
+
 ## 2026-12-15 - Friends Locations online membership (ad8a676)
 
 The sidebar's onlineFriends excludes VIPs. Use allOnlineFriends for the full in-game list, independent of selected groups. Keep web-only friends in Active. Verify the single grouped player case, overlapping groups and the transition from game to web.

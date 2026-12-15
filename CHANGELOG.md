@@ -4,6 +4,11 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Changed - Cloud-backed web startup (2e31700)
+- Reuse the scheduled sync's session-bound viewer, friend records and complete online snapshot on web startup. Skip the login probe and online/offline friend pagination on a valid hit. Keep normal login for a missing or incomplete baseline.
+- Check account ownership on passive and manual refresh, skip identical online lists and reconcile membership across missed ticks. Restore stored V2 unread flags, cache cosmetics and own avatar pages, and fetch purchase history on demand.
+- Verified 60 focused unit tests across six files, Worker type checks, lint and the production web build. The Worker read tests use isolated data without launching a service.
+
 ### Changed - Friends Locations
 - Shortened the Simplified Chinese Favorites and Web tabs to “分组” and “网页”. Filtering is unchanged.
 
