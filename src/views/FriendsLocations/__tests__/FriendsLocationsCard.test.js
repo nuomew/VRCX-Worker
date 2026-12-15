@@ -61,6 +61,19 @@ describe('FriendsLocationsCard.vue', () => {
         cachedWorlds.clear();
     });
 
+    test('renders a roster entry before its profile arrives and updates it in place', async () => {
+        const friend = makeFriend('private');
+        friend.ref.statusDescription = 'In game';
+        const wrapper = mount(FriendsLocationsCard, {
+            props: { friend: { ...friend, ref: undefined }, displayInstanceInfo: true }
+        });
+        expect(wrapper.get('.friend-card__name').text()).toBe(friend.name);
+        expect(wrapper.text()).not.toContain('In game');
+        await wrapper.setProps({ friend });
+        expect(wrapper.get('.friend-card__signature').text()).toBe('In game');
+        wrapper.unmount();
+    });
+
     test('renders translucent world cover background for public/friends+ instances and reacts when cachedWorlds populates', async () => {
         const worldId = 'wrld_11111111-1111-1111-1111-111111111111';
         const wrapper = mount(FriendsLocationsCard, {

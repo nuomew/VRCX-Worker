@@ -116,6 +116,7 @@ vi.mock('../friend', () => {
 });
 
 import configRepository from '../../services/config';
+import { userRequest } from '../../api';
 import { getAllUserMemos } from '../../coordinators/memoCoordinator.js';
 import {
     hydrateBootstrapFromSwrCache,
@@ -198,6 +199,7 @@ describe('Round 3 bootstrap background resync: Pinia settings refresh, SWR migra
     });
 
     afterEach(() => {
+        cloudState.startupViewerId = '';
         activePinia?._e?.stop();
         vi.unstubAllGlobals();
         resetWebSwrCacheHandleForTest();
@@ -250,6 +252,22 @@ describe('Round 3 bootstrap background resync: Pinia settings refresh, SWR migra
         expect(appearance.tablePageSize).toBe(50);
         expect(general.autoLoginDelayEnabled).toBe(true);
         expect(notifications.desktopToast).toBe('Always');
+    });
+
+    it('restores cached notes on snapshot login and bootstrap replay without repeating VRChat pagination', async () => {
+        const userStore = useUserStore();
+        userStore.cachedUsers.set('usr_friend', { id: 'usr_friend' });
+        resyncMocks.notesRows = [{ userId: 'usr_friend', note: 'cached' }];
+        cloudState.startupViewerId = 'usr_self';
+        await userStore.initUserNotes();
+        expect(userStore.cachedUsers.get('usr_friend').note).toBe('cached');
+        cloudState.startupViewerId = '';
+        resyncMocks.notesRows = [{ userId: 'usr_friend', note: 'updated' }];
+        await userStore.initUserNotes({ cacheOnly: true });
+        expect(userStore.cachedUsers.get('usr_friend').note).toBe('updated');
+        expect(userRequest.getUserNotes).not.toHaveBeenCalled();
+        await userStore.initUserNotes();
+        expect(userRequest.getUserNotes).toHaveBeenCalledTimes(1);
     });
 
     it('clears stale $memo, $nickName, userDialog.memo, and user.note on background resync when deleted on another device', async () => {

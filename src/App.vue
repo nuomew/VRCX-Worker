@@ -26,6 +26,7 @@
     import { computed, defineAsyncComponent, onBeforeMount, onMounted, onUnmounted } from 'vue';
 
     import { addGameLogEvent, getGameLogTable, tryLoadPlayerList } from './coordinators/gameLogCoordinator';
+    import { getAllUserMemos } from './coordinators/memoCoordinator';
     import {
         getLocalAvatarFavorites,
         getLocalFriendFavorites,
@@ -122,8 +123,8 @@
                             getLocalWorldFavorites();
                             getLocalAvatarFavorites();
                             getLocalFriendFavorites();
-                            await store.user.getAllUserMemos();
-                            await store.user.initUserNotes();
+                            await getAllUserMemos();
+                            await store.user.initUserNotes({ cacheOnly: true });
                         }
                     })();
                 },

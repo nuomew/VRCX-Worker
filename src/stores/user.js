@@ -669,7 +669,7 @@ export const useUserStore = defineStore('User', () => {
         userDialog.value.licensedAvatars = array.sort(getUserDialogAvatarComparator());
     }
 
-    async function initUserNotes() {
+    async function initUserNotes({ cacheOnly = Boolean(cloudState.startupViewerId) } = {}) {
         state.lastNoteCheck = new Date();
         state.lastDbNoteDate = null;
         state.notes.clear();
@@ -700,7 +700,7 @@ export const useUserStore = defineStore('User', () => {
                     state.lastDbNoteDate = note.createdAt;
                 }
             }
-            await getLatestUserNotes();
+            if (!cacheOnly) await getLatestUserNotes();
         } catch (error) {
             console.error('Error initializing user notes:', error);
         }

@@ -19,7 +19,7 @@
             </div>
             <ProfileEffect
                 :enabled="showCosmetics"
-                :profile-effect="friend.ref.profileEffect"
+                :profile-effect="friend.ref?.profileEffect"
                 class="object-cover rounded-lg z-[1]" />
             <span
                 class="friend-card__status-dot absolute z-[3] rounded-full pointer-events-none"
@@ -32,7 +32,7 @@
                             <User class="text-muted-foreground" :size="Math.max(16, 20 * cardScale)" />
                         </AvatarFallback>
                     </Avatar>
-                    <IconFrame :enabled="showCosmetics" :icon-frame="friend.ref.iconFrame" />
+                    <IconFrame :enabled="showCosmetics" :icon-frame="friend.ref?.iconFrame" />
                 </div>
                 <div
                     class="friend-card__name relative font-semibold overflow-hidden text-ellipsis whitespace-nowrap"
