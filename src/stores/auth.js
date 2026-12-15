@@ -269,6 +269,10 @@ export const useAuthStore = defineStore('Auth', () => {
                     friends.delete(lastUser);
                     pendingStartup = { ...startup, epoch };
                     cloudState.startupViewerId = lastUser;
+                    // Restore SDK, language and image settings through the static GET cache without delaying friends.
+                    void authRequest.getConfig().catch(() => {
+                        console.warn('[auth] Static VRChat configuration unavailable');
+                    });
                     runLoginSuccessFlow({ ...startup.viewer, friends: [...friends] }, { fromSwrCache: true });
                     return;
                 }

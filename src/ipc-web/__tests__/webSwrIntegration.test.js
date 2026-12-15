@@ -191,6 +191,8 @@ describe('Web SWR integration: webApiRemote, bootstrapCache, ipc-web, and Storag
 
         // Cacheable non-volatile world GET + forbidden /auth* trailing slash / 2FA variants
         await bridgeA.ExecuteJson(JSON.stringify({ url: 'https://api.vrchat.cloud/api/1/worlds/wrld_keep', method: 'GET' }));
+        const configGet = JSON.stringify({ url: 'https://api.vrchat.cloud/api/1/config', method: 'GET' });
+        const configResponse = await bridgeA.ExecuteJson(configGet);
         await bridgeA.ExecuteJson(JSON.stringify({ url: 'https://api.vrchat.cloud/api/1/auth/user/', method: 'GET' }));
         await bridgeA.ExecuteJson(
             JSON.stringify({ url: 'https://api.vrchat.cloud/api/1/auth/twofactorauth/totp/verify', method: 'GET' })
@@ -201,6 +203,11 @@ describe('Web SWR integration: webApiRemote, bootstrapCache, ipc-web, and Storag
         const keys = Object.keys(persisted);
         expect(keys.some((u) => u.includes('/worlds/wrld_keep'))).toBe(true);
         expect(keys.some((u) => u.includes('/api/1/auth/'))).toBe(false);
+        const reopened = createWebApiBridge();
+        await reopened.hydrateReadCache('sub_alice');
+        fetchSpy.mockClear();
+        expect(await reopened.ExecuteJson(configGet)).toBe(configResponse);
+        expect(fetchSpy).not.toHaveBeenCalled();
 
         // Verify schedulePersistWebApiEntries enforces 250-entry & 128 KiB persistence caps
         const now = Date.now();

@@ -221,7 +221,7 @@ describe('auth store Web SWR fast mount, background 401/2FA fallback, and same-s
         setTwoFactorFallbackActive(false);
     });
 
-    it('restores the cloud viewer once without reloading VRChat or overwriting saved account data', async () => {
+    it('restores static configuration and the cloud viewer without reloading the account or overwriting it', async () => {
         authMocks.configMap.set('lastUserLoggedIn', 'usr_alice');
         authMocks.startup.mockResolvedValueOnce({
             status: 'ready', syncedAt: '2026-12-14T01:00:00Z',
@@ -233,7 +233,7 @@ describe('auth store Web SWR fast mount, background 401/2FA fallback, and same-s
         await store.autoLoginAfterMounted();
         expect(authMocks.startup).toHaveBeenCalledWith('/api/rss/startup');
         expect(authMocks.getCurrentUser).not.toHaveBeenCalled();
-        expect(authMocks.authRequest.getConfig).not.toHaveBeenCalled();
+        expect(authMocks.authRequest.getConfig).toHaveBeenCalledTimes(1);
         const [viewer] = authMocks.runLoginSuccessFlow.mock.calls[0];
         expect(viewer.friends).toEqual(['usr_one', 'usr_two', 'usr_new']);
         authMocks.userStore.currentUser = viewer;
