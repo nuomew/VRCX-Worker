@@ -4,6 +4,10 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Fixed - Static configuration during snapshot login (a4d9f7f)
+- Restore SDK version, language metadata and image hosts through the existing static configuration cache without blocking friend rendering.
+- Verified ten login and cache tests plus the web build. A reopened bridge used a valid configuration entry without network traffic.
+
 ### Fixed - Web startup replay (534c182)
 - Render Friends Locations cards while profile data arrives. Restore memos through the memo coordinator and reuse stored notes on snapshot login and bootstrap replay.
 - Verified 13 focused tests, lint and the web build. Regression tests reproduced the profile error and duplicate note requests before the fix.

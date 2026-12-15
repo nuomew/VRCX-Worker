@@ -1,3 +1,7 @@
+## 2026-12-15 - Static configuration during snapshot login (a4d9f7f)
+
+Keep the static config read separate from user authentication. The SDK version, image host list and language metadata are initialized by handleConfig. Start the cached read after validating the snapshot. A cold or expired cache may need a background request.
+
 ## 2026-12-15 - Web startup replay (534c182)
 
 Friend entries can precede their profile references. Keep card decorations optional until the profile arrives. Use the memo coordinator on bootstrap replay. Both replay and snapshot login should restore cached notes without VRChat pagination. Keep normal login and subsequent note change checks intact.
