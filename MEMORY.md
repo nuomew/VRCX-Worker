@@ -1,3 +1,7 @@
+## 2026-12-15 - Offline friend avatars (253f826)
+
+Friend log rows carry names and trust data only. Keep versioned file references on the matching session owner. Read them with the current roster during startup and catch-up. Use the normal online payload for live updates. Apply offline images to both existing entries and confirmed offline transitions. A truncated page cannot confirm a departure. Check actual decoded images after deployment.
+
 ## 2026-12-15 - Static configuration during snapshot login (a4d9f7f)
 
 Keep the static config read separate from user authentication. The SDK version, image host list and language metadata are initialized by handleConfig. Start the cached read after validating the snapshot. A cold or expired cache may need a background request.

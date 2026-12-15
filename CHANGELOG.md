@@ -4,6 +4,11 @@ All notable changes to **VRCX-Worker** are documented in this file.
 
 ## 2026-12-15
 
+### Fixed - Offline friend avatars after cloud startup (253f826)
+- Keep versioned VRChat image references with the session-bound friend roster. Reuse online images and backfill up to one offline page per scheduled tick, preserving existing images on failure.
+- Restore pictures on startup, later roster updates and confirmed offline transitions. Keep live data when a presence page is truncated.
+- Verified 42 focused tests, Worker type checking, lint and the production web build.
+
 ### Fixed - Static configuration during snapshot login (a4d9f7f)
 - Restore SDK version, language metadata and image hosts through the existing static configuration cache without blocking friend rendering.
 - Verified ten login and cache tests plus the web build. A reopened bridge used a valid configuration entry without network traffic.
