@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as searchIndex from '../../coordinators/searchIndexCoordinator';
 import {
     bootstrapCache,
     clearCloudFriendPresenceTime,
@@ -98,6 +99,85 @@ describe('WEB cloud adapter (stateless)', () => {
         disconnectCloudHubWs();
         vi.useRealTimers();
         vi.restoreAllMocks();
+    });
+
+    it('hydrates cloud friends before polling only newer generations for that viewer', async () => {
+        resetCloudRssSyncState();
+        watchState.isLoggedIn = true;
+        const friends = new Map();
+        const friendStore = {
+            friends, state: { friendNumber: 0 }, friendLog: new Map(),
+            addFriend(id, state) { friends.set(id, { state }); }
+        };
+        const viewer = { id: 'usr_self', friends: ['usr_game', 'usr_web', 'usr_off'] };
+        const applied = [];
+        const syncedAt = '2026-12-14T12:00:00Z';
+        try {
+            applyCloudRssSnapshot({
+                status: 'ready', changed: true, syncedAt, viewer, onlineRevision: 'revision',
+                friends: [{ user_id: 'usr_off', display_name: 'Alice', friend_number: 17 }],
+                onlineFriends: [
+                    { id: 'usr_game', platform: 'standalonewindows' },
+                    { id: 'usr_game', platform: 'web' },
+                    { id: 'usr_web', platform: 'web' }
+                ]
+            }, {
+                userStore: { currentUser: viewer }, friendStore, feedStore: {}, notificationStore: {},
+                applyUser: (row) => applied.push(row)
+            });
+            expect(viewer.onlineFriends).toEqual(['usr_game']);
+            expect(viewer.activeFriends).toEqual(['usr_web']);
+            expect(viewer.offlineFriends).toEqual(['usr_off']);
+            expect(applied).toHaveLength(3);
+            expect(applied.find((row) => row.id === 'usr_off').displayName).toBe('Alice');
+            expect(friendStore.state.friendNumber).toBe(17);
+            applyCloudRssSnapshot({
+                changed: true, syncedAt, onlineRevision: 'revision', onlineUnchanged: true, onlineFriends: []
+            }, {
+                userStore: { currentUser: viewer }, friendStore, feedStore: {}, notificationStore: {},
+                applyUser: (row) => applied.push(row)
+            });
+            expect(applied).toHaveLength(3);
+            expect(fetchSpy).not.toHaveBeenCalled();
+            fetchSpy.mockResolvedValueOnce(mockOk({ changed: false, syncedAt, hasVrcSession: true }));
+            await pollCloudRssFeed();
+            expect(fetchSpy.mock.calls[0][0]).toBe(
+                `/api/rss/feed?since=${encodeURIComponent(syncedAt)}&viewer=usr_self&onlineRevision=revision`
+            );
+            fetchSpy.mockResolvedValueOnce(mockOk({ changed: false, syncedAt, hasVrcSession: true }));
+            await pollCloudRssFeed({ forceSync: true });
+            expect(fetchSpy.mock.calls[1][0]).toContain('/api/rss/sync?');
+            expect(fetchSpy.mock.calls[1][0]).toContain('viewer=usr_self');
+        } finally {
+            resetCloudRssSyncState();
+            watchState.isLoggedIn = false;
+        }
+    });
+
+    it('updates full membership while preserving live states omitted from a truncated presence page', () => {
+        const remove = vi.spyOn(searchIndex, 'removeFriendSearchIndex').mockImplementation(() => {});
+        const friends = new Map([['usr_keep', { state: 'online' }], ['usr_removed', { state: 'offline' }]]);
+        const viewer = { id: 'usr_self', friends: [...friends.keys()] };
+        cloudState.startupViewerId = viewer.id;
+        try {
+            applyCloudRssSnapshot({
+                changed: true, onlineFriendsTruncated: true, onlineFriends: [],
+                roster: [{ user_id: 'usr_keep' }, { user_id: 'usr_new', display_name: 'New' }]
+            }, {
+                userStore: { currentUser: viewer }, feedStore: {}, notificationStore: {}, applyUser: vi.fn(),
+                friendStore: {
+                    state: { friendNumber: 0 }, friendLog: new Map(), friends,
+                    deleteFriend: (id) => friends.delete(id),
+                    addFriend: (id, state) => friends.set(id, { state })
+                }
+            });
+            expect([...friends.keys()]).toEqual(['usr_keep', 'usr_new']);
+            expect(remove).toHaveBeenCalledWith('usr_removed');
+            expect(viewer.onlineFriends).toEqual(['usr_keep']);
+            expect(viewer.offlineFriends).toEqual(['usr_new']);
+        } finally {
+            resetCloudRssSyncState();
+        }
     });
 
     it('hydrates full session state from a single /api/bootstrap call and batches config writes', async () => {

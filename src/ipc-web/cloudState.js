@@ -125,6 +125,7 @@ export function clampWebSyncIntervalSeconds(raw) {
  */
 export const cloudState = reactive({
     initialized: false,
+    startupViewerId: '',
     authenticated: false,
     primaryAuthenticated: false,
     authCheckFailed: false,
@@ -506,6 +507,7 @@ export function getAuthSessionEpoch() {
 }
 
 export function bumpAuthSessionEpoch() {
+    cloudState.startupViewerId = '';
     authSessionEpoch += 1;
     return authSessionEpoch;
 }

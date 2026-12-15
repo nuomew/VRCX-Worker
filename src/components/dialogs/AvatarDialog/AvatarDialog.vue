@@ -747,6 +747,7 @@
     import SetAvatarStylesDialog from './SetAvatarStylesDialog.vue';
     import SetAvatarTagsDialog from './SetAvatarTagsDialog.vue';
     import { AppDebug } from '@/services/appConfig';
+    import { cloudState } from '@/ipc-web/cloudState';
 
     const { sortUserDialogAvatars, getAllProductPurchases } = useUserStore();
     const { userDialog, currentUser, currentUserCredits, ownedListingIds, ownedProductIds } =
@@ -956,6 +957,19 @@
         getAvatarMemo();
     }
 
+    const purchasesReadyFor = ref('');
+    watch(
+        () => [cloudState.startupViewerId, avatarDialog.value.visible, avatarDialog.value.ref?.publishedListings],
+        async ([id, visible, listings]) => {
+            if (!id) purchasesReadyFor.value = '';
+            if (id && visible && listings?.length && purchasesReadyFor.value !== id) {
+                await getAllProductPurchases();
+                if (cloudState.startupViewerId === id) purchasesReadyFor.value = id;
+            }
+        },
+        { immediate: true }
+    );
+
     function isListingOwned(listing) {
         return (
             ownedListingIds.value.has(listing.listingId) || ownedProductIds.value.has(avatarDialog.value.ref.productId)
@@ -963,6 +977,7 @@
     }
 
     function canPurchaseListing(listing) {
+        if (cloudState.startupViewerId && purchasesReadyFor.value !== cloudState.startupViewerId) return false;
         return currentUserCredits.value !== null && currentUserCredits.value >= listing.priceTokens;
     }
 

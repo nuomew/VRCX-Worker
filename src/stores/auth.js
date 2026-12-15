@@ -25,9 +25,12 @@ import { watchState } from '../services/watchState';
 
 import configRepository from '../services/config';
 import { bootstrapCache } from '../ipc-web/bootstrapCache.js';
+import { cloudFetch } from '../ipc-web/apiClient.js';
 import {
     bumpAuthSessionEpoch,
     cloudState,
+    getAuthSessionEpoch,
+    isTwoFactorFallbackActive,
     setSwrSessionRevalidating,
     setTwoFactorFallbackActive
 } from '../ipc-web/cloudState.js';
@@ -50,6 +53,14 @@ export const useAuthStore = defineStore('Auth', () => {
 
     const { t } = useI18n();
     const autoLoginAttempts = ref(new Set());
+    let pendingStartup = null;
+    let projectedUser = null;
+
+    function takeCloudStartup(userId) {
+        const data = pendingStartup;
+        pendingStartup = null;
+        return data?.viewer.id === userId && data.epoch === getAuthSessionEpoch() ? data : null;
+    }
 
     const loginForm = ref({
         loading: false,
@@ -122,15 +133,21 @@ export const useAuthStore = defineStore('Auth', () => {
 
     watch(
         [() => watchState.isLoggedIn, () => userStore.currentUser],
-        ([isLoggedIn, currentUser]) => {
+        ([isLoggedIn, currentUser], [wasLoggedIn]) => {
             twoFactorAuthDialogVisible.value = false;
             if (!isLoggedIn) {
                 lastLoginGreetingUserId = '';
+                if (wasLoggedIn) {
+                    pendingStartup = null;
+                    cloudState.startupViewerId = '';
+                }
                 return;
             }
             setRestoringSession(false);
             resetLoginNetworkIssueHintState();
-            updateStoredUser(currentUser);
+            // A display-only projection must never replace a saved account.
+            if (cloudState.startupViewerId === currentUser?.id) projectedUser = currentUser;
+            else updateStoredUser(currentUser);
             const uid = currentUser?.id || '';
             if (uid && lastLoginGreetingUserId === uid) {
                 return;
@@ -230,12 +247,38 @@ export const useAuthStore = defineStore('Auth', () => {
         const isWeb = typeof WEB !== 'undefined' && WEB;
         const lastUser = await configRepository.getString('lastUserLoggedIn');
         if ((isWeb || !advancedSettingsStore.enablePrimaryPassword) && lastUser !== null && lastUser !== '') {
+            let startup;
+            if (isWeb && cloudState.authenticated && !cloudState.desktop.active &&
+                !generalSettingsStore.autoLoginDelayEnabled && !isTwoFactorFallbackActive()) {
+                const epoch = getAuthSessionEpoch();
+                const subject = cloudState.subject;
+                startup = await cloudFetch('/api/rss/startup').catch(() => null);
+                if (epoch !== getAuthSessionEpoch() || !cloudState.authenticated || cloudState.subject !== subject ||
+                    isTwoFactorFallbackActive() || twoFactorAuthDialogVisible.value || watchState.isLoggedIn) {
+                    return;
+                }
+                if (startup?.status === 'signed_out') {
+                    setRestoringSession(false);
+                    await clearUserScopedSwrCache();
+                    return;
+                }
+                if (startup?.status === 'ready' && startup.viewer?.id === lastUser &&
+                    Array.isArray(startup.friends) && Array.isArray(startup.onlineFriends) && startup.syncedAt) {
+                    const friends = new Set(startup.friends.map((row) => row.user_id));
+                    for (const f of startup.onlineFriends) if (f.id) friends.add(f.id);
+                    friends.delete(lastUser);
+                    pendingStartup = { ...startup, epoch };
+                    cloudState.startupViewerId = lastUser;
+                    runLoginSuccessFlow({ ...startup.viewer, friends: [...friends] }, { fromSwrCache: true });
+                    return;
+                }
+            }
             const user = await getSavedCredentials(loginForm.value.lastUserLoggedIn || lastUser);
             if (!isWeb && user?.loginParams?.endpoint) {
                 AppDebug.endpointDomain = user.loginParams.endpoint;
                 AppDebug.websocketDomain = user.loginParams.websocket;
             }
-            if (isWeb && cloudState.authenticated && !generalSettingsStore.autoLoginDelayEnabled) {
+            if (isWeb && cloudState.authenticated && !startup && !generalSettingsStore.autoLoginDelayEnabled) {
                 const cachedUser = await readCachedSessionUser(cloudState.subject, lastUser);
                 if (cachedUser?.id) {
                     setTwoFactorFallbackActive(false);
@@ -499,6 +542,8 @@ export const useAuthStore = defineStore('Auth', () => {
      * @param user
      */
     async function updateStoredUser(user) {
+        // Logout clears session flags before calling this method. Keep the guard on the object itself.
+        if (user && user === projectedUser) return;
         const isWeb = typeof WEB !== 'undefined' && WEB;
         const savedCredentials = await getAllSavedCredentials();
         if (credentialsToSave.value) {
@@ -1026,6 +1071,8 @@ export const useAuthStore = defineStore('Auth', () => {
      * @param json
      */
     async function handleCurrentUserUpdate(json) {
+        pendingStartup = null;
+        cloudState.startupViewerId = '';
         if (json.requiresTwoFactorAuth) {
             setTwoFactorFallbackActive(true);
             bumpAuthSessionEpoch();
@@ -1053,6 +1100,7 @@ export const useAuthStore = defineStore('Auth', () => {
             // then run the full first-login initialization for the new user ID.
             await runLogoutFlow({ silent: true, clearCookies: false, clearLastUser: false });
         }
+        projectedUser = null;
         runLoginSuccessFlow(json);
     }
 
@@ -1143,6 +1191,7 @@ export const useAuthStore = defineStore('Auth', () => {
     }
 
     return {
+        takeCloudStartup,
         autoLoginAttempts,
         loginForm,
         enablePrimaryPasswordDialog,

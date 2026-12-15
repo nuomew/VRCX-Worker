@@ -13,7 +13,7 @@ import { watchState } from '../services/watchState';
 import { getAuthSessionEpoch, isTwoFactorFallbackActive } from '../ipc-web/cloudState';
 
 import configRepository from '../services/config';
-import { pollCloudRssFeed } from '../ipc-web/cloudRssSync';
+import { applyCloudRssSnapshot, pollCloudRssFeed } from '../ipc-web/cloudRssSync';
 
 /**
  * Runs friend list refresh orchestration.
@@ -52,13 +52,18 @@ export async function runInitFriendsListFlow(t) {
 
     const startAuthEpoch = getAuthSessionEpoch();
     const userId = userStore.currentUser.id;
+    const startup = typeof WEB !== 'undefined' && WEB && authStore.takeCloudStartup(userId);
     friendStore.setIsRefreshFriendsLoading(true);
     watchState.isFriendsLoaded = false;
     friendStore.resetFriendLog();
 
     try {
         const currentUser = userStore.currentUser;
-        if (await configRepository.getBool(`friendLogInit_${userId}`)) {
+        if (startup) {
+            applyCloudRssSnapshot({ ...startup, changed: true });
+            friendStore.setIsRefreshFriendsLoading(false);
+            watchState.isFriendsLoaded = true;
+        } else if (await configRepository.getBool(`friendLogInit_${userId}`)) {
             await friendStore.getFriendLog(currentUser);
         } else {
             await friendStore.initFriendLog(currentUser);
@@ -81,7 +86,7 @@ export async function runInitFriendsListFlow(t) {
         syncFriendSearchIndex(ctx);
     }
 
-    friendStore.tryApplyFriendOrder(); // once again
+    if (!startup) friendStore.tryApplyFriendOrder();
     friendStore.getAllUserStats(); // joinCount, lastSeen, timeSpent
 
     // remove old data from json file and migrate to SQLite (July 2021)

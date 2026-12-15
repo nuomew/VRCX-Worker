@@ -7,6 +7,7 @@ import {
 import { clampWebSyncIntervalSeconds, cloudState } from './cloudState.js';
 import { fetchDesktopRssJsSnapshot } from './desktopRssLoader.js';
 import { removeFriendSearchIndex } from '../coordinators/searchIndexCoordinator.js';
+import { runLogoutFlow } from '../coordinators/authCoordinator.js';
 import { applyUser } from '../coordinators/userCoordinator.js';
 import { AppDebug } from '../services/appConfig.js';
 import { setSuppressCloudFeedWrites } from '../services/database/cloud/index.js';
@@ -19,6 +20,7 @@ import { useUserStore } from '../stores/user.js';
 import { watchState } from '../services/watchState.js';
 
 let lastRssSyncedAt = '';
+let onlineRevision = '';
 /** @type {string | null} */
 let lastGameLogWatermark = null;
 let inFlightRssPoll = null;
@@ -32,6 +34,8 @@ let rssSyncEpoch = 0;
 export function resetCloudRssSyncState() {
     rssSyncEpoch++;
     lastRssSyncedAt = '';
+    onlineRevision = '';
+    cloudState.startupViewerId = '';
     lastGameLogWatermark = null;
     lastRssPollAttemptAt = 0;
     inFlightRssPoll = null;
@@ -59,6 +63,8 @@ onCloudUnauthorized(resetCloudRssSyncState);
  */
 export function applyCloudRssSnapshot(data, storeOverrides = null) {
     if (!data || typeof data !== 'object') return;
+    const startup = data.status === 'ready' && data.viewer?.id;
+    if (startup && data.viewer.id !== (storeOverrides?.userStore ?? useUserStore()).currentUser?.id) return;
     const prevSyncedAt = lastRssSyncedAt;
     if (data.webSyncIntervalSeconds !== undefined) {
         cloudState.webSyncIntervalSeconds = clampWebSyncIntervalSeconds(data.webSyncIntervalSeconds);
@@ -129,6 +135,56 @@ export function applyCloudRssSnapshot(data, storeOverrides = null) {
     setSuppressCloudFeedWrites(true);
     try {
         runBatch(() => {
+            if (data.onlineUnchanged) return;
+            const roster = startup ? data.friends : data.roster;
+            if (Array.isArray(roster)) {
+                const viewer = userStore.currentUser;
+                cloudState.startupViewerId = viewer.id;
+                const members = new Set(byId.keys());
+                for (const row of roster) {
+                    members.add(row.user_id);
+                    const friendNumber = Number(row.friend_number) || 0;
+                    friendStore.state.friendNumber = Math.max(friendStore.state.friendNumber, friendNumber);
+                    friendStore.friendLog.set(row.user_id, {
+                        userId: row.user_id,
+                        displayName: row.display_name,
+                        trustLevel: row.trust_level,
+                        friendNumber
+                    });
+                }
+                members.delete(viewer.id);
+                // Roster membership is complete even when the independent presence page is cut short.
+                for (const id of friendStore.friends.keys()) {
+                    if (members.has(id)) continue;
+                    friendStore.deleteFriend(id);
+                    friendStore.friendLog.delete(id);
+                    clearCloudFriendPresenceTime(id);
+                    removeFriendSearchIndex(id);
+                }
+                viewer.friends = [...members];
+                for (const id of members) {
+                    const state = byId.get(id)?.state ?? 'offline';
+                    if (friendStore.friends.has(id)) continue;
+                    friendStore.addFriend(id, state);
+                    if (!byId.has(id)) {
+                        applyUserFn({
+                            id, displayName: friendStore.friendLog.get(id)?.displayName || '',
+                            isFriend: true, state: 'offline', location: 'offline'
+                        });
+                    }
+                }
+            }
+            if (cloudState.startupViewerId) {
+                const viewer = userStore.currentUser;
+                viewer.onlineFriends = [];
+                viewer.activeFriends = [];
+                viewer.offlineFriends = [];
+                for (const id of viewer.friends) {
+                    const previous = data.onlineFriendsTruncated ? friendStore.friends.get(id)?.state : null;
+                    const state = byId.get(id)?.state ?? previous ?? 'offline';
+                    viewer[`${state}Friends`].push(id);
+                }
+            }
             for (const { raw, state } of byId.values()) {
                 if (state === 'online') {
                     const onlineAt = Number(raw.$online_for);
@@ -175,6 +231,7 @@ export function applyCloudRssSnapshot(data, storeOverrides = null) {
     } finally {
         setSuppressCloudFeedWrites(false);
     }
+    onlineRevision = data.onlineRevision || '';
 
     if (Array.isArray(data.recentFeeds) && data.recentFeeds.length > 0) {
         // Keep in-memory bootstrapCache.userProfiles aligned with Cron-persisted Bio updates
@@ -222,7 +279,7 @@ export function applyCloudRssSnapshot(data, storeOverrides = null) {
         }
         // Reconcile only explicit recent Unfriend events recorded by server Cron so newly added local friends
         // (in the 8s debounce window or uncached users) are never mistakenly pruned.
-        if (!storeOverrides && watchState.isFriendsLoaded && friendStore.friends?.size > 0) {
+        if (!storeOverrides && !data.roster && watchState.isFriendsLoaded && friendStore.friends?.size > 0) {
             const reconcileEpoch = rssSyncEpoch;
             const snapshotSyncedAt = typeof data.syncedAt === 'string' ? data.syncedAt : '';
             const snapshotSyncedMs = snapshotSyncedAt ? Date.parse(snapshotSyncedAt) : NaN;
@@ -413,7 +470,8 @@ export function applyCloudRssSnapshot(data, storeOverrides = null) {
             (a, b) => Date.parse(b.created_at || b.createdAt || '') - Date.parse(a.created_at || a.createdAt || '')
         );
         notificationStore.notificationTable.data = merged;
-        notificationStore.unseenNotifications = unseenList;
+        const unseen = notificationStore.unseenNotifications;
+        unseen.splice(0, unseen.length, ...unseenList);
     }
 }
 
@@ -450,9 +508,14 @@ export async function pollCloudRssFeed(options = {}) {
         }
     }
     const epochAtStart = rssSyncEpoch;
+    const startupViewerId = cloudState.startupViewerId;
     inFlightIsForce = forceSync;
 
-    const query = lastRssSyncedAt ? `?since=${encodeURIComponent(lastRssSyncedAt)}` : '';
+    let query = lastRssSyncedAt ? `?since=${encodeURIComponent(lastRssSyncedAt)}` : '';
+    if (startupViewerId) {
+        query += `${query ? '&' : '?'}viewer=${encodeURIComponent(startupViewerId)}`;
+        if (onlineRevision) query += `&onlineRevision=${encodeURIComponent(onlineRevision)}`;
+    }
     const currentTask = (async () => {
         try {
             let data;
@@ -479,6 +542,10 @@ export async function pollCloudRssFeed(options = {}) {
             // Re-check auth & logout epoch BEFORE stamping lastRssPollAttemptAt or mutating Pinia stores
             // so a stale pre-logout response cannot suppress passive RSS polling for the next 5-minute window.
             if (epochAtStart !== rssSyncEpoch || !watchState.isLoggedIn || !cloudState.authenticated) {
+                return null;
+            }
+            if (startupViewerId && data?.hasVrcSession === false) {
+                await runLogoutFlow({ silent: true, clearCookies: false, clearLastUser: false });
                 return null;
             }
             lastRssPollAttemptAt = Date.now();

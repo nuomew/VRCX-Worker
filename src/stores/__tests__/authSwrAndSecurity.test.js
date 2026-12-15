@@ -8,6 +8,7 @@ const authMocks = vi.hoisted(() => ({
     request: vi.fn(),
     authRequest: { getConfig: vi.fn(async () => ({ json: {} })) },
     runLoginSuccessFlow: vi.fn(),
+    startup: vi.fn(async () => null),
     runLogoutFlow: vi.fn(async () => {}),
     runHandleAutoLoginFlow: vi.fn(async () => {}),
     getCurrentUser: vi.fn(),
@@ -53,6 +54,7 @@ vi.mock('noty', () => ({
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (k) => k }) }));
 vi.mock('../../services/request', () => ({ request: (...args) => authMocks.request(...args) }));
 vi.mock('../../api', () => ({ authRequest: authMocks.authRequest }));
+vi.mock('../../ipc-web/apiClient.js', () => ({ cloudFetch: authMocks.startup }));
 vi.mock('../../coordinators/authCoordinator', () => ({
     runLoginSuccessFlow: (...args) => authMocks.runLoginSuccessFlow(...args),
     runLogoutFlow: (...args) => authMocks.runLogoutFlow(...args)
@@ -111,6 +113,7 @@ vi.mock('worker-timers', () => ({ setTimeout: vi.fn() }));
 
 import {
     cloudState,
+    bumpAuthSessionEpoch,
     getAuthSessionEpoch,
     isSwrSessionRevalidating,
     isTwoFactorFallbackActive,
@@ -200,6 +203,7 @@ describe('auth store Web SWR fast mount, background 401/2FA fallback, and same-s
         vi.stubGlobal('indexedDB', mock.factory);
         vi.stubGlobal('WEB', true);
         cloudState.authenticated = true;
+        cloudState.startupViewerId = '';
         cloudState.subject = 'owner';
         authMocks.watchState.isLoggedIn = false;
         authMocks.watchState.isFriendsLoaded = false;
@@ -215,6 +219,58 @@ describe('auth store Web SWR fast mount, background 401/2FA fallback, and same-s
         resetWebSwrCacheHandleForTest();
         setSwrSessionRevalidating(false);
         setTwoFactorFallbackActive(false);
+    });
+
+    it('restores the cloud viewer once without reloading VRChat or overwriting saved account data', async () => {
+        authMocks.configMap.set('lastUserLoggedIn', 'usr_alice');
+        authMocks.startup.mockResolvedValueOnce({
+            status: 'ready', syncedAt: '2026-12-14T01:00:00Z',
+            viewer: { id: 'usr_alice', displayName: 'Alice' },
+            friends: [{ user_id: 'usr_one' }, { user_id: 'usr_two' }],
+            onlineFriends: [{ id: 'usr_one' }, { id: 'usr_new' }]
+        });
+        const store = useAuthStore();
+        await store.autoLoginAfterMounted();
+        expect(authMocks.startup).toHaveBeenCalledWith('/api/rss/startup');
+        expect(authMocks.getCurrentUser).not.toHaveBeenCalled();
+        expect(authMocks.authRequest.getConfig).not.toHaveBeenCalled();
+        const [viewer] = authMocks.runLoginSuccessFlow.mock.calls[0];
+        expect(viewer.friends).toEqual(['usr_one', 'usr_two', 'usr_new']);
+        authMocks.userStore.currentUser = viewer;
+        authMocks.watchState.isLoggedIn = true;
+        await flushMicrotasks();
+        expect(store.takeCloudStartup(viewer.id)?.onlineFriends).toHaveLength(2);
+        expect(store.takeCloudStartup(viewer.id)).toBeNull();
+        expect(authMocks.configMap.has('savedCredentials')).toBe(false);
+        bumpAuthSessionEpoch();
+        authMocks.watchState.isLoggedIn = false;
+        authMocks.configMap.set('lastUserLoggedIn', 'usr_new');
+        await store.updateStoredUser(viewer);
+        expect(authMocks.configMap.get('lastUserLoggedIn')).toBe('usr_new');
+    });
+
+    it('drops a startup response that crossed logout or two-factor authentication', async () => {
+        authMocks.configMap.set('lastUserLoggedIn', 'usr_alice');
+        authMocks.startup.mockImplementationOnce(async () => {
+            bumpAuthSessionEpoch();
+            return {
+                status: 'ready', syncedAt: '2026-12-14T01:00:00Z', viewer: { id: 'usr_alice' },
+                friends: [], onlineFriends: []
+            };
+        });
+        const store = useAuthStore();
+        await store.autoLoginAfterMounted();
+        expect(authMocks.runLoginSuccessFlow).not.toHaveBeenCalled();
+        expect(store.takeCloudStartup('usr_alice')).toBeNull();
+    });
+
+    it('does not restore an obsolete browser login after the cloud session ended', async () => {
+        authMocks.configMap.set('lastUserLoggedIn', 'usr_alice');
+        await writeCachedSessionUser('owner', { id: 'usr_alice', displayName: 'Alice' });
+        authMocks.startup.mockResolvedValueOnce({ status: 'signed_out' });
+        await useAuthStore().autoLoginAfterMounted();
+        expect(authMocks.runLoginSuccessFlow).not.toHaveBeenCalled();
+        expect(await readCachedSessionUser('owner', 'usr_alice')).toBeNull();
     });
 
     it('instantly runs login success flow from SWR session cache and runs full silent logout when background check gets 401', async () => {

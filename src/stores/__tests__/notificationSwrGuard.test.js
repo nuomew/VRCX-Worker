@@ -72,6 +72,7 @@ vi.mock('../user', () => ({ useUserStore: () => ({ currentUser: { id: 'usr_owner
 vi.mock('../settings/wristOverlay', () => ({ useWristOverlaySettingsStore: () => ({}) }));
 
 import { cloudState } from '../../ipc-web/cloudState.js';
+import { notificationRequest } from '../../api';
 import { resetWebSwrCacheHandleForTest, writeCachedTablePage } from '../../ipc-web/webSwrCache.js';
 import { useNotificationStore } from '../notification/index.js';
 
@@ -167,6 +168,27 @@ describe('Notification SWR error preservation & date-navigation isolation', () =
         activePinia?._e?.stop();
         vi.unstubAllGlobals();
         resetWebSwrCacheHandleForTest();
+    });
+
+    it('restores only confirmed unexpired unread notifications without a VRChat fetch', async () => {
+        cloudState.startupViewerId = notifMocks.dbVars.userId;
+        notifMocks.database.getNotificationsV2.mockResolvedValue([
+            { id: 'unread', seen: false },
+            { id: 'seen', seen: true },
+            { id: 'expired', seen: false, expiresAt: '2000-01-01T00:00:00Z' }
+        ]);
+        notifMocks.database.getNotifications.mockResolvedValue([{ id: 'legacy' }]);
+        try {
+            const store = useNotificationStore();
+            await store.initNotifications();
+            expect(store.unseenNotifications).toEqual(['unread']);
+            expect(notificationRequest.getNotifications).not.toHaveBeenCalled();
+            expect(notificationRequest.getNotificationsV2).not.toHaveBeenCalled();
+        } finally {
+            cloudState.startupViewerId = '';
+            notifMocks.database.getNotificationsV2.mockResolvedValue([]);
+            notifMocks.database.getNotifications.mockResolvedValue([]);
+        }
     });
 
     it('preserves existing notification SWR cache when database queries throw instead of overwriting with empty array', async () => {

@@ -17,6 +17,7 @@ import {
     decodeFeedChunkRows
 } from '../db/compactArchive';
 import { getCacheDb } from '../db/schemaBootstrap';
+import { sha256Hex } from '../crypto/vault';
 import {
     classifyStorageWriteDegradation,
     mergeStorageDegradedReason,
@@ -45,6 +46,45 @@ const STATE_KEY_META = 'poller_meta';
 const STATE_KEY_WEB_ACTIVITY = 'web_activity';
 const STATE_KEY_LOCK = 'poller_lock';
 const STATE_KEY_FRIEND_LOG_OWNER = 'friend_log_owner';
+
+interface FriendLogOwner {
+    userId?: string;
+    sessionHash?: string;
+    viewer?: Record<string, unknown>;
+    confirmedEmpty?: boolean;
+}
+
+// Keep login material, private account fields and raw auth responses out of the UI snapshot.
+function publicViewer(user: Record<string, unknown>) {
+    const viewer: Record<string, unknown> = {};
+    for (const key of [
+        'id', 'username', 'displayName', 'currentAvatar', 'currentAvatarImageUrl', 'currentAvatarThumbnailImageUrl',
+        'userIcon', 'profilePicOverride', 'status', 'statusDescription', 'state', 'last_platform',
+        'bio', 'pronouns', 'date_joined', 'homeLocation', 'bannerUrl', 'iconUrl', 'ageVerificationStatus'
+    ]) {
+        if (typeof user[key] === 'string') viewer[key] = user[key];
+    }
+    for (const key of [
+        'allowAvatarCopying', 'isBoopingEnabled', 'hasSharedConnectionsOptOut',
+        'hasDiscordFriendsOptOut', 'isAdult', 'ageVerified'
+    ]) {
+        if (typeof user[key] === 'boolean') viewer[key] = user[key];
+    }
+    for (const key of ['tags', 'bioLinks', 'friendGroupNames']) {
+        if (Array.isArray(user[key])) viewer[key] = user[key].filter((item) => typeof item === 'string');
+    }
+    if (user.presence && typeof user.presence === 'object') {
+        const presence = user.presence as Record<string, unknown>;
+        const fields = Object.fromEntries(
+            ['platform', 'world', 'instance', 'travelingToWorld', 'travelingToInstance']
+                .filter((key) => typeof presence[key] === 'string')
+                .map((key) => [key, presence[key]])
+        );
+        if (Array.isArray(presence.groups)) fields.groups = presence.groups.filter((id) => typeof id === 'string');
+        viewer.presence = fields;
+    }
+    return viewer;
+}
 const POLLER_LOCK_TTL_MS = 90_000;
 export const BG_FEED_SYNC_CONFIG_KEY = 'cloud:bgFeedSyncEnabled';
 
@@ -115,6 +155,7 @@ export interface PollerMeta {
     lastBioChecked: number;
     lastFriendLogInserted?: number;
     lastFriendMembershipCheckAt?: string;
+    lastRosterChangeAt?: string;
 }
 
 export interface VrcFriendApiRecord {
@@ -512,8 +553,10 @@ export async function buildBootstrapFriendPresenceTimes(
     return out;
 }
 
-async function readPollerState(env: Env): Promise<{
+async function readPollerState(env: Env, includeFriends = false): Promise<{
     meta: PollerMeta;
+    owner: FriendLogOwner;
+    friends: FriendLogCurrentRow[];
     snapshot: FriendSnapshotMap | null;
     agentSyncIntervalSeconds: number;
     webSyncIntervalSeconds: number;
@@ -521,16 +564,20 @@ async function readPollerState(env: Env): Promise<{
     jar: Record<string, string>;
     cookieUpdatedAt: string;
 }> {
-    const [cfgRes, stateRes, vaultRes] = await env.DB_CORE.batch([
+    const [cfgRes, stateRes, vaultRes, friendsRes] = await env.DB_CORE.batch([
         env.DB_CORE.prepare("SELECT payload_json FROM config_bundles WHERE bundle_key = 'vrcx_config' LIMIT 1"),
-        env.DB_CORE.prepare('SELECT state_key, payload_json FROM cloud_bg_sync_state WHERE state_key IN (?, ?, ?)').bind(
+        env.DB_CORE.prepare('SELECT state_key, payload_json FROM cloud_bg_sync_state WHERE state_key IN (?, ?, ?, ?)').bind(
             STATE_KEY_META,
             STATE_KEY_SNAPSHOT,
-            STATE_KEY_WEB_ACTIVITY
+            STATE_KEY_WEB_ACTIVITY,
+            STATE_KEY_FRIEND_LOG_OWNER
         ),
         env.DB_CORE.prepare(
             "SELECT ciphertext_b64, iv_b64, updated_at FROM cloud_cookie_vault WHERE account_key = 'default' LIMIT 1"
-        )
+        ),
+        ...(includeFriends
+            ? [env.DB_CORE.prepare('SELECT user_id, display_name, trust_level, friend_number FROM friend_log_current')]
+            : [])
     ]);
 
     const cfgRow = (cfgRes?.results?.[0] ?? null) as { payload_json?: string } | null;
@@ -543,6 +590,7 @@ async function readPollerState(env: Env): Promise<{
     let meta = defaultPollerMeta();
     let snapshot: FriendSnapshotMap | null = null;
     let dedicatedWebLastActiveAt: string | null = null;
+    let owner: FriendLogOwner = {};
 
     for (const row of (stateRes?.results ?? []) as Array<{ state_key: string; payload_json: string }>) {
         if (row.state_key === STATE_KEY_META) {
@@ -552,6 +600,8 @@ async function readPollerState(env: Env): Promise<{
             if (parsed && typeof parsed === 'object') {
                 snapshot = parsed;
             }
+        } else if (row.state_key === STATE_KEY_FRIEND_LOG_OWNER) {
+            owner = safeJsonParse<FriendLogOwner>(row.payload_json, {});
         } else if (row.state_key === STATE_KEY_WEB_ACTIVITY) {
             const parsed = safeJsonParse<{ webLastActiveAt?: string }>(row.payload_json, {});
             if (typeof parsed.webLastActiveAt === 'string') {
@@ -571,6 +621,8 @@ async function readPollerState(env: Env): Promise<{
     const { jar, updatedAt: cookieUpdatedAt } = await decryptCookieJarVaultRow(env, vaultRow);
     return {
         meta,
+        owner,
+        friends: (friendsRes?.results ?? []) as FriendLogCurrentRow[],
         snapshot,
         agentSyncIntervalSeconds,
         webSyncIntervalSeconds,
@@ -1146,7 +1198,8 @@ async function prepareFriendLogChanges(
     lastFriendMembershipCheckAt: string | undefined,
     forceMembershipCheck: boolean,
     rows: FriendLogCurrentRow[],
-    savedOwnerUserId: string
+    owner: FriendLogOwner,
+    sessionHash: string
 ): Promise<{
     inserted: number;
     historyTuples: unknown[][];
@@ -1154,10 +1207,9 @@ async function prepareFriendLogChanges(
     cookieChanged: boolean;
     nextFriendMembershipCheckAt?: string;
 }> {
-    if (rows.length === 0) {
-        // Baseline has not been initialized by the Web client yet; avoid emitting false Friend events.
-        return { inserted: 0, historyTuples: [], dbStmts: [], cookieChanged: false };
-    }
+    const savedOwnerUserId = String(owner.userId ?? '').trim();
+    const emptyBaseline = rows.length === 0 && !(owner.confirmedEmpty && owner.sessionHash === sessionHash);
+    let confirmedEmpty = false;
 
     const currentMap = new Map<
         string,
@@ -1199,7 +1251,7 @@ async function prepareFriendLogChanges(
     let cookieChanged = false;
 
     // 1. Online friends diff (0 extra VRChat API calls)
-    for (const f of onlineFriends) {
+    for (const f of emptyBaseline ? [] : onlineFriends) {
         const uid = typeof f.id === 'string' ? f.id.trim() : '';
         if (!uid) continue;
         const displayName = typeof f.displayName === 'string' ? f.displayName.trim() : '';
@@ -1280,6 +1332,7 @@ async function prepareFriendLogChanges(
         nowMs - lastCheckMs >= FRIEND_MEMBERSHIP_CHECK_COOLDOWN_MS;
 
     let resolvedOwnerUserId = savedOwnerUserId;
+    let viewer: Record<string, unknown> | undefined;
     let nextFriendMembershipCheckAt: string | undefined;
     if (dueMembershipCheck) {
         try {
@@ -1311,7 +1364,14 @@ async function prepareFriendLogChanges(
                 if (selfId) {
                     resolvedOwnerUserId = selfId;
                 }
-                if (Array.isArray(userObj.friends)) {
+                if (selfId && Array.isArray(userObj.friends)) {
+                    // Only a verified empty roster is a valid zero-friend startup. A missing baseline
+                    // must still be initialized by the full login flow without inventing Friend events.
+                    if (emptyBaseline && userObj.friends.length > 0) {
+                        return { inserted: 0, historyTuples: [], dbStmts: [], cookieChanged };
+                    }
+                    confirmedEmpty = userObj.friends.length === 0;
+                    viewer = publicViewer(res.data as Record<string, unknown>);
                     const vrcFriendIds = userObj.friends.filter(
                         (x): x is string => typeof x === 'string' && x.startsWith('usr_')
                     );
@@ -1391,7 +1451,7 @@ async function prepareFriendLogChanges(
     }
 
     const dbStmts: D1PreparedStatement[] = [];
-    if (resolvedOwnerUserId && resolvedOwnerUserId !== savedOwnerUserId) {
+    if (viewer && resolvedOwnerUserId) {
         dbStmts.push(
             env.DB_CORE.prepare(
                 `INSERT INTO cloud_bg_sync_state (state_key, payload_json, updated_at)
@@ -1399,7 +1459,9 @@ async function prepareFriendLogChanges(
                  ON CONFLICT(state_key) DO UPDATE SET
                     payload_json = excluded.payload_json,
                     updated_at = excluded.updated_at`
-            ).bind(STATE_KEY_FRIEND_LOG_OWNER, JSON.stringify({ userId: resolvedOwnerUserId }), nowIso)
+            ).bind(STATE_KEY_FRIEND_LOG_OWNER, JSON.stringify({
+                userId: resolvedOwnerUserId, sessionHash, viewer, confirmedEmpty
+            }), nowIso)
         );
     }
     const historyTuples: unknown[][] = historyWrites.map((h) => [
@@ -1759,9 +1821,8 @@ export async function runBackgroundFeedSync(
         const combinedReadResults = await env.DB_CORE.batch(combinedReadStmts);
         const friendLogCurrentRows = (combinedReadResults[0]?.results ?? []) as FriendLogCurrentRow[];
         const ownerRow = (combinedReadResults[1]?.results?.[0] ?? null) as { payload_json?: string } | null;
-        const savedFriendLogOwner = String(
-            safeJsonParse<{ userId?: unknown }>(ownerRow?.payload_json, {}).userId ?? ''
-        ).trim();
+        const owner = safeJsonParse<FriendLogOwner>(ownerRow?.payload_json, {});
+        const sessionHash = await sha256Hex(initialAuthCookie);
         const existingV1Ids = new Set<string>();
         for (let i = v1ReadStartIdx; i < v2ReadStartIdx; i++) {
             for (const row of (combinedReadResults[i]?.results ?? []) as Array<{ id: string }>) {
@@ -1797,9 +1858,10 @@ export async function runBackgroundFeedSync(
             nowIso,
             nowMs,
             meta.lastFriendMembershipCheckAt,
-            force,
+            force || owner.sessionHash !== sessionHash,
             friendLogCurrentRows,
-            savedFriendLogOwner
+            owner,
+            sessionHash
         );
         if (friendLogPrep.cookieChanged) cookieDirty = true;
 
@@ -1863,6 +1925,7 @@ export async function runBackgroundFeedSync(
             lastNotificationsInserted: notificationsInserted,
             lastBioChecked: bioRes.bioChecked,
             lastFriendLogInserted: friendLogPrep.inserted,
+            ...(friendLogPrep.inserted ? { lastRosterChangeAt: nowIso } : {}),
             ...(friendLogPrep.nextFriendMembershipCheckAt
                 ? { lastFriendMembershipCheckAt: friendLogPrep.nextFriendMembershipCheckAt }
                 : {})
@@ -2199,7 +2262,46 @@ export async function runBackgroundFeedSync(
     }
 }
 
+async function matchesViewer(state: Awaited<ReturnType<typeof readPollerState>>, id: string) {
+    const { jar, owner, meta } = state;
+    const auth = jar.auth?.trim();
+    return Boolean(
+        id && auth && owner.userId === id && owner.viewer?.id === id &&
+        meta.lastStatus !== 'auth_expired' && meta.lastStatus !== 'no_session' &&
+        owner.sessionHash === await sha256Hex(auth)
+    );
+}
+
+/** Read only the last committed cloud generation. A cold read never starts an upstream sync. */
+export async function getWebStartup(env: Env) {
+    const [state, rss] = await Promise.all([readPollerState(env, true), readRssSnapshot(env)]);
+    const { meta, owner, friends, webSyncIntervalSeconds } = state;
+    if (!state.jar.auth?.trim() || (meta.lastStatus === 'auth_expired' &&
+        Date.parse(state.cookieUpdatedAt) <= Date.parse(meta.lastRunAt))) {
+        return { status: 'signed_out' };
+    }
+    const age = Date.now() - Date.parse(meta.lastSuccessAt);
+    if (!state.enabled || !owner.viewer || (!friends.length && !owner.confirmedEmpty) ||
+        !(await matchesViewer(state, owner.userId ?? '')) ||
+        !rss || rss.syncedAt !== meta.lastSuccessAt || rss.onlineFriendsTruncated ||
+        !Number.isFinite(age) || age < 0 || age > Math.max(1800, 3 * webSyncIntervalSeconds) * 1000) {
+        return { status: 'unavailable' };
+    }
+    return {
+        status: 'ready',
+        viewer: publicViewer(owner.viewer),
+        friends,
+        syncedAt: rss.syncedAt,
+        onlineRevision: await sha256Hex(JSON.stringify(rss.onlineFriends)),
+        webSyncIntervalSeconds,
+        onlineFriends: rss.onlineFriends
+    };
+}
+
 export interface RssAggregatedFeedResponse {
+    roster?: FriendLogCurrentRow[];
+    onlineRevision?: string;
+    onlineUnchanged?: boolean;
     changed: boolean;
     syncedAt: string;
     gamelogWatermark: string;
@@ -2246,7 +2348,7 @@ export async function readGameLogWatermark(env: Env): Promise<string> {
  */
 export async function getRssAggregatedFeed(
     env: Env,
-    options: { since?: string; forceSync?: boolean } = {}
+    options: { since?: string; forceSync?: boolean; viewerId?: string; onlineRevision?: string } = {}
 ): Promise<RssAggregatedFeedResponse> {
     const since = (options.since ?? '').trim();
     let webSyncIntervalSeconds = 300;
@@ -2256,7 +2358,29 @@ export async function getRssAggregatedFeed(
     let presenceSnapshot: FriendSnapshotMap | null = null;
     const gamelogWatermarkPromise = readGameLogWatermark(env);
 
-    if (options.forceSync) {
+    let roster: FriendLogCurrentRow[] | undefined;
+    if (options.viewerId) {
+        let state = await readPollerState(env);
+        hasVrcSession = await matchesViewer(state, options.viewerId);
+        if (options.forceSync && hasVrcSession) {
+            const { rssSnapshot: _rss, ...result } = await runBackgroundFeedSync(env, { force: true, trigger: 'manual' });
+            state = await readPollerState(env);
+            hasVrcSession = await matchesViewer(state, options.viewerId);
+            if (hasVrcSession) syncResult = result;
+        }
+        webSyncIntervalSeconds = state.webSyncIntervalSeconds;
+        presenceSnapshot = state.snapshot;
+        if (hasVrcSession) {
+            snapshot = await readRssSnapshot(env);
+            if (snapshot?.syncedAt !== state.meta.lastSuccessAt) snapshot = null;
+            if (snapshot && state.meta.lastRosterChangeAt && state.meta.lastRosterChangeAt > since) {
+                const fresh = await readPollerState(env, true);
+                hasVrcSession = await matchesViewer(fresh, options.viewerId);
+                if (!hasVrcSession || fresh.meta.lastSuccessAt !== snapshot.syncedAt) snapshot = null;
+                else roster = fresh.friends;
+            }
+        }
+    } else if (options.forceSync) {
         // Run sync directly so poller state is read strictly AFTER acquiring poller_lock (prevents TOCTOU duplicates).
         const res = await runBackgroundFeedSync(env, { force: true, trigger: 'manual' });
         const {
@@ -2515,8 +2639,13 @@ export async function getRssAggregatedFeed(
         onlineFriendsOut = attachPresenceTimesToOnlineFriends(onlineFriendsOut, presenceSnapshot);
     }
 
+    const onlineRevision = options.viewerId && !snapshot.onlineFriendsTruncated
+        ? await sha256Hex(JSON.stringify(onlineFriendsOut)) : undefined;
+    const onlineUnchanged = Boolean(!roster && onlineRevision && onlineRevision === options.onlineRevision);
     return {
         changed: true,
+        ...(roster ? { roster } : {}),
+        ...(onlineRevision ? { onlineRevision, onlineUnchanged } : {}),
         syncedAt: snapshot.syncedAt,
         gamelogWatermark,
         webSyncIntervalSeconds,
@@ -2527,7 +2656,7 @@ export async function getRssAggregatedFeed(
         bioChecked: snapshot.bioChecked,
         friendLogInserted: Number(snapshot.friendLogInserted ?? 0),
         onlineFriendsTruncated: Boolean(snapshot.onlineFriendsTruncated),
-        onlineFriends: onlineFriendsOut,
+        onlineFriends: onlineUnchanged ? [] : onlineFriendsOut,
         recentFeeds: filteredFeeds,
         notificationsV1,
         notificationsV2,

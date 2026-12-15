@@ -25,6 +25,7 @@ import { searchGameLogByEntity } from './search/entityFts';
 import {
     getBackgroundFeedSyncStatus,
     getRssAggregatedFeed,
+    getWebStartup,
     runBackgroundFeedSync,
     setBackgroundFeedSyncEnabled
 } from './sync/backgroundFeedSync';
@@ -235,9 +236,17 @@ export default {
                     return Response.json({ ok: true, data: { enabled } });
                 }
 
+                if (url.pathname === '/api/rss/startup' && request.method === 'GET') {
+                    return Response.json({ ok: true, data: await getWebStartup(activeEnv) }, {
+                        headers: { 'Cache-Control': 'no-store' }
+                    });
+                }
+
                 if (url.pathname === '/api/rss/feed' && request.method === 'GET') {
                     const since = url.searchParams.get('since') ?? '';
-                    const data = await getRssAggregatedFeed(activeEnv, { since });
+                    const viewerId = url.searchParams.get('viewer') ?? '';
+                    const onlineRevision = url.searchParams.get('onlineRevision') ?? '';
+                    const data = await getRssAggregatedFeed(activeEnv, { since, viewerId, onlineRevision });
                     return withStorageDegradedHeader(
                         Response.json({ ok: true, data }, { headers: { 'Cache-Control': 'no-store' } }),
                         data.syncResult?.degradedReason
@@ -246,7 +255,8 @@ export default {
 
                 if (url.pathname === '/api/rss/sync' && request.method === 'POST') {
                     const since = url.searchParams.get('since') ?? '';
-                    const data = await getRssAggregatedFeed(activeEnv, { since, forceSync: true });
+                    const viewerId = url.searchParams.get('viewer') ?? '';
+                    const data = await getRssAggregatedFeed(activeEnv, { since, viewerId, forceSync: true });
                     return withStorageDegradedHeader(
                         Response.json({ ok: true, data }, { headers: { 'Cache-Control': 'no-store' } }),
                         data.syncResult?.degradedReason

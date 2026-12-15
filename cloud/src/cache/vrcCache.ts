@@ -232,8 +232,12 @@ export function classifyVrcCacheUrl(
     if (p === '/api/1/auth' || p === '/api/1/auth/user' || p === '/api/1/logout') {
         return null;
     }
-    if (p === '/api/1/config' || p === '/api/1/auth/permissions') {
+    if (p === '/api/1/config' || p === '/api/1/auth/permissions' ||
+        /^\/api\/1\/cosmetics\/index\/(profileEffect|iconFrame|nameplateEffect)$/.test(p)) {
         return { tier: 'static', ttlMs: Math.max(1800, baseSyncSec) * 1000 };
+    }
+    if (p === '/api/1/avatars' && parsed.searchParams.get('user') === 'me') {
+        return { tier: 'dynamic', ttlMs: Math.max(300, baseSyncSec) * 1000 };
     }
     if (p === '/api/1/auth/user/friends') {
         const offline = parsed.searchParams.get('offline') === 'true';
@@ -598,6 +602,9 @@ export async function invalidateVrcCacheOnWrite(env: Env, writeUrl: string): Pro
     }
     if (path.startsWith('/api/1/inventory') || path.includes('/reward/redeem')) {
         stmts.push(buildDeleteCacheByPrefix(db, 'https://api.vrchat.cloud/api/1/inventory'));
+    }
+    if (path === '/api/1/avatars' || path.startsWith('/api/1/avatars/')) {
+        stmts.push(buildDeleteCacheByPrefix(db, 'https://api.vrchat.cloud/api/1/avatars?'));
     }
     const instanceMatch = path.match(/^\/api\/1\/instances\/([^/]+)/);
     if (instanceMatch) {

@@ -13,6 +13,7 @@ import {
     replaceBioSymbols
 } from '../shared/utils';
 import { getAllUserMemos } from '../coordinators/memoCoordinator';
+import { cloudState } from '../ipc-web/cloudState';
 import { instanceRequest, userRequest, cosmeticsRequest, marketplaceRequest } from '../api';
 import { AppDebug } from '../services/appConfig';
 import { database } from '../services/database';
@@ -1037,7 +1038,7 @@ export const useUserStore = defineStore('User', () => {
             if (isLoggedIn) {
                 getCosmetics();
                 getClientConfig();
-                getAllProductPurchases();
+                if (!cloudState.startupViewerId) getAllProductPurchases();
             }
         },
         { flush: 'sync' }

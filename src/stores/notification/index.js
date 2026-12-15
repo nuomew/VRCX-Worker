@@ -1275,6 +1275,13 @@ export const useNotificationStore = defineStore('Notification', () => {
             if (epoch !== notifLoadEpoch) return;
             const listV2 = Array.isArray(v2Rows) ? v2Rows : [];
             const listV1 = Array.isArray(v1Rows) ? v1Rows : [];
+            if (refreshLive && isWebMode && cloudState.startupViewerId) {
+                // Only V2 persists an authoritative read flag in the cloud database.
+                unseenNotifications.value = listV2
+                    .filter((row) => row.id && row.seen === false && !row.$isExpired && !row.expired &&
+                        !(Date.parse(row.expiresAt) <= Date.now()))
+                    .map((row) => row.id);
+            }
             let tableData = [...listV2];
             tableData = tableData.concat(listV1.filter((n) => !tableData.some((t) => t.id === n.id)));
             tableData.sort(
@@ -1315,7 +1322,10 @@ export const useNotificationStore = defineStore('Notification', () => {
                 notificationTable.value.loading = false;
             }
         }
-        if (refreshLive) {
+        if (refreshLive && isWebMode && cloudState.startupViewerId && epoch === notifLoadEpoch) {
+            // Cron already persists notifications and RSS delivers subsequent changes.
+            notificationInitStatus.value = true;
+        } else if (refreshLive && epoch === notifLoadEpoch) {
             refreshNotifications();
         }
     }
