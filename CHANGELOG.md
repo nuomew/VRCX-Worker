@@ -2,6 +2,12 @@
 
 All notable changes to **VRCX-Worker** are documented in this file.
 
+## 2026-12-16
+
+### Fixed - Player list language flags after startup
+- Recompute languages for the signed-in profile and cached players when the language dictionary arrives. Existing rows now update without opening a profile or fetching players again.
+- Verified the regression before and after the fix, 19 focused tests, lint and the production web build.
+
 ## 2026-12-15
 
 ### Fixed - Offline friend avatars after cloud startup (253f826)

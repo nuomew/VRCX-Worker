@@ -828,9 +828,6 @@ export function handleConfig(args) {
         return;
     }
     userStore.setSubsetOfLanguages(languages);
-    if (userStore.currentUser?.id) {
-        userStore.applyUserLanguage(userStore.currentUser);
-    }
 }
 
 /**

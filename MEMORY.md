@@ -1,3 +1,7 @@
+## 2026-12-16 - Player list languages
+
+Snapshot login can populate player tags before the language dictionary arrives. The player list holds cached user references separate from the signed-in profile. Refresh both in setSubsetOfLanguages without blocking login or fetching individual profiles. Regression coverage lives in src/stores/__tests__/userLanguages.test.js.
+
 ## 2026-12-15 - Offline friend avatars (253f826)
 
 Friend log rows carry names and trust data only. Keep versioned file references on the matching session owner. Read them with the current roster during startup and catch-up. Use the normal online payload for live updates. Apply offline images to both existing entries and confirmed offline transitions. A truncated page cannot confirm a departure. Check actual decoded images after deployment.

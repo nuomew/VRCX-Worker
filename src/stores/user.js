@@ -856,6 +856,13 @@ export const useUserStore = defineStore('User', () => {
      */
     function setSubsetOfLanguages(value) {
         subsetOfLanguages.value = value;
+        // Startup can hydrate the profile and separate player list refs before config arrives.
+        if (currentUser.value?.id) {
+            applyUserLanguage(currentUser.value);
+        }
+        for (const user of cachedUsers.values()) {
+            applyUserLanguage(user);
+        }
     }
 
     function showEditProfileDialog() {
