@@ -2165,6 +2165,90 @@ describe('External MySQL 5.7+ Database Integration (Hybrid New-Writes Mode & Ful
         }
     });
 
+    it('reveals saved external MySQL password only via same-origin POST /api/storage/mysql/reveal-password with no-store', async () => {
+        await ensureSchemaReady(env);
+        const headers = { 'Content-Type': 'application/json', Origin: 'http://example.com' };
+
+        try {
+            await saveExternalDbConfig(env, defaultExternalDbConfig());
+
+            // 1. No saved password returns hasPassword=false and empty string
+            const emptyRes = await exports.default.fetch('http://example.com/api/storage/mysql/reveal-password', {
+                method: 'POST',
+                headers
+            });
+            expect(emptyRes.status).toBe(200);
+            expect(emptyRes.headers.get('Cache-Control')).toBe('no-store');
+            const emptyJson = (await emptyRes.json()) as { ok: boolean; data: { hasPassword: boolean; password: string } };
+            expect(emptyJson.ok).toBe(true);
+            expect(emptyJson.data).toEqual({ hasPassword: false, password: '' });
+
+            // 2. Save config with password; status must NOT leak plaintext password
+            const saveRes = await exports.default.fetch('http://example.com/api/storage/mysql/config', {
+                method: 'PUT',
+                headers,
+                body: JSON.stringify({
+                    enabled: false,
+                    mode: 'new_writes_only',
+                    connectionType: 'direct',
+                    host: 'db-reveal.example.com',
+                    port: 3306,
+                    database: 'vrcx_reveal',
+                    username: 'reveal_user',
+                    password: 'MySavedDbPassword#2026',
+                    sslMode: 'disabled',
+                    tablePrefix: 'vrcx_'
+                })
+            });
+            expect(saveRes.status).toBe(200);
+
+            const statusRes = await exports.default.fetch('http://example.com/api/storage/mysql/status?probe=0', {
+                method: 'GET'
+            });
+            expect(statusRes.status).toBe(200);
+            const statusJson = (await statusRes.json()) as { data: { config: Record<string, unknown> } };
+            expect(statusJson.data.config.hasPassword).toBe(true);
+            expect('password' in statusJson.data.config).toBe(false);
+            expect('passwordEnc' in statusJson.data.config).toBe(false);
+
+            // 3. Cross-origin POST must be blocked by CSRF origin guard
+            const csrfRes = await exports.default.fetch('http://example.com/api/storage/mysql/reveal-password', {
+                method: 'POST',
+                headers: { Origin: 'https://evil.example' }
+            });
+            expect(csrfRes.status).toBe(403);
+
+            // 4. Same-origin POST decrypts and returns saved password with Cache-Control: no-store
+            const revealRes = await exports.default.fetch('http://example.com/api/storage/mysql/reveal-password', {
+                method: 'POST',
+                headers
+            });
+            expect(revealRes.status).toBe(200);
+            expect(revealRes.headers.get('Cache-Control')).toBe('no-store');
+            const revealJson = (await revealRes.json()) as { ok: boolean; data: { hasPassword: boolean; password: string } };
+            expect(revealJson.ok).toBe(true);
+            expect(revealJson.data).toEqual({ hasPassword: true, password: 'MySavedDbPassword#2026' });
+
+            // 5. Corrupted passwordEnc returns 400 SAVED_PASSWORD_UNREADABLE with no-store
+            const corruptedCfg = {
+                ...(await import('../src/db/externalMysql').then((m) => m.loadExternalDbConfig(env, true))),
+                passwordEnc: 'v1:bad-iv:bad-cipher'
+            };
+            await saveExternalDbConfig(env, corruptedCfg);
+            const badRes = await exports.default.fetch('http://example.com/api/storage/mysql/reveal-password', {
+                method: 'POST',
+                headers
+            });
+            expect(badRes.status).toBe(400);
+            expect(badRes.headers.get('Cache-Control')).toBe('no-store');
+            const badJson = (await badRes.json()) as { error?: { code?: string } };
+            expect(badJson.error?.code).toBe('SAVED_PASSWORD_UNREADABLE');
+        } finally {
+            await saveExternalDbConfig(env, defaultExternalDbConfig());
+            await saveExternalDbMigrationState(env, defaultExternalDbMigrationState());
+        }
+    });
+
     it('matches lowercase information_schema table names for uppercase tablePrefix and keeps user rollup injected sort columns summed', async () => {
         await ensureSchemaReady(env);
         const fakeMysql = new FakeMysql57Server();

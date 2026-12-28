@@ -260,22 +260,43 @@
                                 </div>
 
                                 <div class="space-y-1">
-                                    <label class="block text-[11px] font-medium text-muted-foreground">
+                                    <label
+                                        for="cloud-mysql-password"
+                                        class="block text-[11px] font-medium text-muted-foreground">
                                         {{ t('cloud_hub.storage.mysql_password_label') }}
                                     </label>
-                                    <input
-                                        v-model="mysqlFormPassword"
-                                        type="password"
-                                        autocomplete="new-password"
-                                        :placeholder="
-                                            mysqlCanReuseSavedPassword
-                                                ? t('cloud_hub.storage.mysql_password_saved_placeholder')
-                                                : mysqlHasSavedPassword
-                                                  ? t('cloud_hub.storage.mysql_password_reenter_placeholder')
-                                                  : t('cloud_hub.storage.mysql_password_placeholder')
-                                        "
-                                        :disabled="savingMysqlConfig || migratingMysql"
-                                        class="w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-xs text-foreground" />
+                                    <div class="relative flex items-center">
+                                        <input
+                                            id="cloud-mysql-password"
+                                            v-model="mysqlFormPassword"
+                                            :type="mysqlShowPassword ? 'text' : 'password'"
+                                            autocomplete="new-password"
+                                            autocorrect="off"
+                                            autocapitalize="none"
+                                            spellcheck="false"
+                                            :placeholder="
+                                                mysqlCanReuseSavedPassword
+                                                    ? t('cloud_hub.storage.mysql_password_saved_placeholder')
+                                                    : mysqlHasSavedPassword
+                                                      ? t('cloud_hub.storage.mysql_password_reenter_placeholder')
+                                                      : t('cloud_hub.storage.mysql_password_placeholder')
+                                            "
+                                            :disabled="savingMysqlConfig || migratingMysql || revealingMysqlPassword"
+                                            class="w-full rounded-md border border-input bg-background py-1.5 pl-2.5 pr-9 font-mono text-xs text-foreground" />
+                                        <button
+                                            type="button"
+                                            data-testid="mysql-password-toggle"
+                                            class="absolute right-1.5 inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+                                            :aria-pressed="mysqlShowPassword"
+                                            :aria-label="mysqlPasswordToggleLabel"
+                                            :title="mysqlPasswordToggleLabel"
+                                            :disabled="savingMysqlConfig || migratingMysql || revealingMysqlPassword"
+                                            @click="toggleMysqlPasswordVisibility">
+                                            <Loader2 v-if="revealingMysqlPassword" class="size-3.5 animate-spin" />
+                                            <EyeOff v-else-if="mysqlShowPassword" class="size-3.5" />
+                                            <Eye v-else class="size-3.5" />
+                                        </button>
+                                    </div>
                                 </div>
 
                                 <div class="space-y-1">
@@ -1113,7 +1134,8 @@
 </template>
 
 <script setup>
-    import { computed, onMounted, ref, watch } from 'vue';
+    import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+    import { Eye, EyeOff, Loader2 } from 'lucide-vue-next';
     import { useI18n } from 'vue-i18n';
     import { toast } from 'vue-sonner';
     import { Button } from '@/components/ui/button';
@@ -1193,6 +1215,10 @@
     const mysqlFormDatabase = ref('');
     const mysqlFormUsername = ref('');
     const mysqlFormPassword = ref('');
+    const mysqlShowPassword = ref(false);
+    const revealingMysqlPassword = ref(false);
+    const mysqlRevealedSavedPassword = ref('');
+    let mysqlRevealSeq = 0;
     const mysqlFormSslMode = ref('disabled');
     const mysqlFormTablePrefix = ref('vrcx_');
 
@@ -1235,6 +1261,75 @@
             mysqlFormUsername.value.trim() === mysqlSavedUsername.value.trim()
         );
     });
+
+    const mysqlPasswordToggleLabel = computed(() => {
+        if (mysqlShowPassword.value) {
+            return t('cloud_hub.storage.mysql_password_hide');
+        }
+        if (!mysqlFormPassword.value && mysqlHasSavedPassword.value) {
+            return t('cloud_hub.storage.mysql_password_reveal_saved');
+        }
+        return t('cloud_hub.storage.mysql_password_show');
+    });
+
+    function clearRevealedMysqlPasswordState({ resetInputIfUnmodified = false, clearInput = false } = {}) {
+        mysqlRevealSeq += 1;
+        if (
+            clearInput ||
+            (resetInputIfUnmodified &&
+                mysqlRevealedSavedPassword.value &&
+                mysqlFormPassword.value === mysqlRevealedSavedPassword.value)
+        ) {
+            mysqlFormPassword.value = '';
+        }
+        mysqlShowPassword.value = false;
+        revealingMysqlPassword.value = false;
+        mysqlRevealedSavedPassword.value = '';
+    }
+
+    async function toggleMysqlPasswordVisibility() {
+        if (revealingMysqlPassword.value || savingMysqlConfig.value || migratingMysql.value) {
+            return;
+        }
+        if (mysqlShowPassword.value) {
+            clearRevealedMysqlPasswordState({ resetInputIfUnmodified: true });
+            return;
+        }
+        if (!mysqlFormPassword.value && mysqlHasSavedPassword.value) {
+            const seq = ++mysqlRevealSeq;
+            revealingMysqlPassword.value = true;
+            mysqlError.value = '';
+            try {
+                const data = await cloudFetch('/api/storage/mysql/reveal-password', {
+                    method: 'POST'
+                });
+                if (seq !== mysqlRevealSeq) {
+                    return;
+                }
+                const revealed = typeof data?.password === 'string' ? data.password : '';
+                if (data?.hasPassword === false || !revealed) {
+                    mysqlHasSavedPassword.value = false;
+                    mysqlShowPassword.value = true;
+                    return;
+                }
+                mysqlFormPassword.value = revealed;
+                mysqlRevealedSavedPassword.value = revealed;
+                mysqlShowPassword.value = true;
+            } catch (err) {
+                if (seq !== mysqlRevealSeq) {
+                    return;
+                }
+                mysqlError.value = formatMysqlErrorMessage(err);
+                toast.error(mysqlError.value);
+            } finally {
+                if (seq === mysqlRevealSeq) {
+                    revealingMysqlPassword.value = false;
+                }
+            }
+            return;
+        }
+        mysqlShowPassword.value = true;
+    }
 
     function formatMysqlErrorMessage(err) {
         const code = typeof err === 'object' && err && typeof err.code === 'string' ? err.code : '';
@@ -1339,6 +1434,9 @@
                 mysqlFormSslMode.value = cfg.sslMode || 'disabled';
                 mysqlFormTablePrefix.value = cfg.tablePrefix ?? 'vrcx_';
                 mysqlFormDirty.value = false;
+                if (forceFormSync) {
+                    clearRevealedMysqlPasswordState({ clearInput: true });
+                }
             }
         }
         if (data.d1Pending !== undefined) {
@@ -2037,5 +2135,9 @@
 
     onMounted(() => {
         Promise.all([loadQuota(), loadMysqlStatus(true), loadCleanupPreview(), loadCleanupBackups(), loadStatus(true)]);
+    });
+
+    onBeforeUnmount(() => {
+        clearRevealedMysqlPasswordState({ clearInput: true });
     });
 </script>

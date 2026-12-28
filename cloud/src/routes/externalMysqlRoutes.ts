@@ -3,6 +3,7 @@ import {
     attachRawD1Env,
     clearMysqlSchemaReadyCache,
     CURRENT_MIGRATION_SCHEMA_VERSION,
+    decryptMysqlPassword,
     defaultExternalDbMigrationState,
     encryptMysqlPassword,
     ensureMysqlSchemaOnConnection,
@@ -1426,10 +1427,11 @@ function parseCandidateConfigInput(
 
 /**
  * Authenticated Web admin routes for Settings -> External Database (MySQL 5.7+):
- * - GET  /api/storage/mysql/status  : Config summary + D1 pending counts + optional live MySQL usage
- * - PUT  /api/storage/mysql/config  : Save encrypted MySQL 5.7+ config & select Mode 1 / Mode 2
- * - POST /api/storage/mysql/test    : Test connection, verify MySQL version & auto-create 8 5.7-compatible tables
- * - POST /api/storage/mysql/migrate : Run one resumable batch of Mode 2 full D1 -> MySQL migration
+ * - GET  /api/storage/mysql/status          : Config summary + D1 pending counts + optional live MySQL usage
+ * - PUT  /api/storage/mysql/config          : Save encrypted MySQL 5.7+ config & select Mode 1 / Mode 2
+ * - POST /api/storage/mysql/reveal-password : Decrypt & return the currently saved MySQL password on explicit user demand
+ * - POST /api/storage/mysql/test            : Test connection, verify MySQL version & auto-create 8 5.7-compatible tables
+ * - POST /api/storage/mysql/migrate         : Run one resumable batch of Mode 2 full D1 -> MySQL migration
  *
  * Always runs directly against raw D1 so administrators can still inspect, fix, or disable external MySQL
  * even if the remote MySQL server is temporarily unreachable.
@@ -1463,6 +1465,33 @@ export async function handleExternalMysqlRoutes(request: Request, env: Env, url:
                     mysqlUsage
                 }
             },
+            { headers: { 'Cache-Control': 'no-store' } }
+        );
+    }
+
+    if (url.pathname === '/api/storage/mysql/reveal-password' && request.method === 'POST') {
+        const { config } = await loadExternalDbConfigAndMigration(rawEnv, { bypassCache: true });
+        if (!config.passwordEnc) {
+            return Response.json(
+                { ok: true, data: { hasPassword: false, password: '' } },
+                { headers: { 'Cache-Control': 'no-store' } }
+            );
+        }
+        const password = await decryptMysqlPassword(rawEnv, config.passwordEnc);
+        if (!password) {
+            return Response.json(
+                {
+                    ok: false,
+                    error: {
+                        code: 'SAVED_PASSWORD_UNREADABLE',
+                        message: 'Saved MySQL password could not be decrypted; please re-enter your password'
+                    }
+                },
+                { status: 400, headers: { 'Cache-Control': 'no-store' } }
+            );
+        }
+        return Response.json(
+            { ok: true, data: { hasPassword: true, password } },
             { headers: { 'Cache-Control': 'no-store' } }
         );
     }
