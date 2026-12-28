@@ -88,6 +88,7 @@ public sealed class DesktopConfig
 
     public int SyncIntervalSeconds { get; set; } = AgentConfig.DefaultSyncIntervalSeconds;
     public int WebSyncIntervalSeconds { get; set; } = 300;
+    public bool IsStandaloneServer { get; set; }
     public string VrChatLogDirectory { get; set; } = string.Empty;
 
     /// <summary>Custom VRChat launch options (e.g. --fps=90 --enable-debug-gui) appended on desktop launches.</summary>
@@ -214,7 +215,8 @@ public sealed class DesktopConfig
             SyncSecret = SyncSecret.Trim(),
             DeviceId = EnsureDeviceId(),
             DeviceName = DeviceName.Trim(),
-            SyncIntervalSeconds = Math.Clamp(SyncIntervalSeconds <= 0 ? 60 : SyncIntervalSeconds, 30, 3600),
+            SyncIntervalSeconds = IsStandaloneServer ? 0 : Math.Clamp(SyncIntervalSeconds <= 0 ? 60 : SyncIntervalSeconds, 30, 3600),
+            IsStandaloneServer = IsStandaloneServer,
             ProxyEnabled = ProxyEnabled,
             ProxyAddress = ProxyAddress.Trim(),
             AutoUploadScreenshots = AutoUploadScreenshots,
@@ -247,6 +249,7 @@ public sealed class DesktopConfig
         Language = Language,
         SyncIntervalSeconds = SyncIntervalSeconds,
         WebSyncIntervalSeconds = WebSyncIntervalSeconds,
+        IsStandaloneServer = IsStandaloneServer,
         VrChatLogDirectory = VrChatLogDirectory,
         VrchatLaunchOptions = VrchatLaunchOptions,
         AutoChangeStatusEnabled = AutoChangeStatusEnabled,

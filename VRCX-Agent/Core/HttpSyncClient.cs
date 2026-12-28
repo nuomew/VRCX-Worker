@@ -19,6 +19,7 @@ public sealed class HttpSyncClient
 {
     private static readonly NLog.Logger SyncLog = NLog.LogManager.GetLogger("VRCX.Sync");
     public const int MaxSyncPayloadBytes = 200 * 1024;
+    public const int StandaloneMaxSyncPayloadBytes = 1024 * 1024;
     private static string AgentVersion => AgentMetadata.Version;
     private readonly Func<HttpClient> _httpProvider;
     private readonly bool _usesInjectedClient;
@@ -194,9 +195,9 @@ public sealed class HttpSyncClient
                 var probeClient = new HttpSyncClient(probeHttp);
                 res = await probeClient.SyncOnceAsync(probeCfg, Array.Empty<GameLogEventItem>(), null, null, ct, probeOnly: true).ConfigureAwait(false);
             }
-            int webInterval = SyncScheduleGate.ClampInterval(res.SyncIntervalSeconds);
-            SyncLog.Info("Connection test succeeded. IntervalSeconds={Seconds}", webInterval);
-            return (true, AgentStrings.FormatTestConnected(res.DeviceName, webInterval), res);
+            int webInterval = SyncScheduleGate.ClampInterval(res.SyncIntervalSeconds, res.IsStandaloneServer);
+            SyncLog.Info("Connection test succeeded. IntervalSeconds={Seconds} Standalone={Standalone}", webInterval, res.IsStandaloneServer);
+            return (true, AgentStrings.FormatTestConnected(res.DeviceName, webInterval, res.IsStandaloneServer), res);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

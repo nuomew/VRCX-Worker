@@ -108,7 +108,10 @@ public sealed class SyncSettingsForm : Form
         // Device name & sync interval are both managed authoritatively on the Web Cloud Hub.
         _webInfoLabel = new Label
         {
-            Text = AgentStrings.FormatWebDeviceAndScheduleHint(currentConfig.DeviceName, currentConfig.EffectiveSyncIntervalSeconds),
+            Text = AgentStrings.FormatWebDeviceAndScheduleHint(
+                currentConfig.DeviceName,
+                currentConfig.EffectiveSyncIntervalSeconds,
+                currentConfig.IsStandaloneServer),
             Location = new Point(20, 128),
             Size = new Size(464, 28),
             ForeColor = Color.SteelBlue
@@ -367,9 +370,12 @@ public sealed class SyncSettingsForm : Form
                 return;
             }
 
-            int authoritativeInterval = SyncScheduleGate.ClampInterval(syncResponse.SyncIntervalSeconds);
+            int authoritativeInterval = SyncScheduleGate.ClampInterval(syncResponse.SyncIntervalSeconds, syncResponse.IsStandaloneServer);
             string authoritativeDeviceName = (syncResponse.DeviceName ?? string.Empty).Trim();
-            _webInfoLabel.Text = AgentStrings.FormatWebDeviceAndScheduleHint(authoritativeDeviceName, authoritativeInterval);
+            _webInfoLabel.Text = AgentStrings.FormatWebDeviceAndScheduleHint(
+                authoritativeDeviceName,
+                authoritativeInterval,
+                syncResponse.IsStandaloneServer);
             InitialSyncResponse = syncResponse;
 
             SavedConfig = new AgentConfig
@@ -379,6 +385,7 @@ public sealed class SyncSettingsForm : Form
                 DeviceId = string.IsNullOrWhiteSpace(syncResponse.DeviceId) ? localDeviceId : syncResponse.DeviceId,
                 DeviceName = authoritativeDeviceName,
                 SyncIntervalSeconds = authoritativeInterval,
+                IsStandaloneServer = syncResponse.IsStandaloneServer,
                 ProxyEnabled = proxyEnabled,
                 ProxyAddress = proxyAddress,
                 AutoUploadScreenshots = _autoUploadScreenshotsCheck.Checked,

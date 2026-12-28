@@ -67,9 +67,23 @@ public static class AgentStrings
         ? $"每 {seconds} 秒同步一次"
         : $"Every {seconds}s";
 
-    public static string FormatWebDeviceAndScheduleHint(string? deviceName, int seconds)
+    public static string FormatWebDeviceAndScheduleHint(string? deviceName, int seconds, bool isStandaloneServer = false)
     {
         string trimmed = (deviceName ?? string.Empty).Trim();
+        if (isStandaloneServer)
+        {
+            if (!string.IsNullOrEmpty(trimmed))
+            {
+                return IsChinese
+                    ? $"网页端设备：{trimmed} · 服务器模式（实时同步，无间隔限制）"
+                    : $"Web Device: {trimmed} · Server Mode (Real-time, no interval limit)";
+            }
+
+            return IsChinese
+                ? "已识别为独立服务器版本：实时同步，无间隔限制"
+                : "Standalone Server detected: real-time sync with no interval limit";
+        }
+
         if (!string.IsNullOrEmpty(trimmed))
         {
             return IsChinese
@@ -186,9 +200,14 @@ public static class AgentStrings
         : $"Mainland · VMess · {nodeLabel}";
 
     // HttpSyncClient
-    public static string FormatTestConnected(string deviceName, int intervalSeconds) => IsChinese
-        ? $"已连接 · {deviceName} · 同步间隔 {intervalSeconds} 秒"
-        : $"Connected · {deviceName} · Web interval {intervalSeconds}s";
+    public static string FormatTestConnected(string deviceName, int intervalSeconds, bool isStandaloneServer = false) =>
+        isStandaloneServer
+            ? (IsChinese
+                ? $"已连接 · {deviceName} · 服务器模式（实时同步，无间隔限制）"
+                : $"Connected · {deviceName} · Server Mode (No interval limit)")
+            : (IsChinese
+                ? $"已连接 · {deviceName} · 同步间隔 {intervalSeconds} 秒"
+                : $"Connected · {deviceName} · Web interval {intervalSeconds}s");
 
     public static string FormatSyncRejected(int statusCode, string detail) => IsChinese
         ? $"同步被服务器拒绝 HTTP {statusCode}：{detail}"
@@ -223,9 +242,14 @@ public static class AgentStrings
         ? "VRCXD 已在后台托盘运行，已为您打开设置窗口。"
         : "VRCXD is already running in the system tray.";
 
-    public static string FormatBalloonConnected(string deviceName, string netMode, int intervalSeconds, string nextLocal) => IsChinese
-        ? $"已连接 · {deviceName} · {netMode} · 每 {intervalSeconds} 秒同步，下次 {nextLocal}。"
-        : $"Connected · {deviceName} · {netMode} · Every {intervalSeconds}s, next {nextLocal}.";
+    public static string FormatBalloonConnected(string deviceName, string netMode, int intervalSeconds, string nextLocal, bool isStandaloneServer = false) =>
+        isStandaloneServer
+            ? (IsChinese
+                ? $"已连接 · {deviceName} · {netMode} · 服务器模式（实时同步，无间隔限制）。"
+                : $"Connected · {deviceName} · {netMode} · Server Mode (real-time, no interval limit).")
+            : (IsChinese
+                ? $"已连接 · {deviceName} · {netMode} · 每 {intervalSeconds} 秒同步，下次 {nextLocal}。"
+                : $"Connected · {deviceName} · {netMode} · Every {intervalSeconds}s, next {nextLocal}.");
 
     public static string NextSyncNowLabel => IsChinese ? "立即" : "now";
 
@@ -271,9 +295,12 @@ public static class AgentStrings
     public static string NetTagProxy => IsChinese ? "代理" : "Proxy";
     public static string NetTagDirect => IsChinese ? "直连" : "Direct";
 
-    public static string FormatNextSyncPart(string localTime, int intervalSeconds) => IsChinese
-        ? $" · 下次 {localTime} · {intervalSeconds}秒"
-        : $" · Next {localTime} · {intervalSeconds}s";
+    public static string FormatNextSyncPart(string localTime, int intervalSeconds, bool isStandaloneServer = false) =>
+        isStandaloneServer
+            ? (IsChinese ? " · 服务器实时同步" : " · Server Real-Time")
+            : (IsChinese
+                ? $" · 下次 {localTime} · {intervalSeconds}秒"
+                : $" · Next {localTime} · {intervalSeconds}s");
 
     public static string FormatQueuePart(int pendingLogs, int pendingShots) => IsChinese
         ? $" · 待传 {pendingLogs}日志/{pendingShots}照片"

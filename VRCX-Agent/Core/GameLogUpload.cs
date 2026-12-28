@@ -68,6 +68,8 @@ internal static class GameLogUpload
 {
     internal const int MaxEvents = 8;
     internal const int MaxBytes = 16 * 1024;
+    internal const int StandaloneMaxEvents = 500;
+    internal const int StandaloneMaxBytes = 1024 * 1024;
     private const int SingleEventLimit = 32 * 1024; // Worker MAX_SPLIT_UPLOAD_BYTES
     private const int MaxRequests = 12;
     internal static string Destination(AgentConfig config)
@@ -78,7 +80,26 @@ internal static class GameLogUpload
     }
     private static readonly Logger Log = LogManager.GetLogger("VRCX.Sync");
 
-    internal sealed record Result(int Requests, int Accepted, Exception? Failure, AgentSyncResponse? Combined);
+    internal sealed record Result(int Requests, int Accepted, Exception? Failure, AgentSyncResponse? Combined, bool IsStandaloneServer = false);
+
+    private static bool DetectStandaloneServer(HttpResponseMessage res, JObject data)
+    {
+        if (res.Headers.TryGetValues("X-VRCXD-Server", out var hdrVals) &&
+            hdrVals.Any(v => string.Equals(v?.Trim(), "standalone", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+        if (data["syncIntervalUnlimited"]?.Type == JTokenType.Boolean && (bool)data["syncIntervalUnlimited"]!)
+        {
+            return true;
+        }
+        if (string.Equals(data["serverMode"]?.ToString(), "standalone", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(data["service"]?.ToString(), "vrcxd-server", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        return false;
+    }
 
     internal static async Task<Result> DrainAsync(
         LogTailCollector queue, AgentConfig config, string version, Func<HttpClient> http, CancellationToken ct,
@@ -88,7 +109,10 @@ internal static class GameLogUpload
             throw new InvalidOperationException("Invalid upload address.");
         string destination = Destination(config);
         var retries = queue.PendingRetries(destination, 4);
-        int requests = 0, accepted = 0, limit = MaxEvents;
+        bool isStandaloneServer = config.IsStandaloneServer;
+        int maxBytes = isStandaloneServer ? StandaloneMaxBytes : MaxBytes;
+        int singleEventLimit = isStandaloneServer ? StandaloneMaxBytes : SingleEventLimit;
+        int requests = 0, accepted = 0, limit = isStandaloneServer ? StandaloneMaxEvents : MaxEvents;
         Exception? failure = null;
         AgentSyncResponse? combined = null;
         bool allowCombine = true;
@@ -108,7 +132,7 @@ internal static class GameLogUpload
             };
             if (!string.IsNullOrWhiteSpace(config.DeviceName)) payload["deviceName"] = config.DeviceName.Trim();
             string body = JsonConvert.SerializeObject(payload);
-            while (batch.Count > 1 && Encoding.UTF8.GetByteCount(body) > MaxBytes)
+            while (batch.Count > 1 && Encoding.UTF8.GetByteCount(body) > maxBytes)
             {
                 batch.RemoveRange(batch.Count / 2, batch.Count - batch.Count / 2);
                 body = JsonConvert.SerializeObject(payload);
@@ -127,7 +151,7 @@ internal static class GameLogUpload
                         payload["state"] = state;
                     }
                     string merged = JsonConvert.SerializeObject(payload);
-                    if (Encoding.UTF8.GetByteCount(merged) <= MaxBytes)
+                    if (Encoding.UTF8.GetByteCount(merged) <= maxBytes)
                     {
                         body = merged;
                         combine = true;
@@ -139,10 +163,10 @@ internal static class GameLogUpload
             long start = Environment.TickCount64;
             // Never truncate event content. An indivisible event can use the full upload
             // allowance, but a larger row must be retained outside the runnable queue.
-            if (bytes > SingleEventLimit)
+            if (bytes > singleEventLimit)
             {
                 Log.Error("GameLog isolated locally. Single event exceeds Worker limit. Bytes={Bytes} maximum={Maximum} retry={Retry}",
-                    bytes, SingleEventLimit, retry != null);
+                    bytes, singleEventLimit, retry != null);
                 if (retry == null) queue.DeferUpload(destination, batch, receipt, oversized: true);
                 else queue.FinishRetry(retry, false, oversized: true);
                 failure = new InvalidDataException("Single GameLog event exceeds the Worker upload limit.");
@@ -165,12 +189,21 @@ internal static class GameLogUpload
                 if (root["ok"]?.Type != JTokenType.Boolean || !(bool)root["ok"]! || root["data"] is not JObject data)
                     throw new SyncRequestException(res, text, "InvalidUploadResponse");
 
+                if (DetectStandaloneServer(res, data))
+                {
+                    isStandaloneServer = true;
+                    maxBytes = StandaloneMaxBytes;
+                    singleEventLimit = StandaloneMaxBytes;
+                    if (limit < StandaloneMaxEvents) limit = StandaloneMaxEvents;
+                }
+
                 static int Count(JToken? value) => value?.Type == JTokenType.Integer &&
                     int.TryParse(value.ToString(), out int n) && n >= 0 ? n : -1;
                 var ingest = data["ingest"] as JObject;
                 int received = Count(data["accepted"]), inserted = Count(ingest?["inserted"]), skipped = Count(ingest?["skipped"]);
-                // The combined /sync response reports only inserted and skipped totals.
-                if (fullSync && data["accepted"] == null) received = batch.Count;
+                // The combined /sync response (and standalone upload responses with boolean accepted=true) report inserted+skipped totals.
+                if (received < 0 && (fullSync || (isStandaloneServer && data["accepted"]?.Type == JTokenType.Boolean && (bool)data["accepted"]!)))
+                    received = batch.Count;
                 if (received != batch.Count || inserted < 0 || skipped < 0 || (long)inserted + skipped != received)
                 {
                     Log.Warn("Incomplete GameLog receipt. Sent={Sent} accepted={Accepted} inserted={Inserted} skipped={Skipped}",
@@ -210,6 +243,6 @@ internal static class GameLogUpload
             accepted += batch.Count;
             if (combine) break;
         }
-        return new Result(requests, accepted, failure, combined);
+        return new Result(requests, accepted, failure, combined, isStandaloneServer);
     }
 }

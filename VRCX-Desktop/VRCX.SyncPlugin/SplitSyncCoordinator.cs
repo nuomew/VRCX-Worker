@@ -38,6 +38,7 @@ public sealed class DualChannelCycleReport
     public bool OscListening { get; set; }
     public string OscListenError { get; set; } = string.Empty;
     public bool YieldingToStandaloneAgent { get; set; }
+    public bool IsStandaloneServer { get; set; }
     public string? UploadError { get; set; }
     public string? PullError { get; set; }
 }
@@ -92,6 +93,7 @@ public sealed class SplitSyncCoordinator : IDisposable
     private HashSet<string> _uploadedScreenshotIds = new(StringComparer.OrdinalIgnoreCase);
     private List<string> _uploadedScreenshotOrder = new();
     private volatile bool _yieldingToStandaloneAgent;
+    private volatile bool _isStandaloneServer;
     private string? _sentState;
     private volatile bool _realtimeStarted;
     private volatile bool _disposed;
@@ -122,6 +124,7 @@ public sealed class SplitSyncCoordinator : IDisposable
 
         _rssCache = new RssJsLocalCache(configStore.RssCacheDirectory);
         _config = configStore.LoadConfig();
+        _isStandaloneServer = _config.IsStandaloneServer;
         _lastConfigMtimeUtc = configStore.GetConfigLastWriteTimeUtc();
         _screenshotLedgerPath = Path.Combine(configStore.PluginStateDirectory, "uploaded-screenshots.json");
         LoadUploadedScreenshotLedger();
@@ -170,9 +173,8 @@ public sealed class SplitSyncCoordinator : IDisposable
 
     /// <summary>
     /// Computes the next sync loop wait interval in seconds.
-    /// Accelerates draining remaining live-queue backlog ONLY when SyncKey mode is active, not yielding,
-    /// neither upload nor pull errored, at least one upload batch succeeded, AND live queue strictly shrank;
-    /// applies stepped backoff (5s x 3 -> 15s x 2 -> normal interval) so non-progressing queues never spin.
+    /// Standalone VRCXD-Server disables Cloudflare Workers interval throttling (1s backlog drain, 10s idle).
+    /// Cloudflare Workers preserves strict [30, 3600]s normal interval and stepped fast-drain backoff (5s x 3 -> 15s x 2).
     /// </summary>
     public static int ComputeNextSyncIntervalSeconds(
         DualChannelCycleReport? report,
@@ -183,6 +185,24 @@ public sealed class SplitSyncCoordinator : IDisposable
         int consecutiveFastDrains,
         out int nextFastDrains)
     {
+        if (report?.IsStandaloneServer == true)
+        {
+            nextFastDrains = 0;
+            if (!canRunSyncKey || report.YieldingToStandaloneAgent)
+            {
+                return 10;
+            }
+            if (!string.IsNullOrEmpty(report.UploadError) || !string.IsNullOrEmpty(report.PullError))
+            {
+                return 10;
+            }
+            if (report.UploadBatches > 0 && liveQueueAfter > 0 && liveQueueAfter < liveQueueBefore)
+            {
+                return 1;
+            }
+            return 10;
+        }
+
         int normalSec = Math.Clamp(configuredIntervalSeconds, 30, 3600);
         bool madeLiveDrainProgress =
             report != null &&
@@ -532,10 +552,20 @@ public sealed class SplitSyncCoordinator : IDisposable
             report.UploadBatches = upload.Requests;
             report.UploadedEvents = upload.Accepted;
             report.UploadError = upload.Failure?.Message;
+            if (upload.IsStandaloneServer)
+            {
+                _isStandaloneServer = true;
+                report.IsStandaloneServer = true;
+            }
             if (upload.Failure != null && upload.Failure is not InvalidDataException) return;
 
             if (upload.Combined != null)
             {
+                if (upload.Combined.IsStandaloneServer)
+                {
+                    _isStandaloneServer = true;
+                    report.IsStandaloneServer = true;
+                }
                 if (!string.IsNullOrWhiteSpace(upload.Combined.DeviceId)) report.DeviceId = upload.Combined.DeviceId;
                 if (!string.IsNullOrWhiteSpace(upload.Combined.DeviceName)) report.DeviceName = upload.Combined.DeviceName;
             }
@@ -546,6 +576,11 @@ public sealed class SplitSyncCoordinator : IDisposable
                 var heartbeat = await _syncClient.SendHeartbeatAsync(cfg,
                     liveState.OfflineQueueCount == 0 ? cursor : null, liveState, upload.Requests, ct).ConfigureAwait(false);
                 report.UploadBatches++;
+                if (heartbeat.IsStandaloneServer)
+                {
+                    _isStandaloneServer = true;
+                    report.IsStandaloneServer = true;
+                }
                 if (!string.IsNullOrWhiteSpace(heartbeat.DeviceId)) report.DeviceId = heartbeat.DeviceId;
                 if (!string.IsNullOrWhiteSpace(heartbeat.DeviceName)) report.DeviceName = heartbeat.DeviceName;
             }
@@ -575,8 +610,13 @@ public sealed class SplitSyncCoordinator : IDisposable
                 ct.ThrowIfCancellationRequested();
                 SplitPullResponse pull = await _syncClient.PullControlAsync(cfg, claimCommands: true, ct).ConfigureAwait(false);
                 report.PullRequests++;
-                report.SyncIntervalSeconds = SyncScheduleGate.ClampInterval(pull.SyncIntervalSeconds);
-                report.WebSyncIntervalSeconds = Math.Clamp(pull.WebSyncIntervalSeconds <= 0 ? 300 : pull.WebSyncIntervalSeconds, 60, 3600);
+                bool standalone = pull.IsStandaloneServer;
+                _isStandaloneServer = standalone;
+                report.IsStandaloneServer = standalone;
+                report.SyncIntervalSeconds = SyncScheduleGate.ClampInterval(pull.SyncIntervalSeconds, standalone);
+                report.WebSyncIntervalSeconds = standalone
+                    ? 1
+                    : Math.Clamp(pull.WebSyncIntervalSeconds <= 0 ? 300 : pull.WebSyncIntervalSeconds, 60, 3600);
                 chatSessionActive |= pull.ChatSessionActive;
                 if (!string.IsNullOrWhiteSpace(pull.DeviceId))
                 {
@@ -1039,6 +1079,7 @@ public sealed class SplitSyncCoordinator : IDisposable
 
         if (_config.SyncIntervalSeconds != report.SyncIntervalSeconds ||
             _config.WebSyncIntervalSeconds != report.WebSyncIntervalSeconds ||
+            _config.IsStandaloneServer != report.IsStandaloneServer ||
             deviceIdUpdated ||
             deviceNameUpdated)
         {
@@ -1053,6 +1094,7 @@ public sealed class SplitSyncCoordinator : IDisposable
                 {
                     latest.SyncIntervalSeconds = report.SyncIntervalSeconds;
                     latest.WebSyncIntervalSeconds = report.WebSyncIntervalSeconds;
+                    latest.IsStandaloneServer = report.IsStandaloneServer;
                     if (deviceIdUpdated)
                     {
                         latest.DeviceId = report.DeviceId.Trim();

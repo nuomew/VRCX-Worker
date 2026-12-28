@@ -25,6 +25,7 @@ public sealed class TrayApplicationContext : ApplicationContext
 {
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
     private static readonly Logger SyncLog = LogManager.GetLogger("VRCX.Sync");
+    private const long StandaloneIdleHeartbeatMs = 15_000L;
     private const int MaxScreenshotRetries = 3;
 
     private readonly AgentConfigStore _configStore;
@@ -133,7 +134,7 @@ public sealed class TrayApplicationContext : ApplicationContext
         _configStore = new AgentConfigStore();
         _config = _configStore.LoadConfig();
 
-        _scheduleGate = new SyncScheduleGate(_config.EffectiveSyncIntervalSeconds);
+        _scheduleGate = new SyncScheduleGate(_config.EffectiveSyncIntervalSeconds, _config.IsStandaloneServer);
         (_cloudHttp, _screenshotHttp) = CreateStartupHttpClientsWithFallback();
         _syncClient = new HttpSyncClient(() => _cloudHttp);
         _updater = new AgentUpdater(
@@ -363,24 +364,46 @@ public sealed class TrayApplicationContext : ApplicationContext
                     }
                 }
 
-                // Trigger an immediate state push when VRChat/SteamVR starts/stops (>= 5s debounce),
-                // or when live room/player membership changes (>= 10s debounce so busy rooms batch into 1 upload).
+                // Trigger an immediate state push when VRChat/SteamVR starts/stops (>= 5s debounce on Workers),
+                // or when live room/player membership changes (>= 10s debounce on Workers).
+                // On standalone VRCXD-Server, sync interval restrictions are disabled: push immediately on any new data/state
+                // and send a lightweight 15s idle heartbeat to keep remote commands and presence instant.
                 long lastSuccessMono = Interlocked.Read(ref _lastSyncSuccessMonoMs);
                 long sinceLastSyncMs = lastSuccessMono <= 0 ? long.MaxValue : (Environment.TickCount64 - lastSuccessMono);
-                bool immediateProcPush = procChanged && sinceLastSyncMs >= 5_000L;
-                bool roomOrPlayerPush = false;
-                if (Volatile.Read(ref _roomOrPlayerStateDirty) == 1 && vrcRunning && sinceLastSyncMs >= 10_000L)
-                {
-                    roomOrPlayerPush = Interlocked.Exchange(ref _roomOrPlayerStateDirty, 0) == 1;
-                }
-                bool immediateStatePush = immediateProcPush || roomOrPlayerPush;
+                bool unlimitedMode = _scheduleGate.IsUnlimitedMode;
+                int pendingShotsCount;
+                lock (_pendingScreenshots) pendingShotsCount = _pendingScreenshots.Count;
 
-                if (cfg.IsConfigured && (immediateStatePush || _scheduleGate.IsDueNow()))
+                bool immediateStatePush;
+                bool shouldSync;
+                if (unlimitedMode)
                 {
-                    if (!roomOrPlayerPush)
+                    bool hasPendingWork =
+                        newlyParsed > 0
+                        || _logCollector.OfflineQueueCount > 0
+                        || procChanged
+                        || Volatile.Read(ref _roomOrPlayerStateDirty) == 1
+                        || (cfg.AutoUploadScreenshots && pendingShotsCount > 0);
+                    immediateStatePush = hasPendingWork;
+                    shouldSync = cfg.IsConfigured
+                        && _scheduleGate.IsDueNow()
+                        && (hasPendingWork || sinceLastSyncMs >= StandaloneIdleHeartbeatMs);
+                }
+                else
+                {
+                    bool immediateProcPush = procChanged && sinceLastSyncMs >= 5_000L;
+                    bool roomOrPlayerPush = false;
+                    if (Volatile.Read(ref _roomOrPlayerStateDirty) == 1 && vrcRunning && sinceLastSyncMs >= 10_000L)
                     {
-                        Interlocked.Exchange(ref _roomOrPlayerStateDirty, 0);
+                        roomOrPlayerPush = Interlocked.Exchange(ref _roomOrPlayerStateDirty, 0) == 1;
                     }
+                    immediateStatePush = immediateProcPush || roomOrPlayerPush;
+                    shouldSync = cfg.IsConfigured && (immediateStatePush || _scheduleGate.IsDueNow());
+                }
+
+                if (shouldSync)
+                {
+                    Interlocked.Exchange(ref _roomOrPlayerStateDirty, 0);
                     await RunSyncCycleAsync(force: immediateStatePush, ct).ConfigureAwait(false);
                 }
             }
@@ -395,8 +418,11 @@ public sealed class TrayApplicationContext : ApplicationContext
 
             try
             {
-                // Active gaming: 3s cadence; VRChat idle with empty queue: 10s deep sleep (~0% background CPU).
-                int sleepMs = vrcRunning || _logCollector.OfflineQueueCount > 0 ? 3_000 : 10_000;
+                // Standalone server: 1s active / 5s idle; Cloudflare Workers: 3s active / 10s idle (~0% CPU).
+                bool isStandalone = _scheduleGate.IsUnlimitedMode;
+                int sleepMs = vrcRunning || _logCollector.OfflineQueueCount > 0
+                    ? (isStandalone ? 1_000 : 3_000)
+                    : (isStandalone ? 5_000 : 10_000);
                 await Task.Delay(sleepMs, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -453,10 +479,11 @@ public sealed class TrayApplicationContext : ApplicationContext
                 if (pendingStateSignature != null) _lastSentStateSignature = pendingStateSignature;
                 commandsToExecute.AddRange(lastResponse.PendingCommands);
 
-                // Apply the authoritative Web-configured sync interval and device name onto the latest live config
-                // so concurrent user edits in SyncSettingsForm or tray toggles are never overwritten.
+                // Apply the authoritative backend mode (standalone server vs Cloudflare Workers),
+                // sync interval, and device name onto the latest live config.
                 {
                     int webInterval = _scheduleGate.ApplyServerSchedule(lastResponse, DateTimeOffset.UtcNow);
+                    bool detectedStandalone = lastResponse.IsStandaloneServer;
                     string webDeviceName = (lastResponse.DeviceName ?? string.Empty).Trim();
                     lock (_configLock)
                     {
@@ -467,6 +494,11 @@ public sealed class TrayApplicationContext : ApplicationContext
                         {
                             bool configDirty = false;
                             AgentConfig nextCfg = _config.Clone();
+                            if (nextCfg.IsStandaloneServer != detectedStandalone)
+                            {
+                                nextCfg.IsStandaloneServer = detectedStandalone;
+                                configDirty = true;
+                            }
                             if (nextCfg.SyncIntervalSeconds != webInterval)
                             {
                                 nextCfg.SyncIntervalSeconds = webInterval;
@@ -1065,7 +1097,8 @@ public sealed class TrayApplicationContext : ApplicationContext
                         displayDevice,
                         ProxyHttpClientFactory.DescribeMode(savedCfg),
                         _scheduleGate.IntervalSeconds,
-                        nextLocal),
+                        nextLocal,
+                        _scheduleGate.IsUnlimitedMode),
                     ToolTipIcon.Info);
                 if (autoStartFailed)
                 {
@@ -1628,8 +1661,11 @@ public sealed class TrayApplicationContext : ApplicationContext
         lock (_pendingScreenshots) pendingShots = _pendingScreenshots.Count;
 
         DateTimeOffset nextSyncUtc = _scheduleGate.NextSyncAtUtc;
-        string nextPart = cfg.IsConfigured && nextSyncUtc != DateTimeOffset.MinValue
-            ? AgentStrings.FormatNextSyncPart(nextSyncUtc.ToLocalTime().ToString("HH:mm:ss"), _scheduleGate.IntervalSeconds)
+        string nextPart = cfg.IsConfigured && (_scheduleGate.IsUnlimitedMode || nextSyncUtc != DateTimeOffset.MinValue)
+            ? AgentStrings.FormatNextSyncPart(
+                nextSyncUtc == DateTimeOffset.MinValue ? AgentStrings.NextSyncNowLabel : nextSyncUtc.ToLocalTime().ToString("HH:mm:ss"),
+                _scheduleGate.IntervalSeconds,
+                _scheduleGate.IsUnlimitedMode)
             : string.Empty;
         string queuePart = (pendingLogs > 0 || pendingShots > 0)
             ? AgentStrings.FormatQueuePart(pendingLogs, pendingShots)

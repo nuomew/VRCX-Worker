@@ -21,6 +21,15 @@ public sealed class SplitUploadResponse
     [JsonProperty("deviceName")]
     public string DeviceName { get; set; } = string.Empty;
 
+    [JsonProperty("service")]
+    public string Service { get; set; } = string.Empty;
+
+    [JsonProperty("serverMode")]
+    public string ServerMode { get; set; } = string.Empty;
+
+    [JsonProperty("syncIntervalUnlimited")]
+    public bool SyncIntervalUnlimited { get; set; }
+
     [JsonProperty("syncedAt")]
     public string SyncedAt { get; set; } = string.Empty;
 
@@ -38,6 +47,12 @@ public sealed class SplitUploadResponse
 
     [JsonProperty("recommendedMaxBytes")]
     public int RecommendedMaxBytes { get; set; } = DualChannelSyncClient.MaxUploadPayloadBytes;
+
+    [JsonIgnore]
+    public bool IsStandaloneServer =>
+        SyncIntervalUnlimited
+        || string.Equals(ServerMode, "standalone", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Service, "vrcxd-server", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed class SplitPullRssPointer
@@ -63,6 +78,15 @@ public sealed class SplitPullResponse
     [JsonProperty("deviceName")]
     public string DeviceName { get; set; } = string.Empty;
 
+    [JsonProperty("service")]
+    public string Service { get; set; } = string.Empty;
+
+    [JsonProperty("serverMode")]
+    public string ServerMode { get; set; } = string.Empty;
+
+    [JsonProperty("syncIntervalUnlimited")]
+    public bool SyncIntervalUnlimited { get; set; }
+
     [JsonProperty("serverTime")]
     public string ServerTime { get; set; } = string.Empty;
 
@@ -86,6 +110,12 @@ public sealed class SplitPullResponse
 
     [JsonProperty("hasMoreCommands")]
     public bool HasMoreCommands { get; set; }
+
+    [JsonIgnore]
+    public bool IsStandaloneServer =>
+        SyncIntervalUnlimited
+        || string.Equals(ServerMode, "standalone", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Service, "vrcxd-server", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed class RssPullSummary
@@ -98,7 +128,8 @@ public sealed class RssPullSummary
 }
 
 /// <summary>
-/// GameLog writes use byte-bounded requests and share the final batch with state when possible.
+/// GameLog writes use byte-bounded requests (Cloudflare Workers <=8 events / <=16 KiB, or standalone VRCXD-Server <=500 events / <=1 MiB)
+/// and share the final batch with state when possible.
 /// - Read channel (`GET /api/agent/sync/pull` + `GET /api/desktop/rss/manifest.js` + bounded `chunk/*.js`):
 ///   runs concurrently alongside writes, pulling either 1 inline `.js` file (small data) or multiple bounded
 ///   `.js` chunk files (large data) into <see cref="RssJsLocalCache"/>.
@@ -107,7 +138,9 @@ public sealed class DualChannelSyncClient
 {
     public const int MaxUploadEventsPerRequest = GameLogUpload.MaxEvents;
     public const int MaxUploadPayloadBytes = GameLogUpload.MaxBytes;
-    public const string PluginVersion = "1.0.9";
+    public const int StandaloneMaxUploadEventsPerRequest = GameLogUpload.StandaloneMaxEvents;
+    public const int StandaloneMaxUploadPayloadBytes = GameLogUpload.StandaloneMaxBytes;
+    public const string PluginVersion = "1.0.10";
 
     private readonly Func<HttpClient> _httpProvider;
     private readonly bool _usesInjectedClient;
@@ -179,7 +212,10 @@ public sealed class DualChannelSyncClient
                 var probeClient = new DualChannelSyncClient(probeHttp);
                 pull = await probeClient.PullControlAsync(config, claimCommands: false, ct).ConfigureAwait(false);
             }
-            string msg = AgentStrings.FormatTestConnected(pull.DeviceName, SyncScheduleGate.ClampInterval(pull.SyncIntervalSeconds));
+            string msg = AgentStrings.FormatTestConnected(
+                pull.DeviceName,
+                SyncScheduleGate.ClampInterval(pull.SyncIntervalSeconds, pull.IsStandaloneServer),
+                pull.IsStandaloneServer);
             return (true, msg, pull);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

@@ -3888,7 +3888,7 @@ INSERT INTO {acctPrefix}_friend_log_history (created_at, type, user_id, display_
     public async Task VrcxdRename_ResolvesVersionFromRenamedAssembly_AndWebFallbackPrefersVrcxdAssetWithLegacyCompat()
     {
         // 1. Assembly version resolution must work under `VRCXD` assembly (and legacy `VRCX.Agent` / `VRCD`)
-        Assert.Equal("1.14.12", AgentMetadata.Version);
+        Assert.Equal("1.14.13", AgentMetadata.Version);
         Assert.Equal("1.16.1", AgentMetadata.ResolveVersionFromAssembly("VRCXD", "1.16.1+abcdef12"));
         Assert.Equal("1.15.9", AgentMetadata.ResolveVersionFromAssembly("VRCD", "1.15.9+deadbeef"));
         Assert.Equal("1.14.9", AgentMetadata.ResolveVersionFromAssembly("VRCX.Agent", "1.14.9+cafebabe"));
@@ -4433,6 +4433,42 @@ INSERT INTO {acctPrefix}_friend_log_history (created_at, type, user_id, display_
         {
             System.Globalization.CultureInfo.CurrentUICulture = prevCulture;
         }
+    }
+
+    [Fact]
+    public void SyncScheduleGate_AutoDetectsStandaloneServerVsCloudflareWorkers()
+    {
+        var gate = new SyncScheduleGate();
+        var t0 = new DateTimeOffset(2026, 12, 28, 8, 0, 0, TimeSpan.Zero);
+
+        // 1. Standalone VRCXD-Server response -> unlimited mode (interval = 0, immediately due)
+        var standaloneResp = new AgentSyncResponse
+        {
+            Service = "vrcxd-server",
+            ServerMode = "standalone",
+            SyncIntervalUnlimited = true,
+            SyncIntervalSeconds = 1
+        };
+        Assert.True(standaloneResp.IsStandaloneServer);
+        int standaloneInterval = gate.ApplyServerSchedule(standaloneResp, t0, nowMonoMs: 10_000);
+        Assert.Equal(0, standaloneInterval);
+        Assert.True(gate.IsUnlimitedMode);
+        Assert.True(gate.IsDue(t0));
+        Assert.True(gate.IsDueMonotonic(10_000));
+
+        // 2. Cloudflare Workers response (no standalone flags) -> preserves [30, 3600] clamping & window
+        var workerResp = new AgentSyncResponse
+        {
+            SyncIntervalSeconds = 10 // below Worker floor -> clamped to 30
+        };
+        Assert.False(workerResp.IsStandaloneServer);
+        int workerInterval = gate.ApplyServerSchedule(workerResp, t0, nowMonoMs: 20_000);
+        Assert.Equal(AgentConfig.MinSyncIntervalSeconds, workerInterval);
+        Assert.False(gate.IsUnlimitedMode);
+        Assert.False(gate.IsDue(t0.AddSeconds(15)));
+        Assert.True(gate.IsDue(t0.AddSeconds(30)));
+        Assert.False(gate.IsDueMonotonic(35_000));
+        Assert.True(gate.IsDueMonotonic(50_000));
     }
 
     private sealed class StubHttpHandler : HttpMessageHandler

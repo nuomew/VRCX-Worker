@@ -12,7 +12,7 @@ namespace VRCX.Agent.Core;
 /// </summary>
 public static class AgentMetadata
 {
-    public const string FallbackVersion = "1.14.12";
+    public const string FallbackVersion = "1.14.13";
 
     public static string Version { get; } = ResolveAssemblyVersion();
 
@@ -70,6 +70,8 @@ public sealed class AgentConfig
     /// <summary>Cached read-only device name returned by the Web Cloud Hub; empty until synced.</summary>
     public string DeviceName { get; set; } = string.Empty;
     public int SyncIntervalSeconds { get; set; } = DefaultSyncIntervalSeconds;
+    /// <summary>True when connected backend is standalone VRCXD-Server (unlimited real-time sync); false for Cloudflare Workers.</summary>
+    public bool IsStandaloneServer { get; set; } = false;
     /// <summary>False = Overseas (Direct / Proxy Off), True = Mainland China (Proxy On).</summary>
     public bool ProxyEnabled { get; set; } = false;
     /// <summary>Optional proxy URL (http/https/socks5) when ProxyEnabled is true; empty follows Windows system proxy.</summary>
@@ -100,7 +102,9 @@ public sealed class AgentConfig
     public bool IsConfigured => !string.IsNullOrWhiteSpace(CloudUrl);
 
     public int EffectiveSyncIntervalSeconds =>
-        Math.Clamp(SyncIntervalSeconds <= 0 ? DefaultSyncIntervalSeconds : SyncIntervalSeconds, MinSyncIntervalSeconds, MaxSyncIntervalSeconds);
+        IsStandaloneServer
+            ? 0
+            : Math.Clamp(SyncIntervalSeconds <= 0 ? DefaultSyncIntervalSeconds : SyncIntervalSeconds, MinSyncIntervalSeconds, MaxSyncIntervalSeconds);
 
     /// <summary>
     /// Ensures a stable ASCII-safe device identifier for multi-PC identification when using shared AGENT_SYNC_KEY.
@@ -126,6 +130,7 @@ public sealed class AgentConfig
             DeviceId = DeviceId,
             DeviceName = DeviceName,
             SyncIntervalSeconds = SyncIntervalSeconds,
+            IsStandaloneServer = IsStandaloneServer,
             ProxyEnabled = ProxyEnabled,
             ProxyAddress = ProxyAddress,
             AutoUploadScreenshots = AutoUploadScreenshots,
@@ -343,6 +348,21 @@ public sealed class AgentSyncResponse
     [JsonProperty("deviceName")]
     public string DeviceName { get; set; } = string.Empty;
 
+    [JsonProperty("service")]
+    public string Service { get; set; } = string.Empty;
+
+    [JsonProperty("serverMode")]
+    public string ServerMode { get; set; } = string.Empty;
+
+    [JsonProperty("syncIntervalUnlimited")]
+    public bool SyncIntervalUnlimited { get; set; }
+
+    [JsonProperty("recommendedMaxEvents")]
+    public int RecommendedMaxEvents { get; set; }
+
+    [JsonProperty("recommendedMaxBytes")]
+    public int RecommendedMaxBytes { get; set; }
+
     [JsonProperty("syncedAt")]
     public string SyncedAt { get; set; } = string.Empty;
 
@@ -360,6 +380,12 @@ public sealed class AgentSyncResponse
 
     [JsonProperty("pendingCommands")]
     public List<PendingRemoteCommand> PendingCommands { get; set; } = new();
+
+    [JsonIgnore]
+    public bool IsStandaloneServer =>
+        SyncIntervalUnlimited
+        || string.Equals(ServerMode, "standalone", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Service, "vrcxd-server", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed class OscChatMessageUpload

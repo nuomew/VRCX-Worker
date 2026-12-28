@@ -135,7 +135,7 @@ public sealed partial class CloudWorkerClient : IDisposable
             try
             {
                 SplitPullResponse pull = await sync.PullControlAsync(effectiveCfg, claimCommands: false, ct).ConfigureAwait(false);
-                return (true, AgentStrings.FormatTestConnected(pull.DeviceName, SyncScheduleGate.ClampInterval(pull.SyncIntervalSeconds)), pull);
+                return (true, AgentStrings.FormatTestConnected(pull.DeviceName, SyncScheduleGate.ClampInterval(pull.SyncIntervalSeconds, pull.IsStandaloneServer), pull.IsStandaloneServer), pull);
             }
             catch
             {

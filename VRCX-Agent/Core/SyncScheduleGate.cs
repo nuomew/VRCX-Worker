@@ -11,14 +11,16 @@ public sealed class SyncScheduleGate
 {
     private readonly object _lock = new();
     private int _intervalSeconds;
+    private bool _unlimitedMode;
     private DateTimeOffset _nextSyncAtUtc;
     private long _nextSyncAtMonoMs;
     private bool _hasSyncedWithWeb;
 
-    public SyncScheduleGate(int initialIntervalSeconds = AgentConfig.DefaultSyncIntervalSeconds)
+    public SyncScheduleGate(int initialIntervalSeconds = AgentConfig.DefaultSyncIntervalSeconds, bool initialUnlimitedMode = false)
     {
-        _intervalSeconds = ClampInterval(initialIntervalSeconds);
-        // Allow initial handshake sync on startup so the Agent immediately pulls the Web-configured interval.
+        _unlimitedMode = initialUnlimitedMode;
+        _intervalSeconds = ClampInterval(initialIntervalSeconds, initialUnlimitedMode);
+        // Allow initial handshake sync on startup so the Agent immediately detects server mode / Web interval.
         _nextSyncAtUtc = DateTimeOffset.MinValue;
         _nextSyncAtMonoMs = 0;
     }
@@ -26,6 +28,14 @@ public sealed class SyncScheduleGate
     public int IntervalSeconds
     {
         get { lock (_lock) return _intervalSeconds; }
+    }
+
+    /// <summary>
+    /// True when the connected backend is standalone VRCXD-Server (no Cloudflare Workers sync interval restrictions).
+    /// </summary>
+    public bool IsUnlimitedMode
+    {
+        get { lock (_lock) return _unlimitedMode; }
     }
 
     public DateTimeOffset NextSyncAtUtc
@@ -46,9 +56,14 @@ public sealed class SyncScheduleGate
             AgentConfig.MaxSyncIntervalSeconds);
     }
 
+    public static int ClampInterval(int seconds, bool unlimitedMode)
+    {
+        return unlimitedMode ? 0 : ClampInterval(seconds);
+    }
+
     /// <summary>
-    /// Returns true ONLY when the scheduled Web sync timestamp has arrived (or before first handshake).
-    /// Outside this window, no local log or screenshot sync push is permitted.
+    /// Returns true when the scheduled Web sync timestamp has arrived, before first handshake,
+    /// or immediately when running against standalone VRCXD-Server (unless in transient error backoff).
     /// </summary>
     public bool IsDue(DateTimeOffset nowUtc)
     {
@@ -72,21 +87,24 @@ public sealed class SyncScheduleGate
     }
 
     /// <summary>
-    /// Applies the authoritative `syncIntervalSeconds` returned by the Cloudflare Worker
-    /// and schedules the next sync window strictly `interval` seconds from `nowUtc`.
+    /// Applies the authoritative backend mode and interval returned by the server:
+    /// - Standalone VRCXD-Server: disables sync interval clamping (returns 0, immediately due).
+    /// - Cloudflare Workers: preserves strict [30, 3600]s schedule window.
     /// </summary>
     public int ApplyServerSchedule(AgentSyncResponse response, DateTimeOffset nowUtc)
         => ApplyServerSchedule(response, nowUtc, Environment.TickCount64);
 
     internal int ApplyServerSchedule(AgentSyncResponse response, DateTimeOffset nowUtc, long nowMonoMs)
     {
-        int nextInterval = ClampInterval(response.SyncIntervalSeconds);
+        bool unlimited = response.IsStandaloneServer;
+        int nextInterval = ClampInterval(response.SyncIntervalSeconds, unlimited);
         lock (_lock)
         {
+            _unlimitedMode = unlimited;
             _intervalSeconds = nextInterval;
             _hasSyncedWithWeb = true;
-            _nextSyncAtUtc = nowUtc.AddSeconds(nextInterval);
-            _nextSyncAtMonoMs = nowMonoMs + nextInterval * 1000L;
+            _nextSyncAtUtc = unlimited ? nowUtc : nowUtc.AddSeconds(nextInterval);
+            _nextSyncAtMonoMs = unlimited ? nowMonoMs : nowMonoMs + nextInterval * 1000L;
             return _intervalSeconds;
         }
     }
@@ -101,8 +119,9 @@ public sealed class SyncScheduleGate
     {
         lock (_lock)
         {
-            int backoffSec = Math.Min(300, (int)Math.Pow(2, Math.Clamp(consecutiveFailures, 1, 6)) * 5);
-            int delaySec = Math.Max(_intervalSeconds, backoffSec);
+            int maxBackoff = _unlimitedMode ? 60 : 300;
+            int backoffSec = Math.Min(maxBackoff, (int)Math.Pow(2, Math.Clamp(consecutiveFailures, 1, 6)) * 5);
+            int delaySec = _unlimitedMode ? backoffSec : Math.Max(_intervalSeconds, backoffSec);
             _nextSyncAtUtc = nowUtc.AddSeconds(delaySec);
             _nextSyncAtMonoMs = nowMonoMs + delaySec * 1000L;
         }

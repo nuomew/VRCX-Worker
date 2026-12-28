@@ -664,6 +664,32 @@ public sealed class DualChannelSyncTests : IDisposable
     }
 
     [Fact]
+    public void SplitSyncCoordinator_ComputeNextSyncIntervalSeconds_StandaloneServerDisablesWorkerIntervalFloor()
+    {
+        var standaloneOk = new DualChannelCycleReport
+        {
+            IsStandaloneServer = true,
+            UploadBatches = 1,
+            UploadedEvents = 50
+        };
+        // Standalone server drains backlog every 1s with no 5s/15s/60s Worker throttle, and idles at 10s
+        Assert.Equal(1, SplitSyncCoordinator.ComputeNextSyncIntervalSeconds(standaloneOk, 100, 50, 60, true, 5, out int dDrain));
+        Assert.Equal(0, dDrain);
+        Assert.Equal(10, SplitSyncCoordinator.ComputeNextSyncIntervalSeconds(standaloneOk, 0, 0, 300, true, 0, out int dIdle));
+        Assert.Equal(0, dIdle);
+
+        // Standalone server detection works via any of service / serverMode / syncIntervalUnlimited while Worker stays false
+        var pullStandalone = new SplitPullResponse { Service = "vrcxd-server", ServerMode = "standalone", SyncIntervalUnlimited = true, SyncIntervalSeconds = 1 };
+        var pullWorker = new SplitPullResponse { SyncIntervalSeconds = 10 };
+        Assert.True(pullStandalone.IsStandaloneServer);
+        Assert.False(pullWorker.IsStandaloneServer);
+        Assert.Equal(0, SyncScheduleGate.ClampInterval(pullStandalone.SyncIntervalSeconds, pullStandalone.IsStandaloneServer));
+        Assert.Equal(AgentConfig.MinSyncIntervalSeconds, SyncScheduleGate.ClampInterval(pullWorker.SyncIntervalSeconds, pullWorker.IsStandaloneServer));
+        Assert.Equal(GameLogUpload.MaxEvents, DualChannelSyncClient.MaxUploadEventsPerRequest);
+        Assert.Equal(GameLogUpload.StandaloneMaxEvents, DualChannelSyncClient.StandaloneMaxUploadEventsPerRequest);
+    }
+
+    [Fact]
     public async Task MainViewModel_SilentGameLogRefresh_ProtectsOlderDatesBusyNavSessionsFilterAndAvoidsFlicker()
     {
         NativeDesktopClientTests.EnsureHeadlessAvalonia();
