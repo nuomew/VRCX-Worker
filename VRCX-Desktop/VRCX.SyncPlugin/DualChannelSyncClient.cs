@@ -141,7 +141,7 @@ public sealed class DualChannelSyncClient
     public const int MaxUploadPayloadBytes = GameLogUpload.MaxBytes;
     public const int StandaloneMaxUploadEventsPerRequest = GameLogUpload.StandaloneMaxEvents;
     public const int StandaloneMaxUploadPayloadBytes = GameLogUpload.StandaloneMaxBytes;
-    public const string PluginVersion = "1.0.10";
+    public const string PluginVersion = "1.0.11";
 
     private readonly Func<HttpClient> _httpProvider;
     private readonly bool _usesInjectedClient;
