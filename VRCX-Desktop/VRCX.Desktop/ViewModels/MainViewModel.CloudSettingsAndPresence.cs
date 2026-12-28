@@ -213,11 +213,15 @@ public sealed partial class MainViewModel
             _totalUptimeBaseSeconds = snap.TotalUptimeSeconds;
             _totalUptimeSyncedAt = DateTimeOffset.UtcNow;
         }
+        if (snap.IsStandaloneServer)
+        {
+            ApplyStandaloneServerMode(true);
+        }
         if (snap.SyncIntervalSeconds is >= 30 and <= 3600)
         {
             _cloudSyncIntervalSeconds = snap.SyncIntervalSeconds;
         }
-        if (snap.WebSyncIntervalSeconds is >= 60 and <= 3600)
+        if (!snap.IsStandaloneServer && snap.WebSyncIntervalSeconds is >= 60 and <= 3600)
         {
             bool prev = _suppressCloudSettingsSync;
             _suppressCloudSettingsSync = true;

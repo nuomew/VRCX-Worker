@@ -170,10 +170,11 @@ public sealed class SplitSyncCoordinator : IDisposable
     public OscChatBridge OscBridge => _oscBridge;
     public OscChatRealtimeClient OscRealtimeClient => _oscRealtimeClient;
     public bool IsYieldingToStandaloneAgent => _yieldingToStandaloneAgent;
+    public bool IsStandaloneServer => _isStandaloneServer;
 
     /// <summary>
     /// Computes the next sync loop wait interval in seconds.
-    /// Standalone VRCXD-Server disables Cloudflare Workers interval throttling (1s backlog drain, 10s idle).
+    /// Standalone VRCXD-Server disables Cloudflare Workers interval throttling (1s backlog drain, 5s idle/RSS refresh).
     /// Cloudflare Workers preserves strict [30, 3600]s normal interval and stepped fast-drain backoff (5s x 3 -> 15s x 2).
     /// </summary>
     public static int ComputeNextSyncIntervalSeconds(
@@ -190,7 +191,7 @@ public sealed class SplitSyncCoordinator : IDisposable
             nextFastDrains = 0;
             if (!canRunSyncKey || report.YieldingToStandaloneAgent)
             {
-                return 10;
+                return 5;
             }
             if (!string.IsNullOrEmpty(report.UploadError) || !string.IsNullOrEmpty(report.PullError))
             {
@@ -200,7 +201,7 @@ public sealed class SplitSyncCoordinator : IDisposable
             {
                 return 1;
             }
-            return 10;
+            return 5;
         }
 
         int normalSec = Math.Clamp(configuredIntervalSeconds, 30, 3600);
@@ -348,7 +349,8 @@ public sealed class SplitSyncCoordinator : IDisposable
                 WebSyncIntervalSeconds = _config.WebSyncIntervalSeconds,
                 DeviceId = _config.DeviceId,
                 DeviceName = _config.DeviceName,
-                YieldingToStandaloneAgent = yielding
+                YieldingToStandaloneAgent = yielding,
+                IsStandaloneServer = _isStandaloneServer
             };
             if (!_config.IsConfigured || !_config.CanRunSyncKey)
             {
@@ -528,6 +530,13 @@ public sealed class SplitSyncCoordinator : IDisposable
             report.RssRequests += rssRes.RequestsIssued;
             report.RssCachedChunks = rssRes.CachedChunkCount;
             report.RssSyncedAt = rssRes.SyncedAt;
+            if (rssRes.IsStandaloneServer)
+            {
+                _isStandaloneServer = true;
+                report.IsStandaloneServer = true;
+                report.SyncIntervalSeconds = 0;
+                report.WebSyncIntervalSeconds = 1;
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

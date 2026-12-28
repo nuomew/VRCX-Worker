@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using VRCX.Desktop.Shared;
+using VRCX.SyncPlugin;
 
 namespace VRCX.Desktop.Services;
 
@@ -23,6 +24,7 @@ public sealed class CloudPresenceSnapshot
 {
     public int SyncIntervalSeconds { get; set; } = 60;
     public int WebSyncIntervalSeconds { get; set; } = 300;
+    public bool IsStandaloneServer { get; set; }
     public long TotalUptimeSeconds { get; set; }
     public List<string> WsAgentsOnline { get; set; } = new();
     public List<string> HttpAgentsOnline { get; set; } = new();
@@ -182,8 +184,9 @@ public sealed partial class CloudWorkerClient
         var snap = new CloudPresenceSnapshot();
         if (data is not JObject root) return snap;
 
-        snap.SyncIntervalSeconds = Math.Clamp(root.Value<int?>("syncIntervalSeconds") ?? 60, 30, 3600);
-        snap.WebSyncIntervalSeconds = Math.Clamp(root.Value<int?>("webSyncIntervalSeconds") ?? 300, 60, 3600);
+        snap.IsStandaloneServer = DualChannelSyncClient.DetectStandaloneServerJson(root);
+        snap.SyncIntervalSeconds = snap.IsStandaloneServer ? 0 : Math.Clamp(root.Value<int?>("syncIntervalSeconds") ?? 60, 30, 3600);
+        snap.WebSyncIntervalSeconds = snap.IsStandaloneServer ? 1 : Math.Clamp(root.Value<int?>("webSyncIntervalSeconds") ?? 300, 60, 3600);
 
         if (root["configs"] is JObject cfgs)
         {
@@ -205,9 +208,10 @@ public sealed partial class CloudWorkerClient
         var snap = new CloudPresenceSnapshot();
         if (data is not JObject root) return snap;
 
+        snap.IsStandaloneServer = DualChannelSyncClient.DetectStandaloneServerJson(root);
         snap.TotalUptimeSeconds = Math.Max(0, root.Value<long?>("totalUptimeSeconds") ?? 0);
-        snap.SyncIntervalSeconds = Math.Clamp(root.Value<int?>("syncIntervalSeconds") ?? 60, 30, 3600);
-        snap.WebSyncIntervalSeconds = Math.Clamp(root.Value<int?>("webSyncIntervalSeconds") ?? 300, 60, 3600);
+        snap.SyncIntervalSeconds = snap.IsStandaloneServer ? 0 : Math.Clamp(root.Value<int?>("syncIntervalSeconds") ?? 60, 30, 3600);
+        snap.WebSyncIntervalSeconds = snap.IsStandaloneServer ? 1 : Math.Clamp(root.Value<int?>("webSyncIntervalSeconds") ?? 300, 60, 3600);
         ParsePresenceFields(root, snap);
         return snap;
     }

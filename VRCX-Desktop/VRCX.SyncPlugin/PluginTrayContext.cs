@@ -171,7 +171,7 @@ internal sealed class PluginTrayContext : ApplicationContext
                 vrcRunning = running;
                 if (processChanged)
                 {
-                    TriggerDebouncedUrgentWake(minGapMs: 5_000);
+                    TriggerDebouncedUrgentWake(minGapMs: _coordinator.IsStandaloneServer ? 1_000 : 5_000);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -183,7 +183,10 @@ internal sealed class PluginTrayContext : ApplicationContext
                 // Ignore transient OS probe failures
             }
 
-            int delayMs = vrcRunning ? 3_000 : 10_000;
+            bool standalone = _coordinator.IsStandaloneServer;
+            int delayMs = vrcRunning
+                ? (standalone ? 1_000 : 3_000)
+                : (standalone ? 5_000 : 10_000);
             try
             {
                 await Task.Delay(delayMs, ct).ConfigureAwait(false);
@@ -197,7 +200,7 @@ internal sealed class PluginTrayContext : ApplicationContext
 
     private void OnWorldStateChanged()
     {
-        TriggerDebouncedUrgentWake(minGapMs: 10_000);
+        TriggerDebouncedUrgentWake(minGapMs: _coordinator.IsStandaloneServer ? 1_000 : 10_000);
     }
 
     private void TriggerDebouncedUrgentWake(long minGapMs)

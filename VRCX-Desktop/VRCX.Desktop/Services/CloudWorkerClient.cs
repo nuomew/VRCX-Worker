@@ -1486,7 +1486,8 @@ public sealed partial class CloudWorkerClient : IDisposable
                 Changed = true,
                 SyncedAt = manifest.Value<string>("syncedAt") ?? string.Empty,
                 SyncIntervalSeconds = manifest.Value<int?>("syncIntervalSeconds") ?? 60,
-                WebSyncIntervalSeconds = manifest.Value<int?>("webSyncIntervalSeconds") ?? 300
+                WebSyncIntervalSeconds = manifest.Value<int?>("webSyncIntervalSeconds") ?? 300,
+                IsStandaloneServer = DualChannelSyncClient.DetectStandaloneServerJson(manifest)
             };
 
             if (manifest.Value<bool?>("singleShot") == true && manifest["inline"] is JObject inlineObj)
@@ -1573,6 +1574,7 @@ public sealed partial class CloudWorkerClient : IDisposable
         }
 
         var (_, manifest) = RssJsLocalCache.ParseRssJsPayload(manifestJs);
+        bool isStandalone = DualChannelSyncClient.HasStandaloneHeader(res) || DualChannelSyncClient.DetectStandaloneServerJson(manifest);
         bool changed = manifest.Value<bool?>("changed") ?? false;
         string syncedAt = manifest.Value<string>("syncedAt") ?? string.Empty;
         string? gamelogWatermark = manifest["gamelogWatermark"]?.Type == JTokenType.String
@@ -1585,8 +1587,9 @@ public sealed partial class CloudWorkerClient : IDisposable
             Changed = changed,
             SyncedAt = syncedAt,
             GameLogWatermark = gamelogWatermark,
-            SyncIntervalSeconds = manifest.Value<int?>("syncIntervalSeconds") ?? 60,
-            WebSyncIntervalSeconds = manifest.Value<int?>("webSyncIntervalSeconds") ?? 300
+            SyncIntervalSeconds = isStandalone ? 0 : (manifest.Value<int?>("syncIntervalSeconds") ?? 60),
+            WebSyncIntervalSeconds = isStandalone ? 1 : (manifest.Value<int?>("webSyncIntervalSeconds") ?? 300),
+            IsStandaloneServer = isStandalone
         };
         if (!changed)
         {

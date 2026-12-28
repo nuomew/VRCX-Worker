@@ -672,11 +672,20 @@ public sealed class DualChannelSyncTests : IDisposable
             UploadBatches = 1,
             UploadedEvents = 50
         };
-        // Standalone server drains backlog every 1s with no 5s/15s/60s Worker throttle, and idles at 10s
+        // Standalone server drains backlog every 1s with no 5s/15s/60s Worker throttle, and idles at 5s
         Assert.Equal(1, SplitSyncCoordinator.ComputeNextSyncIntervalSeconds(standaloneOk, 100, 50, 60, true, 5, out int dDrain));
         Assert.Equal(0, dDrain);
-        Assert.Equal(10, SplitSyncCoordinator.ComputeNextSyncIntervalSeconds(standaloneOk, 0, 0, 300, true, 0, out int dIdle));
+        Assert.Equal(5, SplitSyncCoordinator.ComputeNextSyncIntervalSeconds(standaloneOk, 0, 0, 300, true, 0, out int dIdle));
         Assert.Equal(0, dIdle);
+
+        // Yielded RSS-only pull against standalone server also stays at 5s instead of falling back to 60s Workers cap
+        var standaloneYield = new DualChannelCycleReport
+        {
+            IsStandaloneServer = true,
+            YieldingToStandaloneAgent = true
+        };
+        Assert.Equal(5, SplitSyncCoordinator.ComputeNextSyncIntervalSeconds(standaloneYield, 0, 0, 300, true, 0, out int dYield));
+        Assert.Equal(0, dYield);
 
         // Standalone server detection works via any of service / serverMode / syncIntervalUnlimited while Worker stays false
         var pullStandalone = new SplitPullResponse { Service = "vrcxd-server", ServerMode = "standalone", SyncIntervalUnlimited = true, SyncIntervalSeconds = 1 };
@@ -687,6 +696,21 @@ public sealed class DualChannelSyncTests : IDisposable
         Assert.Equal(AgentConfig.MinSyncIntervalSeconds, SyncScheduleGate.ClampInterval(pullWorker.SyncIntervalSeconds, pullWorker.IsStandaloneServer));
         Assert.Equal(GameLogUpload.MaxEvents, DualChannelSyncClient.MaxUploadEventsPerRequest);
         Assert.Equal(GameLogUpload.StandaloneMaxEvents, DualChannelSyncClient.StandaloneMaxUploadEventsPerRequest);
+
+        // Desktop CloudPresenceSnapshot & MainViewModel RSS timer detect standalone server while preserving Workers defaults
+        var standalonePresence = CloudWorkerClient.ParseCloudCorePresence(JObject.Parse("""{"service":"vrcxd-server","serverMode":"standalone","syncIntervalUnlimited":true,"syncIntervalSeconds":1,"webSyncIntervalSeconds":1}"""));
+        var workerPresence = CloudWorkerClient.ParseCloudCorePresence(JObject.Parse("""{"syncIntervalSeconds":10,"webSyncIntervalSeconds":10}"""));
+        Assert.True(standalonePresence.IsStandaloneServer);
+        Assert.Equal(0, standalonePresence.SyncIntervalSeconds);
+        Assert.Equal(1, standalonePresence.WebSyncIntervalSeconds);
+        Assert.False(workerPresence.IsStandaloneServer);
+        Assert.Equal(30, workerPresence.SyncIntervalSeconds);
+        Assert.Equal(60, workerPresence.WebSyncIntervalSeconds);
+
+        Assert.Equal(TimeSpan.FromSeconds(10), MainViewModel.ResolveRssTimerInterval(isStandaloneServer: true, isBackgroundSuspended: false));
+        Assert.Equal(TimeSpan.FromSeconds(30), MainViewModel.ResolveRssTimerInterval(isStandaloneServer: true, isBackgroundSuspended: true));
+        Assert.Equal(TimeSpan.FromSeconds(60), MainViewModel.ResolveRssTimerInterval(isStandaloneServer: false, isBackgroundSuspended: false));
+        Assert.Equal(TimeSpan.FromSeconds(60), MainViewModel.ResolveRssTimerInterval(isStandaloneServer: false, isBackgroundSuspended: true));
     }
 
     [Fact]

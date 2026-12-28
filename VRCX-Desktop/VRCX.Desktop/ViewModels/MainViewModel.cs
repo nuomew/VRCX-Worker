@@ -645,7 +645,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _probeTimer.Tick += _probeTickHandler;
         _probeTimer.Start();
 
-        _rssTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
+        _rssTimer = new DispatcherTimer { Interval = ResolveRssTimerInterval(_config.IsStandaloneServer, _isWindowBackgroundSuspended) };
         _rssTickHandler = async (_, _) =>
         {
             try
@@ -1698,8 +1698,57 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    internal static TimeSpan ResolveRssTimerInterval(bool isStandaloneServer, bool isBackgroundSuspended)
+    {
+        if (!isStandaloneServer)
+        {
+            return TimeSpan.FromSeconds(60);
+        }
+        return isBackgroundSuspended ? TimeSpan.FromSeconds(30) : TimeSpan.FromSeconds(10);
+    }
+
+    internal TimeSpan RssTimerInterval => _rssTimer.Interval;
+
+    internal void ApplyStandaloneServerMode(bool isStandalone)
+    {
+        bool changed = _config.IsStandaloneServer != isStandalone;
+        if (changed)
+        {
+            _config.IsStandaloneServer = isStandalone;
+            try
+            {
+                lock (_configSaveLock)
+                {
+                    DesktopConfig latest = _configStore.LoadConfig();
+                    if (HmacSigner.IsSameCloudOrigin(latest.CloudUrl, _config.CloudUrl) &&
+                        latest.IsStandaloneServer != isStandalone)
+                    {
+                        latest.IsStandaloneServer = isStandalone;
+                        if (isStandalone)
+                        {
+                            latest.SyncIntervalSeconds = 0;
+                            latest.WebSyncIntervalSeconds = 1;
+                        }
+                        _configStore.SaveConfig(latest);
+                        _config = latest.Clone();
+                    }
+                }
+            }
+            catch { /* non-fatal persistence */ }
+        }
+        TimeSpan desired = ResolveRssTimerInterval(isStandalone, _isWindowBackgroundSuspended);
+        if (_rssTimer.Interval != desired)
+        {
+            _rssTimer.Interval = desired;
+        }
+    }
+
     private void ApplyRssSnapshot(RssSnapshotBundle bundle)
     {
+        if (bundle.IsStandaloneServer)
+        {
+            ApplyStandaloneServerMode(true);
+        }
         if (!string.IsNullOrWhiteSpace(bundle.SyncedAt))
         {
             _lastRssSyncedAt = bundle.SyncedAt;
@@ -4626,6 +4675,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             try { _clockTimer.Stop(); } catch { /* ignore */ }
             _probeTimer.Interval = TimeSpan.FromSeconds(30);
+            _rssTimer.Interval = ResolveRssTimerInterval(_config.IsStandaloneServer, isBackgroundSuspended: true);
             UpdateChatPollTimerState();
             _imageCache.TrimMemoryCache(12L * 1024L * 1024L);
 
@@ -4663,6 +4713,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         else
         {
             _probeTimer.Interval = TimeSpan.FromSeconds(10);
+            _rssTimer.Interval = ResolveRssTimerInterval(_config.IsStandaloneServer, isBackgroundSuspended: false);
             try { _clockTimer.Start(); } catch { /* ignore */ }
             UpdateClocksAndUptime();
             UpdateChatPollTimerState();

@@ -1663,6 +1663,7 @@ public sealed class RssSnapshotBundle
     public long TotalUptimeSeconds { get; set; }
     public int SyncIntervalSeconds { get; set; } = 60;
     public int WebSyncIntervalSeconds { get; set; } = 300;
+    public bool IsStandaloneServer { get; set; }
 }
 
 // --- Full 25-Tool Web Parity Models (AvatarSearch, Groups, Store, Purchases, InviteMessages, Reports, InfoPush, Exports, Registry) ---

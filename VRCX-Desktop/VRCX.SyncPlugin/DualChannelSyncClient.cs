@@ -125,6 +125,7 @@ public sealed class RssPullSummary
     public string SyncedAt { get; set; } = string.Empty;
     public int RequestsIssued { get; set; }
     public int CachedChunkCount { get; set; }
+    public bool IsStandaloneServer { get; set; }
 }
 
 /// <summary>
@@ -582,7 +583,30 @@ public sealed class DualChannelSyncClient
         return Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(trimmed)));
     }
 
+    public static bool HasStandaloneHeader(HttpResponseMessage res)
+    {
+        return res.Headers.TryGetValues("X-VRCXD-Server", out var vals) &&
+            System.Linq.Enumerable.Any(vals, v => string.Equals(v?.Trim(), "standalone", StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static bool DetectStandaloneServerJson(JObject? obj)
+    {
+        if (obj == null) return false;
+        if (obj["syncIntervalUnlimited"]?.Type == JTokenType.Boolean && (bool)obj["syncIntervalUnlimited"]!)
+        {
+            return true;
+        }
+        return string.Equals(obj["serverMode"]?.ToString(), "standalone", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(obj["service"]?.ToString(), "vrcxd-server", StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task<string> FetchRssJsRawAsync(string fullUrl, DesktopConfig config, CancellationToken ct)
+    {
+        var (text, _) = await FetchRssJsRawWithMetaAsync(fullUrl, config, ct).ConfigureAwait(false);
+        return text;
+    }
+
+    private async Task<(string Text, bool StandaloneHeader)> FetchRssJsRawWithMetaAsync(string fullUrl, DesktopConfig config, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, fullUrl);
         HmacSigner.ApplySyncAuthHeaders(req, config.ToAgentConfig());
@@ -592,7 +616,7 @@ public sealed class DualChannelSyncClient
         {
             throw new SyncRequestException(res, text);
         }
-        return text;
+        return (text, HasStandaloneHeader(res));
     }
 
     private static bool AreAllCachedChunksPresent(RssJsLocalCache cache, RssJsCacheMeta meta)
