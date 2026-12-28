@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { watch } from 'vue';
+import { onScopeDispose, watch } from 'vue';
 
 import { database } from '../services/database';
 import { groupRequest } from '../api';
@@ -19,8 +19,14 @@ import { useVRCXUpdaterStore } from './vrcxUpdater';
 import { useVrStore } from './vr';
 import { useVrcxStore } from './vrcx';
 import { watchState } from '../services/watchState';
+import { connectCloudHubWs } from '../ipc-web/apiClient';
 import { cloudState } from '../ipc-web/cloudState';
-import { pollCloudRssFeed, resetCloudRssSyncState } from '../ipc-web/cloudRssSync';
+import {
+    isCloudRssPollDue,
+    pollCloudRssFeed,
+    resetCloudRssSyncState,
+    scheduleCloudRssPollAfter
+} from '../ipc-web/cloudRssSync';
 
 import * as workerTimers from 'worker-timers';
 
@@ -37,7 +43,6 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
         nextCurrentUserRefresh: 300,
         nextFriendsRefresh: 3600,
         nextGroupInstanceRefresh: 0,
-        nextCloudRssRefresh: 300,
         nextAppUpdateCheck: 3600,
         ipcTimeout: 0,
         nextClearVRCXCacheCheck: 86400,
@@ -48,6 +53,52 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
         nextDatabaseOptimize: 3600,
         nextBundleCheck: 60
     };
+
+    function triggerCloudRssPollIfDue() {
+        const isWebMode = typeof WEB !== 'undefined' && WEB;
+        if (!isWebMode || !watchState.isLoggedIn || !cloudState.authenticated || !watchState.isFriendsLoaded) {
+            return;
+        }
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            return;
+        }
+        if (isCloudRssPollDue()) {
+            pollCloudRssFeed({ forceSync: false }).catch(console.error);
+        }
+    }
+
+    function handleWebResume() {
+        const isWebMode = typeof WEB !== 'undefined' && WEB;
+        if (!isWebMode) {
+            return;
+        }
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            return;
+        }
+        if (cloudState.authenticated && cloudState.wsAgentsOnline.length > 0 && !cloudState.wsConnected) {
+            connectCloudHubWs();
+        }
+        triggerCloudRssPollIfDue();
+    }
+
+    if (typeof WEB !== 'undefined' && WEB) {
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', handleWebResume);
+        }
+        if (typeof window !== 'undefined') {
+            window.addEventListener('online', handleWebResume);
+            window.addEventListener('focus', handleWebResume);
+        }
+        onScopeDispose(() => {
+            if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', handleWebResume);
+            }
+            if (typeof window !== 'undefined') {
+                window.removeEventListener('online', handleWebResume);
+                window.removeEventListener('focus', handleWebResume);
+            }
+        });
+    }
 
     watch(
         () => watchState.isLoggedIn,
@@ -60,8 +111,13 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
             state.nextCurrentUserRefresh = 300;
             state.nextFriendsRefresh = 3600;
             state.nextGroupInstanceRefresh = 0;
-            // In Cloud Desktop mode, pull RSS .js chunks immediately upon launch instead of waiting a full 5-min cycle.
-            state.nextCloudRssRefresh = cloudState.desktop?.active ? 1 : rssIntervalSec;
+            if (isWebMode && loggedIn) {
+                // In Cloud Desktop mode, pull RSS .js chunks immediately upon launch instead of waiting a full cycle.
+                // In Web mode, preserve any earlier startup-snapshot schedule derived from `syncedAt`.
+                scheduleCloudRssPollAfter(cloudState.desktop?.active ? 1_000 : rssIntervalSec * 1000, {
+                    onlyIfUnscheduled: !cloudState.desktop?.active
+                });
+            }
             state.nextBundleCheck = 60;
         },
         { flush: 'sync' }
@@ -83,20 +139,10 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
                     workerTimers.setTimeout(() => updateLoop(), 1000);
                     return;
                 }
-                const isTabHidden =
-                    isWebMode && typeof document !== 'undefined' && document.visibilityState === 'hidden';
                 const webRssIntervalSec = isWebMode ? Math.max(60, cloudState.webSyncIntervalSeconds || 300) : 300;
 
                 if (isWebMode) {
-                    if (state.nextCloudRssRefresh > webRssIntervalSec) {
-                        state.nextCloudRssRefresh = webRssIntervalSec;
-                    }
-                    if (--state.nextCloudRssRefresh <= 0) {
-                        state.nextCloudRssRefresh = webRssIntervalSec;
-                        if (!isTabHidden && watchState.isFriendsLoaded) {
-                            pollCloudRssFeed({ forceSync: false }).catch(console.error);
-                        }
-                    }
+                    triggerCloudRssPollIfDue();
                 }
                 if (!isWebMode && --state.nextCurrentUserRefresh <= 0) {
                     state.nextCurrentUserRefresh = 300; // 5min

@@ -26,7 +26,59 @@ let lastGameLogWatermark = null;
 let inFlightRssPoll = null;
 let inFlightIsForce = false;
 let lastRssPollAttemptAt = 0;
+let nextRssPollDueAt = 0;
+let lastScheduleAnchorAt = 0;
+let lastStaleFallbackSyncAt = 0;
 let rssSyncEpoch = 0;
+
+function getCloudRssIntervalMs() {
+    return Math.max(60, clampWebSyncIntervalSeconds(cloudState.webSyncIntervalSeconds)) * 1000;
+}
+
+/**
+ * Returns the wall-clock timestamp (ms) when the next automatic passive RSS poll is due.
+ * Caps the due time by the current `webSyncIntervalSeconds` so lowering the interval takes effect immediately.
+ */
+export function getNextCloudRssPollAt() {
+    if (nextRssPollDueAt <= 0) {
+        return 0;
+    }
+    const intervalMs = getCloudRssIntervalMs();
+    const anchor = lastRssPollAttemptAt > 0 ? lastRssPollAttemptAt : lastScheduleAnchorAt;
+    if (anchor > 0) {
+        return Math.min(nextRssPollDueAt, anchor + intervalMs);
+    }
+    return nextRssPollDueAt;
+}
+
+/**
+ * Schedules the next passive RSS poll relative to `now` (e.g., on login or desktop startup).
+ * When `onlyIfUnscheduled` is true, preserves an earlier startup-derived due timestamp.
+ *
+ * @param {number} delayMs
+ * @param {{ onlyIfUnscheduled?: boolean }} [options]
+ */
+export function scheduleCloudRssPollAfter(delayMs, options = {}) {
+    if (options.onlyIfUnscheduled && nextRssPollDueAt > 0) {
+        return;
+    }
+    const now = Date.now();
+    lastScheduleAnchorAt = now;
+    nextRssPollDueAt = now + Math.max(0, Number(delayMs) || 0);
+}
+
+/**
+ * Returns true when a passive RSS poll is currently due and not already in flight.
+ *
+ * @param {number} [now]
+ */
+export function isCloudRssPollDue(now = Date.now()) {
+    if (inFlightRssPoll) {
+        return false;
+    }
+    const dueAt = getNextCloudRssPollAt();
+    return dueAt <= 0 || now >= dueAt;
+}
 
 /**
  * Resets in-memory RSS sync watermark (used on logout or tests).
@@ -38,6 +90,9 @@ export function resetCloudRssSyncState() {
     cloudState.startupViewerId = '';
     lastGameLogWatermark = null;
     lastRssPollAttemptAt = 0;
+    nextRssPollDueAt = 0;
+    lastScheduleAnchorAt = 0;
+    lastStaleFallbackSyncAt = 0;
     inFlightRssPoll = null;
     inFlightIsForce = false;
 }
@@ -50,6 +105,7 @@ onCloudUnauthorized(resetCloudRssSyncState);
  *
  * @param {{
  *     changed?: boolean;
+ *     stale?: boolean;
  *     syncedAt?: string;
  *     gamelogWatermark?: string;
  *     webSyncIntervalSeconds?: number;
@@ -71,6 +127,16 @@ export function applyCloudRssSnapshot(data, storeOverrides = null) {
     }
     if (typeof data.syncedAt === 'string' && data.syncedAt) {
         lastRssSyncedAt = data.syncedAt;
+    }
+    if (startup && lastRssPollAttemptAt === 0 && typeof data.syncedAt === 'string' && data.syncedAt) {
+        const syncedMs = Date.parse(data.syncedAt);
+        if (Number.isFinite(syncedMs)) {
+            const now = Date.now();
+            const intervalMs = getCloudRssIntervalMs();
+            const targetAt = syncedMs + intervalMs + 15_000;
+            lastScheduleAnchorAt = now;
+            nextRssPollDueAt = Math.min(Math.max(targetAt, now + 15_000), now + intervalMs);
+        }
     }
 
     // Track companion-uploaded GameLog watermark independently of friend RSS `changed` so open Web
@@ -527,27 +593,29 @@ export async function pollCloudRssFeed(options = {}) {
     }
     const currentTask = (async () => {
         try {
-            let data;
-            if (cloudState.desktop.active) {
-                try {
-                    data = await fetchDesktopRssJsSnapshot({
-                        since: lastRssSyncedAt,
-                        forceSync
-                    });
-                } catch (rssJsErr) {
-                    if (Number(rssJsErr?.status) !== 404) {
-                        throw rssJsErr;
+            const fetchSnapshot = async (force) => {
+                if (cloudState.desktop.active) {
+                    try {
+                        return await fetchDesktopRssJsSnapshot({
+                            since: lastRssSyncedAt,
+                            forceSync: force
+                        });
+                    } catch (rssJsErr) {
+                        if (Number(rssJsErr?.status) !== 404) {
+                            throw rssJsErr;
+                        }
+                        // Graceful fallback if connected to an older Worker without `/api/desktop/rss/*.js`
+                        return force
+                            ? await cloudFetch(`/api/rss/sync${query}`, { method: 'POST' })
+                            : await cloudFetch(`/api/rss/feed${query}`);
                     }
-                    // Graceful fallback if connected to an older Worker without `/api/desktop/rss/*.js`
-                    data = forceSync
-                        ? await cloudFetch(`/api/rss/sync${query}`, { method: 'POST' })
-                        : await cloudFetch(`/api/rss/feed${query}`);
                 }
-            } else {
-                data = forceSync
+                return force
                     ? await cloudFetch(`/api/rss/sync${query}`, { method: 'POST' })
                     : await cloudFetch(`/api/rss/feed${query}`);
-            }
+            };
+
+            let data = await fetchSnapshot(forceSync);
             // Re-check auth & logout epoch BEFORE stamping lastRssPollAttemptAt or mutating Pinia stores
             // so a stale pre-logout response cannot suppress passive RSS polling for the next 5-minute window.
             if (epochAtStart !== rssSyncEpoch || !watchState.isLoggedIn || !cloudState.authenticated) {
@@ -557,13 +625,46 @@ export async function pollCloudRssFeed(options = {}) {
                 await runLogoutFlow({ silent: true, clearCookies: false, clearLastUser: false });
                 return null;
             }
-            lastRssPollAttemptAt = Date.now();
+            // If passive /api/rss/feed reports that the server's Cron snapshot is overdue/missing,
+            // self-heal once via POST /api/rss/sync so open Web tabs never stall until manual refresh.
+            if (
+                !forceSync &&
+                !data?.changed &&
+                data?.stale === true &&
+                data?.hasVrcSession !== false &&
+                cloudState.cloudFallbackAllowed !== false &&
+                Date.now() - lastStaleFallbackSyncAt >= minWaitMs
+            ) {
+                lastStaleFallbackSyncAt = Date.now();
+                try {
+                    const refreshed = await fetchSnapshot(true);
+                    if (epochAtStart !== rssSyncEpoch || !watchState.isLoggedIn || !cloudState.authenticated) {
+                        return null;
+                    }
+                    if (startupViewerId && refreshed?.hasVrcSession === false) {
+                        await runLogoutFlow({ silent: true, clearCookies: false, clearLastUser: false });
+                        return null;
+                    }
+                    if (refreshed) {
+                        data = refreshed;
+                    }
+                } catch (syncErr) {
+                    console.warn('[cloud] Stale RSS fallback sync failed:', syncErr);
+                }
+            }
+            const finishedAt = Date.now();
+            lastRssPollAttemptAt = finishedAt;
             applyCloudRssSnapshot(data);
+            lastScheduleAnchorAt = finishedAt;
+            nextRssPollDueAt = finishedAt + getCloudRssIntervalMs();
             return data;
         } catch (err) {
             // Apply a brief 15s backoff on transient network/server errors instead of suppressing sync for a full 5-minute cycle.
             if (epochAtStart === rssSyncEpoch) {
-                lastRssPollAttemptAt = Date.now() - Math.max(0, minWaitMs - 15_000);
+                const failedAt = Date.now();
+                lastRssPollAttemptAt = failedAt - Math.max(0, minWaitMs - 15_000);
+                lastScheduleAnchorAt = failedAt;
+                nextRssPollDueAt = failedAt + 15_000;
             }
             throw err;
         }

@@ -1675,7 +1675,8 @@ export async function runBackgroundFeedSync(
 
         if (!force && !cookieRefreshed && meta.lastRunAt) {
             const lastRunMs = Date.parse(meta.lastRunAt);
-            const minIntervalMs = Math.max(webSyncIntervalSeconds, 60) * 1000 - 3_000; // 3s cron jitter tolerance
+            const intervalSec = meta.lastStatus === 'error' ? 60 : Math.max(webSyncIntervalSeconds, 60);
+            const minIntervalMs = intervalSec * 1000 - 3_000; // 3s cron jitter tolerance
             if (Number.isFinite(lastRunMs) && nowMs - lastRunMs < minIntervalMs) {
                 return {
                     ran: false,
@@ -2384,6 +2385,7 @@ export interface RssAggregatedFeedResponse {
     onlineRevision?: string;
     onlineUnchanged?: boolean;
     changed: boolean;
+    stale?: boolean;
     syncedAt: string;
     gamelogWatermark: string;
     webSyncIntervalSeconds: number;
@@ -2399,6 +2401,43 @@ export interface RssAggregatedFeedResponse {
     notificationsV1: Array<Record<string, unknown>>;
     notificationsV2: Array<Record<string, unknown>>;
     syncResult?: BackgroundFeedSyncResult;
+}
+
+function isSnapshotOverdueForSync(
+    env: Env,
+    state: { enabled: boolean; webSyncIntervalSeconds: number; meta: PollerMeta } | null,
+    hasVrcSession: boolean,
+    snapshot: RssSnapshotPayload | null,
+    nowMs: number
+): boolean {
+    if (!state || !hasVrcSession || !state.enabled || env.VRC_ALLOW_CLOUD_FALLBACK === 'false') {
+        return false;
+    }
+    if (state.meta.lastStatus === 'auth_expired' || state.meta.lastStatus === 'no_session') {
+        return false;
+    }
+    if (state.meta.nextAllowedAt) {
+        const nextAllowedMs = Date.parse(state.meta.nextAllowedAt);
+        if (Number.isFinite(nextAllowedMs) && nowMs < nextAllowedMs) {
+            return false;
+        }
+    }
+    if (state.meta.lastRunAt) {
+        const lastRunMs = Date.parse(state.meta.lastRunAt);
+        // Avoid triggering a fallback sync if a background sync just ran (< 45s ago).
+        if (Number.isFinite(lastRunMs) && nowMs - lastRunMs < 45_000) {
+            return false;
+        }
+    }
+    if (!snapshot || !snapshot.syncedAt) {
+        return true;
+    }
+    const syncedMs = Date.parse(snapshot.syncedAt);
+    if (!Number.isFinite(syncedMs)) {
+        return true;
+    }
+    const intervalMs = Math.max(state.webSyncIntervalSeconds, 60) * 1000;
+    return nowMs - syncedMs >= intervalMs + 45_000;
 }
 
 const GAMELOG_WATERMARK_SQL =
@@ -2437,6 +2476,7 @@ export async function getRssAggregatedFeed(
     let syncResult: BackgroundFeedSyncResult | undefined;
     let snapshot: RssSnapshotPayload | null = null;
     let presenceSnapshot: FriendSnapshotMap | null = null;
+    let stalenessState: { enabled: boolean; webSyncIntervalSeconds: number; meta: PollerMeta } | null = null;
     const gamelogWatermarkPromise = readGameLogWatermark(env);
 
     let roster: FriendLogCurrentRow[] | undefined;
@@ -2451,12 +2491,14 @@ export async function getRssAggregatedFeed(
         }
         webSyncIntervalSeconds = state.webSyncIntervalSeconds;
         presenceSnapshot = state.snapshot;
+        stalenessState = state;
         if (hasVrcSession) {
             snapshot = await readRssSnapshot(env);
             if (snapshot?.syncedAt !== state.meta.lastSuccessAt) snapshot = null;
             if (snapshot && state.meta.lastRosterChangeAt && state.meta.lastRosterChangeAt > since) {
                 const fresh = await readPollerState(env, true);
                 hasVrcSession = await matchesViewer(fresh, options.viewerId);
+                stalenessState = fresh;
                 if (!hasVrcSession || fresh.meta.lastSuccessAt !== snapshot.syncedAt) snapshot = null;
                 else roster = fresh.friends;
             }
@@ -2479,6 +2521,7 @@ export async function getRssAggregatedFeed(
             webSyncIntervalSeconds = fallbackState.webSyncIntervalSeconds;
             hasVrcSession = Boolean(fallbackState.jar.auth?.trim());
             presenceSnapshot = fallbackState.snapshot;
+            stalenessState = fallbackState;
         }
         snapshot = rssSnapshot ?? (await readRssSnapshot(env));
     } else {
@@ -2486,6 +2529,7 @@ export async function getRssAggregatedFeed(
         webSyncIntervalSeconds = pollerState.webSyncIntervalSeconds;
         hasVrcSession = Boolean(pollerState.jar.auth?.trim());
         presenceSnapshot = pollerState.snapshot;
+        stalenessState = pollerState;
         snapshot = await readRssSnapshot(env);
         if (!snapshot && hasVrcSession) {
             const res = await runBackgroundFeedSync(env, { force: true, trigger: 'manual' });
@@ -2496,10 +2540,15 @@ export async function getRssAggregatedFeed(
     }
 
     const gamelogWatermark = await gamelogWatermarkPromise;
+    const stale =
+        !options.forceSync &&
+        !syncResult &&
+        isSnapshotOverdueForSync(env, stalenessState, hasVrcSession, snapshot, Date.now());
 
     if (!snapshot) {
         return {
             changed: false,
+            ...(stale ? { stale: true } : {}),
             syncedAt: '',
             gamelogWatermark,
             webSyncIntervalSeconds,
@@ -2522,6 +2571,7 @@ export async function getRssAggregatedFeed(
     if (!changed) {
         return {
             changed: false,
+            ...(stale ? { stale: true } : {}),
             syncedAt: snapshot.syncedAt,
             gamelogWatermark,
             webSyncIntervalSeconds,

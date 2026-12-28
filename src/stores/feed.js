@@ -409,13 +409,42 @@ export const useFeedStore = defineStore('Feed', () => {
      */
     function mergeRecentFeeds(recentFeeds) {
         if (!Array.isArray(recentFeeds) || recentFeeds.length === 0) return;
+        const canAutoFollowLatestDate = Boolean(
+            feedDateNav.enabled.value &&
+                feedDateNav.initialized.value &&
+                !feedTable.value.customDateRange &&
+                feedDateNav.mode.value !== 'all' &&
+                feedDateNav.isViewingLatest.value
+        );
+        const prevLatestDay = feedDateNav.latestDay.value;
+        const prevMaxMonth = feedDateNav.maxMonth.value;
+        for (const feed of recentFeeds) {
+            if (feed && typeof feed === 'object' && feed.created_at) {
+                feedDateNav.registerRecordedTimestamp(feed.created_at);
+            }
+        }
+        if (canAutoFollowLatestDate) {
+            if (
+                feedDateNav.mode.value === 'day' &&
+                feedDateNav.latestDay.value &&
+                feedDateNav.latestDay.value > prevLatestDay
+            ) {
+                void feedDateNav.selectDay(feedDateNav.latestDay.value);
+                return;
+            }
+            if (
+                feedDateNav.mode.value === 'month' &&
+                feedDateNav.maxMonth.value &&
+                feedDateNav.maxMonth.value > prevMaxMonth
+            ) {
+                void feedDateNav.selectMonth(feedDateNav.maxMonth.value);
+                return;
+            }
+        }
         const existingKeys = new Set(feedTableData.value.map(feedRowDedupKey));
         const additions = [];
         for (const feed of recentFeeds) {
             if (!feed || typeof feed !== 'object') continue;
-            if (feed.created_at) {
-                feedDateNav.registerRecordedTimestamp(feed.created_at);
-            }
             if (feedTable.value.filter.length > 0 && !feedTable.value.filter.includes(feed.type)) {
                 continue;
             }
